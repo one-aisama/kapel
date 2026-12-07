@@ -1,8 +1,7 @@
 //! The state of one creation session's template steps and the messages it waits for (R-109, R-124).
 
-#![allow(dead_code, reason = "the step keeper uses this in a later unit")]
-
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use kapel_journal::Recorded;
 use kapel_project::template::Step;
@@ -11,10 +10,15 @@ use kapel_wire::word::words_from_events;
 use crate::host::Host;
 use crate::stepnotes::step_note;
 
-/// The number of owner words of the project in the events.
+/// How many times in all one distinct refusal text is sent.
+const TELLINGS: u8 = 3;
+
+/// The number of owner words and owner messages of the project in the events.
 pub(crate) fn owner_words(project: &str, events: &[Recorded]) -> usize {
     let words = words_from_events(events);
-    words.iter().filter(|word| word.subject.project == project).count()
+    let words = words.iter().filter(|word| word.subject.project == project).count();
+    let message = |r: &&Recorded| r.event().kind == "owner_message" && r.event().project == project;
+    words + events.iter().filter(message).count()
 }
 
 /// What is kept for one creation session.
@@ -27,7 +31,12 @@ pub(crate) struct Creation {
     pub(crate) waiting: Option<Step>,
     /// The step, the main tip and the number of owner words of the last refused attempt.
     pub(crate) refused: Option<(Step, Vec<u8>, usize)>,
-    pub(crate) told: HashSet<String>,
+    /// How many times each refusal or failure text was sent.
+    pub(crate) told: HashMap<String, u8>,
+    /// The text of the last refusal.
+    last: Option<String>,
+    /// When a failed reviewer run is tried again by itself.
+    pub(crate) retry_at: Option<Instant>,
     /// The messages the session has not taken yet.
     pub(crate) outbox: Vec<String>,
 }
@@ -48,7 +57,7 @@ impl Creation {
         }
     }
 
-    /// The attempt on `step` at the main tip `tip` is refused with `text`; the same text is said only once.
+    /// The attempt on `step` at the main tip `tip` is refused with `text`, which is then told.
     pub(crate) fn refused(
         &mut self,
         step: Step,
@@ -59,7 +68,28 @@ impl Creation {
         events: &[Recorded],
     ) {
         self.refused = Some((step, tip, words));
-        if self.told.insert(text.clone()) {
+        self.last = Some(text);
+        self.again(project, events);
+    }
+
+    /// Sends the last refusal with the step note, at most `TELLINGS` times for one text.
+    pub(crate) fn again(&mut self, project: &str, events: &[Recorded]) {
+        let Some(text) = &self.last else {
+            return;
+        };
+        let times = self.told.entry(text.clone()).or_default();
+        if *times < TELLINGS {
+            *times += 1;
+            let note = step_note(project, events);
+            self.outbox.push(format!("{text}{note}"));
+        }
+    }
+
+    /// The reviewer run on a step failed with `text`: said once, no refused marker, tried again after `pause`.
+    pub(crate) fn retry(&mut self, text: String, project: &str, events: &[Recorded], pause: Duration) {
+        self.refused = None;
+        self.retry_at = Some(Instant::now() + pause);
+        if self.told.insert(text.clone(), 1).is_none() {
             let note = step_note(project, events);
             self.outbox.push(format!("{text}{note}"));
         }
@@ -79,6 +109,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn owner_words_count_the_words_and_the_messages_of_the_project() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::testdir::TestDir;
+        use kapel_core::core::Core;
+        use kapel_word::{OwnerWord, Subject, WordKind};
+        let dir = TestDir::new("kapel-stepmail", "count")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let subject = Subject {
+            project: "demo".into(),
+            target: "v1".into(),
+        };
+        let (kind, text, at_ms) = (WordKind::View, "ok".to_string(), 1);
+        let word = OwnerWord {
+            kind,
+            text,
+            subject,
+            at_ms,
+            verdict: None,
+            reason: None,
+            plan_change: None,
+        };
+        core.record(kapel_wire::word::word_event(&word))?;
+        for project in ["demo", "demo", "other"] {
+            let who = serde_json::json!({"role": "owner", "session": "creation-1"});
+            let event = serde_json::json!({"seq": 0, "kind": "owner_message", "project": project, "who": who});
+            core.record(serde_json::from_value(event)?)?;
+        }
+        assert_eq!(owner_words("demo", core.events_after(0)), 3);
+        assert_eq!(owner_words("other", core.events_after(0)), 1);
+        Ok(())
+    }
+
+    #[test]
     fn each_message_is_kept_once_on_repeated_outcomes() {
         let mut session = Creation::default();
         let step = Step::Description;
@@ -95,34 +157,32 @@ mod tests {
             session.refused(step, tip.to_vec(), 1, "broken".into(), "demo", &[]);
         }
         assert_eq!(session.refused, Some((step, b"b".to_vec(), 1)));
-        assert_eq!(session.outbox.len(), 3);
+        assert_eq!(session.outbox.len(), 4);
         assert_eq!(session.outbox[2], format!("broken{}", step_note("demo", &[])));
         session.not_written("demo", &[], Step::Principles);
         session.waits(Step::Principles);
-        assert_eq!(session.outbox.len(), 5);
+        assert_eq!(session.outbox.len(), 6);
     }
 
-    #[cfg(unix)]
     #[test]
     fn an_unknown_or_busy_session_keeps_its_outbox() -> Result<(), Box<dyn std::error::Error>> {
-        use crate::sessiontask::tests::launching;
+        use crate::sessiontask::tests::launching_script;
         use crate::testdir::TestDir;
         use kapel_link::ConversationEntry;
         use std::time::{Duration, Instant};
 
-        /// A stand-in whose turns end only once the file `$0` is there.
-        const GATED: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
-            while [ ! -e "$0" ]; do sleep 0.01; done
-            echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
-        ;; esac; done"#;
+        const DONE: &str = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}"#;
 
         let dir = TestDir::new("kapel-stepmail", "busy")?;
         let gate = dir.join("gate");
         let host = Host::new()?;
-        let mut l = launching("sh")?;
+        let script = format!(
+            "serve\non\t\"type\":\"user\"\twait-file\t{}\nthen\tprint\t{DONE}\n",
+            gate.display()
+        );
+        let mut l = launching_script(&script)?;
         l.tag.record.number = "creation-1".into();
         l.tag.unit = String::new();
-        l.args = vec!["-c".into(), GATED.into(), gate.display().to_string()];
         host.launch(l)?;
         let mut session = Creation {
             outbox: vec!["one".into(), "two".into()],

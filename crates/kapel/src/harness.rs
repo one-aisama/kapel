@@ -1,12 +1,13 @@
 //! The harness of a local run: workers are sessions of the session host on this device (R-005, R-013).
 
 use crate::cardversions::CardVersions;
-use crate::claudeargs::claude_args;
+use crate::claudeargs::claude_flags;
 use crate::devcheck::run_within;
 use crate::devprobe::probe_this_device;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
 use crate::placer::lacks;
+use crate::projectkeys::KeySpec;
 use crate::sessionnumbers::next_number;
 use crate::sessiontask::Pin;
 use crate::unitdirs;
@@ -104,6 +105,8 @@ pub struct LocalHarness {
     read_limit: Option<u64>,
     /// The Claude Code versions the device cards record.
     device_versions: CardVersions,
+    /// The keys the local config names for this project (R-070); empty when it names none.
+    project_keys: Vec<KeySpec>,
 }
 
 impl LocalHarness {
@@ -118,10 +121,27 @@ impl LocalHarness {
             facts: None,
             read_limit: Settings::default_of("read_limit_lines"),
             device_versions: CardVersions::default(),
+            project_keys: Vec::new(),
         }
     }
 
+    /// The keys of this project that the local config names (R-070).
+    pub fn with_project_keys(mut self, keys: Vec<KeySpec>) -> LocalHarness {
+        self.project_keys = keys;
+        self
+    }
+
+    #[allow(dead_code, reason = "the run environment reads the keys in the next unit")]
+    pub(crate) fn project_keys(&self) -> &[KeySpec] {
+        &self.project_keys
+    }
+
     /// The read limit of the served settings; None keeps the built-in default.
+    /// The most lines a file may have to be read whole, from the served settings.
+    pub(crate) fn read_limit(&self) -> Option<u64> {
+        self.read_limit
+    }
+
     pub fn with_read_limit(mut self, lines: Option<u64>) -> LocalHarness {
         self.read_limit = lines.or(self.read_limit);
         self
@@ -349,6 +369,7 @@ impl LocalHarness {
         let read = self.read_limit.map(|lines| ReadGuard {
             limit_lines: usize::try_from(lines).unwrap_or(usize::MAX),
             folder: folder.to_path_buf(),
+            counter: None,
         });
         let extras = SessionExtras {
             tools: vec![Box::new(PlanTools(brief)), Box::new(code)],
@@ -360,12 +381,13 @@ impl LocalHarness {
             .map_err(|e| e.to_string())?;
         let flags = gift_args(&gift, &plan, launch.args).map_err(|e| e.to_string())?;
         parts.host.launch(Launching {
+            folder: Some(folder.to_path_buf()),
             tag: Tag {
                 record: record.clone(),
                 unit,
             },
-            program: "sh".into(),
-            args: claude_args(record, &parts.claude, folder, flags),
+            program: parts.claude.clone(),
+            args: claude_flags(record, flags),
             hooks: launch.hooks,
             rule: guard_main(parts.project.main_branch.clone(), launch.rule),
             prompt: started.prompt.clone(),
@@ -379,7 +401,6 @@ impl LocalHarness {
 pub(crate) mod tests {
     use super::*;
     use kapel_sessions::Effort;
-    #[cfg(unix)]
     use kapel_wire::unitclone::{HandInRead, read_hand_in};
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -431,7 +452,27 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         Ok(LocalHarness::new(parts, 7))
     }
 
-    #[cfg(unix)]
+    #[test]
+    fn the_harness_holds_the_keys_of_its_project_and_none_by_default() -> Outcome {
+        let dir = temp("keys");
+        let config = "[[project_key]]\nproject = 'demo'\nname = 'A_KEY'\nenv = 'X_A'\n\
+                      [[project_key]]\nproject = 'other'\nname = 'B_KEY'\nenv = 'X_B'\n\
+                      [[project_key]]\nproject = 'demo'\nname = 'C_KEY'\nenv = 'X_C'\n";
+        assert!(harness(&dir, "claude")?.project_keys().is_empty());
+        let keys = crate::projectkeys::keys_of(config, "demo")?;
+        let held = harness(&dir, "claude")?.with_project_keys(keys);
+        let names: Vec<&str> = held.project_keys().iter().map(|k| k.name.as_str()).collect();
+        assert_eq!(names, ["A_KEY", "C_KEY"]);
+        let none = crate::projectkeys::keys_of(config, "absent")?;
+        assert!(
+            harness(&dir, "claude")?
+                .with_project_keys(none)
+                .project_keys()
+                .is_empty()
+        );
+        Ok(())
+    }
+
     #[test]
     fn a_run_waits_for_what_this_device_lacks() -> Outcome {
         let dir = temp("wait");
@@ -447,8 +488,7 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
             (r#"{"os":"windows"}"#, true),
             (r#"{"device":"dev-a"}"#, true),
             (r#"{"min_memory_mb":1025}"#, true),
-            (r#"{"programs":["sh","claude"]}"#, false),
-            (r#"{"programs":["sh","kapel-no-such-program"]}"#, true),
+            // A bad name is refused before any program is asked.
             (r#"{"programs":["not a name"]}"#, true),
         ] {
             let parsed = Requirements::from_json(needs).map_err(|e| format!("{e:?}"))?;
@@ -457,6 +497,28 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         Ok(())
     }
 
+    // Unix only: the programs of a device are probed with `sh`.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_waits_for_a_program_this_device_lacks() -> Outcome {
+        let dir = temp("wait-programs");
+        let mut harness = harness(&dir, "claude")?;
+        harness.facts = Some(Facts {
+            os: Os::Linux,
+            memory_mb: 1024,
+            programs: BTreeMap::new(),
+        });
+        for (needs, waits) in [
+            (r#"{"programs":["sh","claude"]}"#, false),
+            (r#"{"programs":["sh","kapel-no-such-program"]}"#, true),
+        ] {
+            let parsed = Requirements::from_json(needs).map_err(|e| format!("{e:?}"))?;
+            assert_eq!(harness.must_wait("U-1", &parsed), waits, "{needs}");
+        }
+        Ok(())
+    }
+
+    // Linux only: the memory facts are read the Linux way.
     #[cfg(target_os = "linux")]
     #[test]
     fn the_probe_of_this_device_gives_its_system_and_memory() {
@@ -549,7 +611,35 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         Ok(())
     }
 
-    #[cfg(unix)]
+    #[test]
+    fn a_launch_starts_the_claude_program_itself_so_a_missing_one_is_refused() -> Outcome {
+        let dir = temp("missing");
+        let repo = dir.0.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "c"],
+        ] {
+            let mut git = std::process::Command::new("git");
+            git.args(["-c", "user.name=t", "-c", "user.email=t@localhost", "-C"]);
+            assert!(git.arg(&repo).args(args).status()?.success(), "git {args:?}");
+        }
+        let mut harness = harness(&dir, &dir.0.join("no-such-claude").to_string_lossy())?;
+        let request = harness.request(Role::Executor, "U-1")?;
+        let statuses = HashMap::from([("U-1".to_string(), kapel_model::UnitStatus::Running)]);
+        let rules = kapel_env::coderules::CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = &harness.parts.plan;
+        let started = kapel_sessions::start_executor(request, "demo", "U-1", plan, &statuses, &rules, None)
+            .map_err(|refused| refused.error)?;
+        let error = harness.launch(&started).err().ok_or("a missing claude was started")?;
+        assert!(error.contains("os error 2"), "{error}");
+        assert!(
+            dir.0.join("units").join("U-1").is_dir(),
+            "the unit folder is made before the start"
+        );
+        Ok(())
+    }
+
     #[test]
     fn an_executor_launch_makes_the_unit_folder_and_a_reviewer_runs_in_it() -> Outcome {
         use kapel_sessions::SessionHook;
@@ -566,16 +656,9 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
             git.args(["-c", "user.name=t", "-c", "user.email=t@localhost", "-C"]);
             assert!(git.arg(&repo).args(args).status()?.success(), "git {args:?}");
         }
-        let claude = dir.0.join("claude");
-        let script = r#"#!/bin/sh
-{ pwd; printf '%s\n' "$@"; } > "$0.part" && mv "$0.part" "$0.seen"
-cat > prompt.stdin
-"#;
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = Command::new("sh");
-        sh.args(["-c", write, "sh", script]).arg(&claude);
-        assert!(sh.status()?.success());
+        // The prompt path is relative: each session saves it in its own working folder.
+        let script = "note-args\nserve\non\t\tsave-line\tprompt.stdin\n";
+        let claude = crate::standin::install(&dir.0, "claude", script)?;
         let mut harness = harness(&dir, &claude.to_string_lossy())?;
         harness.gift(SessionGift {
             prompt: "rule: test first".into(),
@@ -595,7 +678,7 @@ cat > prompt.stdin
         harness.launch(&started)?;
         let again = format!("session {} was not asked for", started.record.number);
         assert_eq!(harness.launch(&started), Err(again));
-        let seen_file = dir.0.join("claude.seen");
+        let seen_file = PathBuf::from(format!("{}.seen", claude.display()));
         let wait_seen = || {
             let deadline = Instant::now() + Duration::from_secs(10);
             while !seen_file.exists() && Instant::now() < deadline {
@@ -674,7 +757,6 @@ cat > prompt.stdin
         Ok(())
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_diff_of_a_committed_unit_is_read_and_an_unknown_base_is_an_error() -> Outcome {
         let dir = temp("diff");
@@ -711,27 +793,21 @@ cat > prompt.stdin
         Ok(())
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_local_session_gets_the_code_tools_and_the_read_limit() -> Outcome {
         let dir = temp("narrow");
         let folder = dir.0.join("units").join("U-1");
         std::fs::create_dir_all(&folder)?;
         std::fs::write(folder.join("long.rs"), "a\nb\nc\nd\n")?;
-        let claude = dir.0.join("claude");
-        let script = r#"#!/bin/sh
-while read -r line; do case "$line" in
-    *'"type":"user"'*)
-        echo '{"type":"control_request","request_id":"h1","request":{"subtype":"hook_callback","callback_id":"read_guard","input":{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"long.rs"}}}}'
-        echo '{"type":"control_request","request_id":"m1","request":{"subtype":"mcp_message","server_name":"kapel","message":{"jsonrpc":"2.0","id":1,"method":"tools/list"}}}' ;;
-    *'"type":"control_response"'*) printf '%s\n' "$line" >> "$0.answers" ;;
-esac; done
-"#;
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = Command::new("sh");
-        sh.args(["-c", write, "sh", script]).arg(&claude);
-        assert!(sh.status()?.success());
+        let ask = r#"{"type":"control_request","request_id":"h1","request":{"subtype":"hook_callback","callback_id":"read_guard","input":{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"long.rs"}}}}"#;
+        let list = r#"{"type":"control_request","request_id":"m1","request":{"subtype":"mcp_message","server_name":"kapel","message":{"jsonrpc":"2.0","id":1,"method":"tools/list"}}}"#;
+        let saved = dir.0.join("claude.answers");
+        let script = format!(
+            "serve\non\t\"type\":\"user\"\tprint\t{ask}\nthen\tprint\t{list}\n\
+             on\t\"type\":\"control_response\"\tsave-line\t{}\n",
+            saved.display()
+        );
+        let claude = crate::standin::install(&dir.0, "claude", &script)?;
         let mut harness = harness(&dir, &claude.to_string_lossy())?.with_read_limit(Some(3));
         let request = harness.request(Role::Reviewer, "U-1")?;
         let parents = harness.parents("U-1");
@@ -744,7 +820,7 @@ esac; done
         while answers.lines().count() < 2 {
             assert!(std::time::Instant::now() < deadline, "no answers: {answers}");
             std::thread::sleep(Duration::from_millis(10));
-            answers = std::fs::read_to_string(dir.0.join("claude.answers")).unwrap_or_default();
+            answers = std::fs::read_to_string(&saved).unwrap_or_default();
         }
         let answer = |id: &str| answers.lines().find(|line| line.contains(id)).ok_or("no answer");
         let denied = answer("\"h1\"")?;
@@ -771,7 +847,6 @@ esac; done
         Ok(())
     }
 
-    #[cfg(unix)]
     #[test]
     fn an_unasked_number_and_a_reviewer_without_a_unit_folder_are_refused() -> Outcome {
         let dir = temp("refused");

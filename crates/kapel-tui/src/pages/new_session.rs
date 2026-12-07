@@ -173,6 +173,12 @@ impl PageImpl for NewSession {
         }
     }
 
+    fn clear_field(&self, app: &mut App, win: &Win) {
+        if let Some(text) = field(&mut app.pages.new_session, win.sel) {
+            text.clear();
+        }
+    }
+
     fn form_key(&self, app: &mut App, win: &Win, key: KeyEvent) -> bool {
         let command = key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         match key.code {
@@ -232,7 +238,7 @@ mod tests {
         press(&mut app, &[KeyCode::Home, KeyCode::Down]);
         typed(&mut app, "s?");
         press(&mut app, &[KeyCode::Backspace]);
-        ctrl(&mut app, 'u');
+        ctrl(&mut app, 'x');
         app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::ALT));
         press(&mut app, &[KeyCode::Down]);
         typed(&mut app, "/w");

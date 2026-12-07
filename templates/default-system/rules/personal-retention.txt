@@ -1,0 +1,1 @@
+Stored personal data has a stated retention period and a way to delete it when the period ends or the person asks.

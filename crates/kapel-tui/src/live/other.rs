@@ -1,12 +1,13 @@
 //! The live connections and systems: the harness links and the systems of the client link (R-136, R-137).
 
-use kapel_link::{Action, ConnectionRow, NewProjectChoices, Page, Query, SystemPage, SystemRow};
+use kapel_link::{Action, ConnectionRecordRow, ConnectionRow, NewProjectChoices, Page, Query, SystemPage, SystemRow};
 
 use super::Live;
 use crate::data::Refusal;
 use crate::data::card::LinkState;
 use crate::data::harness::{HarnessLink, HarnessSource};
 use crate::data::systems::{SystemInfo, SystemsSource};
+use crate::pages::newproject::LOCAL_DEVICE;
 use crate::text::t;
 
 /// A connection of the link; it is known by its name, and the figures it does not carry stay empty.
@@ -39,9 +40,6 @@ fn of_connection(link: HarnessLink, row: ConnectionRow) -> HarnessLink {
         ..link
     }
 }
-
-/// The device a new connection is recorded on when the link lists it in use.
-const LOCAL_DEVICE: &str = "local";
 
 impl Live {
     /// The environments that can be connected; `None` when the query fails.
@@ -89,6 +87,15 @@ impl HarnessSource for Live {
         links
     }
 
+    fn connection_records(&self, project: &str) -> Vec<ConnectionRecordRow> {
+        match self.page(&Query::ConnectionRecords {
+            project: project.to_owned(),
+        }) {
+            Some(Page::ConnectionRecords(rows)) => rows,
+            _ => Vec::new(),
+        }
+    }
+
     /// The link lists every environment that can be connected.
     fn harness_kinds(&self) -> Vec<String> {
         let environments = self.environments().unwrap_or_default();
@@ -100,18 +107,20 @@ impl HarnessSource for Live {
     fn connect_harness(&mut self, kind: &str, account: &str, dir: &str) -> Result<(), Refusal> {
         let environments = self.environments().ok_or(Refusal::Unavailable)?;
         let connected = environments.iter().any(|row| row.name == kind && row.connected);
+        let choices = self.choices().ok_or(Refusal::Unavailable)?;
+        let taken = |name: &str| choices.connections.iter().any(|row| row.name == name);
+        let name = if taken(kind) { account } else { kind };
+        // The refusal is decided before anything is connected.
+        if name.is_empty() || taken(name) {
+            if !name.is_empty() || connected {
+                return Err(Refusal::Already);
+            }
+            let name = kind.to_owned();
+            return self.act(&Action::ConnectEnvironment { name });
+        }
         if !connected {
             let name = kind.to_owned();
             self.act(&Action::ConnectEnvironment { name })?;
-        }
-        let choices = self.choices().ok_or(Refusal::Unavailable)?;
-        let taken = |name: &str| choices.connections.iter().any(|row| row.name == name);
-        if account.is_empty() && taken(kind) {
-            return if connected { Err(Refusal::Already) } else { Ok(()) };
-        }
-        let name = if taken(kind) { account } else { kind };
-        if taken(name) {
-            return Err(Refusal::Already);
         }
         let used = || choices.devices.iter().filter(|device| device.state != "retired");
         let local = used().find(|device| device.id == LOCAL_DEVICE);
@@ -147,6 +156,7 @@ fn system(row: SystemRow) -> SystemInfo {
         archived: row.archived,
         used_by: row.projects,
         parts: Vec::new(),
+        packages: Vec::new(),
         history: Vec::new(),
         sessions: Vec::new(),
         pending_security: false,
@@ -155,15 +165,14 @@ fn system(row: SystemRow) -> SystemInfo {
 
 /// Fills in the figures of the page of a system; the link carries no time of a change.
 fn read_page(info: &mut SystemInfo, page: SystemPage) {
-    let parts = page.sections.into_iter().map(|section| {
-        let lines = section.items.into_iter().map(|item| item.description);
-        (section.title, lines.collect())
-    });
+    let parts = page.sections.into_iter().map(|section| (section.title, section.items));
     info.parts = parts.collect();
     let mut records = page.history;
     records.sort_by_key(|record| std::cmp::Reverse(record.seq));
     let of_records = records.iter().filter_map(|record| record.session.clone());
-    let of_versions = page.package_history.into_iter().rev().map(|row| row.session);
+    info.packages = page.package_history;
+    info.packages.sort_by_key(|row| std::cmp::Reverse(row.version));
+    let of_versions = info.packages.iter().map(|row| row.session.clone());
     for session in of_records.chain(of_versions) {
         if !session.is_empty() && !info.sessions.contains(&session) {
             info.sessions.push(session);
@@ -239,6 +248,14 @@ impl SystemsSource for Live {
         self.act(&Action::StartSystemSession { system, instruction })?;
         Ok(String::new())
     }
+
+    fn set_role_model(&mut self, system: &str, role: &str, model: &str, why: &str) -> Result<(), Refusal> {
+        self.send_role_model(system, role, model, why)
+    }
+
+    fn set_usage_action(&mut self, system: &str, action: &str) -> Result<(), Refusal> {
+        self.send_usage_action(system, action)
+    }
 }
 
 #[cfg(test)]
@@ -260,6 +277,8 @@ mod tests {
             harness: name.to_owned(),
             device: String::new(),
             login: String::new(),
+            model: String::new(),
+            effort: String::new(),
         }
     }
 
@@ -354,6 +373,8 @@ mod tests {
         let added = |name: &str, login: &str, device: &str| ConnectionRow {
             harness: "a".to_owned(),
             login: login.to_owned(),
+            model: String::new(),
+            effort: String::new(),
             device: device.to_owned(),
             ..row(name, true)
         };
@@ -437,6 +458,13 @@ mod tests {
     }
 
     #[test]
+    fn a_taken_label_of_an_unconnected_environment_sends_nothing() {
+        let (mut source, sent) = harnesses(&["b", "work"], &[("local", "in_pool")]);
+        assert_eq!(source.connect_harness("b", "work", ""), Err(Refusal::Already));
+        assert!(sent.borrow().is_empty());
+    }
+
+    #[test]
     fn no_device_in_use_refuses_a_new_connection() {
         let (mut source, sent) = harnesses(&[], &[("local", "retired")]);
         assert_eq!(source.connect_harness("a", "", ""), Err(Refusal::NotFound));
@@ -448,7 +476,8 @@ mod tests {
         let reason = "no".to_owned();
         let page = Page::Connections(Vec::new());
         let (mut source, _) = live(Ok(page), Err(LinkError::Refused { reason }));
-        assert_eq!(source.connect_harness("a", "", ""), Err(Refusal::Invalid));
+        // The choices are read first, so a connection is refused as unavailable before any action.
+        assert_eq!(source.connect_harness("a", "", ""), Err(Refusal::Unavailable));
         assert_eq!(source.disconnect("a"), Err(Refusal::Invalid));
     }
 
@@ -484,8 +513,8 @@ mod tests {
                 session: session.map(str::to_owned),
                 what: what.to_owned(),
             };
-            let version = |session: &str| SystemVersion {
-                version: 1,
+            let version = |version, session: &str| SystemVersion {
+                version,
                 session: session.to_owned(),
                 location: "l".to_owned(),
                 description: "d".to_owned(),
@@ -502,7 +531,7 @@ mod tests {
                         title: "t".to_owned(),
                         items: vec![item("x"), item("y")],
                     }],
-                    package_history: vec![version("s1"), version("s3")],
+                    package_history: vec![version(1, "s3"), version(2, "s1")],
                     history: vec![
                         record(1, Some("s1"), "old"),
                         record(2, None, "mid"),
@@ -529,12 +558,26 @@ mod tests {
             archived,
             used_by: owned(used_by),
             parts: Vec::new(),
+            packages: Vec::new(),
             history: Vec::new(),
             sessions: Vec::new(),
             pending_security: false,
         };
         let mut paged = info("a", false, &["p"]);
-        paged.parts = vec![("t".to_owned(), owned(&["x", "y"]))];
+        let item = |description: &str| SystemItem {
+            id: "i".to_owned(),
+            description: description.to_owned(),
+            location: "l".to_owned(),
+        };
+        paged.parts = vec![("t".to_owned(), vec![item("x"), item("y")])];
+        paged.packages = [(2, "s1"), (1, "s3")]
+            .map(|(version, session)| SystemVersion {
+                version,
+                session: session.to_owned(),
+                location: "l".to_owned(),
+                description: "d".to_owned(),
+            })
+            .to_vec();
         paged.history = ["new", "mid", "old"]
             .map(|what| (String::new(), what.to_owned()))
             .to_vec();

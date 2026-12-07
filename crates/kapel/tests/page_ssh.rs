@@ -139,6 +139,7 @@ fn a_project_on_an_ssh_device_gets_its_creation_session_and_lists_the_outside_se
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         },
     };
     link.act(&create).map_err(|e| format!("{e:?}"))?;
@@ -148,13 +149,11 @@ fn a_project_on_an_ssh_device_gets_its_creation_session_and_lists_the_outside_se
         Path::new(std::fs::read_to_string(&seen)?.trim_end()),
         chosen.canonicalize()?
     );
-    let query = Query::ProjectSessions {
-        project: "fresh".into(),
+    let page = link.page(&Query::OutsideSessions).map_err(|e| format!("{e:?}"))?;
+    let Page::Sessions(all) = page else {
+        return Err(format!("not the sessions page: {page:?}").into());
     };
-    let page = link.page(&query).map_err(|e| format!("{e:?}"))?;
-    let Page::ProjectSessions(sessions) = page else {
-        return Err(format!("not the project sessions page: {page:?}").into());
-    };
+    let sessions = all.iter().find(|s| s.project == "fresh").ok_or("no project")?;
     assert_eq!(sessions.outside, [format!("fix in {} on far", chosen.display())]);
 
     stop.store(true, SeqCst);

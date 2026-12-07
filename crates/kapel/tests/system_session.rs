@@ -164,6 +164,7 @@ fn sessions_started_through_the_socket_write_a_system_and_change_only_it() -> R 
         extra_connections: Vec::new(),
         extra_devices: Vec::new(),
         system: "docs".into(),
+        idea: String::new(),
     };
     link.act(&Action::CreateProject { project })
         .map_err(|e| format!("{e:?}"))?;

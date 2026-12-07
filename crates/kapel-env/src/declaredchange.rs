@@ -3,6 +3,7 @@
 use crate::change::Actor;
 use crate::class::{Class, is_blank_text};
 use crate::declared::{Declaration, Value};
+use std::fmt;
 
 /// A declared setting as it stands in a project.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +34,18 @@ pub enum Refusal {
     OwnerWordRequired,
     /// The center changes a quality setting only with a reason.
     ReasonRequired,
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Refusal::Undeclared => "no such setting is declared",
+            Refusal::OutsideDomain => "the value is not one the setting allows",
+            Refusal::SameValue => "the setting already has this value",
+            Refusal::OwnerWordRequired => "a security setting needs the owner's word",
+            Refusal::ReasonRequired => "the change needs a reason",
+        })
+    }
 }
 
 /// Checks an override of the setting `name` to `value`; the reason is kept as given.

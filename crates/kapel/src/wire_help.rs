@@ -40,7 +40,7 @@ pub fn apply_not_helped(core: &mut Core, project: &str) {
             continue;
         };
         let mut refused = program_event(project, "check_mark_refused", None);
-        refused.data = Some(json!({"check": check, "why": format!("{error:?}")}));
+        refused.data = Some(json!({"check": check, "why": error.to_string()}));
         refused.cause = Some(seq);
         drop(core.record(refused));
     }
@@ -90,6 +90,11 @@ mod tests {
             (1, 1, 1)
         );
         assert!(!kinds.iter().any(|k| k.starts_with("inbox_item")));
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let refused = events.find(|e| e.kind == "check_mark_refused");
+        let why = refused.and_then(|e| e.data.as_ref()).map(|d| d["why"].clone());
+        let want = "there would be more marks than times the check was triggered";
+        assert_eq!(why, Some(json!(want)));
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }

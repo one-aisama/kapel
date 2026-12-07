@@ -4,8 +4,9 @@ use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, Recorded, State, state::STATUS_KIND};
 use kapel_model::{Role, UnitStatus};
-use kapel_plan::{MoveError, MoveProof, check_move};
+use kapel_plan::{DoneMissing, MoveError, MoveProof, check_move};
 use serde_json::json;
+use std::fmt;
 
 /// Checks the move with the plan rules; on success returns the status event draft of the project (R-041, R-099).
 pub fn status_event_in(
@@ -26,6 +27,39 @@ pub fn status_event_in(
 pub enum MoveRecordError {
     Move(MoveError),
     Core(CoreError),
+}
+
+/// The refused move in plain words.
+pub(crate) fn move_words(error: MoveError) -> String {
+    match error {
+        MoveError::IllegalMove { from, to } => {
+            let unit = from.map_or_else(
+                || "a unit with no status".to_string(),
+                |from| format!("a unit that is {}", from.label()),
+            );
+            format!("{unit} cannot become {}", to.label())
+        }
+        MoveError::DoneNotAllowed(missing) => {
+            let needs = match missing {
+                DoneMissing::Role => "the program to say so",
+                DoneMissing::Merge => "a merge",
+                DoneMissing::FullRun => "a green full run",
+            };
+            format!("a unit cannot become done without {needs}")
+        }
+        MoveError::RoleNotAllowed { role, to } => {
+            format!("the {} may not make a unit {}", role.label(), to.label())
+        }
+    }
+}
+
+impl fmt::Display for MoveRecordError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Move(e) => f.write_str(&move_words(*e)),
+            Self::Core(e) => e.fmt(f),
+        }
+    }
 }
 
 impl From<MoveError> for MoveRecordError {
@@ -59,7 +93,6 @@ mod tests {
     use super::*;
     use crate::testdir::TestDir;
     use kapel_journal::{Journal, State};
-    use kapel_plan::DoneMissing;
 
     const NONE: MoveProof = MoveProof {
         merged: false,

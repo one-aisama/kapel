@@ -1,5 +1,7 @@
 //! Who may change a guard or check: the center, or the owner's word for security-class elements.
 
+use std::fmt;
+
 use crate::class::{Class, Element, is_blank_text};
 
 /// Who asks for a change.
@@ -66,6 +68,16 @@ pub enum ChangeError {
     EmptyText,
 }
 
+impl fmt::Display for ChangeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::OwnerWordRequired => "the owner's word is required",
+            Self::TopicForcesSecurity => "the topic forces the security class",
+            Self::EmptyText => "the new text is empty",
+        })
+    }
+}
+
 /// Returns the changed element without touching the input.
 pub fn apply_change(element: &Element, change: Change, actor: &Actor) -> Result<Element, ChangeError> {
     if change == Change::SetClass(Class::Quality) && element.topic.forces_security() {
@@ -109,6 +121,18 @@ mod tests {
     fn weaken() -> Change {
         Change::Weaken {
             new_text: "looser".into(),
+        }
+    }
+
+    #[test]
+    fn refusals_read_as_plain_words() {
+        let rows = [
+            (ChangeError::OwnerWordRequired, "the owner's word is required"),
+            (ChangeError::TopicForcesSecurity, "the topic forces the security class"),
+            (ChangeError::EmptyText, "the new text is empty"),
+        ];
+        for (error, text) in rows {
+            assert_eq!(error.to_string(), text);
         }
     }
 

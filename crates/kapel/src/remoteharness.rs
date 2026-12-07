@@ -4,21 +4,26 @@ use crate::claudeargs::claude_flags;
 use crate::fleetharness::launch_review;
 use crate::harness::LocalHarness;
 use crate::host::{Launching, Tag};
+use crate::keyplace::{key_dir, place_keys};
 use crate::placer::lacks;
+use crate::projectkeys::read_values;
 use crate::remoteclone::RemoteRepo;
 use crate::remoteenv;
-use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch};
+use crate::remotefiles::RemoteFiles;
+use crate::remotelaunch::{KeyEnv, linux_launch_keyed, login_launcher_text_keyed, windows_launch, windows_upload_all};
 use crate::remoteprep::prepare_folder;
 use crate::unitdirs;
+use crate::winfiles;
 use kapel_device::Os;
 use kapel_gate::reviewtask::ParentText;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_runs::run::Requirements;
+use kapel_sessions::hardguard::ReadGuard;
 use kapel_sessions::{
-    Notes, PlanTools, SessionBrief, SessionExtras, SessionGift, Started, WorkerRequest, brief_of, executor_rules,
-    gift_args, guard_main,
+    Notes, PlanTools, SessionBrief, SessionExtras, SessionGift, SourceTools, Started, WorkerRequest, brief_of,
+    executor_rules, gift_args, guard_main,
 };
 use kapel_wire::sessionexec::Harness;
 use kapel_wire::unitdiff::UnitDiffError;
@@ -102,6 +107,10 @@ impl Harness for RemoteHarness {
 }
 
 /// Notes that the session on Windows starts without its gift: a Windows launcher cannot quote the JSON of the gift.
+#[allow(
+    dead_code,
+    reason = "no launch path skips the gift now; the note is kept for one that does"
+)]
 pub(crate) fn note_gift_skipped(notes: &Notes, session: &str) {
     let reason = "the cmd launcher of Windows takes no quoted JSON";
     let data = json!({ "session": session, "reason": reason });
@@ -133,41 +142,52 @@ pub(crate) fn launch_remote(
         _ => return Err("a remote run starts executors and reviewers only".into()),
     };
     let gift = local.take_gift();
+    let specs = local.project_keys().to_vec();
     let parts = local.parts();
     let windows = remote.os == Os::Windows;
     let plan = brief_of(&parts.plan, Some(&unit));
     let notes = Notes::default();
-    // The files are on the device: no code tools and no read guard.
+    // The files are on the device: the narrow reading tools and the read guard go through the remote files.
+    let files = RemoteFiles::new(Arc::clone(remote), remote.folder(&unit));
+    let read = local.read_limit().map(|lines| ReadGuard {
+        limit_lines: usize::try_from(lines).unwrap_or(usize::MAX),
+        folder: remote.folder(&unit).into(),
+        counter: Some(files.line_counter()),
+    });
     let mut extras = SessionExtras {
         notes: notes.clone(),
+        read,
         ..SessionExtras::default()
     };
-    if !windows {
-        extras.tools.push(Box::new(PlanTools(SessionBrief {
-            unit: Some(unit.clone()),
-            plan: plan.clone(),
-            task: started.prompt.clone(),
-            notes: notes.clone(),
-        })));
-    }
+    extras.tools.push(Box::new(SourceTools(Box::new(files))));
+    extras.tools.push(Box::new(PlanTools(SessionBrief {
+        unit: Some(unit.clone()),
+        plan: plan.clone(),
+        task: started.prompt.clone(),
+        notes: notes.clone(),
+    })));
     let launch = started
         .launch_with(remote.os, executor_rules(), extras)
         .map_err(|e| e.to_string())?;
-    let args = if windows {
-        note_gift_skipped(&notes, record.number.as_str());
-        launch.args
+    let args = gift_args(&gift, &plan, launch.args).map_err(|e| e.to_string())?;
+    // A Windows launcher takes no quoted JSON: the long arguments go to files beside it.
+    let (args, files) = if windows {
+        let dir = format!("{}/{}", remote.device.root, remote.project);
+        winfiles::file_args(&args, &dir, &format!("{unit}.{}", record.number))?
     } else {
-        gift_args(&gift, &plan, launch.args).map_err(|e| e.to_string())?
+        (args, Vec::new())
     };
     let (flags, folder) = (claude_flags(record, args), remote.folder(&unit));
     // The config folder on the device of the login of the record's connection (R-140).
-    let login = parts
-        .host
-        .connection_dir(record.connection.as_deref())
-        .map(str::to_string);
+    let login = parts.host.connection_dir(record.connection.as_deref());
+    // The keys of the project the device holds for the session: names and folder only, never a value (R-070).
+    let key_env = (!specs.is_empty()).then(|| KeyEnv {
+        dir: key_dir(remote),
+        names: specs.iter().map(|spec| spec.name.clone()).collect(),
+    });
     // The path and the text of the launcher a Windows device gets.
     let launcher = if windows {
-        let text = login_launcher_text(&folder, "claude", &flags, login.as_deref())?;
+        let text = login_launcher_text_keyed(&folder, "claude", &flags, login.as_deref(), key_env.as_ref())?;
         let path = format!("{}/{}/{unit}.{}.cmd", remote.device.root, remote.project, record.number);
         Some((path, text))
     } else {
@@ -175,15 +195,30 @@ pub(crate) fn launch_remote(
     };
     let (job_remote, job_unit) = (Arc::clone(remote), unit.clone());
     let (repo, units, claude) = (parts.repo.clone(), parts.units.clone(), parts.claude.clone());
+    let job_notes = notes.clone();
     let prepare = Box::new(move || {
         if let Some(project) = package {
             remoteenv::ensure(&job_remote, &project)?;
         }
         prepare_folder(&job_remote, &repo, &units, &job_unit, tip)?;
+        if let Some(keys) = &key_env {
+            let values = read_values(&specs, |name| std::env::var(name).ok())?;
+            place_keys(&job_remote, &values)?;
+            let device = job_remote.device.id.as_str();
+            job_notes.add("project_keys_placed", json!({ "device": device, "names": keys.names }));
+        }
         let target = &job_remote.device.target;
+        windows_upload_all(target, &files)?;
         match launcher {
             Some((path, text)) => windows_launch(target, &path, &text),
-            None => Ok(linux_launch(target, &folder, &claude, &flags, login.as_deref())),
+            None => Ok(linux_launch_keyed(
+                target,
+                &folder,
+                &claude,
+                &flags,
+                login.as_deref(),
+                key_env.as_ref(),
+            )),
         }
     });
     let tag = Tag {
@@ -194,6 +229,7 @@ pub(crate) fn launch_remote(
     let pin = local.pin_on(remote.device.id.as_str());
     let (hooks, prompt) = (launch.hooks, started.prompt.clone());
     let launching = Launching {
+        folder: None,
         tag,
         // The preparation gives both.
         program: String::new(),
@@ -220,7 +256,8 @@ mod tests {
     use crate::sessiontask::Pin;
     use kapel_claude::Incoming;
     use kapel_sessions::RejectReason;
-    use kapel_sessions::startreview::{BatchReview, start_batch_reviewer};
+    use kapel_sessions::SessionHook;
+    use kapel_sessions::startreview::{Additions, BatchReview, start_batch_reviewer};
     use std::collections::HashMap;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -320,6 +357,64 @@ mod tests {
     }
 
     #[test]
+    fn an_executor_on_the_device_gets_the_code_tools_and_the_read_limit() -> Outcome {
+        let (fixture, harness) = setup("narrow")?;
+        let RemoteHarness { local, remote } = harness;
+        let mut harness = RemoteHarness {
+            local: local.with_read_limit(Some(3)),
+            remote,
+        };
+        let read = |extra: &str| {
+            format!(
+                r#"{{"type":"control_request","request_id":"{extra}","request":{{"subtype":"hook_callback","callback_id":"read_guard","input":{{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{{"file_path":"long.rs"{extra_json}}}}}}}}}"#,
+                extra_json = if extra == "h2" { r#","limit":2"# } else { "" }
+            )
+        };
+        let list = r#"{"type":"control_request","request_id":"m1","request":{"subtype":"mcp_message","server_name":"kapel","message":{"jsonrpc":"2.0","id":1,"method":"tools/list"}}}"#;
+        let call = r#"{"type":"control_request","request_id":"m2","request":{"subtype":"mcp_message","server_name":"kapel","message":{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"code_window","arguments":{"path":"long.rs","start":2,"count":1}}}}}"#;
+        let script = format!(
+            "#!/bin/sh\nprintf 'a\\nb\\nc\\nd\\n' > long.rs\nwhile read -r line; do case \"$line\" in\n\
+             *'\"type\":\"user\"'*) echo '{}'; echo '{}'; echo '{list}'; echo '{call}' ;;\n\
+             *'\"type\":\"control_response\"'*) printf '%s\\n' \"$line\" >> \"$0.answers\" ;;\nesac; done\n",
+            read("h1"),
+            read("h2")
+        );
+        let claude = fixture.0.join("claude");
+        std::fs::write(&claude, script)?;
+        let started = executor(&mut harness)?;
+        harness.launch(&started)?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut answers = String::new();
+        while answers.lines().count() < 4 {
+            assert!(Instant::now() < deadline, "no answers: {answers}");
+            std::thread::sleep(Duration::from_millis(10));
+            answers = std::fs::read_to_string(fixture.0.join("claude.answers")).unwrap_or_default();
+        }
+        let answer = |id: &str| answers.lines().find(|line| line.contains(id)).ok_or("no answer");
+        assert!(answer("\"h1\"")?.contains(r#""permissionDecision":"deny""#));
+        assert!(!answer("\"h2\"")?.contains("deny"));
+        for name in ["code_map", "file_skeleton", "code_window", "code_search"] {
+            assert!(answer("\"m1\"")?.contains(name), "{name}");
+        }
+        assert!(answer("\"m2\"")?.contains("2: b"), "{}", answer("\"m2\"")?);
+        let host = &harness.local.parts().host;
+        host.close(&started.record.number);
+        let note = loop {
+            let noted = host.drain().into_iter().find_map(|event| match event.seen {
+                Seen::Note(note) if note.kind == "read_refused" => Some(note),
+                _ => None,
+            });
+            if let Some(note) = noted {
+                break note;
+            }
+            assert!(Instant::now() < deadline, "no note");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(note.data["limit"], 3);
+        Ok(())
+    }
+
+    #[test]
     fn an_executor_launch_makes_the_folder_writes_the_base_and_starts_claude_in_it() -> Outcome {
         let (fixture, mut harness) = setup("launch")?;
         harness.gift(SessionGift {
@@ -344,6 +439,93 @@ mod tests {
             assert!(seen.contains(text), "{text}: {seen}");
         }
         assert_eq!(harness.base("U-1").map(|base| base.len()), Some(40));
+        Ok(())
+    }
+
+    fn spec(name: &str, env: &str) -> crate::projectkeys::KeySpec {
+        crate::projectkeys::KeySpec {
+            project: "demo".into(),
+            name: name.into(),
+            env: env.into(),
+        }
+    }
+
+    #[test]
+    fn project_keys_are_placed_on_the_device_and_loaded_by_the_launcher_without_a_value_in_the_notes() -> Outcome {
+        let (fixture, harness) = setup("keys-placed")?;
+        let RemoteHarness { local, remote } = harness;
+        let keys = vec![
+            spec("TOKEN_A", "CARGO_MANIFEST_DIR"),
+            spec("TOKEN_B", "CARGO_PKG_VERSION"),
+        ];
+        let mut harness = RemoteHarness {
+            local: local.with_project_keys(keys),
+            remote,
+        };
+        let script = "#!/bin/sh\n{ echo \"$TOKEN_A\"; echo \"$TOKEN_B\"; } > \"$0.part\" && mv \"$0.part\" \"$0.seen\"\ncat > /dev/null\n";
+        std::fs::write(fixture.0.join("claude"), script)?;
+        let started = executor(&mut harness)?;
+        harness.launch(&started)?;
+        let values = [env!("CARGO_MANIFEST_DIR"), env!("CARGO_PKG_VERSION")];
+        assert_eq!(seen(&fixture)?, format!("{}\n{}\n", values[0], values[1]));
+        let dir = std::path::PathBuf::from(key_dir(&harness.remote));
+        assert_eq!(std::fs::read_to_string(dir.join("TOKEN_B"))?, values[1]);
+        let host = &harness.local.parts().host;
+        host.close(&started.record.number);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let note = loop {
+            let noted = host.drain().into_iter().find_map(|event| match event.seen {
+                Seen::Note(note) if note.kind == "project_keys_placed" => Some(note),
+                _ => None,
+            });
+            if let Some(note) = noted {
+                break note;
+            }
+            assert!(Instant::now() < deadline, "no note");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let text = note.data.to_string();
+        assert!(text.contains("TOKEN_A") && text.contains("TOKEN_B"), "{text}");
+        assert!(values.iter().all(|value| !text.contains(value)), "{text}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_project_without_keys_places_nothing() -> Outcome {
+        let (fixture, mut harness) = setup("keys-none")?;
+        let started = executor(&mut harness)?;
+        harness.launch(&started)?;
+        seen(&fixture)?;
+        assert!(!std::path::Path::new(&key_dir(&harness.remote)).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn an_unset_variable_fails_the_start_naming_the_key_only() -> Outcome {
+        let (fixture, harness) = setup("keys-unset")?;
+        let RemoteHarness { local, remote } = harness;
+        let keys = vec![spec("TOKEN_A", "KAPEL_TEST_NEVER_SET_VARIABLE")];
+        let mut harness = RemoteHarness {
+            local: local.with_project_keys(keys),
+            remote,
+        };
+        let started = executor(&mut harness)?;
+        harness.launch(&started)?;
+        let host = &harness.local.parts().host;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let error = loop {
+            let closed = host.drain().into_iter().find_map(|event| match event.seen {
+                Seen::Closed(Some(error)) => Some(error),
+                _ => None,
+            });
+            if let Some(error) = closed {
+                break error;
+            }
+            assert!(Instant::now() < deadline, "no failure");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(error.contains("TOKEN_A"), "{error}");
+        assert!(!fixture.0.join("claude.seen").exists());
         Ok(())
     }
 
@@ -467,7 +649,8 @@ mod tests {
             base: "b0",
             commit: "c1",
         };
-        let started = start_batch_reviewer(request, "demo", &plan, &[review]).map_err(|refused| refused.error)?;
+        let started = start_batch_reviewer(request, "demo", &plan, &[review], &Additions::default())
+            .map_err(|refused| refused.error)?;
         harness.launch(&started)?;
         assert_eq!(seen(&fixture)?.lines().next(), Some(repo.to_string_lossy().as_ref()));
         Ok(())
@@ -531,10 +714,11 @@ mod tests {
     }
 
     #[test]
-    fn a_windows_launch_adds_no_gift_and_notes_that() -> Outcome {
-        // This stand-in ssh takes the upload and then holds the session open; its line makes the notes go out.
+    fn a_windows_launch_uploads_the_gift_files_and_a_launcher_naming_them() -> Outcome {
+        // This stand-in ssh records everything it is sent and holds the session open after its init line.
         let init = r#"{"type":"system","subtype":"init","session_id":"s","model":"m","claude_code_version":"2.0","capabilities":["a"]}"#;
-        let fixture = Fixture::new("windows", &format!("echo '{init}'; cat > /dev/null"));
+        let record = r#"cat >> "$(dirname "$0")/stdin.log""#;
+        let fixture = Fixture::new("windows", &format!("echo '{init}'; {record}"));
         let dir = std::mem::ManuallyDrop::new(Dir(fixture.0.clone()));
         let mut remote = fixture.remote();
         remote.os = Os::Windows;
@@ -542,27 +726,50 @@ mod tests {
         let local = harness(&dir, "claude")?;
         std::fs::create_dir_all(&local.parts().units)?;
         std::fs::write(local.parts().units.join("U-1.base"), "b0")?;
-        let remote = Arc::new(remote);
-        let mut harness = RemoteHarness { local, remote };
-        harness.gift(SessionGift::default());
+        let mut harness = RemoteHarness {
+            local,
+            remote: Arc::new(remote),
+        };
+        let hook = SessionHook {
+            event: "PreToolUse".into(),
+            matcher: "Bash".into(),
+            command: "gift-hook".into(),
+        };
+        harness.gift(SessionGift {
+            prompt: "rules text".into(),
+            hooks: vec![hook],
+            ..SessionGift::default()
+        });
         let started = executor(&mut harness)?;
         harness.launch(&started)?;
-        let host = &harness.local.parts().host;
+        let log = fixture.0.join("stdin.log");
         let deadline = Instant::now() + Duration::from_secs(10);
-        let note = loop {
-            let noted = host.drain().into_iter().find_map(|event| match event.seen {
-                crate::host::Seen::Note(note) => Some(note),
-                _ => None,
-            });
-            if let Some(note) = noted {
-                break note;
-            }
-            assert!(Instant::now() < deadline, "no note");
+        let mut sent = String::new();
+        while !sent.contains("--strict-mcp-config") && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
-        };
-        assert_eq!(note.kind, "session_gift_skipped");
-        assert_eq!(note.data["session"], started.record.number.as_str());
-        assert!(note.data["reason"].is_string());
+            sent = std::fs::read_to_string(&log).unwrap_or_default();
+        }
+        let tag = format!("U-1.{}", started.record.number);
+        for part in ["autoMemoryEnabled", "gift-hook", "rules text", "mcpServers", "kapel"] {
+            assert!(sent.contains(part), "{part}");
+        }
+        let root = &harness.remote.device.root;
+        for (flag, name) in [
+            ("--settings", "settings.json"),
+            ("--append-system-prompt-file", "prompt.txt"),
+            ("--mcp-config", "mcp-config.json"),
+        ] {
+            assert!(
+                sent.contains(&format!("\"{flag}\" \"{root}/proj-a/{tag}.{name}\"")),
+                "{flag}"
+            );
+        }
+        let events = harness.local.parts().host.drain();
+        assert!(
+            events
+                .iter()
+                .all(|event| !matches!(&event.seen, crate::host::Seen::Note(n) if n.kind == "session_gift_skipped"))
+        );
         Ok(())
     }
 

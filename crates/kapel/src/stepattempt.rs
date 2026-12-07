@@ -1,31 +1,59 @@
 //! One attempt on a template step, after the program has committed the project folder (R-109, R-110, R-023).
 
-#![allow(dead_code, reason = "the running core calls this in a later unit")]
-
 use std::path::Path;
 
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_project::projectseed::seed_files;
 use kapel_project::template::Step;
+use kapel_sessions::NewEvent;
 
 use crate::projectfiles::read_local;
 use crate::remoteclone::core_git;
 use crate::seedfolder::AS_KAPEL;
-use crate::wire_steps::{StepEnv, record_step, waits_for_word};
+use crate::skeletonignore::add_ignore_lines;
+use crate::skeletonrun::LIMITER_BUSY;
+use crate::wire_basereview::REVIEWER_FAILED;
+use crate::wire_steps::{REVIEW_FAILED, StepEnv, record_step_journaled, waits_for_word};
 
-/// The work tree without the files that likely hold secrets.
-const NO_SECRETS: [&str; 5] = [
-    ".",
-    ":(exclude,glob)**/.env",
-    ":(exclude,glob)**/.env.*",
-    ":(exclude,glob)**/*.pem",
-    ":(exclude,glob)**/*.key",
+/// The globs of the files that likely hold secrets.
+const SECRET_GLOBS: [&str; 13] = [
+    "**/.env",
+    "**/.env.*",
+    "**/*.pem",
+    "**/*.key",
+    "**/id_rsa*",
+    "**/id_ed25519*",
+    "**/id_ecdsa*",
+    "**/*.p12",
+    "**/*.pfx",
+    "**/*.kdbx",
+    "**/credentials.json",
+    "**/.netrc",
+    "**/.npmrc",
 ];
 
-/// Commits the changes of the work tree as Kapel, likely secret files left out; nothing to commit is fine.
+/// Commits the changes of the work tree as Kapel, likely secret files left out and unstaged; nothing to commit is fine.
 pub(crate) fn commit_folder(repo: &Path) -> Result<(), String> {
-    core_git(repo, &[&["add", "-A", "--"][..], &NO_SECRETS].concat())?;
+    let secrets = |magic: &str| SECRET_GLOBS.map(|glob| format!(":({magic}glob){glob}"));
+    // What the owner staged earlier stays on disk but is not committed by the program.
+    core_git(
+        repo,
+        &[
+            &["reset", "-q", "--"][..],
+            &secrets("").iter().map(String::as_str).collect::<Vec<_>>(),
+        ]
+        .concat(),
+    )?;
+    let excluded = secrets("exclude,");
+    core_git(
+        repo,
+        &[
+            &["add", "-A", "--", "."][..],
+            &excluded.iter().map(String::as_str).collect::<Vec<_>>(),
+        ]
+        .concat(),
+    )?;
     if core_git(repo, &["diff", "--cached", "--name-only"])?.is_empty() {
         return Ok(());
     }
@@ -43,7 +71,15 @@ pub(crate) enum Attempt {
     NotWritten,
     /// Only the owner's word is missing.
     WaitsWord,
+    /// The reviewer gave no verdict or the run limiter was busy: the step may be tried again.
+    Retry(String),
+    /// The Base version review did not pass; the reasons.
+    ReviewFailed(String),
     Refused(String),
+    /// A review session ran or known red was found: the journal events for the keeper to record, and what the attempt gave.
+    Reviewed(Vec<NewEvent>, Box<Attempt>),
+    /// The runs missed tools: their names for the keeper to record, and what the attempt gave (maybe `Reviewed`).
+    Missing(Vec<String>, Box<Attempt>),
 }
 
 fn program() -> Who {
@@ -57,6 +93,11 @@ fn program() -> Who {
 
 /// Commits the project folder and tries to pass `step` on its files.
 pub(crate) fn attempt(project_dir: &Path, events: &[Recorded], step: Step, env: &StepEnv) -> Attempt {
+    if step == Step::Skeleton
+        && let Err(error) = add_ignore_lines(project_dir)
+    {
+        return Attempt::Refused(error);
+    }
     if let Err(error) = commit_folder(project_dir) {
         return Attempt::Refused(error);
     }
@@ -66,10 +107,27 @@ pub(crate) fn attempt(project_dir: &Path, events: &[Recorded], step: Step, env: 
     if !written(project_dir, step) {
         return Attempt::NotWritten;
     }
-    match record_step(project_dir, events, program(), step, env) {
+    let (mut journal, mut missing) = (Vec::new(), Vec::new());
+    let to = (&mut journal, &mut missing);
+    let result = record_step_journaled(project_dir, events, program(), step, env, to);
+    let given = match result {
         Ok(event) => Attempt::Done(event),
         Err(_) if waits_for_word(project_dir, events, step).is_some() => Attempt::WaitsWord,
+        Err(error) if error.starts_with(REVIEW_FAILED) => Attempt::ReviewFailed(error),
+        Err(error) if error.contains(REVIEWER_FAILED) => Attempt::Retry(error),
+        Err(error) if error.lines().any(|line| line.ends_with(LIMITER_BUSY)) => Attempt::Retry(error),
         Err(error) => Attempt::Refused(error),
+    };
+    let given = if journal.is_empty() {
+        given
+    } else {
+        Attempt::Reviewed(journal, Box::new(given))
+    };
+    // A Skeleton step may miss a tool and still pass with events for the journal.
+    if missing.is_empty() {
+        given
+    } else {
+        Attempt::Missing(missing, Box::new(given))
     }
 }
 
@@ -158,6 +216,61 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_reviewer_without_a_verdict_is_retried_and_a_failed_review_is_refused() -> Outcome {
+        for (answer, retry) in [("maybe", true), ("VERDICT: fail", false)] {
+            let dir = project(&format!("attempt-review-{retry}"))?;
+            let path = dir.0.join("journal.jsonl");
+            let mut journal = Journal::open(&path)?;
+            for step in Step::all().into_iter().take_while(|step| *step != Step::BaseVersion) {
+                journal.append(step_event("demo", step, program()))?;
+            }
+            let script = format!(
+                "#!/bin/sh\nwhile read -r line; do\n    case \"$line\" in *'\"type\":\"user\"'*) ;; *) continue ;; esac\n    \
+                 printf '%s\\n' '{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s\",\"model\":\"m\",\"capabilities\":[]}}'\n    \
+                 printf '%s\\n' '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s\",\"result\":\"{answer}\"}}'\ndone\n"
+            );
+            let claude = dir.0.join("claude.sh");
+            crate::testdir::write_exec(&claude, &script)?;
+            let env = StepEnv {
+                claude: claude.to_string_lossy().into_owned(),
+                limiter: Limiter::default(),
+                review_timeout: Duration::from_secs(10),
+            };
+            let Attempt::Reviewed(_, result) = attempt(&dir.0, &read_all(&path)?.events, Step::BaseVersion, &env)
+            else {
+                return Err("the review session is not carried".into());
+            };
+            assert_eq!(matches!(*result, Attempt::Retry(_)), retry, "{answer}: {result:?}");
+            assert_eq!(
+                matches!(*result, Attempt::ReviewFailed(_)),
+                !retry,
+                "{answer}: {result:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_skeleton_step_refused_by_a_busy_limiter_is_retried() -> Outcome {
+        let dir = project("attempt-busy")?;
+        let skeleton = "build = \"true\"\nlinter = \"true\"\ntests = \"true\"\n";
+        std::fs::write(dir.0.join(".kapel/template/skeleton.toml"), skeleton)?;
+        let env = StepEnv {
+            claude: "claude".into(),
+            limiter: Limiter {
+                prefix: ["sh", "-c", "exit 78"].map(str::to_owned).to_vec(),
+                ..Limiter::default()
+            },
+            review_timeout: Duration::from_secs(10),
+        };
+        let result = attempt(&dir.0, &[], Step::Skeleton, &env);
+        assert!(matches!(result, Attempt::Retry(_)), "{result:?}");
+        Ok(())
+    }
+
     #[test]
     fn commit_folder_leaves_only_the_secret_files_uncommitted() -> Outcome {
         let dir = project("attempt-commit")?;
@@ -169,6 +282,22 @@ mod tests {
         let left = core_git(&dir.0, &["status", "--porcelain", "-uall"])?;
         assert_eq!(String::from_utf8(left)?, "?? .env\n?? .kapel/server.key\n");
         assert_eq!(core_git(&dir.0, &["rev-list", "--count", "HEAD"])?, b"1\n");
+        Ok(())
+    }
+
+    #[test]
+    fn commit_folder_unstages_what_the_owner_staged_of_the_secrets() -> Outcome {
+        let dir = project("attempt-unstage")?;
+        for name in ["id_rsa", ".env", "notes.txt"] {
+            std::fs::write(dir.0.join(name), "x")?;
+        }
+        core_git(&dir.0, &["add", "-f", "id_rsa", ".env"])?;
+        commit_folder(&dir.0)?;
+        let left = core_git(&dir.0, &["status", "--porcelain", "-uall"])?;
+        assert_eq!(String::from_utf8(left)?, "?? .env\n?? id_rsa\n");
+        assert!(dir.0.join("id_rsa").is_file() && dir.0.join(".env").is_file());
+        let tracked = core_git(&dir.0, &["ls-files"])?;
+        assert!(String::from_utf8(tracked)?.contains("notes.txt"));
         Ok(())
     }
 }

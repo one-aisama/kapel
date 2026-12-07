@@ -5,10 +5,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Event;
 use kapel_merge::bisect::{BisectError, Guilty};
+use kapel_merge::version::Version;
 use kapel_metrics::settings::Settings;
 use kapel_model::RunOutcome;
 use kapel_runs::local::{GateRun, Limiter, Step};
@@ -17,6 +19,7 @@ use kapel_wire::buildloop::Signal;
 use kapel_wire::fullrun::{
     FullRuns, fold, full_run_no_result, snapshot_green, snapshot_red, snapshot_taken, snapshot_unreproduced,
 };
+use kapel_wire::releasekeepwire::wanted;
 use kapel_wire::runevents::{last_full_run_ms, next_run_id, record_full_run_finished, record_full_run_started_on};
 use kapel_wire::settingslog::{device_loss_retries, settings_from_events};
 use kapel_wire::unitclone::create_unit_folder;
@@ -27,13 +30,17 @@ use crate::fullrunjob::{commit_reverts, full_steps, reused, spawn_full_run};
 use crate::gaterun;
 use crate::localos::local_os;
 use crate::mergejob::{Checked, MergeAsk, Ran, Settled, merge_sandbox};
+use crate::placer::Placer;
 use crate::redbisect::spawn_bisect;
 use crate::remoteclone::RemoteRepo;
-use crate::retryplace::{self, SplitRun, device_name, run_split_gate};
+use crate::retryfit::place_fit;
+use crate::retryplace::{SplitRun, device_name, run_split_gate};
 use crate::rollbackjob::{gave_no_result, settle_rollback, spawn_rollback};
+use crate::runneeds::needs_of_all;
 use crate::suite::{Suites, unrun};
 use crate::wire_guard::record_full_crashes;
-use crate::wire_versions::{published, unversioned_green};
+use crate::wire_toolmiss::record_missing_tools;
+use crate::wire_versions::{deferred, keep_fast, published, unversioned_green};
 
 /// A snapshot whose full run is going.
 struct Going {
@@ -69,6 +76,10 @@ pub struct FullRunner {
     bisecting: Option<Bisecting>,
     /// The commit whose version publish was refused with no journal fault: only a restart tries it again.
     unpublished: Option<String>,
+    /// The published versions whose files are still to be kept, as their keeping was put off, each with the time of its next try.
+    unkept: Vec<(Version, Instant)>,
+    /// Whether the versions the previous process put off are back in `unkept`.
+    restored: bool,
     /// The unit being rolled back, its guilty merge commit, the run list entry of this try and the
     /// thread of the revert.
     rolling: Option<(String, String, Option<RunId>, JoinHandle<Ran>)>,
@@ -76,6 +87,8 @@ pub struct FullRunner {
     swept: bool,
     /// The devices a further try of a full run, of a bisection or of a rollback gate may run on (R-064).
     pub(crate) fleet: BTreeMap<String, Arc<RemoteRepo>>,
+    /// The device pool capacity a further try is placed by (R-067).
+    pub(crate) capacity: Option<Placer>,
 }
 
 impl FullRunner {
@@ -88,11 +101,26 @@ impl FullRunner {
             let bisects = noted(gaterun::end_left_bisects(core, &parts.project.name));
             self.swept = reverts.is_some() && bisects.is_some();
         }
+        if core.journal_fault().is_none() {
+            let (name, repo) = (&parts.project.name, &parts.repo);
+            if !self.restored && wanted(core.events_after(0), name, "fast") {
+                let versions = deferred(core.events_after(0), name).into_iter();
+                self.unkept.extend(versions.map(|version| (version, Instant::now())));
+            }
+            self.restored = true;
+            self.unkept.retain_mut(|(version, due)| {
+                if Instant::now() < *due {
+                    return true;
+                }
+                let wait = keep_fast(core, name, repo, *version, &parts.limiter);
+                wait.inspect(|wait| *due = Instant::now() + *wait).is_some()
+            });
+        }
         if core.journal_fault().is_none()
             && let Some(commit) = unversioned_green(core.events_after(0), &parts.project.name)
             && self.unpublished.as_ref() != Some(&commit)
         {
-            publish(core, &parts.project.name, &commit, &mut self.unpublished);
+            publish(core, parts, &commit, (&mut self.unpublished, &mut self.unkept));
         }
         if let Some(mut going) = self.going.take() {
             // Asked before the flag is read: a finished thread has set it, if it ever does.
@@ -125,17 +153,18 @@ impl FullRunner {
             return Vec::new();
         };
         if reuse {
-            return green(
-                core,
-                &parts.project.name,
-                number,
-                &head,
-                units,
-                true,
-                &mut self.unpublished,
-            );
+            let versions = (&mut self.unpublished, &mut self.unkept);
+            return green(core, parts, number, &head, units, true, versions);
         }
-        self.going = Some(start(core, parts, &self.fleet, number, head, units, steps));
+        self.going = Some(start(
+            core,
+            parts,
+            (&self.fleet, self.capacity.as_ref()),
+            number,
+            head,
+            units,
+            steps,
+        ));
         Vec::new()
     }
 
@@ -161,7 +190,7 @@ impl FullRunner {
                 }
                 // A failed settle records `rollback_failed` itself.
                 Ok(ran) => match settle_rollback(core, ran, &unit) {
-                    Settled::Held(why) | Settled::Retry(why) => why,
+                    Settled::Held(why) | Settled::Retry(why) | Settled::Dirty(why, _) => why,
                     Settled::Signals(_) | Settled::Left => return,
                 },
                 Err(_) => {
@@ -221,7 +250,9 @@ impl FullRunner {
             let folder = parts.units.join(format!("bisect-{number}-{}", std::process::id()));
             let waited = Arc::new(AtomicBool::new(false));
             let tries = bisect_tries(core, &parts.project.name, number);
-            let place = retryplace::place(&self.fleet, local_os(), tries);
+            let merged = runs.since_green.iter().map(|(merge, _)| &merge.0);
+            let needs = needs_of_all(&parts.plan, merged);
+            let place = place_fit(&self.fleet, local_os(), tries, self.capacity.as_ref(), &needs);
             let device = device_name(place.as_deref());
             let run = noted(gaterun::begin_bisect(core, &parts.project.name, device));
             let thread = spawn_bisect(
@@ -268,7 +299,8 @@ impl FullRunner {
         if done >= device_loss_retries(core.events_after(0), &parts.project.name) {
             return false;
         }
-        let next = retryplace::place(&self.fleet, local_os(), done + 1);
+        let needs = needs_of_all(&parts.plan, &others_than(runs, unit));
+        let next = place_fit(&self.fleet, local_os(), done + 1, self.capacity.as_ref(), &needs);
         let data = json!({"snapshot": number, "try": done + 1});
         let mut event = program_event(parts, "rollback_retried", unit, data);
         event.device = Some(device_name(next.as_deref()).to_owned());
@@ -292,9 +324,9 @@ impl FullRunner {
         change: String,
     ) {
         let tries = rollback_tries(core, &parts.project.name, number);
-        let place = retryplace::place(&self.fleet, local_os(), tries);
-        let merged = runs.since_green.iter().map(|(merge, _)| merge.0.clone());
-        let others: Vec<String> = merged.filter(|other| *other != unit).collect();
+        let others = others_than(runs, &unit);
+        let needs = needs_of_all(&parts.plan, &others);
+        let place = place_fit(&self.fleet, local_os(), tries, self.capacity.as_ref(), &needs);
         // The plan check of the guilty unit must not judge its own revert, even when the unit is done.
         let mut plan = parts.plan.clone();
         plan.units.retain(|other| other.id != unit);
@@ -313,6 +345,7 @@ impl FullRunner {
             base: None,
             prepared: Default::default(),
             suites: Suites::of(&parts.project, core.events_after(0)),
+            trailers: None,
         };
         let device = device_name(place.as_deref());
         let run = noted(gaterun::begin_revert(core, &parts.project.name, &unit, device));
@@ -333,13 +366,17 @@ impl FullRunner {
         } = going;
         let outcome = thread.join().map_or(RunOutcome::NoResult, |run| {
             record_full_crashes(core, project, &units, seen, &run.crashed);
+            record_missing_tools(core, project, &run.missing_tools);
             run.gate.outcome()
         });
         if let Err(error) = record_full_run_finished(core, project, run, outcome) {
             eprintln!("kapel: an event is not recorded: {error}");
         }
         let written = match outcome {
-            RunOutcome::Green => return green(core, project, number, &head, units, false, &mut self.unpublished),
+            RunOutcome::Green => {
+                let versions = (&mut self.unpublished, &mut self.unkept);
+                return green(core, parts, number, &head, units, false, versions);
+            }
             RunOutcome::Red => snapshot_red(core, project, number, &head, &units),
             RunOutcome::NoResult => full_run_no_result(core, project, number, &head, &units),
         };
@@ -350,13 +387,27 @@ impl FullRunner {
             let done = full_tries(core, &parts.project.name, &head);
             if retry(core, parts, done, json!({"snapshot": number, "head": head})) {
                 let steps = full_steps(&parts.project, &parts.plan, &units, core.events_after(0));
-                self.going = Some(start(core, parts, &self.fleet, number, head, units, steps));
+                self.going = Some(start(
+                    core,
+                    parts,
+                    (&self.fleet, self.capacity.as_ref()),
+                    number,
+                    head,
+                    units,
+                    steps,
+                ));
             } else {
                 self.no_result = Some(head);
             }
         }
         Vec::new()
     }
+}
+
+/// The units merged since the last green snapshot, less `unit`: what the gate of its revert covers.
+fn others_than(runs: &FullRuns, unit: &str) -> Vec<String> {
+    let merged = runs.since_green.iter().map(|(merge, _)| merge.0.clone());
+    merged.filter(|other| other != unit).collect()
 }
 
 /// The outcome of the gate of a checked revert; no result when no gate gave one.
@@ -374,7 +425,7 @@ fn revert_outcome(ran: &Ran) -> RunOutcome {
 fn start(
     core: &mut Core,
     parts: &FeedParts,
-    fleet: &BTreeMap<String, Arc<RemoteRepo>>,
+    (fleet, capacity): (&BTreeMap<String, Arc<RemoteRepo>>, Option<&Placer>),
     number: u64,
     head: String,
     units: Vec<String>,
@@ -386,7 +437,8 @@ fn start(
     let (repo, folder, limiter) = (parts.repo.clone(), parts.units.join(name), parts.limiter.clone());
     let project = parts.project.name.clone();
     let run = next_run_id(core.events_after(0));
-    let remote = retryplace::place(fleet, local_os(), tries);
+    let needs = needs_of_all(&parts.plan, &units);
+    let remote = place_fit(fleet, local_os(), tries, capacity, &needs);
     let device = device_name(remote.as_deref());
     let kind = full_kind(core, &project);
     if let Err(error) = record_full_run_started_on(core, &project, run, number, kind, device) {
@@ -548,18 +600,18 @@ fn retry(core: &mut Core, parts: &FeedParts, done: u64, mut data: serde_json::Va
 /// Marks the snapshot green and publishes the version of its head; each of its units then gets its green full run.
 fn green(
     core: &mut Core,
-    project: &str,
+    parts: &FeedParts,
     number: u64,
     head: &str,
     units: Vec<String>,
     reused: bool,
-    unpublished: &mut Option<String>,
+    versions: (&mut Option<String>, &mut Vec<(Version, Instant)>),
 ) -> Vec<Signal> {
-    if let Err(error) = snapshot_green(core, project, number, head, &units, reused) {
+    if let Err(error) = snapshot_green(core, &parts.project.name, number, head, &units, reused) {
         eprintln!("kapel: an event is not recorded: {error}");
         return Vec::new();
     }
-    publish(core, project, head, unpublished);
+    publish(core, parts, head, versions);
     units
         .into_iter()
         .map(|unit| Signal::FullRun { unit, green: true })
@@ -567,8 +619,14 @@ fn green(
 }
 
 /// Publishes the version of `commit`; a refusal that leaves no journal fault is kept in `unpublished`.
-fn publish(core: &mut Core, project: &str, commit: &str, unpublished: &mut Option<String>) {
-    if !published(core, project, commit) && core.journal_fault().is_none() {
+fn publish(
+    core: &mut Core,
+    parts: &FeedParts,
+    commit: &str,
+    (unpublished, unkept): (&mut Option<String>, &mut Vec<(Version, Instant)>),
+) {
+    let (name, repo) = (&parts.project.name, &parts.repo);
+    if !published(core, &parts.plan, name, repo, commit, &parts.limiter, unkept) && core.journal_fault().is_none() {
         *unpublished = Some(commit.to_owned());
     }
 }
@@ -603,7 +661,7 @@ mod tests {
     use crate::mergejob::tests::Temp;
     use crate::runmirror::RunMirror;
     use kapel_journal::state::STATUS_KIND;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -752,6 +810,46 @@ mod tests {
     }
 
     #[test]
+    fn a_busy_release_check_waits_and_a_new_runner_on_the_journal_tries_it_again() -> Outcome {
+        // Busy for the first call, then it runs the command it is given.
+        let script = r#"echo >> "$0"; [ "$(wc -l < "$0")" -gt 1 ] || exit 78; exec "$@""#;
+        let cases = [
+            ("kept", "true", 1),
+            ("red", "false", 0),
+            ("missing", "echo 'file: dist/none'", 0),
+        ];
+        for (label, check, kept) in cases {
+            let (temp, parts, mut core) = merged(&format!("fullrun-release-{label}"), PROJECT, script)?;
+            let head = temp.git(&["rev-parse", "main"])?;
+            let check = format!("#kapel step: release\n{check}");
+            crate::wire_versions::tests::with_system(&mut core, "demo", "all", &check)?;
+            let done = json!({"status": kapel_model::UnitStatus::Done});
+            record(&mut core, program_event(&parts, STATUS_KIND, "U-1", done));
+            snapshot_green(&mut core, "demo", 1, &head, &["U-1".to_owned()], false)?;
+            let mut runner = FullRunner::default();
+            // Passes 1 and 2 are close together; a new runner takes over before the passes 3 and 4.
+            for (pass, count) in [(1, 0), (2, 0), (3, kept), (4, kept)] {
+                if pass > 2 {
+                    runner = FullRunner::default();
+                }
+                assert!(runner.advance(&mut core, &parts).is_empty());
+                assert_eq!(of_kind(&core, "release_files_kept").len(), count, "{label} {pass}");
+                assert_eq!(runner.unkept.len(), usize::from(pass < 3), "{label} {pass}");
+            }
+            assert_eq!(of_kind(&core, "release_files_deferred").len(), 1);
+            let failed = of_kind(&core, "release_files_failed");
+            assert_eq!(failed.len(), 1 - kept);
+            assert!(failed.iter().all(|data| data["reason"].is_string()), "{failed:?}");
+            if label == "missing" {
+                assert!(failed[0].to_string().contains("dist/none"), "{failed:?}");
+            }
+            // One busy call and one that ran the check: nothing is tried after it.
+            assert_eq!(std::fs::read_to_string(temp.0.join("calls"))?.lines().count(), 2);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_limiter_busy_twice_gives_a_green_full_run_and_one_wait_event() -> Outcome {
         let heavy = PROJECT.replace("timeout = 60 }", "timeout = 60, heavy = true }");
         // Busy for the first two calls, then it runs the command it is given.
@@ -884,6 +982,48 @@ mod tests {
         let runs = events.filter(|e| e.kind == "run_started" || e.kind == "run_finished");
         let devices: Vec<_> = runs.filter_map(|e| e.device.as_deref()).collect();
         assert_eq!(devices, ["local", "local", "dev-a", "dev-a"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_busy_fleet_device_in_the_offer_is_skipped_by_the_first_full_run_retry() -> Outcome {
+        use crate::placer::Offer;
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        use kapel_runs::device::DeviceView;
+        let heavy = PROJECT.replace("timeout = 60 }", "timeout = 60, heavy = true }");
+        let (_temp, parts, mut core) = merged("fullrun-busy", &heavy, "exit 124")?;
+        let fixture = Fixture::new("fullrun-busy", LOCAL_SH);
+        let busy = DeviceView {
+            name: "dev-a".to_owned(),
+            os: kapel_runs::run::Os::Linux,
+            programs: Default::default(),
+            total_memory_mb: 1024,
+            free_memory_mb: 1024,
+            free_cpu_percent: 5,
+        };
+        let placer = Placer::default();
+        placer.publish(Offer {
+            views: vec![busy],
+            min_free_cpu: 10,
+            ..Default::default()
+        });
+        let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
+        let mut runner = FullRunner {
+            fleet,
+            capacity: Some(placer),
+            ..FullRunner::default()
+        };
+        let started = |core: &Core| {
+            let events = core.events_after(0).iter().map(|r| r.event());
+            let runs = events.filter(|e| e.kind == "run_started");
+            runs.map(|e| e.device.clone()).collect::<Vec<_>>()
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while started(&core).len() < 2 && Instant::now() < deadline {
+            runner.advance(&mut core, &parts);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(started(&core)[1].as_deref(), Some("local"));
         Ok(())
     }
 
@@ -1081,7 +1221,9 @@ mod tests {
         let heavy = heavy.replace("timeout = 60 }", "timeout = 60, heavy = true }");
         // The heavy gate of the revert ends with the given code; the probes of the bisection run.
         for (code, end) in [(0, RunOutcome::Green), (1, RunOutcome::Red)] {
-            let script = format!(r#"case "$PWD" in */rollback-*) [ {code} = 0 ] || exit {code};; esac; exec "$@""#);
+            let script = format!(
+                r#"case "$PWD" in */rollback-*) : > .kapel-step-started; [ {code} = 0 ] || exit {code};; esac; exec "$@""#
+            );
             let (temp, parts, mut core) = merged(&format!("fullrun-revert-listed-{code}"), &heavy, &script)?;
             let head = temp.git(&["rev-parse", "main"])?;
             snapshot_red(&mut core, "demo", 1, &head, &["U-1".to_owned()])?;

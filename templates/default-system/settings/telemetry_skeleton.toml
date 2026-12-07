@@ -1,0 +1,7 @@
+name = "telemetry_skeleton"
+group = "observability"
+domain = { values = ["off", "on"] }
+default = "off"
+reason = "an optional skeleton part"
+norm = "opentelemetry"
+clause = "sample-run"

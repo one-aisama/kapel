@@ -22,6 +22,8 @@ pub fn system_prompt(change: bool, instruction: &str) -> Result<String, String> 
         "{instruction}\n\n{task}\n\
          Write the whole system as JSON to {FILE} in the session folder and end the turn.\n\
          Guards and checks cannot be removed; security ones change only by the owner's word.\n\
+         A counter body is TOML: threshold, action, event (the journal event kind it counts), \
+         window_days (0 is the whole journal) and an optional filter of event data keys to string values.\n\
          An example of the shape:\n{example}"
     ))
 }
@@ -50,7 +52,12 @@ fn example() -> System {
             topic: Topic::Other,
         }],
         watchers: vec![part("watcher")],
-        counters: vec![part("counter")],
+        counters: vec![Part {
+            body: "threshold = 3\naction = \"what to do at the threshold\"\n\
+                   event = \"journal event kind\"\nwindow_days = 7\n[filter]\nkey = \"value\""
+                .into(),
+            ..part("counter")
+        }],
         plan_template: "the template of a plan".into(),
         package: Package {
             version: Version(1),
@@ -82,6 +89,16 @@ mod tests {
             assert_eq!(system.validate(), Ok(()));
             assert!(shape.contains("\"roles\""), "{shape}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_example_counter_has_a_threshold_and_an_action() -> Result<(), Box<dyn std::error::Error>> {
+        let system = example();
+        let counter = system.counters.first().ok_or("no counter")?;
+        let body = kapel_system::counterbody::parse(&counter.id, &counter.body)?;
+        assert!(body.counter.threshold() > 0);
+        assert!(!body.counter.action().trim().is_empty());
         Ok(())
     }
 }

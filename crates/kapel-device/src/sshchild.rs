@@ -74,6 +74,20 @@ fn wait_within(child: &mut Child, limit: Duration) -> Result<ExitStatus, SshRunE
     Err(failure)
 }
 
+/// A watcher that kills `child` once this process is gone (R-072): only this process holds the other end of its
+/// stdin, so the read ends with it. Its own process group keeps it alive when the core's group is stopped.
+#[cfg(unix)]
+fn watch(child: &Child) -> io::Result<Child> {
+    use std::os::unix::process::CommandExt;
+    Command::new("sh")
+        .args(["-c", "read -r _; kill -9 \"$1\"", "sh", &child.id().to_string()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+}
+
 /// Runs `command` with `input` on its stdin for at most `limit`; gives the status, stdout and stderr.
 pub fn run_bounded(
     mut command: Command,
@@ -95,7 +109,17 @@ pub fn run_bounded(
     }
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
-    let status = wait_within(&mut child, limit)?;
+    // Without a watcher the time limit still holds.
+    #[cfg(unix)]
+    let watcher = watch(&child);
+    let status = wait_within(&mut child, limit);
+    #[cfg(unix)]
+    if let Ok(mut watcher) = watcher {
+        // Killed before `wait` closes its stdin, so it never signals the id of a reaped child.
+        let _ = watcher.kill();
+        let _ = watcher.wait();
+    }
+    let status = status?;
     let ended = Instant::now();
     let stdout = collect(&stdout, PIPE_WAIT)?;
     let stderr = collect(&stderr, PIPE_WAIT.saturating_sub(ended.elapsed()))?;

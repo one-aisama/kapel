@@ -11,6 +11,22 @@ pub struct QueuedUnit {
     pub blocked: Option<String>,
 }
 
+/// How a full run ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FullRunState {
+    Green,
+    Red,
+}
+
+/// The full run that took a merged unit; no run number when an earlier green result was reused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TakenBy {
+    pub state: FullRunState,
+    pub run: Option<u64>,
+}
+
 /// A unit merged into the main branch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,6 +34,7 @@ pub struct MergedUnit {
     pub unit: String,
     pub at_ms: u64,
     pub commit: Option<String>,
+    pub full_run: Option<TakenBy>,
 }
 
 /// The Merge section: the queue, the merged units and the head that left the main branch red.
@@ -66,6 +83,10 @@ mod tests {
                 unit: "U-2".to_string(),
                 at_ms: 9,
                 commit: Some("c".to_string()),
+                full_run: Some(TakenBy {
+                    state: FullRunState::Red,
+                    run: Some(3),
+                }),
             }],
             red_head: Some("h".to_string()),
         };

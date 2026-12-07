@@ -2,14 +2,17 @@
 
 use std::path::{Path, PathBuf};
 
+use kapel_core::core::Core;
 use kapel_env::class::{Class, ElementKind, Topic, create_element};
-use kapel_env::devicecheck::{DeviceReport, Gate, check_device, gate_event};
+use kapel_env::devicecheck::{DeviceReport, EnvEvent, Gate, check_device, gate_event, tool_event};
 use kapel_env::generalrules::general_code_rules;
 use kapel_env::package::{InstallPlan, Package, Version, plan_install};
-use kapel_journal::{Event, KAPEL_WIDE, Who};
+use kapel_journal::{Event, KAPEL_WIDE, Recorded, Who};
 use kapel_model::Role;
 use kapel_project::localproject::LocalProject;
+use serde_json::{Value, json};
 
+use crate::devcard::cards_from_events;
 use crate::drive::EnvCheck;
 
 const DEVICE: &str = "local";
@@ -90,8 +93,12 @@ pub fn ensure(units: &Path, project: &LocalProject) -> Result<Gate, String> {
 
 /// The program event `unit_withheld` for a blocked gate.
 pub fn blocked_event(gate: &Gate) -> Option<Event> {
-    let e = gate_event(gate, DEVICE)?;
-    Some(Event {
+    gate_event(gate, DEVICE).map(program_event)
+}
+
+/// The Kapel-wide program event of what the environment reports.
+fn program_event(e: EnvEvent) -> Event {
+    Event {
         seq: 0,
         kind: e.kind,
         project: KAPEL_WIDE.to_string(),
@@ -110,7 +117,7 @@ pub fn blocked_event(gate: &Gate) -> Option<Event> {
         outcome: None,
         cause: None,
         data: Some(e.data),
-    })
+    }
 }
 
 /// Adds `needs_owner` for an installed package that the drivers cannot repair: broken or newer (R-017).
@@ -125,10 +132,53 @@ pub(crate) fn mark_owner(event: &mut Event, broken: bool, found: Option<Version>
     }
 }
 
+/// Journals once the tools the project's `tool_missing` events name and this device's card lacks.
+fn note_tools(core: &mut Core, project: &str, target: &Package) -> Result<(), String> {
+    let Some(card) = cards_from_events(core.events_after(0), project)
+        .into_iter()
+        .find(|card| card.id.as_str() == DEVICE)
+    else {
+        return Ok(());
+    };
+    let events = core.events_after(0).iter().map(Recorded::event);
+    let mut needed = Vec::new();
+    for data in events
+        .filter(|e| e.kind == "tool_missing" && e.project == project)
+        .filter_map(|e| e.data.as_ref())
+    {
+        // A gate run records one `tool`, a device check a list of `tools`.
+        let listed = data["tools"].as_array().into_iter().flatten();
+        let tools = listed.chain(data.get("tool")).filter_map(Value::as_str);
+        needed.extend(tools.map(str::to_owned));
+    }
+    let plan = plan_install(target, None).map_err(|e| format!("install refused: {e:?}"))?;
+    let plan = plan.with_tools(&needed, &card.programs);
+    let Some(found) = tool_event(DEVICE, &plan.tools) else {
+        return Ok(());
+    };
+    let told = core.events_after(0).iter().map(Recorded::event).any(|e| {
+        let same = e.data.as_ref().is_some_and(|data| data["tools"] == json!(plan.tools));
+        e.kind == found.kind && e.project == project && e.device.as_deref() == Some(DEVICE) && same
+    });
+    if told {
+        return Ok(());
+    }
+    let event = Event {
+        project: project.to_string(),
+        ..program_event(found)
+    };
+    core.record(event).map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// The driver's check on this device: installs now, and again after a block so that a later turn passes.
-pub(crate) fn driver_check(units: PathBuf, project: LocalProject) -> Result<EnvCheck, String> {
+pub(crate) fn driver_check(core: &mut Core, units: PathBuf, project: LocalProject) -> Result<EnvCheck, String> {
     ensure(&units, &project)?;
-    let expected = package(&project)?.version;
+    let target = package(&project)?;
+    // A missing tool never withholds work, so a failed note does not fail the check.
+    if let Err(error) = note_tools(core, &project.name, &target) {
+        eprintln!("kapel serve: the missing tools are not recorded: {error}");
+    }
+    let expected = target.version;
     Ok(Box::new(move || {
         let mut event = blocked_event(&check(&units, expected))?;
         let found = installed(&units);
@@ -144,7 +194,10 @@ pub(crate) fn driver_check(units: PathBuf, project: LocalProject) -> Result<EnvC
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wire_toolmiss::record_missing_tools;
+    use kapel_device::DeviceId;
     use kapel_project::localproject::parse_project;
+    use kapel_wire::device::device_event;
 
     fn project(version: u32) -> LocalProject {
         let text = format!(
@@ -161,6 +214,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| unreachable!("{e}"));
         dir
+    }
+
+    fn core(units: &Path) -> Core {
+        Core::open(&units.join("journal.jsonl")).unwrap_or_else(|e| unreachable!("{e}"))
+    }
+
+    #[test]
+    fn the_driver_check_journals_the_lacking_tools_once() {
+        let units = dir("tools");
+        let mut core = core(&units);
+        let id = DeviceId::new(DEVICE).unwrap_or_else(|e| unreachable!("{e:?}"));
+        let card = json!({"os": "linux", "os_version": "1", "memory_mib": 1024, "cores": 2, "cpu_model": "c",
+            "programs": {"git": "2"}, "env_version": "2", "projects": ["p"], "kind": "own"});
+        let added = core.record(device_event("device_added", &id, card));
+        assert!(added.is_ok());
+        record_missing_tools(&mut core, "p", &["git".to_owned(), "zip".to_owned()]);
+        record_missing_tools(&mut core, "other", &["curl".to_owned()]);
+        for _ in 0..2 {
+            let check = driver_check(&mut core, units.clone(), project(2));
+            assert_eq!(check.map(|mut check| check()), Ok(None));
+        }
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let told: Vec<_> = events
+            .filter(|e| e.kind == "tool_missing" && e.device.is_some())
+            .map(|e| (e.project.as_str(), e.data.clone()))
+            .collect();
+        assert_eq!(told, [("p", Some(json!({"tools": ["zip"]})))]);
     }
 
     #[test]
@@ -205,7 +285,8 @@ mod tests {
     /// The `needs_owner` of the event the driver's check gives once `text` is the installed file.
     fn needs_owner(name: &str, text: &str) -> serde_json::Value {
         let units = dir(name);
-        let mut check = driver_check(units.clone(), project(2)).unwrap_or_else(|e| unreachable!("{e}"));
+        let mut check =
+            driver_check(&mut core(&units), units.clone(), project(2)).unwrap_or_else(|e| unreachable!("{e}"));
         std::fs::write(file(&units), text).unwrap_or_else(|e| unreachable!("{e}"));
         let data = check().and_then(|e| e.data).unwrap_or_else(|| unreachable!());
         data["needs_owner"].clone()
@@ -222,7 +303,8 @@ mod tests {
     #[test]
     fn the_driver_check_withholds_once_for_an_older_version() {
         let units = dir("driver");
-        let mut check = driver_check(units.clone(), project(2)).unwrap_or_else(|e| unreachable!("{e}"));
+        let mut check =
+            driver_check(&mut core(&units), units.clone(), project(2)).unwrap_or_else(|e| unreachable!("{e}"));
         assert_eq!(check(), None);
         let older = package(&project(1)).unwrap_or_else(|e| unreachable!("{e}"));
         let text = serde_json::to_string(&older).unwrap_or_default();

@@ -17,20 +17,23 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 const WORK_FOLDER: &str = "~/work";
 /// The name of a project created without one.
 const UNNAMED: &str = "new-project";
-/// This device: the core itself makes the missing folder of a creation it accepts.
-const LOCAL_DEVICE: &str = "local";
+/// This device: the core itself makes the missing folder of a creation it accepts, and a new
+/// connection is recorded on it when the link lists it in use.
+pub(crate) const LOCAL_DEVICE: &str = "local";
 /// The end of the core's words before the cause of a creation session that did not start.
 const NOT_STARTED: &str = "did not start: ";
 /// The positions of the typed steps, which show a cursor when selected.
 const NAME: usize = 0;
 const FOLDER: usize = 3;
 /// The positions of the steps changed with the left and right arrows; the system is the last step.
-const PRIMARY: usize = 1;
-const DEVICE: usize = 2;
+pub(super) const PRIMARY: usize = 1;
+pub(super) const DEVICE: usize = 2;
 /// The positions of the extras, picked with the right arrow and removed with Backspace.
 const CONNECTIONS: usize = 4;
 const DEVICES: usize = 5;
-const SYSTEM: usize = 6;
+pub(super) const SYSTEM: usize = 6;
+/// The optional typed step after the system, only of a new project.
+const IDEA: usize = 7;
 
 /// The draft of a new project while its steps are filled in; `None` stands for the default.
 #[derive(Default)]
@@ -47,6 +50,8 @@ pub struct NewProjectDraft {
     /// The additional devices, each with its folder: (device, folder).
     pub extra: Vec<(String, String)>,
     pub system: Option<String>,
+    /// What the project is about; may stay empty.
+    pub idea: String,
 }
 
 impl NewProjectDraft {
@@ -72,6 +77,11 @@ impl NewProjectDraft {
         self.folder.clone().unwrap_or_else(proposed)
     }
 
+    /// The folder of an existing project: the one entered, by default the work folder.
+    pub(super) fn existing_folder(&self) -> String {
+        self.folder.clone().unwrap_or_else(|| WORK_FOLDER.to_owned())
+    }
+
     /// Drops the extras that became the primary connection or the main device.
     fn tidy(&mut self, source: &dyn Source) {
         let primary = self.primary_link(source).map(|link| link.id);
@@ -95,7 +105,7 @@ fn only_device(source: &dyn Source) -> Option<String> {
 }
 
 /// A value that is changed with the left and right arrows.
-fn choice(value: String) -> Cell {
+pub(super) fn choice(value: String) -> Cell {
     cs(format!("‹ {value} ›"), theme::bright())
 }
 
@@ -103,6 +113,15 @@ fn choice(value: String) -> Cell {
 fn typed(value: &str, selected: bool) -> Cell {
     let cursor = if selected { "▏" } else { "" };
     cs(format!("{value}{cursor}"), theme::bright())
+}
+
+/// A typed text, or its placeholder while it is empty and not selected.
+fn entry(value: &str, placeholder: &str, selected: bool) -> Cell {
+    if value.is_empty() && !selected {
+        cs(t(placeholder), theme::dim())
+    } else {
+        typed(value, selected)
+    }
 }
 
 /// How many extras there are.
@@ -132,11 +151,8 @@ fn form_rows(app: &App, selected: usize) -> Vec<Row> {
         let found = links.iter().find(|link| link.id == *id);
         found.map_or_else(|| id.clone(), HarnessLink::label)
     };
-    let name = if draft.name.is_empty() && selected != NAME {
-        cs(t("newproject.name_placeholder"), theme::dim())
-    } else {
-        typed(&draft.name, selected == NAME)
-    };
+    let name = entry(&draft.name, "newproject.name_placeholder", selected == NAME);
+    let idea = entry(&draft.idea, "newproject.idea_placeholder", selected == IDEA);
     let none = || t("newproject.no_connections");
     let primary = draft.primary_link(source).map_or_else(none, |link| link.label());
     let connections = draft.extra_connections.iter().map(|id| (label(id), String::new()));
@@ -149,6 +165,7 @@ fn form_rows(app: &App, selected: usize) -> Vec<Row> {
         ("newproject.step_connections", count(draft.extra_connections.len())),
         ("newproject.step_devices", count(draft.extra.len())),
         ("newproject.step_system", choice(draft.system_name(source))),
+        ("newproject.step_idea", idea),
     ];
     // The lines under the two steps of the extras, by the position of the step.
     let mut extras = [(CONNECTIONS, connections.collect()), (DEVICES, draft.extra.clone())]
@@ -179,8 +196,7 @@ fn neighbour(mut all: Vec<String>, current: &str, forward: bool) -> Option<Strin
 }
 
 /// Changes the choice of the primary connection, the device or the system step.
-fn change(app: &mut App, step: usize, forward: bool) {
-    let (draft, source) = (&mut app.pages.new_project, app.source.as_ref());
+pub(super) fn change(draft: &mut NewProjectDraft, source: &dyn Source, step: usize, forward: bool) {
     let (all, current, chosen): (Vec<String>, String, _) = match step {
         PRIMARY => {
             let links = source.links().into_iter();
@@ -223,7 +239,7 @@ fn make_folder(source: &mut dyn Source, device: &str, folder: &str) -> Result<()
 }
 
 /// The message of a refusal: `because` with the reason when one was given, otherwise `plain`.
-fn why(refusal: &Refusal, plain: &str, because: &str) -> String {
+pub(super) fn why(refusal: &Refusal, plain: &str, because: &str) -> String {
     match refusal {
         Refusal::Said(reason) => fill(because, &[("reason", reason)]),
         _ => t(plain),
@@ -263,6 +279,7 @@ fn create(app: &mut App) {
         extra_connections: draft.extra_connections.clone(),
         extra: draft.extra.clone(),
         system: draft.system_name(source),
+        idea: draft.idea.trim().to_owned(),
     };
     if project.device != LOCAL_DEVICE
         && let Err(refusal) = make_folder(app.source.as_mut(), &project.device, &project.folder)
@@ -317,7 +334,7 @@ fn step_hints(selected: usize) -> Vec<(String, String)> {
         _ => {}
     }
     let create = t("newproject.hint_create");
-    pairs.push(("Enter", if selected <= SYSTEM { &*next } else { &*create }));
+    pairs.push(("Enter", if selected <= IDEA { &*next } else { &*create }));
     pairs.push(("Esc", &*back));
     hints(&pairs)
 }
@@ -340,16 +357,30 @@ impl PageImpl for Newproject {
 
     fn enter(&self, app: &mut App, win: &Win) {
         // The row after the last step is the create row.
-        if win.sel == SYSTEM + 1 {
+        if win.sel == IDEA + 1 {
             create(app);
+        }
+    }
+
+    fn clear_field(&self, app: &mut App, win: &Win) {
+        let draft = &mut app.pages.new_project;
+        match win.sel {
+            NAME => draft.name.clear(),
+            IDEA => draft.idea.clear(),
+            FOLDER => draft.folder = Some(String::new()),
+            _ => {}
         }
     }
 
     fn form_key(&self, app: &mut App, win: &Win, key: KeyEvent) -> bool {
         let command = key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         match (win.sel, key.code) {
-            // A Ctrl or Alt combination is not text of the name.
-            (NAME, KeyCode::Char(_)) if command => {}
+            // A Ctrl or Alt combination is not text of the name or the idea.
+            (NAME | IDEA, KeyCode::Char(_)) if command => {}
+            (IDEA, KeyCode::Char(ch)) => app.pages.new_project.idea.push(ch),
+            (IDEA, KeyCode::Backspace) => {
+                app.pages.new_project.idea.pop();
+            }
             (NAME, KeyCode::Char(ch)) => app.pages.new_project.name.push(ch),
             (NAME, KeyCode::Backspace) => {
                 app.pages.new_project.name.pop();
@@ -375,9 +406,13 @@ impl PageImpl for Newproject {
             (DEVICES, KeyCode::Backspace) => {
                 app.pages.new_project.extra.pop();
             }
-            (PRIMARY | DEVICE | SYSTEM, KeyCode::Left) => change(app, win.sel, false),
-            (PRIMARY | DEVICE | SYSTEM, KeyCode::Right) => change(app, win.sel, true),
-            (NAME..=SYSTEM, KeyCode::Enter) => {
+            (PRIMARY | DEVICE | SYSTEM, KeyCode::Left) => {
+                change(&mut app.pages.new_project, app.source.as_ref(), win.sel, false);
+            }
+            (PRIMARY | DEVICE | SYSTEM, KeyCode::Right) => {
+                change(&mut app.pages.new_project, app.source.as_ref(), win.sel, true);
+            }
+            (NAME..=IDEA, KeyCode::Enter) => {
                 if let Some(w) = app.win_mut() {
                     w.sel = win.sel + 1;
                 }
@@ -389,7 +424,7 @@ impl PageImpl for Newproject {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::data::devices::{DeviceInfo, DeviceSource};
     use crate::data::harness::HarnessSource;
@@ -420,11 +455,12 @@ mod tests {
             step(6, "newproject.step_devices", "1"),
             "└─  console-linux ~/builds".to_owned(),
             step(7, "newproject.step_system", "‹ Standard build ›"),
+            step(8, "newproject.step_idea", &t("newproject.idea_placeholder")),
             format!(" {}", t("newproject.create")),
             t("newproject.create_hint"),
         ];
         assert_eq!(lines, expected);
-        assert_eq!(view.selectable(), 8);
+        assert_eq!(view.selectable(), 9);
     }
 
     #[test]
@@ -451,7 +487,7 @@ mod tests {
         assert_eq!(chosen(&app), expect("claude-3", "laptop-windows"));
         press(&mut app, &[KeyCode::Left]);
         assert_eq!(chosen(&app), expect("grok-1", "laptop-windows"));
-        press(&mut app, &[KeyCode::End, KeyCode::Up, KeyCode::Left]);
+        press(&mut app, &[KeyCode::End, KeyCode::Up, KeyCode::Up, KeyCode::Left]);
         assert_eq!(app.pages.new_project.system.as_deref(), Some("Light build"));
     }
 
@@ -541,20 +577,20 @@ mod tests {
 
     /// A source with the sample connections and devices, as the link carries them: no
     /// connection says its devices. It creates projects without a session.
-    struct Bare {
+    pub(in crate::pages) struct Bare {
         links: Vec<HarnessLink>,
         devices: Vec<DeviceInfo>,
         /// The one folder that is there; not even the home folder is listed.
         there: &'static str,
         refuses: Option<Refusal>,
         /// The answer to a new project instead of its creation.
-        answer: Option<Refusal>,
+        pub(in crate::pages) answer: Option<Refusal>,
         /// Whether a new project is listed afterwards, whatever the answer.
         records: bool,
         /// The names of the listed projects.
         listed: Vec<String>,
         /// The folders and projects asked for, in their order.
-        asked: Rc<RefCell<Vec<String>>>,
+        pub(in crate::pages) asked: Rc<RefCell<Vec<String>>>,
     }
 
     impl NewProjectSource for Bare {
@@ -572,6 +608,9 @@ mod tests {
             self.asked.borrow_mut().push(project.name.clone());
             if self.records {
                 self.listed.push(project.name.clone());
+            }
+            if !project.idea.is_empty() {
+                self.asked.borrow_mut().push(project.idea.clone());
             }
             self.answer.clone().map_or(Ok(String::new()), Err)
         }
@@ -603,14 +642,24 @@ mod tests {
             };
             self.listed.iter().map(row).collect()
         }
+
+        fn add_existing(&mut self, folder: &str, device: &str, connection: &str, system: &str) -> Result<(), Refusal> {
+            let sent = [folder, device, connection, system].join("|");
+            self.asked.borrow_mut().push(sent);
+            self.answer.clone().map_or(Ok(()), Err)
+        }
     }
-    impl crate::data::card::CardSource for Bare {}
+    impl crate::data::card::CardSource for Bare {
+        fn systems_to_choose(&self) -> Vec<(String, String)> {
+            Sample::default().systems_to_choose()
+        }
+    }
     impl crate::data::processes::ProcessSource for Bare {}
     impl crate::data::systems::SystemsSource for Bare {}
     impl crate::data::norms::NormsSource for Bare {}
     impl crate::data::settings::SettingsSource for Bare {}
 
-    fn bare() -> Bare {
+    pub(in crate::pages) fn bare() -> Bare {
         let sample = Sample::default();
         let mut links = sample.links();
         links.iter_mut().for_each(|link| link.devices.clear());
@@ -736,6 +785,22 @@ mod tests {
     }
 
     #[test]
+    fn the_typed_idea_reaches_the_action() {
+        let source = bare();
+        let asked = Rc::clone(&source.asked);
+        let mut app = App::new(Box::new(source));
+        app.go(Page::NewProject);
+        app.pages.new_project.name = "sample-app".to_owned();
+        app.pages.new_project.device = Some(LOCAL_DEVICE.to_owned());
+        press(&mut app, &[KeyCode::End, KeyCode::Up]);
+        typed(&mut app, "a shop botx");
+        ctrl(&mut app, 'z');
+        press(&mut app, &[KeyCode::Backspace, KeyCode::Enter, KeyCode::Enter]);
+        assert_eq!(*asked.borrow(), ["sample-app", "a shop bot"]);
+        assert!(app.pages.new_project.idea.is_empty());
+    }
+
+    #[test]
     fn a_taken_name_keeps_the_draft() {
         let source = Bare {
             answer: Some(Refusal::Already),
@@ -786,10 +851,11 @@ mod tests {
             (CONNECTIONS, vec![pair("→", "newproject.hint_add_connection"), remove()]),
             (DEVICES, vec![pair("→", "newproject.hint_add_device"), remove()]),
             (SYSTEM, choose()),
-            (SYSTEM + 1, vec![]),
+            (IDEA, vec![]),
+            (IDEA + 1, vec![]),
         ];
         for (step, keys) in own {
-            let enter = if step <= SYSTEM {
+            let enter = if step <= IDEA {
                 "newproject.hint_next"
             } else {
                 "newproject.hint_create"

@@ -72,7 +72,7 @@ fn build(sessions: &[SessionInfo], projects: &[String]) -> (Vec<Row>, Vec<String
 /// The picker over the source of the app.
 fn page_of(app: &App) -> (Vec<Row>, Vec<String>) {
     let projects: Vec<String> = app.source.projects().into_iter().map(|p| p.name).collect();
-    build(&app.source.sessions(), &projects)
+    build(&app.source.all_sessions(), &projects)
 }
 
 /// The position of the current session among the selectable rows; the first one when it has no row.

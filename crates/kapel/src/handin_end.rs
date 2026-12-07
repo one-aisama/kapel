@@ -82,27 +82,34 @@ impl HandInEnds {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
-    use std::sync::Arc;
     use std::sync::mpsc::{self, Sender};
     use std::time::{Duration, Instant};
 
+    // Unix only, here and below: the ssh stand-in of `Fixture` and `LOCAL_SH` runs real shell commands.
+    #[cfg(unix)]
+    use std::sync::Arc;
+
     use crate::recover::program_event;
     use kapel_runs::run::RunId;
+    #[cfg(unix)]
     use kapel_wire::buildloop::Signal;
     use kapel_wire::runevents::{record_run_queued, record_run_started};
     use serde_json::json;
 
     use super::*;
-    use crate::drive::Feed;
-    use crate::feed::{FeedParts, LocalFeed};
-    use crate::host::{Host, Seen};
-    use crate::lostline::broken_connection;
-    use crate::remoteclone::tests::{Fixture, LOCAL_SH};
-    use crate::remoteclone::{core_git, create};
     use crate::sessiontask::tests::launching;
     use crate::testdir::TestDir;
+    #[cfg(unix)]
+    use crate::{
+        drive::Feed,
+        feed::{FeedParts, LocalFeed},
+        host::{Host, Seen},
+        lostline::broken_connection,
+        remoteclone::tests::{Fixture, LOCAL_SH},
+        remoteclone::{core_git, create},
+    };
 
     type R = Result<(), Box<dyn std::error::Error>>;
     type Asked = (TestDir, Core, HandInEnds, Sender<Read>);
@@ -171,6 +178,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     /// A feed whose session 7, working on run 1, has ended its turn while the read of its hand-in is held back by the stand-in.
     struct Held {
         fixture: Fixture,
@@ -181,6 +189,7 @@ mod tests {
         tip: String,
     }
 
+    #[cfg(unix)]
     impl Held {
         /// Lets the read go on and polls the feed until `done`; gives the signals.
         fn release(&mut self, done: impl Fn(&Core, &[Signal]) -> bool) -> Result<Vec<Signal>, std::io::Error> {
@@ -207,10 +216,12 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn seen(core: &Core, kind: &str) -> bool {
         core.events_after(0).iter().any(|r| r.event().kind == kind)
     }
 
+    #[cfg(unix)]
     fn held(name: &str, committed: bool) -> Result<Held, Box<dyn std::error::Error>> {
         // The stand-in answers only after it is released, or after a minute.
         let blocked =
@@ -282,11 +293,13 @@ mod tests {
         })
     }
 
+    #[cfg(unix)]
     fn handed_in(commit: String) -> Signal {
         let (session, unit) = ("7".to_owned(), "U-001".to_owned());
         Signal::HandedIn { session, unit, commit }
     }
 
+    #[cfg(unix)]
     #[test]
     fn signals_returns_while_a_remote_hand_in_is_read_and_gives_it_afterwards() -> R {
         let mut held = held("handin-end", true)?;
@@ -295,6 +308,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_session_closed_during_the_read_still_hands_in_its_commit() -> R {
         let mut held = held("handin-closed", true)?;
@@ -305,6 +319,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_session_closed_during_a_read_without_a_commit_ends_as_a_broken_connection() -> R {
         let mut held = held("handin-cut", false)?;
@@ -316,6 +331,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_read_whose_run_was_lost_meanwhile_only_closes_the_session() -> R {
         let mut held = held("handin-lost", true)?;

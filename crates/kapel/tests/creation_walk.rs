@@ -30,7 +30,7 @@ while read -r line; do
         *'step is \"Description\"'*) put $t/description.toml 'task = "t"' 'goal = "g"' 'in_scope = ["a"]' \
             'out_of_scope = ["b"]' 'constraints = ["c"]' 'unclear = []' 'scenarios = [{ text = "s", check = "c" }]' ;;
         *'step is \"Principles\"'*) put $t/principles.toml 'principles = ["tests first"]' ;;
-        *'step is \"Requirements\"'*) put docs/requirements.md '### R-001 One' '- What: a thing' '- Check: test: it' \
+        *'step is \"Requirements\"'*) put docs/requirements.md "$(for n in 'functional suitability' 'performance efficiency' compatibility 'interaction capability' reliability security maintainability flexibility safety; do echo "Not relevant: $n: a stand-in"; done)" '### R-001 One' '- What: a thing' '- Check: test: it' \
             '- Source: the description' '- Origin: derived' ;;
         *'step is \"View confirmation\"'*) put $t/retelling.toml 'number = 1' 'text = "a thing"' ;;
         *'step is \"Stack\"'*) put $t/stack.toml 'context = "c"' 'recommended = 0' 'consequences = "x"' \
@@ -38,7 +38,8 @@ while read -r line; do
             'decision = { owner = { option = 0 } }' ;;
         *'step is \"Structure\"'*) put $t/structure.toml '[system_in_environment]' 'text = "user"' 'baseline = 1' \
             '[major_parts]' 'text = "core"' 'baseline = 1' ;;
-        *'step is \"Skeleton\"'*) put $t/skeleton.toml 'build = "true"' 'linter = "true"' 'tests = "true"' 'timeout = 60' ;;
+        *'step is \"Skeleton\"'*) put $t/skeleton.toml 'build = "true"' 'linter = "true"' 'tests = "true"' 'timeout = 60'
+            echo '{}' > package.json && put node_modules/.bin/eslint '#!/bin/sh' && chmod +x node_modules/.bin/eslint ;;
         *'step is \"Plan\"'*) put plan/plan.toml 'wave = 1' 'item = [{ id = "P-001", title = "t", parent = ["R-001"], wave = 1 }]' \
             'unit = [{ id = "U-001", item = "P-001", title = "t", what = "w", files = ["a.txt"], size = 10, check = "true" }]' ;;
         *'waits for the owner in Notifications'*) ;;
@@ -108,6 +109,7 @@ fn a_served_core_walks_a_new_project_from_its_first_step_to_a_building_unit() ->
         extra_connections: Vec::new(),
         extra_devices: Vec::new(),
         system: DEFAULT_SYSTEM.into(),
+        idea: String::new(),
     };
     link.act(&Action::CreateProject { project })
         .map_err(|e| format!("{e:?}"))?;

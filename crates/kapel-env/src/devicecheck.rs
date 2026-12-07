@@ -61,6 +61,19 @@ pub fn gate_event(gate: &Gate, device: &str) -> Option<EnvEvent> {
     }
 }
 
+/// A missing tool is reported, never a reason to withhold work; `None` for an empty list.
+pub fn tool_event(device: &str, missing: &[String]) -> Option<EnvEvent> {
+    if missing.is_empty() {
+        return None;
+    }
+    Some(EnvEvent {
+        kind: "tool_missing".into(),
+        device: device.into(),
+        package_version: None,
+        data: json!({ "tools": missing }),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,5 +115,24 @@ mod tests {
         assert_eq!(ev.as_ref().map(|e| e.device.as_str()), Some("dev-a"));
         let text = ev.map(|e| e.data.to_string()).unwrap_or_default();
         assert!(!text.contains('@') && !text.contains("://"));
+    }
+
+    #[test]
+    fn missing_tool_event_names_tools() {
+        let tools = vec!["git".to_string(), "rg".to_string()];
+        let ev = tool_event("dev-a", &tools);
+        assert_eq!(ev.as_ref().map(|e| e.kind.as_str()), Some("tool_missing"));
+        assert_eq!(ev.as_ref().map(|e| e.device.as_str()), Some("dev-a"));
+        assert_eq!(ev.map(|e| e.data), Some(json!({ "tools": ["git", "rg"] })));
+        assert_eq!(tool_event("dev-a", &[]), None);
+    }
+
+    #[test]
+    fn missing_tool_does_not_withhold_work() {
+        let tools = vec!["git".to_string()];
+        assert!(tool_event("dev-a", &tools).is_some());
+        let gate = check_device(Version(3), &report(Some(3)));
+        assert_eq!(gate, Gate::Allowed);
+        assert_eq!(gate_event(&gate, "dev-a"), None);
     }
 }

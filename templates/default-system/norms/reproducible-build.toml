@@ -1,0 +1,7 @@
+name = "reproducible-build"
+version = "own"
+
+[[clauses]]
+id = "locked-build"
+title = "committed lock file, strict build"
+elements = ["locked-build-gate"]

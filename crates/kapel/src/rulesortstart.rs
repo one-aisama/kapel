@@ -1,0 +1,206 @@
+//! Sorting of the old text rules of a registered existing project and the plan items for checks and guards (R-114).
+
+use std::io::ErrorKind;
+use std::path::Path;
+
+use crate::projectfiles::load_project;
+use kapel_core::core::Core;
+use kapel_model::Role;
+use kapel_project::card::ProjectKind;
+use kapel_project::registry::registry;
+use kapel_project::rulesort::{OldRule, Place, sort_all};
+use kapel_project::template::Step;
+use kapel_wire::plan::plan_change_event;
+use kapel_wire::rulesortlog::record_sorting;
+use kapel_wire::settingslog::settings_from_events;
+use serde::Deserialize;
+use serde_json::json;
+
+const RULES: &str = ".kapel/old-rules.toml";
+
+/// The fields of [`OldRule`] as the analysis session writes them.
+#[derive(Deserialize)]
+#[serde(remote = "OldRule", deny_unknown_fields)]
+struct OldRuleFields {
+    id: String,
+    text: String,
+    no_exceptions: bool,
+    checkable_after_fact: bool,
+    judgment: bool,
+    outdated: bool,
+    owner_view: bool,
+}
+
+#[derive(Deserialize)]
+struct Row(#[serde(with = "OldRuleFields")] OldRule);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OldRules {
+    rule: Vec<Row>,
+}
+
+/// The rules of the text of an old rules file.
+pub(crate) fn parse_rules(text: &str) -> Result<Vec<OldRule>, toml::de::Error> {
+    let rows: OldRules = toml::from_str(text)?;
+    Ok(rows.rule.into_iter().map(|row| row.0).collect())
+}
+
+/// [`record_rules`] as the text told after a registration; the project stays registered when sorting fails.
+pub(crate) fn tell_sorting(core: &mut Core, folder: &Path) -> String {
+    record_rules(core, folder).unwrap_or_else(|e| format!("no rule sorting: {e}"))
+}
+
+/// After a passed `step` of the project: once its Requirements pass, sorts the old rules of an existing project the
+/// program added, one time, and prints the outcome.
+pub(crate) fn sort_after_step(core: &mut Core, folder: &Path, project: &str, step: Step) {
+    if step != Step::Requirements || !folder.join(RULES).exists() {
+        return;
+    }
+    let events = core.events_after(0);
+    let has = |kind: &str| {
+        let mut all = events.iter().map(|r| r.event());
+        all.any(|e| e.kind == kind && e.project == project)
+    };
+    let existing = registry(events)
+        .iter()
+        .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
+    if existing && has("project_created") && !has("rule_sorted") {
+        println!("kapel: {project}: {}", tell_sorting(core, folder));
+    }
+}
+
+/// Sorts the old rules of the project of `folder`, records their places and drafts one plan item with parent
+/// R-114 for each check and guard.
+fn record_rules(core: &mut Core, folder: &Path) -> Result<String, String> {
+    let files = load_project(folder)?;
+    let text = match std::fs::read_to_string(files.repo.join(RULES)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(format!("no rules sorted: no file {RULES}")),
+        Err(e) => return Err(format!("{RULES}: {e}")),
+    };
+    let rules = parse_rules(&text).map_err(|e| format!("{RULES}: {e}"))?;
+    let name = &files.file.name;
+    let settings = settings_from_events(core.events_after(0), name).map_err(|e| e.to_string())?;
+    let limit = settings.get("rules_core_limit").ok_or("no setting rules_core_limit")?;
+    let sorted = sort_all(&rules, usize::try_from(limit).map_err(|e| e.to_string())?);
+    record_sorting(core, name, &sorted).map_err(|e| format!("{e:?}"))?;
+    for (rule, place) in &sorted {
+        let made = match place {
+            Place::Check => "check",
+            Place::Guard => "guard",
+            Place::Core | Place::Skill | Place::Outdated { .. } => continue,
+        };
+        let id = format!("old-rule-{}", core.next_seq().map_err(|e| format!("{e:?}"))?);
+        let parent = ["R-114".to_owned()];
+        let mut event = plan_change_event(name, "added", &id, &parent, Role::Program);
+        if let Some(data) = &mut event.data {
+            data["title"] = json!(format!("Make a {made} of the rule {rule}"));
+            data["wave"] = json!(files.plan.wave);
+            data["view"] = json!(false);
+        }
+        core.record(event).map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(format!("rules sorted: {}", sorted.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::Host;
+    use crate::stepkeeper::StepKeeper;
+    use crate::wire_projectcli::register;
+    use crate::wire_register::register_event;
+    use crate::wire_steps::tests::Dir;
+    use kapel_journal::read_all;
+    use kapel_project::steplog::progress;
+    use kapel_runs::local::Limiter;
+    use serde_json::Value;
+    use std::time::{Duration, Instant};
+
+    type Outcome = Result<(), Box<dyn std::error::Error>>;
+
+    /// The told text of a registration, the data of its `rule_sorted` events and of its item drafts.
+    struct Registered(String, Vec<Value>, Vec<Value>);
+
+    fn registered(dir: &Dir) -> Result<Registered, Box<dyn std::error::Error>> {
+        let (journal, socket) = (dir.0.join("j.jsonl"), dir.0.join("s.sock"));
+        let told = register(&journal, &socket, &dir.0, ProjectKind::Existing)?;
+        let events = read_all(&journal)?.events;
+        let data = |kind: &str| {
+            let of_kind = events.iter().map(|r| r.event()).filter(|e| e.kind == kind);
+            of_kind.filter_map(|e| e.data.clone()).collect()
+        };
+        Ok(Registered(told, data("rule_sorted"), data("plan_change")))
+    }
+
+    #[test]
+    fn three_checkable_of_ten_rules_give_three_item_drafts() -> Outcome {
+        let dir = Dir::new("rule-sort-start")?;
+        let rules: String = (0..10)
+            .map(|n| {
+                format!(
+                    "[[rule]]\nid = \"r{n}\"\ntext = \"one line\"\nno_exceptions = false\n\
+                     checkable_after_fact = {}\njudgment = {}\noutdated = false\nowner_view = false\n",
+                    n < 3,
+                    n >= 3
+                )
+            })
+            .collect();
+        std::fs::write(dir.0.join(RULES), rules)?;
+        let Registered(told, sorted, drafts) = registered(&dir)?;
+        assert!(told.ends_with("rules sorted: 10"), "{told}");
+        assert_eq!(sorted.len(), 10);
+        let rest = sorted.iter().skip(3);
+        assert!(rest.map(|d| &d["place"]).all(|p| p == "Core" || p == "Skill"));
+        assert_eq!(drafts.len(), 3);
+        for (n, draft) in drafts.iter().enumerate() {
+            assert_eq!(draft["parent"], json!(["R-114"]));
+            assert_eq!(draft["title"], format!("Make a check of the rule r{n}"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_file_records_nothing_and_says_so() -> Outcome {
+        let dir = Dir::new("rule-sort-missing")?;
+        let Registered(told, sorted, drafts) = registered(&dir)?;
+        assert!(
+            told.ends_with("no rules sorted: no file .kapel/old-rules.toml"),
+            "{told}"
+        );
+        assert!(sorted.is_empty() && drafts.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn the_sorting_runs_once_when_the_requirements_of_an_added_project_pass() -> Outcome {
+        let dir = Dir::new("rule-sort-step")?;
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        let rule = "[[rule]]\nid = \"r0\"\ntext = \"one line\"\nno_exceptions = false\n\
+                    checkable_after_fact = true\njudgment = false\noutdated = false\nowner_view = false\n";
+        std::fs::write(dir.0.join(RULES), rule)?;
+        let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
+        let created = json!({"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}});
+        core.record(serde_json::from_value(created)?)?;
+        let who = serde_json::from_value(json!({"role": "program"}))?;
+        let (_, registered) = register_event(&[], "demo", ProjectKind::Existing, who)?.ok_or("registered")?;
+        core.record(registered)?;
+        let host = Host::new()?;
+        let mut keeper = StepKeeper::new(dir.0.clone(), "claude".into(), Limiter::default());
+        keeper.turn_ended("creation-1");
+        let end = Instant::now() + Duration::from_secs(10);
+        while progress("demo", core.events_after(0)).next() != Some(Step::ViewConfirmation) && Instant::now() < end {
+            keeper.advance(&mut core, "demo", &host)?;
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let sorted = |core: &Core| {
+            let events = core.events_after(0).iter();
+            events.filter(|r| r.event().kind == "rule_sorted").count()
+        };
+        assert_eq!(sorted(&core), 1);
+        sort_after_step(&mut core, &dir.0, "demo", Step::Requirements);
+        assert_eq!(sorted(&core), 1);
+        Ok(())
+    }
+}

@@ -1,8 +1,9 @@
 //! The mapping of the merge section of the link to the project card (R-107).
 
-use kapel_link::{MergeSection, QueuedUnit};
+use kapel_link::{FullRunState, MergeSection, MergedUnit, QueuedUnit, TakenBy};
 
-use crate::data::card::{MergeState, WaitingUnit};
+use super::super::card::date;
+use crate::data::card::{FullRun, MergeState, MergedWork, WaitingUnit};
 
 fn waiting(queued: QueuedUnit) -> WaitingUnit {
     WaitingUnit {
@@ -11,9 +12,28 @@ fn waiting(queued: QueuedUnit) -> WaitingUnit {
     }
 }
 
-/// The card shows the red head and the queue; the merged units are not part of it.
+fn full_run(taken: TakenBy) -> FullRun {
+    FullRun {
+        green: taken.state == FullRunState::Green,
+        run: taken.run,
+    }
+}
+
+fn merged(unit: MergedUnit) -> MergedWork {
+    MergedWork {
+        unit: unit.unit,
+        commit: unit.commit,
+        at: date(unit.at_ms),
+        full_run: unit.full_run.map(full_run),
+    }
+}
+
+/// The card shows the red head, the queue and the merged units, newest first.
 pub(super) fn state(section: MergeSection) -> MergeState {
+    let mut done = section.merged;
+    done.sort_by_key(|unit| std::cmp::Reverse(unit.at_ms));
     MergeState {
+        merged: done.into_iter().map(merged).collect(),
         red_head: section.red_head,
         waiting: section.queue.into_iter().map(waiting).collect(),
     }
@@ -34,9 +54,18 @@ mod tests {
             since_ms: 1,
             blocked: blocked.map(str::to_owned),
         };
+        let done = |unit: &str, at_ms: u64, commit: Option<&str>| MergedUnit {
+            unit: unit.to_owned(),
+            at_ms,
+            commit: commit.map(str::to_owned),
+            full_run: commit.map(|_| TakenBy {
+                state: FullRunState::Green,
+                run: Some(7),
+            }),
+        };
         let page = Page::ProjectMerge(MergeSection {
             queue: vec![queued("a", None), queued("b", Some("conflict"))],
-            merged: Vec::new(),
+            merged: vec![done("U-1", 0, None), done("U-2", 86_400_000, Some("abc"))],
             red_head: Some("h".to_owned()),
         });
         let shown = live(Ok(page), Ok(Done { seq: None })).0.merge_state("p");
@@ -47,6 +76,23 @@ mod tests {
         let expected = MergeState {
             red_head: Some("h".to_owned()),
             waiting: vec![unit("a", None), unit("b", Some("conflict"))],
+            merged: vec![
+                MergedWork {
+                    unit: "U-2".to_owned(),
+                    commit: Some("abc".to_owned()),
+                    at: date(86_400_000),
+                    full_run: Some(FullRun {
+                        green: true,
+                        run: Some(7),
+                    }),
+                },
+                MergedWork {
+                    unit: "U-1".to_owned(),
+                    commit: None,
+                    at: date(0),
+                    full_run: None,
+                },
+            ],
         };
         assert_eq!(shown, Some(expected));
         let error = LinkError::Transport {

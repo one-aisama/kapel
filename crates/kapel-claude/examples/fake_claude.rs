@@ -12,13 +12,16 @@
 // "pid-ask" <file>: write the own pid to the file, init, ask can_use_tool (q1), stay alive.
 // "pid-bad" <file>: write the own pid to the file, no init, print a line that is not UTF-8, stay alive.
 // "err-first": 200 short stderr lines (more than the channel of Process holds), only then init, then stay alive.
-// "Stay alive" lasts 60 s at most.
+// "cwd": no init, print {"type":"echo","cwd":<working folder>} and exit.
+// "serve": no init; read a line, send mcp_message (q3), read a line, print {"type":"echo","got":<line>}.
+// "Stay alive" lasts 60 s at most. Every mode, also one that reads its input, ends after 120 s with code 124.
 
 use filedescriptor::{FileDescriptor, Pipe, StdioDescriptor};
 use std::io::{self, BufRead, Write};
 use std::time::Duration;
 
 const CAN_USE_TOOL: &str = r#"{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}"#;
+const MCP_MESSAGE: &str = r#"{"type":"control_request","request_id":"q3","request":{"subtype":"mcp_message","server_name":"kapel","message":{"id":0}}}"#;
 const HOOK_CALLBACK: &str = r#"{"type":"control_request","request_id":"q2","request":{"subtype":"hook_callback","callback_id":"hook_0","input":{"hook_event_name":"PreToolUse","tool_name":"Bash"}}}"#;
 
 /// Write the bytes and a newline, then flush: the parent waits for every line.
@@ -44,6 +47,13 @@ fn close_input() -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
+    // Detached on purpose: a hung child must fail its test, never hang the whole check.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(120));
+        // The process ends either way, so a failed write changes nothing.
+        let _ = emit(io::stderr(), b"fake_claude: time limit reached");
+        std::process::exit(124);
+    });
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mode = args.first().map_or("", String::as_str);
     let out = |line: &[u8]| emit(io::stdout().lock(), line);
@@ -55,6 +65,21 @@ fn main() -> io::Result<()> {
     if mode == "pid-bad" {
         out(b"\xff")?;
         return stay_alive();
+    }
+    if mode == "cwd" {
+        let cwd = std::env::current_dir()?;
+        let line = serde_json::json!({"type":"echo","cwd":cwd.to_string_lossy()});
+        return out(line.to_string().as_bytes());
+    }
+    if mode == "serve" {
+        let mut input = io::stdin().lock();
+        input.read_until(b'\n', &mut Vec::new())?;
+        out(MCP_MESSAGE.as_bytes())?;
+        let mut got = Vec::new();
+        if input.read_until(b'\n', &mut got)? > 0 && got.pop() == Some(b'\n') {
+            out(&[br#"{"type":"echo","got":"#, got.as_slice(), b"}"].concat())?;
+        }
+        return Ok(());
     }
     if mode == "err-first" {
         for i in 0..200 {

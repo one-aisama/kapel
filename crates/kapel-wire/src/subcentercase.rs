@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn a_rework_and_a_cut_are_applied_as_the_subcenters() -> R {
-        let part = r#"{"title":"t","what":"w","files":["a.rs"],"size":1,"check":"c"}"#;
+        let part = r#"{"title":"t","what":"w","files":["a.rs"],"size":1,"check":"cargo test"}"#;
         let cut = format!("DECISION: cut\n{{\"reason\":\"r\",\"parts\":[{part},{part}]}}");
         for (name, text) in [("rework", "DECISION: rework\n{\"note\":\"again\"}"), ("cut", &cut)] {
             let (_dir, mut core, plan, case) = stuck(name)?;

@@ -13,7 +13,7 @@ use kapel_model::{Role, UnitStatus};
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{GateRun, Limiter, Step};
-use kapel_wire::systemchecks::{SystemCheck, system_checks};
+use kapel_wire::systemchecks::{SystemCheck, system_checks_when};
 use kapel_wire::unitclone::create_unit_folder;
 
 use crate::gatejob::{gate_steps, with_system_checks};
@@ -26,8 +26,9 @@ use crate::suite::Suites;
 /// System checks that cannot be told stay the never-run step, so the run is not green.
 pub fn full_steps(project: &LocalProject, plan: &PlanFile, merged: &[String], events: &[Recorded]) -> Vec<Step> {
     let mut checks: Result<Vec<SystemCheck>, _> = Ok(Vec::new());
+    let flag = |key: &str| key == "user_interface" && project.user_interface;
     for unit in merged {
-        match (system_checks(&project.name, unit, events), &mut checks) {
+        match (system_checks_when(&project.name, unit, events, &flag), &mut checks) {
             (Ok(found), Ok(all)) => {
                 let fresh: Vec<_> = found
                     .into_iter()
@@ -159,6 +160,8 @@ pub fn spawn_full_run(
             prepare_output: None,
             crashed: Vec::new(),
             limiter_busy: false,
+            unstarted: Vec::new(),
+            missing_tools: Vec::new(),
         };
         if let Err(error) = create_unit_folder(&repo, &folder, "full-run", &head) {
             eprintln!("kapel: no full run for {head:?}: {error}");

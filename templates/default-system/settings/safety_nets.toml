@@ -1,0 +1,6 @@
+name = "safety_nets"
+group = "tests"
+domain = { values = ["off", "on"] }
+default = "on"
+reason = "an existing project changes code at a hot spot only after a safety-net test there"
+norm = "kapel-gate-integrity"

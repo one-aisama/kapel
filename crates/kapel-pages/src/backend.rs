@@ -4,27 +4,32 @@ use crate::live::{Job, Live};
 use crate::{
     answer, attemptpage, card, connect, connectionactions, conversationpage, create, declared, deviceactions, envpage,
     helpaction, jobs, journalpage, lifecycle, limits, mergepage, metrics, networked, newdefaults, notices, ownerword,
-    projects, remarkaction, runpage, sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings,
-    usageaction, versions, viewaction, withdrawunit,
+    planoutcome, projects, remarkaction, runpage, sessionactions, stepword, structure, systemactions, systempage, tree,
+    tuisettings, untested, usageaction, versions, viewaction, violationaction, withdrawunit,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
 use kapel_device::DeviceId;
+use kapel_env::declared::Fact;
 use kapel_journal::Recorded;
 use kapel_link::{
-    Action, ConnectionRow, DeviceRow, Done, Health, Machine, NewProject, NotificationKind, Page, Processes,
-    ProjectInfo, ProjectSessions, ProjectSettings, Query,
+    Action, ConnectionRow, CoverageGap, CoveragePage, DeviceRow, Done, Health, Machine, NewProject, NotificationKind,
+    Page, Processes, ProjectInfo, ProjectSessions, ProjectSettings, Query,
 };
 use kapel_plan::PlanFile;
 use kapel_project::{archive, connections::project_connections, projectsystem, registry::registry};
 use kapel_runs::list::RunList;
 use kapel_system::connection::{Connection, Connections};
 use kapel_wire::centerplan::with_cuts;
+use kapel_wire::declaredfacts::project_facts;
 use kapel_wire::deviceplaces::places_set;
 use kapel_wire::outcomeview::with_outcomes;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::planview;
+use kapel_wire::reqtopics::gap_topics;
+use kapel_wire::reqtrace::table_of;
 use kapel_wire::systemword::systems_from_journal;
+use std::collections::BTreeSet;
 
 /// Answers the page queries of the client link.
 pub struct Backend<L: Live> {
@@ -58,6 +63,7 @@ fn settings_connections(events: &[Recorded], project: &str) -> Vec<ConnectionRow
         // The choices leave out a connection only while its harness is not connected.
         found.unwrap_or_else(|| {
             let record = added.list().iter().find(|c| c.name == name);
+            let (model, effort) = connect::chosen(events, name);
             let of = |field: fn(&Connection) -> &String| record.map(field).cloned().unwrap_or_default();
             ConnectionRow {
                 name: name.to_string(),
@@ -67,6 +73,8 @@ fn settings_connections(events: &[Recorded], project: &str) -> Vec<ConnectionRow
                 harness: of(|c| &c.harness),
                 device: of(|c| &c.device),
                 login: of(|c| &c.login),
+                model,
+                effort,
             }
         })
     };
@@ -83,11 +91,32 @@ fn viewed(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFile {
     planview::view(plan, events, project, &requirements).plan
 }
 
+/// Every registered project by name, with empty lists for the outside lines to join.
+fn unlisted_sessions(events: &[Recorded]) -> Vec<ProjectSessions> {
+    let names: BTreeSet<String> = registry(events).into_iter().map(|reg| reg.card.name).collect();
+    let empty = |project| ProjectSessions {
+        project,
+        active: Vec::new(),
+        finished: Vec::new(),
+        outside: Vec::new(),
+    };
+    names.into_iter().map(empty).collect()
+}
+
 pub(crate) fn registered(events: &[Recorded], project: &str) -> bool {
     registry(events).iter().any(|reg| reg.card.name == project)
 }
 
 impl<L: Live> Backend<L> {
+    /// The declared languages of the project whose types its system does not check (R-146).
+    fn unchecked_types(&mut self, events: &[Recorded], project: &str) -> Vec<String> {
+        let Some(file) = self.live.local_project(project) else {
+            return Vec::new();
+        };
+        let signs = crate::typescover::system_signs(project, events);
+        crate::typescover::types_not_checked(&file.languages, &signs, &file.type_signs)
+    }
+
     pub fn new(live: L) -> Self {
         Backend {
             live,
@@ -132,20 +161,21 @@ impl<L: Live> Backend<L> {
     }
 
     /// The slow rest of the page `q`; `None` when `page_at` answers it.
-    pub fn later_at(&mut self, core: &Core, q: &Query, now_ms: u64) -> Option<Later> {
+    pub fn later_at(&mut self, core: &Core, q: &Query) -> Option<Later> {
         let events = core.events_after(0);
         match q {
             Query::Folders { device, path } => {
                 let job = self.live.folders_job(device, path)?;
                 Some(Box::new(move || job().map(Page::Folders)))
             }
-            Query::ProjectSessions { project } if registered(events, project) => {
-                let sessions = tree::project_sessions(events, project, now_ms);
-                let job = self.with_outside_job(events, sessions)?;
-                Some(Box::new(move || Ok(Page::ProjectSessions(job()))))
+            Query::CheckDevice { draft } => {
+                // A refused draft gets no job: `page_at` answers the refusal.
+                connect::filled(draft).ok()?;
+                let job = self.live.check_device_job(draft)?;
+                Some(Box::new(move || job().map(Page::DeviceCheck)))
             }
-            Query::Sessions => {
-                let all = tree::all_sessions(events, now_ms).into_iter();
+            Query::OutsideSessions => {
+                let all = unlisted_sessions(events).into_iter();
                 let jobs = all.map(|s| self.with_outside_job(events, s));
                 let jobs: Vec<_> = jobs.collect::<Option<_>>()?;
                 Some(Box::new(move || {
@@ -170,6 +200,7 @@ impl<L: Live> Backend<L> {
             | Query::ProjectMerge { project }
             | Query::ProjectEnvironment { project }
             | Query::ProjectVersions { project }
+            | Query::ProjectCoverage { project }
             | Query::ProjectAttempt { project, .. }
             | Query::ProjectRun { project, .. }
             | Query::Norms { project }
@@ -187,7 +218,7 @@ impl<L: Live> Backend<L> {
             (Query::Projects, _) => Page::Projects(projects::project_rows(events, now_ms)),
             (Query::ProjectState { .. }, Some(p)) => Page::ProjectState(card::project_state(events, p, now_ms)),
             (Query::ProjectSessions { .. }, Some(p)) => {
-                Page::ProjectSessions(self.with_outside(events, tree::project_sessions(events, p, now_ms)))
+                Page::ProjectSessions(tree::project_sessions(events, p, now_ms))
             }
             (Query::ProjectStructure { .. }, Some(p)) => {
                 // Without a live plan the journal's own records of it are the plan (R-031).
@@ -204,19 +235,29 @@ impl<L: Live> Backend<L> {
                 let systems = connect::systems(events).map_err(Refusal::Refused)?;
                 Page::ProjectSettings(ProjectSettings {
                     archived: archive::archived(p, events),
+                    networked: project_facts(events, p).contains(&Fact::Networked),
                     system: projectsystem::current_system(p, events),
                     systems: systems.into_iter().filter(|s| !s.archived).map(|s| s.name).collect(),
                     connections: settings_connections(events, p),
+                    types_not_checked: self.unchecked_types(events, p),
                 })
             }
             (Query::ProjectMetrics { .. }, Some(p)) => {
                 let rules = self.live.rules(p);
-                Page::ProjectMetrics(metrics::lines(events, p, now_ms, &rules)?)
+                let mut lines = metrics::lines(events, p, now_ms, &rules)?;
+                // A table that cannot be built leaves its line not checked.
+                if let Some((requirements, files)) = self.live.main_texts(p)
+                    && let Ok(Some(table)) = table_of(events, p, &requirements, &files)
+                {
+                    metrics::fill_untested(&mut lines, &table);
+                }
+                Page::ProjectMetrics(lines)
             }
             (Query::ProjectVersions { .. }, Some(p)) => {
                 let page = versions::page(events, p).map_err(|e| Refusal::Refused(e.to_string()))?;
                 Page::ProjectVersions(page)
             }
+            (Query::ProjectCoverage { .. }, Some(p)) => Page::ProjectCoverage(coverage(events, &mut self.live, p)?),
             (Query::ProjectLimits { .. }, Some(p)) => Page::ProjectLimits(limits::rows(events, p)?),
             (Query::ProjectMerge { .. }, Some(p)) => Page::ProjectMerge(mergepage::section(core, p)),
             (Query::ProjectAttempt { unit, .. }, Some(p)) => {
@@ -232,9 +273,10 @@ impl<L: Live> Backend<L> {
             (Query::Journal { unit, before_seq, .. }, p) => {
                 Page::Journal(journalpage::page(events, p, unit.as_deref(), *before_seq))
             }
-            (Query::Sessions, _) => {
-                let all = tree::all_sessions(events, now_ms);
-                Page::Sessions(all.into_iter().map(|s| self.with_outside(events, s)).collect())
+            (Query::Sessions, _) => Page::Sessions(tree::all_sessions(events, now_ms)),
+            (Query::OutsideSessions, _) => {
+                let all = unlisted_sessions(events).into_iter();
+                Page::Sessions(all.map(|s| self.with_outside(events, s)).collect())
             }
             (Query::Processes, _) => {
                 let mut machines = self.live.machines(events);
@@ -252,6 +294,10 @@ impl<L: Live> Backend<L> {
             (Query::Devices, _) => {
                 let cards = self.live.device_cards(events);
                 Page::Devices(connect::devices(events, &cards))
+            }
+            (Query::CheckDevice { draft }, _) => {
+                connect::filled(draft)?;
+                Page::DeviceCheck(self.live.check_device(draft)?)
             }
             (Query::Connections, _) => Page::Connections(connect::connections(events)),
             (Query::ConnectionRecords { .. }, Some(p)) => {
@@ -298,7 +344,7 @@ fn start_system(
     instruction: &str,
 ) -> Result<Done, Refusal> {
     if let Some(name) = system {
-        let store = systems_from_journal(core.events_after(0)).map_err(|e| Refusal::Refused(format!("{e:?}")))?;
+        let store = systems_from_journal(core.events_after(0)).map_err(|e| Refusal::Refused(e.to_string()))?;
         let entry = store.get(name);
         let entry = entry.ok_or_else(|| Refusal::Refused(format!("no system {name}")))?;
         if entry.is_archived() {
@@ -354,7 +400,7 @@ impl<L: Live> Pages for Backend<L> {
     }
 
     fn page_later(&mut self, core: &mut Core, query: &Query) -> Option<Later> {
-        self.later_at(core, query, now_ms())
+        self.later_at(core, query)
     }
 
     fn act_later(&mut self, core: &mut Core, action: &Action) -> Option<ActLater> {
@@ -397,10 +443,15 @@ impl<L: Live> Pages for Backend<L> {
                 model,
                 why,
             } => systempage::set_role_model(core, system, role, model, why, now_ms()),
+            Action::ConnectDevice { draft } => {
+                connect::filled(draft)?;
+                let seq = live.connect_device(core, draft)?;
+                Ok(Done { seq: Some(seq) })
+            }
             Action::WithdrawDevice { device } => deviceactions::withdraw(core, &mut self.list, live, device),
             Action::ReconnectDevice { device } => deviceactions::reconnect(core, live, device, now_ms()),
             Action::SetDevicePlaces { device, places } => deviceactions::places(core, device, *places),
-            Action::ConnectEnvironment { name } => deviceactions::connect_env(core, name),
+            Action::ConnectEnvironment { name } => deviceactions::connect_env(core, live, name),
             Action::DisconnectEnvironment { name } => deviceactions::disconnect_env(core, name),
             Action::AddConnection {
                 name,
@@ -430,6 +481,15 @@ impl<L: Live> Pages for Backend<L> {
                 owner_word,
             } => systemactions::copy(core, source, name, owner_word.as_deref()),
             Action::CreateProject { project } => create::create(core, live, project),
+            Action::AddProject {
+                folder,
+                device,
+                connection,
+                system,
+            } => {
+                let seq = live.add_project(core, folder, device, connection, system)?;
+                Ok(Done { seq: Some(seq) })
+            }
             Action::StartSystemSession { system, instruction } => {
                 start_system(core, live, system.as_deref(), instruction)
             }
@@ -468,6 +528,8 @@ impl<L: Live> Pages for Backend<L> {
             Action::SessionCommand { session, command, args } => {
                 sessionactions::command(core, live, session, command, args)
             }
+            Action::InterruptSession { session } => sessionactions::interrupt(core, live, session),
+            Action::CloseSession { session } => sessionactions::close(core, live, session),
             Action::GiveWord {
                 project,
                 kind,
@@ -495,26 +557,76 @@ impl<L: Live> Pages for Backend<L> {
                 let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
                 remarkaction::remark(core, &plan, project, version.as_deref(), text)
             }
+            Action::ReportViolation {
+                project,
+                rule,
+                place,
+                text,
+            } => violationaction::report(core, live, project, rule, place, text),
             Action::ChangeView { project, text } => viewaction::change(core, project, text),
+            Action::PlanItemOutcome {
+                project,
+                unit,
+                outcome,
+                reason,
+                title,
+            } => {
+                let plan = live.plan(project);
+                let plan = plan.or_else(|| from_journal(core.events_after(0), project));
+                let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
+                let plan = with_cuts(&plan, core.events_after(0), project);
+                planoutcome::give(core, &plan, project, unit, outcome, reason, title.as_deref(), now_ms())
+            }
+            Action::SetConnectionChoice {
+                connection,
+                model,
+                effort,
+            } => connectionactions::choose(core, connection, model.as_deref(), effort.as_deref()),
         }
     }
+}
+
+/// The topic gaps of the main branch requirements and the requirements no test names (R-148, R-149).
+fn coverage(events: &[Recorded], live: &mut impl Live, project: &str) -> Result<CoveragePage, Refusal> {
+    let texts = live.main_texts(project);
+    let (requirements, files) =
+        texts.ok_or_else(|| Refusal::Unavailable("no main branch files for this project".to_string()))?;
+    let gaps = gap_topics(events, project, &requirements).map_err(|e| Refusal::Unavailable(e.to_string()))?;
+    let table = table_of(events, project, &requirements, &files).map_err(|e| Refusal::Unavailable(e.to_string()))?;
+    let shown = table.as_ref().map(untested::page);
+    let traced = shown.is_some();
+    let (untested, total, share_percent) = shown.map_or((Vec::new(), 0, 0), |s| (s.untested, s.total, s.share_percent));
+    Ok(CoveragePage {
+        gaps: gaps
+            .into_iter()
+            .map(|(topic, note)| CoverageGap { topic, note })
+            .collect(),
+        untested,
+        total: u32::try_from(total).unwrap_or(u32::MAX),
+        share_percent,
+        traced,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::live::NoLive;
-    use kapel_journal::KAPEL_WIDE;
+    use kapel_env::change::Actor;
+    use kapel_journal::{KAPEL_WIDE, Who};
     use kapel_link::{Folders, MetricFigure, MetricLine, StepState};
     use kapel_metrics::MetricId;
     use kapel_model::Role;
     use kapel_plan::ItemOutcome;
     use kapel_runs::list::Run;
     use kapel_runs::run::{ProjectId, Requirements, RunId, RunKind};
+    use kapel_system::record::Author;
     use kapel_wire::itemoutcome::{OutcomeAsk, record};
     use kapel_wire::planjournal::record_plan_file;
+    use kapel_wire::projectlife::switch_project_system;
     use kapel_wire::settingslog::settings_from_events;
     use kapel_wire::status::record_move_in;
+    use kapel_wire::systemword::{Asked, create_system};
     use kapel_wire::word::words_from_events;
     use serde_json::json;
     use std::path::PathBuf;
@@ -544,6 +656,107 @@ mod tests {
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
         let data = json!({"card": card, "package": package});
         put(core, "project_registered", None, data)
+    }
+
+    /// The main branch: three requirements, a gap line and one test file naming two of them.
+    struct MainBranch;
+
+    impl Live for MainBranch {
+        fn main_texts(&mut self, _project: &str) -> Option<(String, Vec<(String, String)>)> {
+            let mut text = "Gap: performance: ask the owner\n".to_string();
+            for number in 1..=3 {
+                text += &format!("### R-00{number} Name\n- What: a\n- Check: test: a\n");
+            }
+            let file = ("a.rs".to_string(), "// covers: R-001\n// covers: R-002".to_string());
+            Some((text, vec![file]))
+        }
+    }
+
+    #[test]
+    fn the_coverage_page_shows_the_gap_and_the_untested_requirement() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-coverage-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        let setting = "name = 'req_characteristics'\ngroup = 'r'\ndomain = { values = ['off', 'on'] }\n\
+                       default = 'on'\nreason = 'x'";
+        let topics = "kind = 'topics'\n[[topic]]\nname = 'performance'\naliases = []";
+        let mark = "kind = 'test_mark'\nlanguage = 'rust'\nextensions = ['rs']\nmarker = 'covers:'";
+        let element = |id: &str, kind: &str, text: &str| json!({"id": id, "kind": kind, "class": "quality", "topic": "other", "enabled": true, "text": text});
+        let elements = [
+            element("req_characteristics", "setting", setting),
+            element("topics", "data", topics),
+            element("mark", "data", mark),
+        ];
+        let system = serde_json::from_value(json!({
+            "name": "web", "logic": "l", "steps": [], "rules": [], "utilities": [], "hooks": [],
+            "watchers": [], "counters": [], "plan_template": "t",
+            "package": {"version": 1, "elements": elements, "docs": []},
+        }))?;
+        let who = |role| Who {
+            role,
+            session: Some("s1".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "p",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+        switch_project_system(&mut core, "p", who(Role::Owner), "web").map_err(|e| format!("{e:?}"))?;
+        let query = Query::ProjectCoverage { project: "p".into() };
+        let page = Backend::new(MainBranch).page_at(&core, &query, 0);
+        let expected = CoveragePage {
+            gaps: vec![CoverageGap {
+                topic: "performance".into(),
+                note: "ask the owner".into(),
+            }],
+            untested: vec![3],
+            total: 3,
+            share_percent: 33,
+            traced: true,
+        };
+        assert!(
+            matches!(&page, Ok(Page::ProjectCoverage(p)) if *p == expected),
+            "{page:?}"
+        );
+        let unknown = Backend::new(NoLive).page_at(&core, &query, 0);
+        assert!(matches!(unknown, Err(Refusal::Unavailable(_))), "{unknown:?}");
+        let query = Query::ProjectMetrics { project: "p".into() };
+        let filled = Backend::new(MainBranch).page_at(&core, &query, 0);
+        let bare = Backend::new(NoLive).page_at(&core, &query, 0);
+        let (Ok(Page::ProjectMetrics(filled)), Ok(Page::ProjectMetrics(mut bare))) = (filled, bare) else {
+            return Err("no metrics page".into());
+        };
+        let name = MetricId::UntestedRequirementShare.name();
+        let line = bare.iter_mut().find(|l| l.name == name).ok_or("no line")?;
+        let figures: Vec<_> = line.entries.iter().map(|e| e.figure.clone()).collect();
+        assert_eq!(figures, [MetricFigure::NotChecked]);
+        for entry in &mut line.entries {
+            entry.figure = MetricFigure::Share { part: 1, whole: 3 };
+        }
+        assert_eq!(filled, bare);
+        // The second record does not start from the value the first one left: no table can be built.
+        let broken = json!({"level": "project", "name": "req_characteristics", "was": "on", "became": "off",
+            "who": "center", "why": "again"});
+        put(&mut core, "declared_setting_changed", None, broken.clone())?;
+        put(&mut core, "declared_setting_changed", None, broken)?;
+        let coverage = Query::ProjectCoverage { project: "p".into() };
+        let refused = Backend::new(MainBranch).page_at(&core, &coverage, 0);
+        assert!(matches!(refused, Err(Refusal::Unavailable(_))), "{refused:?}");
+        let broken_table = Backend::new(MainBranch).page_at(&core, &query, 0);
+        let bare = Backend::new(NoLive).page_at(&core, &query, 0);
+        let (Ok(Page::ProjectMetrics(shown)), Ok(Page::ProjectMetrics(bare))) = (broken_table, bare) else {
+            return Err("no metrics page".into());
+        };
+        assert_eq!(shown, bare);
+        let line = shown.iter().find(|l| l.name == name).ok_or("no line")?;
+        let figures: Vec<_> = line.entries.iter().map(|e| e.figure.clone()).collect();
+        assert_eq!(figures, [MetricFigure::NotChecked]);
+        Ok(())
     }
 
     #[test]
@@ -808,6 +1021,56 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_item_outcome_through_act_is_recorded_shown_and_a_blank_reason_changes_nothing() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-outcome-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        let mut text = "wave = 1\n".to_string();
+        for n in [1, 2] {
+            text += &format!("[[item]]\nid = 'P-{n}'\ntitle = 'Old {n}'\nparent = ['R-1']\nwave = 1\nview = true\n");
+            text += &format!("[[unit]]\nid = 'U-{n}'\nitem = 'P-{n}'\ntitle = 'T'\nfiles = []\nsize = 1\nwhat = 'w'\n");
+        }
+        let plan = kapel_plan::parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        record_plan_file(&mut core, "p", &plan)?;
+        let ask = |unit: &str, outcome: &str, reason: &str, title: Option<&str>| Action::PlanItemOutcome {
+            project: "p".into(),
+            unit: unit.into(),
+            outcome: outcome.into(),
+            reason: reason.into(),
+            title: title.map(Into::into),
+        };
+        let mut backend = Backend::new(NoLive);
+        let before = core.events_after(0).len();
+        let blank = backend.act(&mut core, &ask("U-1", "defer", "  ", None));
+        assert!(matches!(blank, Err(Refusal::Refused(_))), "{blank:?}");
+        assert_eq!(core.events_after(0).len(), before);
+        backend
+            .act(&mut core, &ask("U-1", "defer", "later", None))
+            .map_err(|e| format!("{e:?}"))?;
+        let new_title = Some("New 2");
+        let over = ask("U-2", "override", "reworded", new_title);
+        backend.act(&mut core, &over).map_err(|e| format!("{e:?}"))?;
+        let kinds: Vec<_> = core.events_after(0)[before..]
+            .iter()
+            .map(|r| r.event().kind.clone())
+            .collect();
+        assert_eq!(kinds, ["owner_word", "item_outcome", "owner_word", "item_outcome"]);
+        let query = Query::ProjectStructure { project: "p".into() };
+        let page = backend.page_at(&core, &query, 0);
+        let Ok(Page::ProjectStructure(structure)) = page else {
+            return Err(format!("{page:?}").into());
+        };
+        let parts = structure.parts.iter().map(|part| {
+            let works: Vec<String> = part.works.iter().map(|w| format!("{} {}", w.id, w.status)).collect();
+            format!("{}: {}", part.name, works.join(", "))
+        });
+        let expected = ["Old 1: P-1 postponed", "New 2: U-2 in_list"];
+        assert_eq!(parts.collect::<Vec<_>>(), expected);
+        Ok(())
+    }
+
+    #[test]
     fn without_any_plan_the_structure_page_a_withdrawal_and_a_remark_are_refused() -> R {
         let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-noplan-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
@@ -952,7 +1215,7 @@ mod tests {
     }
 
     #[test]
-    fn the_outside_sessions_of_the_hook_appear_on_the_sessions_pages() -> R {
+    fn the_outside_sessions_of_the_hook_appear_only_on_their_own_query() -> R {
         let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-outside-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
         let mut core = Core::open(&dir.0.join("j.jsonl"))?;
@@ -967,13 +1230,19 @@ mod tests {
         let mut backend = Backend::new(Outsiders);
         let one = backend.page_at(&core, &Query::ProjectSessions { project: "p".into() }, 0);
         assert!(
-            matches!(&one, Ok(Page::ProjectSessions(s)) if s.outside == expected),
+            matches!(&one, Ok(Page::ProjectSessions(s)) if s.outside.is_empty()),
             "{one:?}"
         );
         let all = backend.page_at(&core, &Query::Sessions, 0);
         assert!(
-            matches!(&all, Ok(Page::Sessions(s)) if s.len() == 1 && s[0].outside == expected),
+            matches!(&all, Ok(Page::Sessions(s)) if s.len() == 1 && s[0].outside.is_empty()),
             "{all:?}"
+        );
+        let outside = backend.page_at(&core, &Query::OutsideSessions, 0);
+        assert!(
+            matches!(&outside, Ok(Page::Sessions(s)) if s.len() == 1 && s[0].outside == expected
+                && s[0].active.is_empty() && s[0].finished.is_empty()),
+            "{outside:?}"
         );
         Ok(())
     }
@@ -1032,6 +1301,11 @@ mod tests {
         std::fs::create_dir_all(&dir.0)?;
         let mut core = Core::open(&dir.0.join("j.jsonl"))?;
         register(&mut core)?;
+        let card = json!({"number": 2, "name": "q", "kind": "new", "package": 1});
+        let data = json!({"card": card, "package": {"version": 1, "elements": [], "docs": []}});
+        let event =
+            json!({"seq": 0, "kind": "project_registered", "project": "q", "who": {"role": "program"}, "data": data});
+        core.record(serde_json::from_value(event)?)?;
         for (project, number) in [("p", "1"), ("q", "2")] {
             let data = json!({
                 "number": number, "device": "d", "folder": "f", "role": "center", "model": "m",
@@ -1048,20 +1322,21 @@ mod tests {
             path: "/x".into(),
         };
         let one = Query::ProjectSessions { project: "p".into() };
-        for (query, jobs) in [(folders.clone(), 1), (one.clone(), 1), (Query::Sessions, 2)] {
+        for (query, jobs) in [(folders.clone(), 1), (Query::OutsideSessions, 2)] {
             let expected = backend.page_at(&core, &query, 5);
             assert!(expected.is_ok(), "{expected:?}");
             let before = backend.live.0.load(Ordering::SeqCst);
-            let later = backend.later_at(&core, &query, 5).ok_or("no later page")?;
+            let later = backend.later_at(&core, &query).ok_or("no later page")?;
             assert_eq!(backend.live.0.load(Ordering::SeqCst), before);
             assert_eq!(later(), expected);
             assert_eq!(backend.live.0.load(Ordering::SeqCst), before + jobs);
         }
         assert!(backend.page_later(&mut core, &folders).is_some());
-        let unknown = Query::ProjectSessions { project: "nope".into() };
-        assert!(backend.page_later(&mut core, &unknown).is_none());
+        for query in [one, Query::Sessions] {
+            assert!(backend.page_later(&mut core, &query).is_none());
+        }
         assert!(backend.page_later(&mut core, &Query::Projects).is_none());
-        for query in [folders, one, Query::Sessions] {
+        for query in [folders, Query::OutsideSessions] {
             assert!(Backend::new(NoLive).page_later(&mut core, &query).is_none());
         }
         Ok(())
@@ -1086,6 +1361,67 @@ mod tests {
             assert_eq!(backend.live.0.load(Ordering::SeqCst), jobs);
         }
         assert!(Backend::new(NoLive).act_later(&mut core, &create("/new")).is_none());
+        Ok(())
+    }
+
+    /// Counts the rechecks of the local device.
+    #[derive(Default)]
+    struct Rechecks(usize);
+
+    impl Live for Rechecks {
+        fn recheck_local(&mut self, _core: &mut Core) {
+            self.0 += 1;
+        }
+    }
+
+    #[test]
+    fn each_connect_of_an_environment_rechecks_the_local_device_once_even_when_refused() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-recheck-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut backend = Backend::new(Rechecks::default());
+        for (name, calls) in [("claude_code", 1), ("no_such_environment", 2)] {
+            let done = backend.act(&mut core, &Action::ConnectEnvironment { name: name.into() });
+            assert_eq!(backend.live.0, calls, "{done:?}");
+        }
+        Ok(())
+    }
+
+    /// Keeps the words of each project it was asked to add, and refuses it.
+    #[derive(Default)]
+    struct Added(Vec<[String; 4]>);
+
+    impl Live for Added {
+        fn add_project(
+            &mut self,
+            _core: &mut Core,
+            folder: &str,
+            device: &str,
+            connection: &str,
+            system: &str,
+        ) -> Result<u64, Refusal> {
+            self.0.push([folder, device, connection, system].map(str::to_string));
+            Err(Refusal::Refused("no repository".to_string()))
+        }
+    }
+
+    #[test]
+    fn an_added_project_reaches_the_hook_and_its_refusal_comes_back() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-add-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut backend = Backend::new(Added::default());
+        let add = Action::AddProject {
+            folder: "f".into(),
+            device: "d".into(),
+            connection: "c".into(),
+            system: "s".into(),
+        };
+        let refused = Err(Refusal::Refused("no repository".to_string()));
+        assert_eq!(backend.act(&mut core, &add), refused);
+        assert_eq!(backend.live.0, [["f", "d", "c", "s"].map(str::to_string)]);
+        let unserved = Backend::new(NoLive).act(&mut core, &add);
+        assert!(matches!(unserved, Err(Refusal::Unavailable(_))), "{unserved:?}");
         Ok(())
     }
 
@@ -1191,6 +1527,62 @@ mod tests {
         Ok(())
     }
 
+    /// Knows the project file of "p": Rust declared and no type signs.
+    struct Declares;
+
+    impl Live for Declares {
+        fn local_project(&mut self, _project: &str) -> Option<kapel_project::localproject::LocalProject> {
+            let head = "name = \"p\"\nplan = \"a\"\nrequirements = \"b\"\nmain_branch = \"main\"\n";
+            let keys =
+                "units_folder = \"u\"\nrequired_systems = [\"linux\"]\nenv_version = \"1\"\nlanguages = [\"rust\"]\n";
+            let role = "model = \"m\"\neffort = \"medium\"\n";
+            let text = format!("{head}{keys}[roles.executor]\n{role}[roles.reviewer]\n{role}");
+            kapel_project::localproject::parse_project(&text).ok()
+        }
+    }
+
+    #[test]
+    fn the_settings_page_names_a_declared_language_without_type_signs() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-types-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        let query = Query::ProjectSettings { project: "p".into() };
+        let page = Backend::new(Declares).page_at(&core, &query, 0);
+        let Ok(Page::ProjectSettings(settings)) = page else {
+            return Err(format!("{page:?}").into());
+        };
+        assert_eq!(settings.types_not_checked, vec!["rust".to_owned()]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_settings_page_shows_the_networked_fact_as_it_is_declared() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-netpage-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        let mut backend = Backend::new(NoLive);
+        let shown = |core: &Core, backend: &mut Backend<NoLive>| -> Result<bool, String> {
+            let page = backend.page_at(core, &Query::ProjectSettings { project: "p".into() }, 0);
+            let Ok(Page::ProjectSettings(settings)) = page else {
+                return Err(format!("{page:?}"));
+            };
+            Ok(settings.networked)
+        };
+        assert!(!shown(&core, &mut backend)?);
+        for value in [true, false] {
+            let action = Action::SetNetworked {
+                project: "p".into(),
+                value,
+            };
+            let done = backend.act(&mut core, &action);
+            assert!(matches!(done, Ok(Done { seq: Some(_) })), "{done:?}");
+            assert_eq!(shown(&core, &mut backend)?, value);
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_step_word_reaches_the_journal_and_an_unknown_step_is_refused() -> Result<(), Box<dyn std::error::Error>> {
         let dir = std::env::temp_dir().join(format!("kapel-pages-backend-step-{}", std::process::id()));
@@ -1213,6 +1605,61 @@ mod tests {
             "{refused:?}"
         );
         std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_connection_choice_through_act_shows_on_both_pages_and_a_bad_effort_changes_nothing() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-choice-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        core.record(kapel_system::connection::added_event(&Connection {
+            name: "a".into(),
+            harness: "claude_code".into(),
+            login: "a".into(),
+            device: "d1".into(),
+        }))?;
+        let mut backend = Backend::new(NoLive);
+        let set = Action::SetProjectConnections {
+            project: "p".into(),
+            connections: vec!["a".into()],
+            primary: "a".into(),
+        };
+        let set = backend.act(&mut core, &set);
+        assert!(set.is_ok(), "{set:?}");
+        let choice = |name: &str, model: &str, effort: &str| Action::SetConnectionChoice {
+            connection: name.into(),
+            model: Some(model.into()),
+            effort: Some(effort.into()),
+        };
+        for name in ["a", "claude_code"] {
+            let done = backend.act(&mut core, &choice(name, "opus", "high"));
+            assert!(matches!(done, Ok(Done { seq: Some(_) })), "{done:?}");
+        }
+        let shown = |core: &Core, backend: &mut Backend<NoLive>| -> Result<Vec<(String, String)>, String> {
+            let settings = backend.page_at(core, &Query::ProjectSettings { project: "p".into() }, 0);
+            let Ok(Page::ProjectSettings(settings)) = settings else {
+                return Err(format!("{settings:?}"));
+            };
+            let page = backend.page_at(core, &Query::Connections, 0);
+            let Ok(Page::Connections(rows)) = page else {
+                return Err(format!("{page:?}"));
+            };
+            let settings = settings.connections.iter().filter(|r| r.name == "a");
+            let rows = rows.iter().filter(|r| r.name == "claude_code");
+            let both = settings
+                .map(|r| (r.model.clone(), r.effort.clone()))
+                .chain(rows.map(|r| (r.model.clone(), r.effort.clone())));
+            Ok(both.collect())
+        };
+        let expected = vec![("opus".to_string(), "high".to_string()); 2];
+        assert_eq!(shown(&core, &mut backend)?, expected);
+        let before = core.events_after(0).len();
+        let refused = backend.act(&mut core, &choice("claude_code", "other", "extreme"));
+        assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
+        assert_eq!(core.events_after(0).len(), before);
+        assert_eq!(shown(&core, &mut backend)?, expected);
         Ok(())
     }
 

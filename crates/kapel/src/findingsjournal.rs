@@ -7,21 +7,26 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use kapel_core::core::Core;
 use kapel_gate::place::{Finding, Place, findings};
-use kapel_gate::steps::Gate;
-use kapel_runs::local::{Limiter, Step, run_gate_report};
+use kapel_gate::steps::{Gate, StepResult, outcome_of};
+use kapel_gate::testoutcome::parse_outcomes;
+use kapel_model::RunOutcome;
+use kapel_runs::local::{Limiter, Step, Unstarted, run_gate_report};
 use kapel_runs::sandbox::Sandbox;
 use serde_json::{Value, json};
 
 use crate::feed::write;
 use crate::gatejob::SYSTEM_CHECK;
+use crate::gatenotice;
+use crate::quarantineact::quarantine_unstable;
 use crate::recover::program_event;
-use crate::stepoutput::run_step;
+use crate::stepoutput::{run_step, tail};
 
-/// Where each system check of a gate leaves its output: in the clone, outside its work tree.
-const OUTPUT: &str = ".git/kapel-check-output";
-
-/// [`OUTPUT`] as the Windows command shell takes it.
-const WINDOWS_OUTPUT: &str = r".git\kapel-check-output";
+/// Where the step of a gate at `index` leaves its output: in the clone, outside its work tree;
+/// on Windows as the command shell takes it.
+fn output_of(windows: bool, index: usize) -> String {
+    let slash = if windows { '\\' } else { '/' };
+    format!(".git{slash}kapel-step-output-{index}")
+}
 
 /// Where the Windows read of the output leaves its copy.
 const WINDOWS_COPY: &str = r".git\kapel-check-copy";
@@ -29,17 +34,30 @@ const WINDOWS_COPY: &str = r".git\kapel-check-copy";
 /// How much of the end of that copy is read.
 const COPY_BYTES: u64 = 16 * 1024;
 
-/// `steps` where each system check sends both its streams to [`OUTPUT`]; its exit code stays.
+/// How much of the end of the output of a red step is journaled.
+const ENDED_BYTES: u64 = 4 * 1024;
+
+/// Stands for the output of a red step that cannot be read.
+const UNREADABLE: &str = "the output of the step could not be read";
+
+/// How much of the end of the output of a step is read for test outcomes.
+const OUTCOME_BYTES: u64 = 256 * 1024;
+
+/// How the journaled output of a step that did not start begins.
+pub(crate) const NOT_STARTED: &str = "step did not start: ";
+
+/// `steps` where each step sends both its streams to its own file of [`output_of`]; its exit code stays.
 pub(crate) fn keeping_output(steps: Vec<Step>) -> Vec<Step> {
     keeping_output_on(cfg!(windows), steps)
 }
 
 fn keeping_output_on(windows: bool, mut steps: Vec<Step>) -> Vec<Step> {
-    for step in steps.iter_mut().filter(|step| step.name.starts_with(SYSTEM_CHECK)) {
+    for (index, step) in steps.iter_mut().enumerate() {
+        let output = output_of(windows, index);
         step.run = if windows {
-            windows_keeping(&step.run)
+            windows_keeping(&step.run, &output)
         } else {
-            format!("exec > {OUTPUT} 2>&1\n{}", step.run)
+            format!("exec > {output} 2>&1\n{}", step.run)
         };
     }
     steps
@@ -48,7 +66,7 @@ fn keeping_output_on(windows: bool, mut steps: Vec<Step>) -> Vec<Step> {
 /// One line of `cmd.exe` that runs `script` in a `cmd.exe` of its own, with both streams kept.
 /// Every character the outer shell would act on is escaped, so the inner one gets the script as
 /// it is, and its exit code is that of the line. More lines than one stay more, so do not run.
-fn windows_keeping(script: &str) -> String {
+fn windows_keeping(script: &str, output: &str) -> String {
     let mut escaped = String::new();
     for next in script.trim_end().chars() {
         if r#"()<>&|^""#.contains(next) {
@@ -56,16 +74,17 @@ fn windows_keeping(script: &str) -> String {
         }
         escaped.push(next);
     }
-    format!(r#"cmd.exe /d /s /c ^"{escaped}^" > {WINDOWS_OUTPUT} 2>&1"#)
+    format!(r#"cmd.exe /d /s /c ^"{escaped}^" > {output} 2>&1"#)
 }
 
-/// The step that reads the kept output; on Windows into [`WINDOWS_COPY`], as a step there hands
-/// no output back.
-fn read_step(windows: bool) -> Step {
+/// The step that reads the output kept by the step at `index`; on Windows into [`WINDOWS_COPY`],
+/// as a step there hands no output back.
+fn read_step(windows: bool, index: usize) -> Step {
+    let output = output_of(windows, index);
     let run = if windows {
-        format!("type {WINDOWS_OUTPUT} > {WINDOWS_COPY}")
+        format!("type {output} > {WINDOWS_COPY}")
     } else {
-        format!("cat {OUTPUT}")
+        format!("cat {output}")
     };
     Step {
         name: "findings".to_owned(),
@@ -75,10 +94,10 @@ fn read_step(windows: bool) -> Step {
     }
 }
 
-/// The end of the kept output, read by a step in `sandbox`; `None` if it cannot be had.
-fn kept_output(folder: &Path, limiter: &Limiter, sandbox: &Sandbox) -> Option<String> {
+/// The end of the output kept by the step at `index`, read by a step in `sandbox`; `None` if it cannot be had.
+fn kept_output(folder: &Path, index: usize, limiter: &Limiter, sandbox: &Sandbox) -> Option<String> {
     if !cfg!(windows) {
-        let ended = run_step(folder, read_step(false), limiter, sandbox);
+        let ended = run_step(folder, read_step(false, index), limiter, sandbox);
         return (ended.exit == Some(0)).then(|| ended.output.unwrap_or_default());
     }
     let copy = folder.join(WINDOWS_COPY);
@@ -86,7 +105,7 @@ fn kept_output(folder: &Path, limiter: &Limiter, sandbox: &Sandbox) -> Option<St
     if fs::remove_file(&copy).is_err() && copy.symlink_metadata().is_ok() {
         return None;
     }
-    let run = run_gate_report(folder, &[read_step(true)], limiter, sandbox);
+    let run = run_gate_report(folder, &[read_step(true, index)], limiter, sandbox);
     // A link could lead out of the sandbox, so only a regular file is read.
     if run.gate.steps.first()?.exit != Some(0) || !copy.symlink_metadata().ok()?.is_file() {
         return None;
@@ -99,32 +118,62 @@ fn kept_output(folder: &Path, limiter: &Limiter, sandbox: &Sandbox) -> Option<St
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// What one red system check found in a commit of a unit.
-pub(crate) struct CheckFindings {
+/// What a gate thread tells the journal.
+pub(crate) enum Told {
+    Findings(CheckFindings),
+    /// A step that ended red or with no result, with the end of its output.
+    Ended(StepEnd),
+    /// A test outcome line of a step, with the commit as its input (R-150).
+    Outcome(TestOutcome),
+}
+
+/// One outcome of a test in the gate of a commit.
+pub(crate) struct TestOutcome {
     unit: String,
     commit: String,
-    check: String,
-    findings: Vec<Finding>,
+    test: String,
+    pass: bool,
+}
+
+/// How a step of the gate of a commit ended, and the end of its output.
+pub(crate) struct StepEnd {
+    unit: String,
+    commit: String,
+    step: String,
+    exit: Option<i32>,
+    tail: String,
+}
+
+/// What one red system check found in a commit of a unit.
+pub(crate) struct CheckFindings {
+    pub(crate) unit: String,
+    pub(crate) commit: String,
+    pub(crate) check: String,
+    pub(crate) findings: Vec<Finding>,
 }
 
 /// Reads the end of the output that the red system check of `gate`, if there is one, left in the
 /// gate's clone, and sends the findings in it. No check runs again.
 pub(crate) fn tell(
-    to: &Sender<CheckFindings>,
+    to: &Sender<Told>,
     (unit, commit): (&str, &str),
     folder: &Path,
     gate: &Gate,
     limiter: &Limiter,
     sandbox: &Sandbox,
 ) {
-    let failed = gate.failed_steps();
-    let Some(check) = failed.iter().find_map(|name| name.strip_prefix(SYSTEM_CHECK)) else {
+    let red = |step: &StepResult| outcome_of(step.exit) == RunOutcome::Red;
+    let Some((index, check)) = (gate.steps.iter().enumerate()).find_map(|(index, step)| {
+        Some(index)
+            .zip(step.name.strip_prefix(SYSTEM_CHECK))
+            .filter(|_| red(step))
+    }) else {
         return;
     };
     // Read inside the sandbox, so a link left there leads nowhere outside; nothing to prepare.
     let mut sandbox = sandbox.clone();
     sandbox.prepare.clear();
-    let Some(output) = kept_output(folder, limiter, &sandbox) else {
+    let Some(output) = kept_output(folder, index, limiter, &sandbox) else {
         eprintln!("kapel: no findings of the check {check:?}: its output cannot be had");
         return;
     };
@@ -134,18 +183,73 @@ pub(crate) fn tell(
     }
     let (unit, commit, check) = (unit.to_owned(), commit.to_owned(), check.to_owned());
     // A feed that is gone journals nothing any more.
-    drop(to.send(CheckFindings {
+    drop(to.send(Told::Findings(CheckFindings {
         unit,
         commit,
         check,
         findings,
-    }));
+    })));
+}
+
+/// Sends the end of the output of each step of `gate` that ended red or with no result, kept in the
+/// clone `folder`; a step that did not start has the text of the limiter in place of the output, and
+/// one whose kept output is no regular file that can be read has [`UNREADABLE`]. A step with no
+/// result and no output after the first one that is not green is taken as never run and not sent.
+pub(crate) fn tell_ends(
+    to: &Sender<Told>,
+    (unit, commit): (&str, &str),
+    folder: &Path,
+    (gate, unstarted): (&Gate, &[Unstarted]),
+) {
+    let first = gate.steps.iter().position(|step| step.exit != Some(0));
+    for (index, step) in gate.steps.iter().enumerate().filter(|(_, step)| step.exit != Some(0)) {
+        let missed = unstarted
+            .iter()
+            .find(|missed| step.exit.is_none() && missed.step == step.name);
+        let tail = match missed {
+            Some(missed) => format!("{NOT_STARTED}{}", missed.text),
+            None => match tail(&folder.join(output_of(cfg!(windows), index)), ENDED_BYTES) {
+                Ok(tail) => tail,
+                // The gate stopped before this step: it is planned only.
+                Err(_) if step.exit.is_none() && first != Some(index) => continue,
+                Err(_) => UNREADABLE.to_owned(),
+            },
+        };
+        let (unit, commit, step, exit) = (unit.to_owned(), commit.to_owned(), step.name.clone(), step.exit);
+        // A feed that is gone journals nothing any more.
+        drop(to.send(Told::Ended(StepEnd {
+            unit,
+            commit,
+            step,
+            exit,
+            tail,
+        })));
+    }
+}
+
+/// Sends each test outcome line in the kept output of each step of `gate` in the clone `folder`.
+pub(crate) fn tell_outcomes(to: &Sender<Told>, (unit, commit): (&str, &str), folder: &Path, gate: &Gate) {
+    for index in 0..gate.steps.len() {
+        let Ok(text) = tail(&folder.join(output_of(cfg!(windows), index)), OUTCOME_BYTES) else {
+            continue;
+        };
+        for (test, pass) in parse_outcomes(&text) {
+            let (unit, commit) = (unit.to_owned(), commit.to_owned());
+            // A feed that is gone journals nothing any more.
+            drop(to.send(Told::Outcome(TestOutcome {
+                unit,
+                commit,
+                test,
+                pass,
+            })));
+        }
+    }
 }
 
 /// The findings the gate threads of one feed have sent and that wait for the journal.
 pub(crate) struct FindingsJournal {
-    sender: Sender<CheckFindings>,
-    receiver: Receiver<CheckFindings>,
+    sender: Sender<Told>,
+    receiver: Receiver<Told>,
 }
 
 impl Default for FindingsJournal {
@@ -156,19 +260,52 @@ impl Default for FindingsJournal {
 }
 
 impl FindingsJournal {
-    pub(crate) fn sender(&self) -> Sender<CheckFindings> {
+    pub(crate) fn sender(&self) -> Sender<Told> {
         self.sender.clone()
     }
 
-    /// Journals an event check_findings for each red check sent so far; the journal replaces secrets.
+    /// Journals an event check_findings for each red check and gate_step_output for each red step
+    /// sent so far; the journal replaces secrets.
     pub(crate) fn record(&self, core: &mut Core, project: &str) {
-        for found in self.receiver.try_iter() {
+        let mut tested = false;
+        for told in self.receiver.try_iter() {
+            let found = match told {
+                Told::Findings(found) => found,
+                Told::Outcome(one) => {
+                    let data = json!({"test": one.test, "input": one.commit, "pass": one.pass});
+                    let mut event = program_event(project, "test_outcome", Some(&one.unit));
+                    event.data = Some(data);
+                    event.commit = Some(one.commit);
+                    write(core, event);
+                    tested = true;
+                    continue;
+                }
+                Told::Ended(end) => {
+                    let data = json!({"step": end.step, "exit": end.exit, "output": end.tail});
+                    let mut event = program_event(project, "gate_step_output", Some(&end.unit));
+                    event.data = Some(data);
+                    event.commit = Some(end.commit);
+                    // The output of the recorded event has the secrets replaced.
+                    match core.record(event) {
+                        Ok(recorded) => {
+                            let data = recorded.event().data.clone().unwrap_or_default();
+                            let output = data["output"].as_str().unwrap_or_default();
+                            gatenotice::tell(core, project, &end.unit, &end.step, end.exit, output);
+                        }
+                        Err(error) => eprintln!("kapel: an event is not recorded: {error}"),
+                    }
+                    continue;
+                }
+            };
             let places: Vec<Value> = found.findings.iter().map(data_of).collect();
             let data = json!({"check": found.check, "findings": places});
             let mut event = program_event(project, "check_findings", Some(&found.unit));
             event.data = Some(data);
             event.commit = Some(found.commit);
             write(core, event);
+        }
+        if tested && let Err(error) = quarantine_unstable(core, project) {
+            eprintln!("kapel: no quarantine of unstable tests: {error}");
         }
     }
 }
@@ -221,6 +358,137 @@ mod tests {
         assert_eq!(found[0].data, Some(json!({"check": "size", "findings": places})));
         Ok(())
     }
+
+    #[test]
+    fn a_red_step_and_a_step_without_result_journal_their_output_and_a_green_one_not()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-findings", "ends")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let journal = FindingsJournal::default();
+        std::fs::create_dir(dir.join(".git"))?;
+        let step = |name: &str, run: &str| Step {
+            name: name.to_owned(),
+            run: run.to_owned(),
+            heavy: false,
+            timeout_secs: 30,
+        };
+        let long = "printf '%05000d' 0; echo end; exit 1";
+        for steps in [
+            vec![step("fmt", "echo fine"), step("test", long)],
+            vec![step("unit check", "echo cut; kill -9 $$")],
+            vec![step("fmt", "echo fine"), step("unit check", "echo fine")],
+        ] {
+            let gate = run_gate_report(&dir, &keeping_output(steps), &Limiter::default(), &Sandbox::default()).gate;
+            tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate, &[]));
+        }
+        journal.record(&mut core, "demo");
+        let events = core.events_after(0).iter().map(|recorded| recorded.event());
+        let ended: Vec<_> = events.filter(|event| event.kind == "gate_step_output").collect();
+        assert_eq!(ended.len(), 2);
+        assert_eq!(ended[0].commit.as_deref(), Some("abc"));
+        let first = ended[0].data.clone().unwrap_or_default();
+        assert_eq!((&first["step"], &first["exit"]), (&json!("test"), &json!(1)));
+        let text = first["output"].as_str().unwrap_or_default();
+        assert_eq!(text.len(), 4096);
+        assert!(text.ends_with("0end\n"));
+        let second = ended[1].data.clone().unwrap_or_default();
+        assert_eq!(second, json!({"step": "unit check", "exit": null, "output": "cut\n"}));
+        Ok(())
+    }
+
+    #[test]
+    fn a_step_that_did_not_start_journals_the_marker_and_the_limiter_text() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-findings", "unstarted")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let journal = FindingsJournal::default();
+        let gate = Gate {
+            steps: vec![StepResult {
+                name: "test".to_owned(),
+                exit: None,
+            }],
+        };
+        let missed = Unstarted {
+            step: "test".to_owned(),
+            text: "limiter: no scope\n".to_owned(),
+        };
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate, &[missed]));
+        journal.record(&mut core, "demo");
+        let events = core.events_after(0).iter().map(|recorded| recorded.event());
+        let ended: Vec<_> = events.filter(|event| event.kind == "gate_step_output").collect();
+        assert_eq!(ended.len(), 1);
+        let output = "step did not start: limiter: no scope\n";
+        assert_eq!(
+            ended[0].data,
+            Some(json!({"step": "test", "exit": null, "output": output}))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_limiter_that_fails_before_the_step_gives_no_result_and_its_text() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-findings", "limiter-fails")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let journal = FindingsJournal::default();
+        std::fs::create_dir(dir.join(".git"))?;
+        std::fs::write(dir.join("fail.sh"), "echo 'limiter: no scope' >&2\nexit 1\n")?;
+        let limiter = Limiter {
+            prefix: vec!["bash".to_owned(), "fail.sh".to_owned()],
+            ..Limiter::default()
+        };
+        let step = Step {
+            name: "test".to_owned(),
+            run: "echo hi".to_owned(),
+            heavy: true,
+            timeout_secs: 30,
+        };
+        let run = run_gate_report(&dir, &keeping_output(vec![step]), &limiter, &Sandbox::default());
+        assert_eq!(run.gate.outcome(), RunOutcome::NoResult);
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&run.gate, &run.unstarted));
+        journal.record(&mut core, "demo");
+        let events = core.events_after(0).iter().map(|recorded| recorded.event());
+        let ended: Vec<_> = events.filter(|event| event.kind == "gate_step_output").collect();
+        assert_eq!(ended.len(), 1);
+        let output = "step did not start: limiter: no scope\n";
+        assert_eq!(
+            ended[0].data,
+            Some(json!({"step": "test", "exit": null, "output": output}))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_outcome_line_journals_a_test_outcome_with_the_commit_as_input() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-findings", "outcomes")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let journal = FindingsJournal::default();
+        std::fs::create_dir(dir.join(".git"))?;
+        for line in ["fail", "pass"] {
+            let step = Step {
+                name: "tests".to_owned(),
+                run: format!("echo 'test-outcome: t1 | {line}'"),
+                heavy: false,
+                timeout_secs: 30,
+            };
+            let gate = run_gate_report(
+                &dir,
+                &keeping_output(vec![step]),
+                &Limiter::default(),
+                &Sandbox::default(),
+            )
+            .gate;
+            tell_outcomes(&journal.sender(), ("U-1", "abc"), &dir, &gate);
+        }
+        journal.record(&mut core, "demo");
+        let events = core.events_after(0).iter().map(|recorded| recorded.event());
+        let found: Vec<_> = events.filter(|event| event.kind == "test_outcome").collect();
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].commit.as_deref(), Some("abc"));
+        assert_eq!(
+            found[0].data,
+            Some(json!({"test": "t1", "input": "abc", "pass": false}))
+        );
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -237,18 +505,19 @@ mod line_tests {
     }
 
     #[test]
-    fn a_windows_system_check_is_one_line_that_keeps_both_streams() {
+    fn a_windows_step_is_one_line_that_keeps_both_streams() {
         let check = format!("{SYSTEM_CHECK}size");
         let steps = vec![step("tests", "a & b"), step(&check, "a \"b|c\" && (d <e >f ^g)\r\n")];
         let built = keeping_output_on(true, steps);
-        assert_eq!(built[0].run, "a & b");
-        let line = r#"cmd.exe /d /s /c ^"a ^"b^|c^" ^&^& ^(d ^<e ^>f ^^g^)^" > .git\kapel-check-output 2>&1"#;
+        let plain = r#"cmd.exe /d /s /c ^"a ^& b^" > .git\kapel-step-output-0 2>&1"#;
+        assert_eq!(built[0].run, plain);
+        let line = r#"cmd.exe /d /s /c ^"a ^"b^|c^" ^&^& ^(d ^<e ^>f ^^g^)^" > .git\kapel-step-output-1 2>&1"#;
         assert_eq!(built[1].run, line);
         let two = keeping_output_on(true, vec![step(&check, "a\nb")]);
         assert!(two[0].run.contains('\n'));
-        let read = r"type .git\kapel-check-output > .git\kapel-check-copy";
-        assert_eq!(read_step(true).run, read);
-        assert_eq!(read_step(false).run, "cat .git/kapel-check-output");
+        let read = r"type .git\kapel-step-output-2 > .git\kapel-check-copy";
+        assert_eq!(read_step(true, 2).run, read);
+        assert_eq!(read_step(false, 2).run, "cat .git/kapel-step-output-2");
     }
 
     #[cfg(windows)]
@@ -264,8 +533,8 @@ mod line_tests {
             command.current_dir(&*dir).status()
         };
         let script = r#"echo "a & (b)"& (echo err)>&2& exit 3"#;
-        assert_eq!(shell(&windows_keeping(script))?.code(), Some(3));
-        assert_eq!(shell(&read_step(true).run)?.code(), Some(0));
+        assert_eq!(shell(&windows_keeping(script, &output_of(true, 0)))?.code(), Some(3));
+        assert_eq!(shell(&read_step(true, 0).run)?.code(), Some(0));
         let copy = fs::read_to_string(dir.join(WINDOWS_COPY))?;
         assert_eq!(copy.lines().collect::<Vec<_>>(), [r#""a & (b)""#, "err"]);
         Ok(())

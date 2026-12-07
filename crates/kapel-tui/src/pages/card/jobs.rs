@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::data::processes::{Job, JobState};
 use crate::data::sessions::{SessionInfo, SessionState};
-use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, info, item, text};
+use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, item, text};
 use crate::draw::view::View;
 use crate::pages::processes::{run, state_text, state_width};
 use crate::pages::{Page, PageImpl, Win};
@@ -38,6 +38,13 @@ fn live<'a>(jobs: &'a [Job], project: &str) -> Vec<&'a Job> {
     live
 }
 
+/// The done and failed jobs of the project, in journal order: the selectable rows after the live ones.
+fn finished<'a>(jobs: &'a [Job], project: &str) -> Vec<&'a Job> {
+    jobs.iter()
+        .filter(|j| j.project == project && !j.state.live())
+        .collect()
+}
+
 /// The heading and the column names of one of the two lists.
 fn heading(title: &str, table: &Table) -> [Row; 2] {
     let keys = [
@@ -66,8 +73,7 @@ fn job_rows(jobs: &[Job], project: &str, under: impl Fn(&Job) -> Vec<Row>) -> Ve
     rows.push(blank());
     rows.extend(heading("card.head_job_journal", &table));
     let before = rows.len();
-    let finished = jobs.iter().filter(|j| j.project == project && !j.state.live());
-    rows.extend(finished.map(|j| info(cells(j)).t(&table)));
+    rows.extend(finished(jobs, project).into_iter().map(|j| item(cells(j)).t(&table)));
     if rows.len() == before {
         rows.push(text(t("card.no_job_journal")));
     }
@@ -84,6 +90,12 @@ fn session_of(jobs: &[Job], sessions: &[SessionInfo], project: &str, sel: usize)
 /// The selected live job unless it is a merge: without a session it opens in place.
 fn plain_job<'a>(jobs: &'a [Job], project: &str, sel: usize) -> Option<&'a Job> {
     live(jobs, project).get(sel).copied().filter(|j| !j.merge)
+}
+
+/// The selected journal job: only a selection past the live rows reaches the journal.
+fn journal_job<'a>(jobs: &'a [Job], project: &str, sel: usize) -> Option<&'a Job> {
+    let index = sel.checked_sub(live(jobs, project).len())?;
+    finished(jobs, project).get(index).copied()
 }
 
 /// The tab.
@@ -109,6 +121,9 @@ impl PageImpl for Jobs {
             app.open_session(&id);
         } else if let Some(job) = plain_job(&jobs, name, win.sel) {
             run::toggle(app, job);
+        } else if let Some(job) = journal_job(&jobs, name, win.sel) {
+            let (project, run) = (name.clone(), job.id.clone());
+            app.open(Page::Run { project, run });
         }
     }
 }
@@ -133,8 +148,10 @@ mod tests {
     fn done_and_failed_jobs_are_only_in_the_journal() {
         let jobs = sample_app().source.jobs();
         let rows = job_rows(&jobs, "shop-bot", |_| Vec::new());
-        assert_eq!(numbers(&rows, Kind::Item), ["206", "209", "210", "207", "208"]);
-        assert_eq!(numbers(&rows, Kind::Info), ["204", "203"]);
+        assert_eq!(
+            numbers(&rows, Kind::Item),
+            ["206", "209", "210", "207", "208", "204", "203"]
+        );
         let empty = job_rows(&jobs, "kapel", |_| Vec::new());
         assert_eq!(empty[2].cells[0].text, t("card.no_jobs"));
         assert_eq!(empty[6].cells[0].text, t("card.no_job_journal"));
@@ -183,6 +200,52 @@ mod tests {
         let plain = |sel| plain_job(&jobs, "shop-bot", sel).map(|j| j.id.as_str());
         assert_eq!(plain(1), Some("209"));
         assert_eq!(plain(2), None, "a merge");
+    }
+
+    #[test]
+    fn enter_on_a_finished_row_opens_its_run_page() {
+        let mut app = sample_app();
+        app.project_page("shop-bot", 3);
+        let live = app
+            .source
+            .jobs()
+            .iter()
+            .filter(|j| j.project == "shop-bot" && j.state.live())
+            .count();
+        let downs = vec![KeyCode::Down; live + 1];
+        press(&mut app, &downs);
+        press(&mut app, &[KeyCode::Enter]);
+        let top = app.win().map(|w| w.page.clone());
+        let (project, run) = ("shop-bot".to_owned(), "203".to_owned());
+        assert_eq!(top, Some(Page::Run { project, run }));
+    }
+
+    #[test]
+    fn a_live_merge_row_without_a_session_is_not_a_journal_job() {
+        let mut jobs = sample_app().source.jobs();
+        jobs.retain(|j| j.project == "shop-bot");
+        for job in jobs.iter_mut().filter(|j| j.merge) {
+            job.session = None;
+        }
+        let live = live(&jobs, "shop-bot").len();
+        let at = self::live(&jobs, "shop-bot").iter().position(|j| j.merge);
+        let sel = at.unwrap_or(live);
+        assert!(at.is_some());
+        assert_eq!(session_of(&jobs, &[], "shop-bot", sel), None);
+        assert!(plain_job(&jobs, "shop-bot", sel).is_none());
+        assert!(journal_job(&jobs, "shop-bot", sel).is_none());
+        assert_eq!(journal_job(&jobs, "shop-bot", live).map(|j| j.id.as_str()), Some("204"));
+    }
+
+    #[test]
+    fn a_stub_journal_row_is_selectable_with_the_state_rightmost() {
+        let mut jobs = sample_app().source.jobs();
+        jobs.retain(|j| j.id == "204");
+        let rows = job_rows(&jobs, "shop-bot", |_| Vec::new());
+        let lines = drawn(&rows);
+        assert_eq!(rows.iter().filter(|r| r.kind == Kind::Item).count(), 1);
+        assert!(lines.iter().any(|l| l.ends_with(&JobState::Done.label())), "{lines:?}");
+        assert_eq!(finished(&jobs, "shop-bot").len(), 1);
     }
 
     #[test]

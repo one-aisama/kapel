@@ -2,6 +2,7 @@
 
 use crate::base::draft_in;
 use crate::centerapply::ApplyError;
+use crate::centerfacts::NO_SHELL;
 use crate::centergap::{record_gaps, split_lines};
 use crate::research::record_asked;
 use kapel_core::core::Core;
@@ -43,7 +44,8 @@ pub fn prompt(report: &Report) -> String {
     format!(
         "A report of kind {} came in. Read it; if it shows a gap in the rules or needs research, begin your final \
          text with lines `GAP: {{\"title\":\"..\",\"rule\":\"R-NNN\"}}` or `RESEARCH: {{\"question\":\"..\",\
-         \"relies_on\":\"P-NNN or R-NNN\"}}`; the rest of the text is not used.\n{}",
+         \"relies_on\":\"P-NNN or R-NNN\"}}`; in a GAP line the rule is `R-` and three digits taken from the \
+         requirements (for example R-014), never a name or a word; a gap in no numbered rule is not written as a GAP; the rest of the text is not used.\n{NO_SHELL}\n{}",
         report.kind, report.text
     )
 }
@@ -81,4 +83,27 @@ pub fn settle(
         })
     };
     record_read(core, project, session, report, applied.err().as_deref());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_prompt_says_how_a_gap_rule_is_written() {
+        let report = Report {
+            seq: 1,
+            kind: "subcenter_report".to_string(),
+            text: "the text".to_string(),
+        };
+        let text = prompt(&report);
+        assert!(text.contains("`R-` and three digits"), "{text}");
+        assert!(text.contains("never a name or a word"), "{text}");
+        assert!(
+            text.contains("a gap in no numbered rule is not written as a GAP"),
+            "{text}"
+        );
+        assert!(text.contains(NO_SHELL), "{text}");
+        assert!(text.ends_with("the text"), "{text}");
+    }
 }

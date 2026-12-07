@@ -1,15 +1,24 @@
 //! Template step evidence read from the project folder and checked for the journal (R-109, R-023).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
-use crate::projectfiles::load_project_or;
-use crate::wire_basereview::review_requirements;
-use crate::wire_skeleton::run_skeleton;
+use crate::asvsgaps::{gaps, level_of, links};
+use crate::basereviewrounds::{STRUCTURE_FAILED, at_limit, failed_rounds, structure_failed_rounds};
+use crate::knownredstart::{STEP_RED, excuse_tests};
+use crate::projectfiles::{load_project_or, read_local};
+use crate::skeletonknown::excuse;
+use crate::wire_basereview::{requirements_ask, review_journaled, structure_ask};
+use crate::wire_rebaseline::view_waiting;
+use crate::wire_skeleton::{run_skeleton, signed_languages};
+use kapel_env::class::{Class, ElementKind};
+use kapel_env::declared::Value;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::outcome::RunOutcome;
+use kapel_plan::Unit;
 use kapel_project::description::Description;
+use kapel_project::projectsystem::current_system;
 use kapel_project::retelling::Retelling;
 use kapel_project::skeletongate::derive_gate;
 use kapel_project::stack::StackRecord;
@@ -19,20 +28,124 @@ use kapel_project::structure::Structure;
 use kapel_project::template::Step;
 use kapel_reqs::form;
 use kapel_runs::local::Limiter;
+use kapel_sessions::NewEvent;
+use kapel_wire::checkcmd::startable;
+use kapel_wire::declaredvalue::effective_settings;
 use kapel_wire::planrebuild::from_journal;
+use kapel_wire::reqtopics::uncovered_topics;
+use kapel_wire::reqwording;
+use kapel_wire::rulegate::applies;
 use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::skeletonchecks::skeleton_checks;
+use kapel_wire::systemword::systems_from_journal;
 use kapel_wire::word::words_from_events;
 use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 use sha2::{Digest, Sha256};
+use toml_edit::{Array, DocumentMut, Item};
 
 /// Reads and parses a file of .kapel/template/; the error names its path.
-fn evidence_file<T>(repo: &Path, name: &str, parse: fn(&str) -> Result<T, toml::de::Error>) -> Result<T, String> {
+pub(crate) fn evidence_file<T>(
+    repo: &Path,
+    name: &str,
+    parse: fn(&str) -> Result<T, toml::de::Error>,
+) -> Result<T, String> {
     let path = repo.join(".kapel/template").join(name);
     let named = |error: String| format!("{}: {error}", path.display());
     let text = std::fs::read_to_string(&path).map_err(|error| named(error.to_string()))?;
     parse(&text).map_err(|error| named(error.to_string()))
 }
+
+/// The form check of the requirements with the lists of the project's system for the chosen stack and the project's languages; the
+/// built-in check when the system gives no list (R-146).
+pub(crate) fn form_report(
+    events: &[Recorded],
+    project: &str,
+    repo: &Path,
+    requirements: &str,
+) -> Result<form::Report, String> {
+    let record = evidence_file(repo, "stack.toml", toml::from_str::<StackRecord>).ok();
+    let words = words_from_events(events);
+    let chosen = record.as_ref().and_then(|record| record.chosen(project, &words));
+    let mut stacks = read_local(repo)?.1.languages;
+    stacks.extend(chosen.map(|option| option.name.clone()));
+    let found = reqwording::lists(events, project, requirements, &stacks).map_err(|error| error.to_string())?;
+    Ok(match found {
+        Some(lists) => {
+            let vague: Vec<&str> = lists.vague.iter().map(String::as_str).collect();
+            let how: Vec<&str> = lists.how.iter().map(String::as_str).collect();
+            form::check_with_lists(requirements, &vague, &how)
+        }
+        None => form::check(requirements),
+    })
+}
+
+/// The application security level in force for the project (R-158) and a line `gap: <rule id>` for each
+/// security rule of its system that applies and that no requirement of the level is linked to; empty without a system.
+pub(crate) fn security_level_note(project: &str, events: &[Recorded]) -> String {
+    let Ok(settings) = effective_settings(events, project) else {
+        return String::new();
+    };
+    let level = settings.iter().find(|e| e.setting.declaration.name == "asvs_level");
+    let level = match level.map(|e| &e.setting.current) {
+        Some(Value::Text(text)) => text.as_str(),
+        _ => "none",
+    };
+    let mut note = format!("\napplication security level: {level}\n");
+    let name = current_system(project, events).unwrap_or_default();
+    let store = systems_from_journal(events).ok();
+    let elements = store
+        .as_ref()
+        .and_then(|store| store.get(&name))
+        .map(|e| &e.system().package.elements);
+    let is_security = |e: &&kapel_env::class::Element| e.kind == ElementKind::Rule && e.class == Class::Security;
+    let on = |name: &str| {
+        let found = settings.iter().find(|s| s.setting.declaration.name == name);
+        found.is_some_and(|s| s.setting.current == Value::Text("on".into()))
+    };
+    let rules: Vec<String> = elements
+        .into_iter()
+        .flatten()
+        .filter(is_security)
+        .filter(|e| applies(&e.id, on))
+        .map(|e| e.id.clone())
+        .collect();
+    for rule in level_of(level)
+        .map(|l| gaps(l, &rules, &links().unwrap_or_default()))
+        .unwrap_or_default()
+    {
+        note.push_str(&format!("gap: {rule}\n"));
+    }
+    note
+}
+
+/// Writes the kinds of the description into the project file, where the code rules of the project read them.
+fn keep_kinds(repo: &Path, kinds: &[String]) -> Result<(), String> {
+    let path = repo.join(".kapel/project.toml");
+    let named = |error: String| format!("{}: {error}", path.display());
+    let text = std::fs::read_to_string(&path).map_err(|error| named(error.to_string()))?;
+    let mut document = text.parse::<DocumentMut>().map_err(|error| named(error.to_string()))?;
+    let kept = document.get("kinds").and_then(Item::as_array);
+    let kept = kept.map(|array| array.iter().filter_map(|value| value.as_str()).collect::<Vec<_>>());
+    if kept.unwrap_or_default() == kinds {
+        return Ok(());
+    }
+    let mut array = kinds.iter().map(String::as_str).collect::<Array>();
+    match document.get_mut("kinds") {
+        Some(item) => {
+            if let Some(old) = item.as_value() {
+                *array.decor_mut() = old.decor().clone();
+            }
+            *item = toml_edit::value(array);
+        }
+        None => {
+            document.insert("kinds", toml_edit::value(array));
+        }
+    }
+    std::fs::write(&path, document.to_string()).map_err(|error| named(error.to_string()))
+}
+
+/// The start of the error of a Base version step refused only because the review did not pass.
+pub const REVIEW_FAILED: &str = "the review did not pass: ";
 
 /// What the steps run besides reading files.
 pub struct StepEnv {
@@ -45,13 +158,76 @@ pub struct StepEnv {
 }
 
 /// Checks the step against the files of the project folder; returns the event for the caller to append.
-/// The Base version step reviews the requirements, and only when it is the next step.
+/// Whether `unit` depends on the unit `target`, directly or through other units.
+fn builds_on(units: &[Unit], unit: &Unit, target: &str) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut open: Vec<&String> = unit.deps.iter().collect();
+    while let Some(id) = open.pop() {
+        if id == target {
+            return true;
+        }
+        if seen.insert(id) {
+            open.extend(
+                units
+                    .iter()
+                    .filter(|other| &other.id == id)
+                    .flat_map(|other| &other.deps),
+            );
+        }
+    }
+    false
+}
+
+/// One refusal for each two units that name overlapping files and would be built at the same time.
+fn unordered_overlaps(units: &[Unit]) -> Vec<String> {
+    let shared = |a: &Unit, b: &Unit| {
+        a.files.iter().find_map(|x| {
+            b.files.iter().find_map(|y| {
+                if Path::new(x).starts_with(y) {
+                    Some(x.clone())
+                } else {
+                    Path::new(y).starts_with(x).then(|| y.clone())
+                }
+            })
+        })
+    };
+    let mut refused = Vec::new();
+    for (index, a) in units.iter().enumerate() {
+        for b in units.iter().skip(index + 1) {
+            if builds_on(units, a, &b.id) || builds_on(units, b, &a.id) {
+                continue;
+            }
+            if let Some(path) = shared(a, b) {
+                refused.push(format!(
+                    "units {} and {} both name {path} and neither depends on the other: add the one it builds on to deps",
+                    a.id, b.id
+                ));
+            }
+        }
+    }
+    refused
+}
+
+/// The Base version and Structure steps start a review, and only when the step is the next one.
 pub fn record_step(
     project_dir: &Path,
     events: &[Recorded],
     who: Who,
     step: Step,
     env: &StepEnv,
+) -> Result<Event, String> {
+    record_step_journaled(project_dir, events, who, step, env, (&mut Vec::new(), &mut Vec::new()))
+}
+
+/// Like `record_step`; the events of a review session the step ran are pushed onto `journal` for the caller to record,
+/// and the tools its runs missed onto `missing`.
+pub(crate) fn record_step_journaled(
+    project_dir: &Path,
+    events: &[Recorded],
+    who: Who,
+    step: Step,
+    env: &StepEnv,
+    (journal, missing): (&mut Vec<NewEvent>, &mut Vec<String>),
 ) -> Result<Event, String> {
     let files = load_project_or(project_dir, |name| from_journal(events, name))?;
     let project = files.file.name.as_str();
@@ -62,7 +238,9 @@ pub fn record_step(
     match step {
         Step::Description => {
             let description = evidence_file(&files.repo, "description.toml", toml::from_str::<Description>)?;
-            record(Evidence::Description(&description))
+            let event = record(Evidence::Description(&description))?;
+            keep_kinds(&files.repo, &description.kinds)?;
+            Ok(event)
         }
         Step::Principles => {
             let parse = toml::from_str::<BTreeMap<String, Vec<String>>>;
@@ -77,14 +255,19 @@ pub fn record_step(
             })
         }
         Step::Requirements => {
-            let report = form::check(&files.requirements);
+            let report = form_report(events, project, &files.repo, &files.requirements)?;
             let form_check = if report.exit_code() == 0 {
                 RunOutcome::Green
             } else {
                 RunOutcome::Red
             };
-            record(Evidence::Requirements { form_check })
-                .map_err(|error| format!("{error} ({} requirements)\n{report}", report.requirements))
+            let uncovered = uncovered_topics(events, project, &files.requirements)
+                .map_err(|error| format!("step {} refused: {error}", step.label()))?;
+            record(Evidence::Requirements {
+                form_check,
+                uncovered_topics: &uncovered,
+            })
+            .map_err(|error| format!("{error} ({} requirements)\n{report}", report.requirements))
         }
         // The owner's words come from the journal only: the agent writes the project folder.
         Step::ViewConfirmation => {
@@ -99,6 +282,10 @@ pub fn record_step(
         Step::Stack => {
             let stack = evidence_file(&files.repo, "stack.toml", toml::from_str::<StackRecord>)?;
             let words = words_from_events(events);
+            // The record contradicts the owner's word: the session is told what to write (R-029).
+            if let Some(sentence) = stack.disagreement(project, &words) {
+                return Err(format!("step {} refused: {sentence}", step.label()));
+            }
             record(Evidence::Stack {
                 project,
                 record: &stack,
@@ -111,31 +298,55 @@ pub fn record_step(
             steplog::progress(project, events)
                 .complete(step)
                 .map_err(|error| refused(format!("{error:?}")))?;
-            let report = form::check(&files.requirements);
+            let report = form_report(events, project, &files.repo, &files.requirements).map_err(refused)?;
             if report.exit_code() != 0 {
                 return Err(refused(format!("the form check is red\n{report}")));
             }
+            crate::wire_basereview::recovered_view_word(events, project, &files.repo).map_err(refused)?;
+            // No reviewer starts while a record of the owner's view waits for the owner (R-026).
+            let (unasked, mut said_no) = view_waiting(events, project, &files.requirements);
+            let unasked = unasked
+                .iter()
+                .map(|number| format!("R-{number:03}: waits for the owner's yes"));
+            said_no.extend(unasked);
+            if !said_no.is_empty() {
+                return Err(refused(said_no.join("; ")));
+            }
             let role = &files.file.roles.reviewer;
             let requirements = &files.requirements;
-            let (review_passed, review) = review_requirements(
-                &env.claude,
-                &files.repo,
-                &role.model,
-                role.effort,
-                requirements,
-                env.review_timeout,
-            )?;
+            let digest = format!("{:x}", Sha256::digest(requirements));
+            let target = format!("base-version/{digest}");
+            let accepted = |w: &OwnerWord| w.subject.project == project && w.subject.target == target;
+            let (review_passed, review) = if words_from_events(events)
+                .iter()
+                .any(|w| accepted(w) && w.verdict == Some(Verdict::Yes))
+            {
+                let failed = failed_rounds(events, project);
+                (true, format!("accepted by the owner after {failed} failed rounds"))
+            } else {
+                review_journaled(
+                    &env.claude,
+                    &files.repo,
+                    &crate::sessionnumbers::next_name("review", events),
+                    project,
+                    (&role.model, role.effort),
+                    events,
+                    &requirements_ask(requirements),
+                    env.review_timeout,
+                    journal,
+                )?
+            };
             // The template makes the first baseline.
             let evidence = Evidence::BaseVersion {
                 number: 1,
                 review_passed,
             };
-            let mut event = record(evidence).map_err(|error| format!("{error}: {review}"))?;
+            let mut event = record(evidence).map_err(|error| {
+                let marker = if review_passed { "" } else { REVIEW_FAILED };
+                format!("{marker}{error}: {review}")
+            })?;
             if let Some(data) = event.data.as_mut().and_then(serde_json::Value::as_object_mut) {
-                data.insert(
-                    "requirements_sha256".into(),
-                    format!("{:x}", Sha256::digest(requirements)).into(),
-                );
+                data.insert("requirements_sha256".into(), digest.into());
                 data.insert("review".into(), review.into());
             }
             Ok(event)
@@ -144,21 +355,62 @@ pub fn record_step(
             let structure = evidence_file(&files.repo, "structure.toml", toml::from_str::<Structure>)?;
             let baseline = steplog::baseline(project, events);
             let baseline = baseline.ok_or("step Structure refused: the journal has no baseline of the requirements")?;
-            record(Evidence::Structure {
+            let mut event = record(Evidence::Structure {
                 structure: &structure,
                 baseline,
-            })
+            })?;
+            // The file is complete and the step is next: now a fresh reviewer judges the diagrams (R-027).
+            let text = std::fs::read_to_string(files.repo.join(".kapel/template/structure.toml"))
+                .map_err(|error| error.to_string())?;
+            let role = &files.file.roles.reviewer;
+            let target = structure_target(&format!("{:x}", Sha256::digest(&text)));
+            let accepted = |w: &OwnerWord| w.subject.project == project && w.subject.target == target;
+            let (passed, review) = if words_from_events(events)
+                .iter()
+                .any(|w| accepted(w) && w.verdict == Some(Verdict::Yes))
+            {
+                let failed = structure_failed_rounds(events, project);
+                (true, format!("accepted by the owner after {failed} failed rounds"))
+            } else {
+                review_journaled(
+                    &env.claude,
+                    &files.repo,
+                    &crate::sessionnumbers::next_name("review", events),
+                    project,
+                    (&role.model, role.effort),
+                    events,
+                    &structure_ask(&files.requirements, &text),
+                    env.review_timeout,
+                    journal,
+                )?
+            };
+            if !passed {
+                return Err(format!("{REVIEW_FAILED}step {} refused: {review}", step.label()));
+            }
+            // The sensitive paths are optional; the notes show the recorded list.
+            if let Some(data) = event.data.as_mut().and_then(serde_json::Value::as_object_mut) {
+                data.insert("sensitive_paths".into(), files.file.sensitive_paths.clone().into());
+                data.insert("review".into(), review.into());
+            }
+            Ok(event)
         }
         Step::Skeleton => {
             let refused = |error: String| format!("step {} refused: {error}", step.label());
             let checks = skeleton_checks(project, events).map_err(|error| refused(error.to_string()))?;
-            let (skeleton, failed) = run_skeleton(&files, &env.limiter, &checks)?;
+            let signed = signed_languages(project, events);
+            let (mut skeleton, mut failed, notes, outputs) =
+                run_skeleton(&files, &env.limiter, &checks, &signed, missing)?;
+            let known = excuse(&files, events, &mut skeleton, &mut failed, &outputs);
+            let notes: String = notes.iter().map(|note| format!("\n{note}")).collect();
             if !failed.is_empty() {
                 let (ids, problems) = (failed.join(", "), skeleton.problems());
-                return Err(refused(format!("skeleton checks not green: {ids}; {problems:?}")));
+                return Err(refused(format!(
+                    "skeleton checks not green: {ids}; {problems:?}{notes}"
+                )));
             }
-            let mut event =
-                record(Evidence::Skeleton(&skeleton)).map_err(|error| format!("{error}: {:?}", skeleton.problems()))?;
+            let red = excuse_tests(&files, &env.limiter, events, &mut skeleton)?;
+            let mut event = record(Evidence::Skeleton(&skeleton))
+                .map_err(|error| format!("{error}: {:?}{notes}", skeleton.problems()))?;
             let text = std::fs::read_to_string(files.repo.join(".kapel/template/skeleton.toml"))
                 .map_err(|error| error.to_string())?;
             let derived = derive_gate(&text).map_err(|error| refused(format!("{error:?}")))?;
@@ -168,17 +420,41 @@ pub fn record_step(
                 .collect();
             if let Some(data) = event.data.as_mut().and_then(serde_json::Value::as_object_mut) {
                 data.insert("gate_steps".into(), gate_steps.into());
+                data.extend(red.map(|red| (STEP_RED.to_owned(), red)));
             }
+            journal.extend(known);
             Ok(event)
         }
-        Step::Plan => record(Evidence::Plan {
-            items: files.plan.items.len(),
-        }),
+        Step::Plan => {
+            // A prose check would run as a command at the gate and fail there (R-058).
+            let mut refused: Vec<String> = files
+                .plan
+                .units
+                .iter()
+                .filter(|unit| !unit.check.is_empty())
+                .filter_map(|unit| {
+                    let why = startable(&unit.check).err()?;
+                    Some(format!("unit {}: {why}", unit.id))
+                })
+                .collect();
+            refused.extend(unordered_overlaps(&files.plan.units));
+            if !refused.is_empty() {
+                return Err(format!("step {} refused: {}", step.label(), refused.join("; ")));
+            }
+            record(Evidence::Plan {
+                items: files.plan.items.len(),
+            })
+        }
     }
 }
 
+fn structure_target(digest: &str) -> String {
+    format!("structure/{digest}")
+}
+
 /// The target and title of the item to raise when the step is refused now and the owner's yes on that
-/// target alone would let it pass; the yes is only tried, never recorded.
+/// target alone would let it pass; the yes is only tried, never recorded. For the Base version it is also
+/// given while view records are not answered yet; `raise_item` raises their own items.
 pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Option<(String, String)> {
     let files = load_project_or(project_dir, |name| from_journal(events, name)).ok()?;
     let project = files.file.name.as_str();
@@ -224,11 +500,71 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
                 record: &stack,
                 words,
             };
-            if passes(evidence(&said)) || !passes(evidence(&would)) {
+            // On a disagreement the owner has already answered: nothing more is asked.
+            let answered = stack.disagreement(project, &said).is_some();
+            if answered || passes(evidence(&said)) || !passes(evidence(&would)) {
                 return None;
             }
-            let recommended = &stack.options.get(stack.recommended)?.name;
-            Some((target.into(), format!("{}: {recommended}", stack.context)))
+            let mut title = stack.context.clone();
+            for (index, option) in stack.options.iter().enumerate() {
+                let mark = if index == stack.recommended {
+                    " (recommended)"
+                } else {
+                    ""
+                };
+                title.push_str(&format!("\n{}: {}{mark}", option.name, option.comparison));
+            }
+            Some((target.into(), title))
+        }
+        Step::BaseVersion => {
+            // A record the owner said no to is for the session to change, so then nothing is waited for.
+            let (unasked, said_no) = view_waiting(events, project, &files.requirements);
+            if !said_no.is_empty() {
+                return None;
+            }
+            if let Some(number) = unasked.first() {
+                return Some((format!("R-{number:03}"), "the owner's view".into()));
+            }
+            let failed = failed_rounds(events, project);
+            if !at_limit(events, project, failed) {
+                return None;
+            }
+            let target = format!("base-version/{:x}", Sha256::digest(&files.requirements));
+            let accepted = |w: &&OwnerWord| w.subject.project == project && w.subject.target == target;
+            if said.iter().filter(accepted).any(|w| w.verdict == Some(Verdict::Yes)) {
+                return None;
+            }
+            let last = events.iter().map(Recorded::event).rev();
+            let mut last = last.filter(|e| e.project == project && e.kind == "base_review_failed");
+            let reasons = last.find_map(|e| e.data.as_ref()?["review"].as_str().map(str::to_string));
+            let title = format!(
+                "The Base version review failed {failed} rounds: accept the base version as it is? {}",
+                reasons.unwrap_or_default()
+            );
+            Some((target, title))
+        }
+        Step::Structure => {
+            let failed = structure_failed_rounds(events, project);
+            if !at_limit(events, project, failed) {
+                return None;
+            }
+            let text = std::fs::read(files.repo.join(".kapel/template/structure.toml")).ok()?;
+            let digest = format!("{:x}", Sha256::digest(text));
+            let mut last = events.iter().map(Recorded::event).rev();
+            let last = last.find(|e| e.project == project && e.kind == STRUCTURE_FAILED)?;
+            let data = last.data.as_ref()?;
+            let target = structure_target(&digest);
+            let accepted = |w: &OwnerWord| w.subject.project == project && w.subject.target == target;
+            // A file changed since the last failure goes to a new review, not to the owner.
+            let changed = data["structure_sha256"] != digest.as_str();
+            if changed || said.iter().any(|w| accepted(w) && w.verdict == Some(Verdict::Yes)) {
+                return None;
+            }
+            let title = format!(
+                "The Structure review failed {failed} rounds: accept the structure as it is? {}",
+                data["review"].as_str().unwrap_or_default()
+            );
+            Some((target, title))
         }
         _ => None,
     }
@@ -237,12 +573,13 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::projectfiles::read_local;
     use crate::wire_register::register_event;
     use kapel_core::core::Core;
     use kapel_journal::{Journal, read_all};
     use kapel_plan::parse_plan;
     use kapel_project::card::ProjectKind;
-    use kapel_project::steplog::{progress, step_event};
+    use kapel_project::steplog::{progress, rules_core, step_event};
     use kapel_wire::planjournal::record_plan_file;
     use kapel_wire::word::word_event;
     use std::path::PathBuf;
@@ -296,6 +633,54 @@ decision = { owner = { option = 0 } }"#,
         ),
     ];
 
+    #[test]
+    fn the_gaps_list_an_optional_rule_only_while_its_setting_is_on() -> Outcome {
+        let dir = crate::testdir::TestDir::new("wire-steps", "gate")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+        let mut system = store.get("default").ok_or("no default system")?.system().clone();
+        system.name = "sys".into();
+        system.package.elements.push(kapel_env::class::Element {
+            id: "llm-output".into(),
+            kind: ElementKind::Rule,
+            class: Class::Security,
+            topic: kapel_env::class::Topic::Other,
+            enabled: true,
+            text: "made".into(),
+        });
+        let owner = Who {
+            role: kapel_model::Role::Owner,
+            ..who()
+        };
+        let actor = kapel_env::change::Actor::owner_word("J-1").ok_or("blank")?;
+        let author = kapel_system::record::Author::new(Who {
+            role: kapel_model::Role::Center,
+            session: Some("s1".into()),
+            ..who()
+        })
+        .map_err(|e| format!("{e:?}"))?;
+        let asked = kapel_wire::systemword::Asked {
+            project: "demo",
+            actor: &kapel_env::change::Actor::Center,
+            author: &author,
+        };
+        kapel_wire::systemword::create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+        let (_, event) =
+            register_event(core.events_after(0), "demo", ProjectKind::New, owner.clone())?.ok_or("twice")?;
+        core.record(event)?;
+        kapel_wire::projectlife::switch_project_system(&mut core, "demo", owner, "sys")?;
+        for (name, value, listed) in [("asvs_level", "1", false), ("llm_app", "on", true)] {
+            let all = effective_settings(core.events_after(0), "demo")?;
+            let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
+            let value = Value::Text(value.into());
+            kapel_wire::declaredlog::override_setting(&mut core, "demo", &settings, name, value, &actor, "test")?;
+            let note = security_level_note("demo", core.events_after(0));
+            assert_eq!(note.contains("gap: llm-output\n"), listed, "{note}");
+        }
+        Ok(())
+    }
+
     fn who() -> Who {
         Who {
             role: kapel_model::Role::Program,
@@ -310,13 +695,17 @@ decision = { owner = { option = 0 } }"#,
 
     impl Dir {
         pub(crate) fn new(tag: &str) -> Result<Self, Box<dyn std::error::Error>> {
+            Self::of(tag, ProjectKind::New)
+        }
+
+        fn of(tag: &str, kind: ProjectKind) -> Result<Self, Box<dyn std::error::Error>> {
             let root = std::env::temp_dir().join(format!("kapel-wire-steps-{tag}-{}", std::process::id()));
             std::fs::create_dir_all(root.join(".kapel/template"))?;
             for (name, text) in FILES {
                 std::fs::write(root.join(name), text)?;
             }
             let mut journal = Journal::open(&root.join("journal.jsonl"))?;
-            let (_, event) = register_event(&[], "demo", ProjectKind::New, who())?.ok_or("registered")?;
+            let (_, event) = register_event(&[], "demo", kind, who())?.ok_or("registered")?;
             journal.append(event)?;
             Ok(Self(root, journal))
         }
@@ -371,6 +760,42 @@ decision = { owner = { option = 0 } }"#,
     }
 
     #[test]
+    fn the_kinds_of_the_description_reach_the_project_file_and_the_rules_core() -> Outcome {
+        let mut dir = Dir::new("kinds-ui")?;
+        std::fs::write(dir.0.join(FILES[3].0), format!("{}\nkinds = ['ui']", FILES[3].1))?;
+        for step in [Step::Description, Step::Principles] {
+            let event = record_step(&dir.0, &dir.events()?, who(), step, &env("claude"))?;
+            dir.1.append(event)?;
+        }
+        assert_eq!(read_local(&dir.0)?.1.kinds, ["ui"]);
+        let core = rules_core("demo", &dir.events()?).unwrap_or_default();
+        assert!(core.contains("### ui-states"), "{core}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_description_step_keeps_the_comments_and_the_key_order_of_the_project_file() -> Outcome {
+        let plain = format!("# the owner's note\n{}\n", FILES[0].1);
+        let marked = plain.replace("env_version", "kinds = ['api'] # picked\nenv_version");
+        let changed = marked.replace("['api']", "[\"ui\"]");
+        let added = format!("{plain}kinds = [\"ui\"]\n");
+        let cases = [
+            (&plain, "", &plain),
+            (&plain, "kinds = ['ui']", &added),
+            (&marked, "kinds = ['ui']", &changed),
+            (&marked, "kinds = ['api']", &marked),
+        ];
+        for (index, (written, extra, expected)) in cases.into_iter().enumerate() {
+            let dir = Dir::new(&format!("keep-{index}"))?;
+            std::fs::write(dir.0.join(FILES[0].0), written)?;
+            std::fs::write(dir.0.join(FILES[3].0), format!("{}\n{extra}", FILES[3].1))?;
+            record_step(&dir.0, &dir.events()?, who(), Step::Description, &env("claude"))?;
+            assert_eq!(&std::fs::read_to_string(dir.0.join(FILES[0].0))?, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn refused_steps_say_why() -> Outcome {
         // The file to replace (None removes it), the step, and what the error holds.
         let incomplete = "task='t'\ngoal=''\nin_scope=[]\nout_of_scope=[]\nscenarios=[]\nconstraints=[]\nunclear=[]";
@@ -394,6 +819,62 @@ decision = { owner = { option = 0 } }"#,
             let error = record_step(&dir.0, &dir.events()?, who(), step, &env("claude")).err();
             assert!(error.as_ref().is_some_and(|e| e.contains(expected)), "{error:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_check_in_prose_refuses_the_plan_step() -> Outcome {
+        let mut dir = Dir::new("prose-check")?;
+        walk(&mut dir, Step::Plan)?;
+        let plan = |check: &str| {
+            let unit = "[[unit]]\nid = \"U-001\"\nitem = \"P-001\"\ntitle = \"add\"\nfiles = [\"a\"]\nsize = 10\nwhat = \"add\"";
+            std::fs::write(
+                dir.0.join("plan.toml"),
+                format!("{}\n{unit}\ncheck = \"{check}\"", FILES[1].1),
+            )
+        };
+        plan("Make sure a task is listed")?;
+        let error = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")).err();
+        assert!(
+            error
+                .as_ref()
+                .is_some_and(|e| e.starts_with("step Plan refused: unit U-001: ") && e.contains("`Make`")),
+            "{error:?}"
+        );
+        plan("cargo test")?;
+        record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn units_with_overlapping_files_need_a_dependency_to_pass_the_plan_step() -> Outcome {
+        let mut dir = Dir::new("overlap")?;
+        walk(&mut dir, Step::Plan)?;
+        let unit = |id: &str, file: &str, deps: &str| {
+            format!(
+                "\n[[unit]]\nid = \"{id}\"\nitem = \"P-001\"\ntitle = \"add\"\nwhat = \"add\"\nsize = 10\n\
+                 files = [\"{file}\"]\ndeps = [{deps}]"
+            )
+        };
+        let step =
+            |dir: &Dir, third: &str, middle: &str| -> Result<Result<Event, String>, Box<dyn std::error::Error>> {
+                let units = [
+                    unit("U-001", "src/tasks.rs", ""),
+                    unit("U-002", "docs", middle),
+                    unit("U-003", "src", third),
+                ];
+                std::fs::write(dir.0.join("plan.toml"), format!("{}{}", FILES[1].1, units.concat()))?;
+                Ok(record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")))
+            };
+        let error = step(&dir, "", "")?.err();
+        assert!(
+            error
+                .as_ref()
+                .is_some_and(|e| e.contains("units U-001 and U-003 both name src/tasks.rs") && e.contains("to deps")),
+            "{error:?}"
+        );
+        step(&dir, "\"U-001\"", "")??;
+        step(&dir, "\"U-002\"", "\"U-001\"")??;
         Ok(())
     }
 
@@ -492,6 +973,65 @@ decision = { owner = { option = 0 } }"#,
     }
 
     #[test]
+    fn the_stack_item_offers_the_options_and_a_disagreeing_record_asks_nothing() -> Outcome {
+        let mut dir = Dir::new("stack-item")?;
+        walk(&mut dir, Step::Stack)?;
+        // A core of its own: its start comes first, so the registration is among the events after 0.
+        let mut core = Core::open(&dir.0.join("core.jsonl"))?;
+        for recorded in dir.events()? {
+            core.record(recorded.event().clone())
+                .map_err(|error| format!("{error:?}"))?;
+        }
+        crate::wire_projectcli::raise_item(&mut core, &dir.0, Step::Stack)?;
+        let events = core.events_after(0);
+        let added = events
+            .iter()
+            .map(Recorded::event)
+            .find(|e| e.kind == "inbox_item_added");
+        let data = added.and_then(|e| e.data.clone()).ok_or("no item")?;
+        assert_eq!(data["kind"], "stack_choice");
+        assert_eq!(data["options"], serde_json::json!(["Rust", "Go", "Pick it yourself"]));
+        assert_eq!(data["recommended"], 0);
+        assert_eq!(data["title"], "a tool\nRust: fast (recommended)\nGo: simple");
+        let subject = Subject {
+            project: "demo".into(),
+            target: StackRecord::target().into(),
+        };
+        let word = OwnerWord::new(WordKind::Stack, "Go".into(), subject, 1, None, None, None);
+        core.record(word_event(&word.map_err(|error| format!("{error:?}"))?))
+            .map_err(|error| format!("{error:?}"))?;
+        let before = core.events_after(0).len();
+        let error = record_step(&dir.0, core.events_after(0), who(), Step::Stack, &env("claude")).err();
+        let told = "step Stack refused: the owner chose Go: write decision = { owner = { option = 1 } }";
+        assert_eq!(error.as_deref(), Some(told));
+        assert!(waits_for_word(&dir.0, core.events_after(0), Step::Stack).is_none());
+        crate::wire_projectcli::raise_item(&mut core, &dir.0, Step::Stack)?;
+        assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_structure_review_refuses_with_its_reasons_or_records_the_step_and_its_session() -> Outcome {
+        for verdict in ["fail", "pass"] {
+            let mut dir = Dir::new(&format!("structure-review-{verdict}"))?;
+            walk(&mut dir, Step::Structure)?;
+            let env = stand_in(&dir, verdict)?;
+            let mut journal = Vec::new();
+            let to = (&mut journal, &mut Vec::new());
+            let result = record_step_journaled(&dir.0, &dir.events()?, who(), Step::Structure, &env, to);
+            match result {
+                Ok(event) => assert_eq!((verdict, event.kind.as_str()), ("pass", "project_step_done")),
+                Err(error) => assert!(verdict == "fail" && error.ends_with("model-b high"), "{error}"),
+            }
+            let kinds: Vec<_> = journal.iter().map(|event| event.kind.as_str()).collect();
+            assert_eq!(kinds, ["session_created", "session_init", "session_result"]);
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn structure_needs_the_journal_baseline_in_both_diagrams() -> Outcome {
         // The new baseline line of structure.toml, whether the journal has a baseline, and what the error holds.
         let cases = [
@@ -506,9 +1046,27 @@ decision = { owner = { option = 0 } }"#,
                 walk(&mut dir, Step::Structure)?;
             }
             std::fs::write(dir.0.join(FILES[7].0), FILES[7].1.replace("baseline = 1", line))?;
-            let error = record_step(&dir.0, &dir.events()?, who(), Step::Structure, &env("claude")).err();
+            let env = stand_in(&dir, "pass")?;
+            let error = record_step(&dir.0, &dir.events()?, who(), Step::Structure, &env).err();
             assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
             assert!(error.is_none_or(|error| error.contains(expected)));
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn structure_records_the_optional_sensitive_paths() -> Outcome {
+        // The line added to the project file, and the list the event must carry.
+        let cases = [("", "[]"), ("sensitive_paths = [\"src/auth/\"]", "[\"src/auth/\"]")];
+        for (index, (line, expected)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::new(&format!("sensitive-{index}"))?;
+            walk(&mut dir, Step::Structure)?;
+            std::fs::write(dir.0.join(FILES[0].0), format!("{}\n{line}", FILES[0].1))?;
+            let env = stand_in(&dir, "pass")?;
+            let event = record_step(&dir.0, &dir.events()?, who(), Step::Structure, &env)?;
+            let list = event.data.as_ref().and_then(|data| data.get("sensitive_paths"));
+            assert_eq!(list.map(ToString::to_string).as_deref(), Some(expected), "{event:?}");
         }
         Ok(())
     }
@@ -542,37 +1100,89 @@ decision = { owner = { option = 0 } }"#,
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_red_skeleton_check_of_the_system_keeps_the_skeleton_step_unpassed() -> Outcome {
+    fn a_refused_skeleton_step_holds_the_output_of_the_failing_part() -> Outcome {
+        use crate::wire_skeleton::tests::commit_skeleton;
+        let mut dir = Dir::new("step-skeleton-output")?;
+        walk(&mut dir, Step::Skeleton)?;
+        // The word is not in the command text, so only the output can hold it.
+        commit_skeleton(&dir.0, ["printf '%s%s\\n' bro ken; exit 1", "true", "true"])?;
+        let error = record_step(&dir.0, &dir.events()?, who(), Step::Skeleton, &env("claude")).err();
+        let error = error.unwrap_or_default();
+        assert!(error.contains("build: red\nbroken"), "{error}");
+        Ok(())
+    }
+
+    /// A folder at the skeleton step with the committed skeleton and the project switched to a system of `elements`.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn skeleton_dir(
+        tag: &str,
+        kind: ProjectKind,
+        elements: Vec<kapel_env::class::Element>,
+    ) -> Result<(Dir, Vec<Recorded>), String> {
         use crate::wire_skeleton::tests::commit_skeleton;
         use kapel_core::core::Core;
         use kapel_env::change::Actor;
-        use kapel_env::class::{Class, Element, ElementKind, Topic};
         use kapel_env::package::{Package, Version};
         use kapel_system::record::Author;
         use kapel_system::system::System;
         use kapel_wire::projectlife::switch_project_system;
         use kapel_wire::systemword::{Asked, create_system};
+        let e = |error: Box<dyn std::error::Error>| error.to_string();
+        let mut dir = Dir::of(tag, kind).map_err(e)?;
+        let created = serde_json::json!({"seq": 0, "kind": "project_created", "project": "demo", "who": who()});
+        let created = serde_json::from_value(created).map_err(|e| e.to_string())?;
+        let before = Step::all().into_iter().take_while(|step| *step != Step::Skeleton);
+        for event in std::iter::once(created).chain(before.map(|step| step_event("demo", step, who()))) {
+            dir.1.append(event).map_err(|e| e.to_string())?;
+        }
+        commit_skeleton(&dir.0, ["true", "true", "true"]).map_err(e)?;
+        let mut core = Core::open(&dir.0.join("core.jsonl")).map_err(|e| format!("{e:?}"))?;
+        for recorded in dir.events().map_err(e)? {
+            core.record(recorded.event().clone()).map_err(|e| format!("{e:?}"))?;
+        }
+        let author = Who {
+            role: kapel_model::Role::Center,
+            session: Some("s1".into()),
+            ..who()
+        };
+        let author = Author::new(author).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "demo",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let system = System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package: Package {
+                version: Version(1),
+                elements,
+                docs: vec![],
+            },
+        };
+        create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+        let owner = Who {
+            role: kapel_model::Role::Owner,
+            ..who()
+        };
+        switch_project_system(&mut core, "demo", owner, "web").map_err(|e| format!("{e:?}"))?;
+        Ok((dir, core.events_after(0).to_vec()))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_red_skeleton_check_of_the_system_keeps_the_skeleton_step_unpassed() -> Outcome {
+        use kapel_env::class::{Class, Element, ElementKind, Topic};
         // The command of the second check, and what the error holds.
         let cases = [("true", ""), ("exit 4", "skeleton checks not green: second;")];
         for (index, (command, expected)) in cases.into_iter().enumerate() {
-            let mut dir = Dir::new(&format!("step-check-{index}"))?;
-            walk(&mut dir, Step::Skeleton)?;
-            commit_skeleton(&dir.0, ["true", "true", "true"])?;
-            let mut core = Core::open(&dir.0.join("core.jsonl"))?;
-            for recorded in dir.events()? {
-                core.record(recorded.event().clone())?;
-            }
-            let author = Who {
-                role: kapel_model::Role::Center,
-                session: Some("s1".into()),
-                ..who()
-            };
-            let author = Author::new(author).map_err(|e| format!("{e:?}"))?;
-            let asked = Asked {
-                project: "demo",
-                actor: &Actor::Center,
-                author: &author,
-            };
             let check = |(id, command): (&str, &str)| Element {
                 id: id.into(),
                 kind: ElementKind::Check,
@@ -581,39 +1191,204 @@ decision = { owner = { option = 0 } }"#,
                 enabled: true,
                 text: format!("#kapel step: skeleton\n{command}"),
             };
-            let system = System {
-                name: "web".into(),
-                logic: "build in steps".into(),
-                steps: vec![],
-                rules: vec![],
-                utilities: vec![],
-                hooks: vec![],
-                watchers: vec![],
-                counters: vec![],
-                plan_template: "template".into(),
-                package: Package {
-                    version: Version(1),
-                    elements: [("first", "test -f plan.toml"), ("second", command)].map(check).into(),
-                    docs: vec![],
-                },
-            };
-            create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
-            let owner = Who {
-                role: kapel_model::Role::Owner,
-                ..who()
-            };
-            switch_project_system(&mut core, "demo", owner, "web")?;
-            let error = record_step(&dir.0, core.events_after(0), who(), Step::Skeleton, &env("claude")).err();
+            let elements = [("first", "test -f plan.toml"), ("second", command)].map(check).into();
+            let (dir, events) = skeleton_dir(&format!("step-check-{index}"), ProjectKind::New, elements)?;
+            let error = record_step(&dir.0, &events, who(), Step::Skeleton, &env("claude")).err();
             assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
             assert!(error.is_none_or(|error| error.contains(expected)));
         }
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_declared_language_needs_an_enabled_signs_element_in_the_system_to_pass_the_skeleton_step() -> Outcome {
+        use kapel_env::class::{Class, Element, ElementKind, Topic};
+        let signs = |language: &str, enabled| Element {
+            id: format!("signs-{language}"),
+            kind: ElementKind::Signs,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled,
+            text: format!("language = {language:?}\nextensions = [\"x\"]\ntest_start = [\"t\"]\nchecks = [\"c\"]"),
+        };
+        // The signs of the system, and whether the step passes.
+        let cases = [
+            (vec![signs("python", true)], false),
+            (vec![signs("python", true), signs("go", false)], false),
+            (vec![signs("python", true), signs("go", true)], true),
+        ];
+        for (index, (elements, passes)) in cases.into_iter().enumerate() {
+            let (dir, events) = skeleton_dir(&format!("step-signs-{index}"), ProjectKind::New, elements)?;
+            let file = dir.0.join(".kapel/project.toml");
+            let text = std::fs::read_to_string(&file)?;
+            std::fs::write(&file, format!("languages = [\"python\", \"go\"]\n{text}"))?;
+            let error = record_step(&dir.0, &events, who(), Step::Skeleton, &env("claude")).err();
+            assert_eq!(error.is_none(), passes, "{error:?}");
+            let error = error.unwrap_or_default();
+            assert_eq!(error.contains("signs:go"), !passes, "{error}");
+            assert!(!error.contains("signs:python"), "{error}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_topic_of_the_system_must_be_named_or_marked_not_relevant_in_the_requirements() -> Outcome {
+        use kapel_core::core::Core;
+        use kapel_env::change::Actor;
+        use kapel_env::class::{Class, Element, ElementKind, Topic};
+        use kapel_env::package::{Package, Version};
+        use kapel_system::record::Author;
+        use kapel_system::system::System;
+        use kapel_wire::projectlife::switch_project_system;
+        use kapel_wire::systemword::{Asked, create_system};
+        let mut dir = Dir::new("topics")?;
+        walk(&mut dir, Step::Requirements)?;
+        let mut core = Core::open(&dir.0.join("core.jsonl"))?;
+        for recorded in dir.events()? {
+            core.record(recorded.event().clone())?;
+        }
+        let center = Who {
+            role: kapel_model::Role::Center,
+            session: Some("s1".into()),
+            ..who()
+        };
+        let author = Author::new(center).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "demo",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let setting = "name = 'req_characteristics'\ngroup = 'requirements'\ndomain = { values = ['off', 'on'] }\n\
+                       default = 'on'\nreason = 'test'";
+        let topics = "kind = 'topics'\n[[topic]]\nname = 'zebra'\naliases = []";
+        let element = |id: &str, kind, text: &str| Element {
+            id: id.into(),
+            kind,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: text.into(),
+        };
+        let system = System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package: Package {
+                version: Version(1),
+                elements: vec![
+                    element("req_characteristics", ElementKind::Setting, setting),
+                    element("topics", ElementKind::Data, topics),
+                ],
+                docs: vec![],
+            },
+        };
+        create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+        let owner = Who {
+            role: kapel_model::Role::Owner,
+            ..who()
+        };
+        switch_project_system(&mut core, "demo", owner, "web")?;
+        let error = record_step(&dir.0, core.events_after(0), who(), Step::Requirements, &env("claude")).err();
+        assert!(error.is_some_and(|error| error.contains("zebra")));
+        let path = dir.0.join(FILES[2].0);
+        let text = std::fs::read_to_string(&path)?;
+        std::fs::write(&path, format!("Not relevant: zebra: no animals\n\n{text}"))?;
+        record_step(&dir.0, core.events_after(0), who(), Step::Requirements, &env("claude"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_vague_word_of_the_system_list_is_a_finding_and_a_project_without_a_list_is_unchanged() -> Outcome {
+        use kapel_core::core::Core;
+        use kapel_env::change::Actor;
+        use kapel_env::class::{Class, Element, ElementKind, Topic};
+        use kapel_env::package::{Package, Version};
+        use kapel_system::record::Author;
+        use kapel_system::system::System;
+        use kapel_wire::projectlife::switch_project_system;
+        use kapel_wire::systemword::{Asked, create_system};
+        let mut dir = Dir::new("vague")?;
+        walk(&mut dir, Step::Requirements)?;
+        let path = dir.0.join(FILES[2].0);
+        let text = std::fs::read_to_string(&path)?;
+        std::fs::write(&path, text.replace("a task is added", "a snappy task is added"))?;
+        record_step(&dir.0, &dir.events()?, who(), Step::Requirements, &env("claude"))?;
+        let mut core = Core::open(&dir.0.join("core.jsonl"))?;
+        for recorded in dir.events()? {
+            core.record(recorded.event().clone())?;
+        }
+        let center = Who {
+            role: kapel_model::Role::Center,
+            session: Some("s1".into()),
+            ..who()
+        };
+        let author = Author::new(center).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "demo",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let language = "name = 'req_wording_language'\ngroup = 'requirements'\ndomain = 'words'\n\
+                        default = ['English']\nreason = 'test'";
+        let wording = "kind = 'wording'\nlanguage = 'english'\nvague = ['snappy']\nhow = []";
+        let element = |id: &str, kind, text: &str| Element {
+            id: id.into(),
+            kind,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: text.into(),
+        };
+        let system = System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package: Package {
+                version: Version(1),
+                elements: vec![
+                    element("req_wording_language", ElementKind::Setting, language),
+                    element("en", ElementKind::Data, wording),
+                    element(
+                        "en-rust",
+                        ElementKind::Data,
+                        "kind = 'wording'\nlanguage = 'english'\nstack = 'rust'\nvague = ['task']\nhow = []",
+                    ),
+                ],
+                docs: vec![],
+            },
+        };
+        create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+        let owner = Who {
+            role: kapel_model::Role::Owner,
+            ..who()
+        };
+        switch_project_system(&mut core, "demo", owner, "web")?;
+        let error = record_step(&dir.0, core.events_after(0), who(), Step::Requirements, &env("claude")).err();
+        assert!(error.is_some_and(|error| error.contains("snappy") && !error.contains("\"task\"")));
+        let file = dir.0.join(".kapel/project.toml");
+        let text = std::fs::read_to_string(&file)?;
+        std::fs::write(&file, format!("languages = [\"rust\"]\n{text}"))?;
+        let error = record_step(&dir.0, core.events_after(0), who(), Step::Requirements, &env("claude")).err();
+        assert!(error.is_some_and(|error| error.contains("task")));
+        Ok(())
+    }
+
     /// A stand-in claude that marks its start in the project folder and answers `verdict` and the model and effort it got.
     #[cfg(target_os = "linux")]
     fn stand_in(dir: &Dir, verdict: &str) -> Result<StepEnv, Box<dyn std::error::Error>> {
-        use std::os::unix::fs::PermissionsExt;
         let script = format!(
             r#"#!/bin/sh
 touch started
@@ -627,8 +1402,7 @@ done
 "#
         );
         let path = dir.0.join("claude.sh");
-        std::fs::write(&path, script)?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        crate::testdir::write_exec(&path, &script)?;
         Ok(env(&path.to_string_lossy()))
     }
 
@@ -685,6 +1459,39 @@ done
             let error = record_step(&dir.0, &dir.events()?, who(), Step::BaseVersion, &env).err();
             assert!(error.as_ref().is_some_and(|e| e.contains(expected)), "{error:?}");
             assert!(!dir.0.join("started").exists());
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_owner_yes_on_the_current_requirements_accepts_the_base_version_without_a_review() -> Outcome {
+        let digest = "fd39e1151c2df2ba608a2627664f185c769d37fd436fd44c38f91b1be607b1c7";
+        // The target of the yes, the requirements text, and whether the step is recorded.
+        let cases = [
+            (format!("base-version/{digest}"), FILES[2].1, true),
+            (
+                format!("base-version/{digest}"),
+                "### R-001 Add\n- What: a task is added twice\n- Check: test: add\n- Source: notes\n- Origin: derived\n",
+                false,
+            ),
+            ("base-version/other".to_string(), FILES[2].1, false),
+        ];
+        for (index, (target, requirements, accepted)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::new(&format!("base-yes-{index}"))?;
+            walk(&mut dir, Step::BaseVersion)?;
+            say(&mut dir, WordKind::Version, target, Verdict::Yes)?;
+            std::fs::write(dir.0.join(FILES[2].0), requirements)?;
+            // A reviewer that fails when run: only the owner's word can pass the step.
+            let env = stand_in(&dir, "fail")?;
+            let result = record_step(&dir.0, &dir.events()?, who(), Step::BaseVersion, &env);
+            assert_eq!(dir.0.join("started").exists(), !accepted);
+            assert_eq!(result.is_ok(), accepted, "{result:?}");
+            if let Ok(event) = result {
+                let data = event.data.ok_or("no data")?;
+                assert_eq!(data["review"], "accepted by the owner after 0 failed rounds");
+                assert_eq!(data["requirements_sha256"], digest);
+            }
         }
         Ok(())
     }

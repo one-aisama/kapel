@@ -10,6 +10,7 @@ use kapel_project::fastchecks::Mutants;
 use kapel_wire::unitclone::create_unit_folder;
 
 use crate::mutantlist::{ListAsk, exit_of, sandbox, selected};
+use crate::mutantpick::MutantPick;
 use crate::mutantstore::{load, save};
 
 /// The mutants to run: those of `commit` since `base`.
@@ -25,6 +26,8 @@ pub struct MutantAsk {
     pub commands: Mutants,
     /// The judgment store file.
     pub store: PathBuf,
+    /// The setting that decides whether the unit gets mutants.
+    pub pick: MutantPick,
 }
 
 /// What a run of the mutants answers.
@@ -32,8 +35,18 @@ pub struct MutantAsk {
 pub struct MutantRun {
     /// The mutants this start created.
     pub created: usize,
-    /// The lines of the selected mutants that survived, now or at an earlier start.
-    pub survivors: Vec<LineRef>,
+    /// The lines and mutation texts of the selected mutants that survived, now or at an earlier start.
+    pub survivors: Vec<(LineRef, String)>,
+}
+
+/// The text of the finding of a surviving mutant: the first line of its mutation.
+pub fn survived_text(change: &str) -> String {
+    format!("mutant survived: {}", change.lines().next().unwrap_or_default().trim())
+}
+
+/// The output line of a surviving mutant in the form of a check's finding, which the gate parses.
+pub fn finding_line(at: &LineRef, change: &str) -> String {
+    format!("finding: {}:{} | {}", at.path, at.line, survived_text(change))
 }
 
 /// The exit of a gate step: a survivor is red, and a run that failed has none (no result).
@@ -73,7 +86,9 @@ pub fn run_in_clone(ask: &MutantAsk, cancel: &AtomicBool) -> Result<MutantRun, S
     let survivors = found.iter().filter(survived);
     Ok(MutantRun {
         created: created.len(),
-        survivors: survivors.map(|(mutant, _)| mutant.at.clone()).collect(),
+        survivors: survivors
+            .map(|(mutant, _)| (mutant.at.clone(), mutant.change.clone()))
+            .collect(),
     })
 }
 
@@ -133,14 +148,18 @@ mod tests {
                 timeout: 30,
             },
             store: dir.join("judgments.json"),
+            pick: Default::default(),
             repo,
         })
     }
 
     fn answer(created: usize, lines: &[u32]) -> Result<MutantRun, String> {
-        let at = |&line| LineRef {
-            path: "x".to_owned(),
-            line,
+        let at = |&line| {
+            let at = LineRef {
+                path: "x".to_owned(),
+                line,
+            };
+            (at, "c".to_owned())
         };
         let survivors = lines.iter().map(at).collect();
         Ok(MutantRun { created, survivors })
@@ -176,6 +195,33 @@ mod tests {
         let next = run_mutants(&ask);
         assert_eq!(next, answer(1, &[1]));
         Ok(())
+    }
+
+    #[test]
+    fn a_busy_limiter_gives_the_busy_error_and_no_result() -> Result<(), String> {
+        let dir = TestDir::new("kapel-mutantrun", "busy").map_err(|error| error.to_string())?;
+        let mut ask = ask(&dir)?;
+        ask.list.limiter = Limiter {
+            prefix: ["sh", "-c", "exit 78", "limiter"].map(str::to_owned).to_vec(),
+            busy_code: 78,
+            ..Limiter::default()
+        };
+        let busy = run_mutants(&ask);
+        assert_eq!(busy, Err(crate::mutantlist::BUSY.to_owned()));
+        assert_eq!(gate_exit(&busy), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_survivor_is_a_finding_line_with_file_line_and_mutation() {
+        let at = LineRef {
+            path: "src/a.rs".to_owned(),
+            line: 7,
+        };
+        assert_eq!(
+            finding_line(&at, "a + b -> a - b\nmore"),
+            "finding: src/a.rs:7 | mutant survived: a + b -> a - b"
+        );
     }
 
     #[test]

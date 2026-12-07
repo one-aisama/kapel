@@ -10,6 +10,11 @@ use kapel_runs::slotwait::{DueAction, SlotAnswer, SlotWaits};
 /// What is done when a wait for the limiter passes its threshold.
 const AT_THRESHOLD: &str = "retry the gate";
 
+/// The first pause of a run that waits for the limiter, in seconds; each later one is twice as long.
+pub(crate) const FIRST_WAIT_SECS: u64 = 5;
+/// No wait of a run for the limiter is longer than this, in seconds.
+const LONGEST_WAIT_SECS: u64 = 60;
+
 /// The pause after the first busy answer of the limiter; each later one is twice as long.
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
 /// No pause between two runs of a busy gate is longer than this.
@@ -21,7 +26,7 @@ pub(crate) const GIVE_UP: Duration = Duration::from_secs(60 * 60);
 #[derive(Debug)]
 pub struct SlotDesk {
     waits: SlotWaits,
-    threshold_secs: u64,
+    pub(crate) threshold_secs: u64,
 }
 
 impl SlotDesk {
@@ -35,7 +40,10 @@ impl SlotDesk {
     /// Records that the limiter was busy for `run`: one entry however often it is asked.
     pub fn busy(&mut self, run: RunId, now: u64) -> SlotAnswer {
         // A busy limiter has no free slot.
-        self.waits.request(run, 0, now, self.threshold_secs, AT_THRESHOLD)
+        let answer = self.waits.request(run, 0, now, self.threshold_secs, AT_THRESHOLD);
+        // The next wait is twice as long.
+        self.threshold_secs = (self.threshold_secs * 2).min(LONGEST_WAIT_SECS);
+        answer
     }
 
     /// Removes the wait of `run`.
@@ -111,6 +119,8 @@ mod tests {
             prepare_output: None,
             crashed: Vec::new(),
             limiter_busy: false,
+            unstarted: Vec::new(),
+            missing_tools: Vec::new(),
         };
         assert_eq!(report.gate.outcome(), RunOutcome::NoResult);
         assert!(!is_busy(&report));

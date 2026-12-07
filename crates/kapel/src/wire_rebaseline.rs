@@ -1,0 +1,409 @@
+//! A new baseline of changed requirements: form check, fresh review, then the baseline_made event (R-028, R-046).
+
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::projectfiles::load_project_or;
+use crate::reviewevents::review_events;
+use crate::wire_basereview::{recovered_view_word, review_record_on, review_requirements};
+use crate::wire_steps::{StepEnv, form_report};
+use kapel_core::core::Core;
+use kapel_gate::mark::Fingerprint;
+use kapel_gate::review::{ReviewerFacts, Verdict};
+use kapel_journal::{Event, Recorded, Who};
+use kapel_project::baselinelog;
+use kapel_reqs::baseline::History;
+use kapel_reqs::doc::{self, Heading};
+use kapel_reqs::view;
+use kapel_sessions::NewEvent;
+use kapel_wire::inbox::{record_item, waiting_from_events};
+use kapel_wire::planrebuild::from_journal;
+use kapel_wire::reqtopics::uncovered_topics;
+use kapel_wire::word::words_from_events;
+use kapel_word::{InboxItem, WordKind};
+use sha2::{Digest, Sha256};
+
+/// Raises a Yes/No question on each waiting View record, unless one is open on its target.
+pub(crate) fn raise_waiting(core: &mut Core, project: &str, requirements: &str, waiting: &[u16]) -> Result<(), String> {
+    for block in doc::parse(requirements) {
+        let Heading::Requirement { number, name } = &block.heading else {
+            continue;
+        };
+        let Some(target) = view::target(&block).filter(|_| waiting.contains(number)) else {
+            continue;
+        };
+        let events = core.events_after(0);
+        let open = waiting_from_events(events);
+        let raised = events.iter().map(Recorded::event).any(|event| {
+            let data = |key: &str| event.data.as_ref()?.get(key)?.as_str();
+            event.kind == "inbox_item_added"
+                && data("subject") == Some(target.as_str())
+                && open
+                    .iter()
+                    .any(|w| w.project == project && data("id") == Some(w.id.as_str()))
+        });
+        if raised {
+            continue;
+        }
+        let id = format!("step/{project}/{}", events.last().map_or(0, |r| r.event().seq) + 1);
+        let title = format!("R-{number:03} {name}: is this how you see it?");
+        let options = vec!["Yes".into(), "No".into()];
+        let item =
+            InboxItem::question(&id, project, &title, &target, options, 0, None).map_err(|e| format!("{e:?}"))?;
+        record_item(core, &item).map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(())
+}
+
+/// The View records without the owner's yes: the numbers with no View word on their current text,
+/// and for each of the others its name with the owner's reason.
+pub(crate) fn view_waiting(events: &[Recorded], project: &str, requirements: &str) -> (Vec<u16>, Vec<String>) {
+    let words = words_from_events(events);
+    let waiting = view::waiting(requirements, project, &words);
+    let (mut unasked, mut refused) = (Vec::new(), Vec::new());
+    for block in doc::parse(requirements) {
+        let Heading::Requirement { number, .. } = block.heading else {
+            continue;
+        };
+        let Some(target) = view::target(&block).filter(|_| waiting.contains(&number)) else {
+            continue;
+        };
+        let said = words.iter().rev().find(|word| {
+            word.kind == WordKind::View && word.subject.project == project && word.subject.target == target
+        });
+        match said {
+            Some(word) => {
+                let reason = word.reason.as_deref().unwrap_or(&word.text);
+                refused.push(format!("R-{number:03}: the owner said no: {reason}"));
+            }
+            None => unasked.push(number),
+        }
+    }
+    (unasked, refused)
+}
+
+/// A made baseline: the baseline_made event and the events of the review session that passed it.
+pub struct Made {
+    pub event: Event,
+    pub review: Vec<NewEvent>,
+}
+
+/// Why no baseline was made.
+pub enum Stop {
+    /// View records without the owner's yes on their current text.
+    Waiting(Vec<u16>),
+    Refused(String),
+}
+
+/// Checks the changed requirements, reviews them and builds the baseline_made event; the core is not touched.
+pub fn make_rebaseline(
+    project_dir: &Path,
+    events: &[Recorded],
+    who: Who,
+    what: &str,
+    why: &str,
+    env: &StepEnv,
+) -> Result<Made, Stop> {
+    let files = load_project_or(project_dir, |name| from_journal(events, name)).map_err(Stop::Refused)?;
+    let project = files.file.name.as_str();
+    let refused = |error: String| Stop::Refused(format!("re-baseline refused: {error}"));
+    let report = form_report(events, project, &files.repo, &files.requirements).map_err(refused)?;
+    if report.exit_code() != 0 {
+        return Err(refused(format!("the form check is red\n{report}")));
+    }
+    recovered_view_word(events, project, &files.repo).map_err(refused)?;
+    let uncovered =
+        uncovered_topics(events, project, &files.requirements).map_err(|error| refused(error.to_string()))?;
+    if let Some(topic) = uncovered.first() {
+        return Err(refused(format!(
+            "no requirement names the topic {topic} and no line says it is not relevant"
+        )));
+    }
+    let sha = format!("{:x}", Sha256::digest(&files.requirements));
+    let entries = baselinelog::entries(project, events);
+    if entries.last().is_some_and(|entry| entry.sha == sha) {
+        return Err(refused("the requirements are unchanged".into()));
+    }
+    let waiting = view::waiting(&files.requirements, project, &words_from_events(events));
+    if !waiting.is_empty() {
+        return Err(Stop::Waiting(waiting));
+    }
+    let role = &files.file.roles.reviewer;
+    let reviewer_session = crate::sessionnumbers::next_name("review", events);
+    let reviewer = (role.model.as_str(), role.effort);
+    let record = review_record_on(&files.repo, &reviewer_session, project, reviewer, events).map_err(refused)?;
+    let (passed, review) =
+        review_requirements(&env.claude, &record, events, &files.requirements, env.review_timeout).map_err(refused)?;
+    let kept: Vec<_> = entries
+        .iter()
+        .map(|entry| (Fingerprint::of(&entry.sha, "1"), entry.what.clone(), entry.why.clone()))
+        .collect();
+    let facts = ReviewerFacts {
+        reviewer_session,
+        executor_session: who.session.clone().unwrap_or_default(),
+        reviewer_started_at: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX)),
+        commit_at: events.iter().map(Recorded::at_ms).max().unwrap_or(0),
+        history_items: 0,
+    };
+    let commit = Fingerprint::of(&sha, "1");
+    let review_events = review_events(project, &record, passed, &review);
+    let verdict =
+        Verdict::record(&facts, commit.clone(), passed, &review).map_err(|error| refused(format!("{error:?}")))?;
+    History::from_entries(&kept)
+        .make(&files.requirements, &verdict, &commit, what, why)
+        .map_err(|error| refused(format!("{error:?}: {review}")))?;
+    let event =
+        baselinelog::event(project, who, events, &sha, what, why).map_err(|error| refused(format!("{error:?}")))?;
+    Ok(Made {
+        event,
+        review: review_events,
+    })
+}
+
+/// Makes the baseline and records its review session through the core; gives the baseline_made event for the caller to append.
+/// A View record without the owner's yes on its current text refuses it and raises a question; a refusal changes nothing else.
+pub fn record_rebaseline(
+    project_dir: &Path,
+    core: &mut Core,
+    who: Who,
+    what: &str,
+    why: &str,
+    env: &StepEnv,
+) -> Result<Event, String> {
+    let events = core.events_after(0).to_vec();
+    match make_rebaseline(project_dir, &events, who, what, why, env) {
+        Ok(made) => {
+            for event in made.review {
+                let seq = core.next_seq().map_err(|e| format!("{e:?}"))?;
+                core.append(event.into_event(seq)).map_err(|e| format!("{e:?}"))?;
+            }
+            Ok(made.event)
+        }
+        Err(Stop::Refused(text)) => Err(text),
+        Err(Stop::Waiting(waiting)) => {
+            let files = load_project_or(project_dir, |name| from_journal(&events, name))?;
+            raise_waiting(core, &files.file.name, &files.requirements, &waiting)?;
+            let names: Vec<_> = waiting.iter().map(|number| format!("R-{number:03}")).collect();
+            Err(format!(
+                "re-baseline refused: no yes of the owner on the view: {}",
+                names.join(", ")
+            ))
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) mod tests {
+    use super::*;
+    use crate::wire_register::register_event;
+    use crate::wire_steps::tests::Dir;
+    use kapel_journal::{Journal, read_all};
+    use kapel_link::Reply;
+    use kapel_pages::answer::answer;
+    use kapel_pages::live::Live;
+    use kapel_project::card::ProjectKind;
+    use kapel_project::steplog::step_event;
+    use kapel_project::template::Step;
+    use kapel_wire::word::word_event;
+    use kapel_word::{OwnerWord, Subject, Verdict};
+    use std::time::Duration;
+
+    struct NoLive;
+
+    impl Live for NoLive {}
+
+    type Outcome = Result<(), Box<dyn std::error::Error>>;
+
+    pub(crate) fn who() -> Who {
+        Who {
+            role: kapel_model::Role::Program,
+            session: Some("author".into()),
+            env: None,
+            model: None,
+        }
+    }
+
+    /// A stand-in claude answering every user message with `verdict`.
+    pub(crate) fn stand_in(dir: &Path, verdict: &str) -> Result<StepEnv, Box<dyn std::error::Error>> {
+        let path = dir.join("claude.sh");
+        let init = r#"{"type":"system","subtype":"init","session_id":"s","model":"m","capabilities":[]}"#;
+        let result = format!(
+            r#"{{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"VERDICT: {verdict}"}}"#
+        );
+        let body = format!(
+            "#!/bin/sh\nwhile read -r line; do\ncase \"$line\" in *'\"type\":\"user\"'*) ;; *) continue ;; esac\nprintf '%s\\n' '{init}'\nprintf '%s\\n' '{result}'\ndone\n"
+        );
+        crate::testdir::write_exec(&path, &body)?;
+        Ok(StepEnv {
+            claude: path.to_string_lossy().into_owned(),
+            limiter: Default::default(),
+            review_timeout: Duration::from_secs(10),
+        })
+    }
+
+    /// Journals the base version step of "demo" with the sha of the old requirements.
+    pub(crate) fn based(dir: &Dir, sha: &str) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
+        let path = dir.0.join("journal.jsonl");
+        let data = serde_json::json!({ "step": Step::BaseVersion, "baseline": 1, "requirements_sha256": sha });
+        std::fs::remove_file(&path)?;
+        let mut journal = Journal::open(&path)?;
+        let (_, registered) = register_event(&[], "demo", ProjectKind::New, who())?.ok_or("registered")?;
+        journal.append(Event { seq: 1, ..registered })?;
+        let steps = Step::all().into_iter().take_while(|step| *step != Step::BaseVersion);
+        for (seq, step) in (2..).zip(steps) {
+            journal.append(Event {
+                seq,
+                ..step_event("demo", step, who())
+            })?;
+        }
+        journal.append(Event {
+            seq: 6,
+            data: Some(data),
+            ..step_event("demo", Step::BaseVersion, who())
+        })?;
+        drop(journal);
+        Ok(read_all(&path)?.events)
+    }
+
+    pub(crate) fn core_of(dir: &Dir) -> Result<Core, Box<dyn std::error::Error>> {
+        Ok(Core::open(&dir.0.join("journal.jsonl"))?)
+    }
+
+    #[test]
+    fn changed_requirements_with_a_pass_make_baseline_two_and_the_rest_is_refused() -> Outcome {
+        let dir = Dir::new("rebaseline")?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let pass = stand_in(&dir.0, "pass")?;
+        let event = record_rebaseline(&dir.0, &mut core, who(), "more", "needed", &pass)?;
+        let data = event.data.ok_or("data")?;
+        assert_eq!(
+            (data["number"].as_u64(), data["what"].as_str(), data["why"].as_str()),
+            (Some(2), Some("more"), Some("needed"))
+        );
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
+        let kinds: Vec<_> = core.events_after(0).iter().map(|r| r.event().kind.as_str()).collect();
+        assert!(kinds.contains(&"session_created") && kinds.contains(&"session_result"));
+        let kept = Dir::new("rebaseline-same")?;
+        let sha = format!(
+            "{:x}",
+            Sha256::digest(std::fs::read_to_string(kept.0.join("requirements.md"))?)
+        );
+        based(&kept, &sha)?;
+        let mut same = core_of(&kept)?;
+        assert!(record_rebaseline(&kept.0, &mut same, who(), "x", "y", &pass).is_err_and(|e| e.contains("unchanged")));
+        assert!(record_rebaseline(&dir.0, &mut core, who(), " ", "y", &pass).is_err());
+        let failed = stand_in(&dir.0, "fail")?;
+        assert!(
+            record_rebaseline(&dir.0, &mut core, who(), "x", "y", &failed)
+                .is_err_and(|e| e.contains("ReviewNotAccepted"))
+        );
+        Ok(())
+    }
+
+    /// Journals an Existing "demo" with `recovered` as its file and, when given, the owner's word on it.
+    fn existing(
+        dir: &Dir,
+        recovered: &str,
+        said: Option<Verdict>,
+    ) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
+        std::fs::write(dir.0.join(".kapel/recovered.toml"), recovered)?;
+        let path = dir.0.join("existing.jsonl");
+        let mut journal = Journal::open(&path)?;
+        let (_, event) = register_event(&[], "demo", ProjectKind::Existing, who())?.ok_or("registered")?;
+        journal.append(event)?;
+        if let Some(verdict) = said {
+            let target = format!("recovered@{:x}", Sha256::digest(recovered));
+            let subject = Subject {
+                project: "demo".into(),
+                target,
+            };
+            let word = OwnerWord::new(WordKind::View, "ok".into(), subject, 1, Some(verdict), None, None);
+            journal.append(Event {
+                seq: 2,
+                ..word_event(&word.map_err(|e| format!("{e:?}"))?)
+            })?;
+        }
+        drop(journal);
+        Ok(read_all(&path)?.events)
+    }
+
+    #[test]
+    fn an_existing_project_needs_a_sound_recovered_file_and_the_owners_word() -> Outcome {
+        let dir = Dir::new("recovered")?;
+        let sound = "[[req]]\nid = \"A\"\ntext = \"t\"\nmark = \"assumed\"\ncode = [\"a.rs:1\"]\n";
+        let bare = sound.replace("[\"a.rs:1\"]", "[]");
+        let cases = [
+            (sound, None, "no word of the owner"),
+            (sound, Some(Verdict::No), "no word of the owner"),
+            (bare.as_str(), Some(Verdict::Yes), "A: no code link"),
+        ];
+        for (file, said, text) in cases {
+            let events = existing(&dir, file, said)?;
+            let error = make_rebaseline(&dir.0, &events, who(), "w", "y", &stand_in(&dir.0, "pass")?).err();
+            assert!(matches!(&error, Some(Stop::Refused(e)) if e.contains(text)), "{text}");
+        }
+        let events = existing(&dir, sound, Some(Verdict::Yes))?;
+        assert!(recovered_view_word(&events, "demo", &dir.0).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn a_view_requirement_blocks_with_one_item_until_the_owner_says_yes() -> Outcome {
+        let dir = Dir::new("rebaseline-view")?;
+        let text =
+            "### R-001 Add\n- What: a task is added\n- Check: test: add one\n- Source: notes\n- Origin: owner's view\n";
+        std::fs::write(dir.0.join("requirements.md"), text)?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let pass = stand_in(&dir.0, "pass")?;
+        for _ in 0..2 {
+            let refusal = record_rebaseline(&dir.0, &mut core, who(), "more", "needed", &pass);
+            assert!(refusal.is_err_and(|e| e.contains("R-001")));
+        }
+        let items = waiting_from_events(core.events_after(0));
+        assert_eq!(items.len(), 1);
+        let id = items.first().ok_or("item")?.id.clone();
+        let reply = Reply::Yes { text: "yes".into() };
+        answer(&mut core, &mut NoLive, &format!("inbox/{id}"), &reply, 1).map_err(|e| format!("{e:?}"))?;
+        assert!(record_rebaseline(&dir.0, &mut core, who(), "more", "needed", &pass).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn a_review_session_already_in_the_journal_does_not_stop_two_reviews() -> Outcome {
+        use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, SystemRef, created_event};
+        let dir = Dir::new("rebaseline-names")?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let new = NewSession {
+            device: "local".into(),
+            folder: "f".into(),
+            role: kapel_model::Role::Reviewer,
+            model: "m".into(),
+            effort: Effort::Low,
+            permissions: Permissions::Default,
+            started_by: None,
+        };
+        let system = SystemRef {
+            name: "local".into(),
+            package_version: "1".into(),
+        };
+        let created = created_event(&SessionRecord::new(new, system, "review".into())?, "demo");
+        core.append(created.into_event(core.next_seq()?))?;
+        let mut by_review = who();
+        by_review.session = Some("review".into());
+        let pass = stand_in(&dir.0, "pass")?;
+        let first = record_rebaseline(&dir.0, &mut core, by_review.clone(), "more", "needed", &pass)?;
+        core.append(Event {
+            seq: core.next_seq()?,
+            ..first
+        })?;
+        let path = dir.0.join("requirements.md");
+        std::fs::write(&path, format!("{}\n", std::fs::read_to_string(&path)?))?;
+        record_rebaseline(&dir.0, &mut core, by_review, "again", "needed", &pass)?;
+        Ok(())
+    }
+}

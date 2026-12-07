@@ -9,8 +9,11 @@ use std::thread::JoinHandle;
 
 use crate::fullrunjob::record_merge_checked;
 use crate::localos::local_os;
+use crate::placer::Placer;
 use crate::remoteclone::RemoteRepo;
-use crate::retryplace::{self, SplitRun, device_name, run_split_gate};
+use crate::retryfit::place_fit;
+use crate::retryplace::{SplitRun, device_name, run_split_gate};
+use crate::runneeds::on_local_os;
 use crate::suite::{Suites, unrun};
 use kapel_core::core::Core;
 use kapel_gate::steps::Gate;
@@ -18,6 +21,7 @@ use kapel_journal::{Event, Recorded, Who};
 use kapel_merge::queue::{Check, Entry, Queue};
 use kapel_model::{Role, RunOutcome};
 use kapel_runs::local::{Crashed, GateRun, Limiter, Step};
+use kapel_runs::run::Requirements;
 use kapel_runs::sandbox::{BuildDir, Sandbox};
 use kapel_runs::store::ProjectStore;
 use kapel_wire::buildloop::Signal;
@@ -44,9 +48,15 @@ pub struct MergeAsk {
     pub(crate) suites: Suites,
     /// Set by the merge thread to the new merge commit before the gate runs; `None` without one.
     pub prepared: Arc<OnceLock<Option<String>>>,
+    /// The trailer lines for the end of the merge commit message, after a blank line (R-151).
+    pub trailers: Option<String>,
 }
 
 /// What the thread found; `old` is the commit the merge started from.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one value per merge run, nearly always the large one"
+)]
 pub enum Checked {
     Conflict {
         old: String,
@@ -62,6 +72,8 @@ pub enum Checked {
         prepare_output: Option<String>,
         /// The crashed steps of the gate (R-117).
         crashed: Vec<Crashed>,
+        /// The tools the gate reported as missing.
+        missing_tools: Vec<String>,
         /// The package version of the unit's system when the merge started.
         version: Option<u32>,
     },
@@ -74,12 +86,15 @@ pub struct Ran {
 }
 
 /// How a checked merge was settled: the signals for the build loop, a merge to run again on the
-/// moved main branch, why the unit is held, or that it left the queue while the merge ran.
+/// moved main branch, why the unit is held, what in the checkout of main stopped the move, or that
+/// it left the queue while the merge ran.
 #[derive(Debug)]
 pub enum Settled {
     Signals(Vec<Signal>),
     Retry(String),
     Held(String),
+    /// The refusal and the files of the checkout of main that stopped the move (R-041).
+    Dirty(String, Vec<String>),
     /// Nothing is recorded and the unit is not held: it merges after it enters the queue again (R-134).
     Left,
 }
@@ -129,7 +144,8 @@ fn check_flagged(
 ) -> Result<Checked, MergeRunError> {
     let map = ask.code_map.as_deref();
     let (main, base) = (&ask.main_branch, ask.base.as_deref());
-    let prepared = prepare_merge(&ask.repo, &ask.folder, main, &ask.unit, map, base);
+    let prepared = prepare_merge(&ask.repo, &ask.folder, main, &ask.unit, map, base)
+        .and_then(|prepared| with_trailers(ask, prepared));
     let commit = match &prepared {
         Ok(Prepared::Merged { new, .. }) => Some(new.clone()),
         Ok(Prepared::Conflict { .. }) | Err(_) => None,
@@ -164,6 +180,7 @@ fn check_flagged(
                     gate,
                     prepare_output,
                     crashed,
+                    missing_tools,
                     ..
                 } = run;
                 Ok(Checked::Merged {
@@ -174,6 +191,7 @@ fn check_flagged(
                     steps: steps.iter().map(|step| step.run.clone()).collect(),
                     prepare_output,
                     crashed,
+                    missing_tools,
                     version,
                 })
             }
@@ -182,6 +200,36 @@ fn check_flagged(
     // A failed removal must not hide how the merge ended.
     remove_merge_folder(&ask.repo, &ask.folder).ok();
     checked
+}
+
+/// The merge commit of `prepared` with the trailer lines of `ask` after a blank line; without
+/// trailers it stays as it is.
+fn with_trailers(ask: &MergeAsk, prepared: Prepared) -> Result<Prepared, MergeRunError> {
+    let (Some(trailers), Prepared::Merged { old, .. }) = (&ask.trailers, &prepared) else {
+        return Ok(prepared);
+    };
+    let message = format!("Merge {}\n\n{trailers}", ask.unit);
+    let git = |args: &[&str]| -> Result<String, MergeRunError> {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&ask.folder)
+            .args(["-c", "user.name=Kapel", "-c", "user.email=kapel@localhost"])
+            .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .output()
+            .map_err(MergeRunError::Io)?;
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
+        if out.status.success() {
+            return Ok(text(&out.stdout));
+        }
+        Err(MergeRunError::Git {
+            args: args.join(" "),
+            stderr: text(&out.stderr),
+        })
+    };
+    git(&["commit", "-q", "--amend", "-m", &message])?;
+    let new = git(&["rev-parse", "HEAD"])?;
+    Ok(Prepared::Merged { old: old.clone(), new })
 }
 
 /// `base` as the sandbox of the merge gate of `project` in `folder`. Unit gate steps can write
@@ -206,20 +254,32 @@ pub(crate) fn merge_sandbox(base: Sandbox, project: &str, folder: &Path) -> Opti
 /// Settles what the merge thread found, on the thread of the loop: a green merge moves the main
 /// branch, a conflict or a red gate fails the unit (R-041, R-049, R-076, R-077).
 pub fn settle(core: &mut Core, ran: Ran) -> Settled {
-    settle_on(core, ran, &BTreeMap::new())
+    settle_on(core, ran, &BTreeMap::new(), None, &on_local_os(Requirements::default()))
 }
 
-/// [`settle`] with the devices a further try of the merge gate may run on.
-pub(crate) fn settle_on(core: &mut Core, ran: Ran, fleet: &BTreeMap<String, Arc<RemoteRepo>>) -> Settled {
+/// [`settle`] with the devices a further try of the merge gate may run on and what it needs there.
+pub(crate) fn settle_on(
+    core: &mut Core,
+    ran: Ran,
+    fleet: &BTreeMap<String, Arc<RemoteRepo>>,
+    capacity: Option<&Placer>,
+    needs: &Requirements,
+) -> Settled {
     // A faulted journal cannot record the end of the merge: it runs again after recovery, and is never held.
     if let Some(fault) = core.journal_fault() {
         return Settled::Retry(fault.to_owned());
     }
-    settled(core, ran, fleet).unwrap_or_else(Settled::Held)
+    settled(core, ran, fleet, capacity, needs).unwrap_or_else(Settled::Held)
 }
 
 /// [`settle`], where the error is why the unit is held.
-fn settled(core: &mut Core, ran: Ran, fleet: &BTreeMap<String, Arc<RemoteRepo>>) -> Result<Settled, String> {
+fn settled(
+    core: &mut Core,
+    ran: Ran,
+    fleet: &BTreeMap<String, Arc<RemoteRepo>>,
+    capacity: Option<&Placer>,
+    needs: &Requirements,
+) -> Result<Settled, String> {
     let Ran { ask, result } = ran;
     let checked = result?;
     if let Checked::Merged {
@@ -233,8 +293,15 @@ fn settled(core: &mut Core, ran: Ran, fleet: &BTreeMap<String, Arc<RemoteRepo>>)
             eprintln!("kapel: an event is not recorded: {error}");
         }
     }
-    if let Checked::Merged { crashed, version, .. } = &checked {
+    if let Checked::Merged {
+        crashed,
+        missing_tools,
+        version,
+        ..
+    } = &checked
+    {
         crate::wire_guard::record_crashes(core, &ask.project, &ask.unit, *version, crashed);
+        crate::wire_toolmiss::record_missing_tools(core, &ask.project, missing_tools);
     }
     let branch = format!("refs/heads/unit/{}", ask.unit);
     if rev_parse(&ask.repo, &branch)? != ask.change {
@@ -263,7 +330,7 @@ fn settled(core: &mut Core, ran: Ran, fleet: &BTreeMap<String, Arc<RemoteRepo>>)
         Some((new, tree, gate, steps)) => match gate.outcome() {
             RunOutcome::Green => Some((new, tree, steps)),
             RunOutcome::Red => None,
-            RunOutcome::NoResult => return no_result(core, &ask, fleet),
+            RunOutcome::NoResult => return no_result(core, &ask, fleet, capacity, needs),
         },
         None => None,
     };
@@ -291,6 +358,7 @@ fn settled(core: &mut Core, ran: Ran, fleet: &BTreeMap<String, Arc<RemoteRepo>>)
         Err(error @ MergeRunError::MainMoved) => Ok(Settled::Retry(error.to_string())),
         Err(MergeRunError::JournalFault(why)) => Ok(Settled::Retry(why)),
         Err(MergeRunError::Admit(MergeAdmitError::LeftQueue(_))) => Ok(Settled::Left),
+        Err(ref error @ MergeRunError::DirtyMain(ref files)) => Ok(Settled::Dirty(error.to_string(), files.clone())),
         Err(error) => Err(error.to_string()),
     }
 }
@@ -298,7 +366,13 @@ fn settled(core: &mut Core, ran: Ran, fleet: &BTreeMap<String, Arc<RemoteRepo>>)
 /// A merge gate with no result runs again for the same hand-in, journaled as `merge_retried`, as
 /// often as the setting device_loss_retries allows; then the unit is held. The record names the
 /// device of the next try (R-064).
-fn no_result(core: &mut Core, ask: &MergeAsk, fleet: &BTreeMap<String, Arc<RemoteRepo>>) -> Result<Settled, String> {
+fn no_result(
+    core: &mut Core,
+    ask: &MergeAsk,
+    fleet: &BTreeMap<String, Arc<RemoteRepo>>,
+    capacity: Option<&Placer>,
+    needs: &Requirements,
+) -> Result<Settled, String> {
     let why = "the merge gate gave no result";
     let limit = device_loss_retries(core.events_after(0), &ask.project);
     let done = retries(core.events_after(0), &ask.project, &ask.unit);
@@ -307,7 +381,7 @@ fn no_result(core: &mut Core, ask: &MergeAsk, fleet: &BTreeMap<String, Arc<Remot
     }
     let data = serde_json::json!({"try": done + 1});
     // A faulted journal is never a hold: the merge runs again after recovery.
-    let next = retryplace::place(fleet, local_os(), done + 1);
+    let next = place_fit(fleet, local_os(), done + 1, capacity, needs);
     let device = device_name(next.as_deref());
     let written = record(core, ask, "merge_retried", data, Some(device.to_owned()));
     Ok(Settled::Retry(written.err().unwrap_or_else(|| why.to_owned())))
@@ -370,12 +444,17 @@ pub(crate) mod tests {
     use super::*;
     use crate::gatejob::gate_steps;
     use crate::limiterwait::{GIVE_UP, LONGEST_PAUSE, wait_while_busy};
+    use crate::placer::Offer;
+    use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+    use kapel_device::DeviceId;
     use kapel_journal::Recorded;
     use kapel_project::localproject::parse_project;
+    use kapel_runs::device::DeviceView;
+    use kapel_runs::run::Os as RunOs;
     use std::error::Error;
     use std::fs;
-    use std::sync::atomic::Ordering;
-    use std::time::Duration;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     type Outcome = Result<(), Box<dyn Error>>;
 
@@ -385,8 +464,13 @@ pub(crate) mod tests {
 
     impl Temp {
         pub(crate) fn forked(label: &str, unit_file: &str) -> Result<Self, Box<dyn Error>> {
-            let name = format!("kapel-mergejob-{}-{label}", std::process::id());
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+            let count = COUNTER.fetch_add(1, Ordering::SeqCst);
+            let name = format!("kapel-mergejob-{}-{count}-{nanos}-{label}", std::process::id());
             let temp = Self(std::env::temp_dir().join(name));
+            // A folder of that name left by an earlier run must not leak its repository.
+            drop(fs::remove_dir_all(&temp.0));
             fs::create_dir_all(temp.0.join("repo"))?;
             temp.git(&["init", "-q"])?;
             temp.git(&["symbolic-ref", "HEAD", "refs/heads/main"])?;
@@ -415,7 +499,11 @@ pub(crate) mod tests {
                 .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
                 .args(args)
                 .output()?;
-            assert!(output.status.success(), "git {args:?}");
+            assert!(
+                output.status.success(),
+                "git {args:?} {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
             Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
         }
 
@@ -438,6 +526,7 @@ pub(crate) mod tests {
                 base: None,
                 prepared: Arc::default(),
                 suites: Suites::default(),
+                trailers: None,
             };
             let step = Step {
                 name: "both".to_owned(),
@@ -509,6 +598,22 @@ pub(crate) mod tests {
         assert_eq!(found, rows);
         let commit = temp.git(&["show", "-s", "--format=%an|%P|%s", "main"])?;
         assert_eq!(commit, format!("Kapel|{parents}|Merge U-1"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_of_the_old_name_with_a_committed_start_file_does_not_break_forked() -> Outcome {
+        let old = std::env::temp_dir().join(format!("kapel-mergejob-{}-stale-old", std::process::id()));
+        drop(fs::remove_dir_all(&old));
+        fs::create_dir_all(old.join("repo"))?;
+        let stale = Temp(old);
+        stale.git(&["init", "-q"])?;
+        stale.git(&["symbolic-ref", "HEAD", "refs/heads/main"])?;
+        fs::write(stale.0.join("repo").join("start"), "refs/heads/main")?;
+        stale.git(&["add", "start"])?;
+        stale.git(&["commit", "-q", "-m", "start"])?;
+        let fresh = Temp::forked("stale-old", "unit.rs")?;
+        assert_ne!(fresh.0, stale.0);
         Ok(())
     }
 
@@ -599,6 +704,7 @@ pub(crate) mod tests {
                 base: None,
                 prepared: Arc::default(),
                 suites: Suites::of(&project, &[]),
+                trailers: None,
             };
             let mut limiter = Limiter::default();
             if busy {
@@ -621,6 +727,44 @@ pub(crate) mod tests {
             assert_eq!(steps, [run]);
             let times = fs::read_to_string(temp.0.join("suite.times"))?;
             assert!(!times.contains("a 100"), "{times}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn trailers_follow_the_merge_subject_after_a_blank_line() -> Outcome {
+        let temp = Temp::forked("trailers", "unit.rs")?;
+        let step = Step {
+            name: "both".to_owned(),
+            run: "test -f unit.rs".to_owned(),
+            heavy: false,
+            timeout_secs: 30,
+        };
+        let trailers = "Unit: U-1\nKind: fix";
+        for (number, given) in [None, Some(trailers.to_owned())].into_iter().enumerate() {
+            let ask = MergeAsk {
+                project: "demo".to_owned(),
+                repo: temp.0.join("repo"),
+                folder: temp.0.join(format!("merge-{number}")),
+                main_branch: "main".to_owned(),
+                env_version: "1".to_owned(),
+                unit: "U-1".to_owned(),
+                change: temp.git(&["rev-parse", "unit/U-1"])?,
+                code_map: None,
+                base: None,
+                prepared: Arc::default(),
+                suites: Suites::default(),
+                trailers: given.clone(),
+            };
+            let Checked::Merged { new, .. } = check(&ask, std::slice::from_ref(&step), &Limiter::default(), None)?
+            else {
+                return Err("expected a merge".into());
+            };
+            let message = temp.git(&["show", "-s", "--format=%B", &new])?;
+            match given {
+                Some(lines) => assert_eq!(message, format!("Merge U-1\n\n{lines}")),
+                None => assert_eq!(message, "Merge U-1"),
+            }
         }
         Ok(())
     }
@@ -661,6 +805,7 @@ pub(crate) mod tests {
             base: first.ask.prepared.get().cloned().flatten(),
             prepared: Arc::default(),
             suites: Suites::default(),
+            trailers: None,
         };
         let step = Step {
             name: "both".to_owned(),
@@ -794,6 +939,44 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_merge_without_a_result_goes_on_to_this_device_when_the_fleet_device_is_busy() -> Outcome {
+        let temp = Temp::forked("settle-fit", "unit.rs")?;
+        let fixture = Fixture::new("settle-fit", LOCAL_SH);
+        let mut remote = fixture.remote();
+        remote.device.id = DeviceId::new("b").map_err(|error| format!("{error:?}"))?;
+        let fleet = BTreeMap::from([("b".to_owned(), Arc::new(remote))]);
+        let placer = Placer::default();
+        let busy = DeviceView {
+            name: "b".to_owned(),
+            os: RunOs::Linux,
+            programs: Default::default(),
+            total_memory_mb: 1024,
+            free_memory_mb: 1024,
+            free_cpu_percent: 5,
+        };
+        placer.publish(Offer {
+            views: vec![busy],
+            min_free_cpu: 10,
+            ..Offer::default()
+        });
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let settled = settle_on(
+            &mut core,
+            temp.merge(0)?,
+            &fleet,
+            Some(&placer),
+            &Requirements::default(),
+        );
+        assert!(matches!(settled, Settled::Retry(_)));
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let device = events
+            .filter(|e| e.kind == "merge_retried")
+            .find_map(|e| e.device.as_deref());
+        assert_eq!(device, Some(device_name(None)));
+        Ok(())
+    }
+
+    #[test]
     fn the_merge_gate_has_its_own_build_folder_under_the_project_store() -> Outcome {
         let temp = Temp::forked("own-build", "unit.rs")?;
         let folder = temp.0.join("repo");
@@ -842,6 +1025,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_missing_tool_of_the_merge_gate_is_recorded() -> Outcome {
+        let temp = Temp::forked("settle-tool", "unit.rs")?;
+        let mut ran = temp.merge(30)?;
+        let Ok(Checked::Merged { missing_tools, .. }) = &mut ran.result else {
+            return Err("expected a merge".into());
+        };
+        missing_tools.push("zip".to_owned());
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        settle(&mut core, ran);
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        assert!(events.any(|event| event.kind == "tool_missing" && event.project == "demo"));
+        Ok(())
+    }
+
+    #[test]
     fn a_merge_gate_step_killed_by_sigkill_is_recorded_as_a_crashed_guard() -> Outcome {
         let temp = Temp::forked("settle-crash", "unit.rs")?;
         let ran = temp.merge_running("kill -KILL $$", 30, None)?;
@@ -867,6 +1065,8 @@ pub(crate) mod tests {
                 prepare_output: None,
                 crashed: Vec::new(),
                 limiter_busy: runs < 3,
+                unstarted: Vec::new(),
+                missing_tools: Vec::new(),
             }
         };
         let report = wait_while_busy(run, |pause| pauses.push(pause), &AtomicBool::new(false));
@@ -885,6 +1085,8 @@ pub(crate) mod tests {
                 prepare_output: None,
                 crashed: Vec::new(),
                 limiter_busy: false,
+                unstarted: Vec::new(),
+                missing_tools: Vec::new(),
             }
         };
         let mut pauses = Vec::new();
@@ -901,6 +1103,8 @@ pub(crate) mod tests {
             prepare_output: None,
             crashed: Vec::new(),
             limiter_busy: true,
+            unstarted: Vec::new(),
+            missing_tools: Vec::new(),
         };
         let mut pauses = Vec::new();
         let report = wait_while_busy(run, |pause| pauses.push(pause), &AtomicBool::new(false));

@@ -1,6 +1,7 @@
 //! The system store: saves several systems by name, with every version and its writing session (R-011, R-012).
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use kapel_env::change::Actor;
 use kapel_env::class::Class;
@@ -8,7 +9,7 @@ use kapel_journal::Who;
 
 use crate::change::record_owner_word;
 use crate::record::{self, Author, SystemEvent};
-use crate::system::{System, SystemError};
+use crate::system::{System, SystemError, check_counter};
 
 /// One saved version of a system and the session that wrote it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +69,23 @@ pub enum StoreError {
     OwnerWordRequired(String),
 }
 
+impl fmt::Display for StoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Invalid(error) => error.fmt(f),
+            Self::InvalidName(name) => write!(f, "the system name \"{name}\" has surrounding whitespace"),
+            Self::Duplicate(name) => write!(f, "a system named {name} already exists"),
+            Self::Record(reason) => write!(f, "the journal record could not be built: {reason}"),
+            Self::OwnerWordRequired(id) => {
+                write!(
+                    f,
+                    "only the owner may start with the security element {id} switched off"
+                )
+            }
+        }
+    }
+}
+
 /// All saved systems, each set up separately.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct SystemStore {
@@ -83,6 +101,7 @@ impl SystemStore {
     /// Saves a new system and returns its journal record; on error the store is unchanged.
     /// A security guard, check or hook may start switched off only by the owner's word (R-088).
     pub fn create_with(&mut self, system: System, actor: &Actor, author: &Author) -> Result<SystemEvent, StoreError> {
+        check_counters(&system).map_err(StoreError::Invalid)?;
         self.save_new(system, actor, author.who())
     }
 
@@ -129,6 +148,11 @@ impl SystemStore {
     pub fn names(&self) -> Vec<&str> {
         self.entries.keys().map(String::as_str).collect()
     }
+}
+
+/// Checks every counter of content that is about to become current (R-090). Replay does not call it.
+pub(crate) fn check_counters(system: &System) -> Result<(), SystemError> {
+    system.counters.iter().try_for_each(check_counter)
 }
 
 /// The id of the first switched off security element or hook.
@@ -217,6 +241,32 @@ pub(crate) mod tests {
         store.create(system("docs"), &author("s7")).unwrap();
         assert_eq!(store.names(), ["docs", "web"]);
         assert!(store.get("web").is_some() && store.get("docs").is_some());
+    }
+
+    #[test]
+    fn store_errors_read_as_plain_words() {
+        let cases = [
+            (
+                StoreError::Invalid(SystemError::BlankName),
+                "the name of a system is blank",
+            ),
+            (
+                StoreError::InvalidName("web ".into()),
+                "the system name \"web \" has surrounding whitespace",
+            ),
+            (StoreError::Duplicate("web".into()), "a system named web already exists"),
+            (
+                StoreError::Record("bad value".into()),
+                "the journal record could not be built: bad value",
+            ),
+            (
+                StoreError::OwnerWordRequired("secrets".into()),
+                "only the owner may start with the security element secrets switched off",
+            ),
+        ];
+        for (error, text) in cases {
+            assert_eq!(error.to_string(), text);
+        }
     }
 
     #[test]

@@ -1,0 +1,6 @@
+name = "flaky_quarantine"
+group = "tests"
+domain = { values = ["off", "on"] }
+default = "on"
+reason = "a test that fails and passes on the same code is set aside so it does not hide real failures"
+norm = "se-at-google"

@@ -57,7 +57,7 @@ pub struct DeviceCheck {
     pub os: String,
     pub memory: String,
     pub processor: String,
-    /// Each needed program by name, and whether it was found.
+    /// Programs by name and whether each was found; a source may list only the found ones.
     pub programs: Vec<(String, bool)>,
 }
 
@@ -75,6 +75,11 @@ pub trait DeviceSource {
 
     /// Brings the withdrawn device with this name back.
     fn reconnect_device(&mut self, _name: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
+    /// Sets the number of places of the device with this name.
+    fn set_places(&mut self, _name: &str, _places: usize) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)
     }
 
@@ -103,6 +108,7 @@ mod tests {
         assert!(source.devices().is_empty());
         assert_eq!(source.withdraw_device("builder"), Err(Refusal::Unavailable));
         assert_eq!(source.reconnect_device("builder"), Err(Refusal::Unavailable));
+        assert_eq!(source.set_places("builder", 2), Err(Refusal::Unavailable));
         assert_eq!(source.check_device(&draft), Err(Refusal::Unavailable));
         assert_eq!(source.connect_device(&draft), Err(Refusal::Unavailable));
     }

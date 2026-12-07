@@ -1,5 +1,7 @@
 //! The page and window types of the interface (R-120, R-129).
 
+pub mod addexisting;
+pub mod attempt;
 pub mod card;
 pub mod connect;
 pub mod device;
@@ -34,6 +36,8 @@ use std::collections::BTreeSet;
 pub enum FolderTarget {
     Main,
     Extra(String),
+    /// The folder of the existing project to add.
+    Existing,
 }
 
 /// A page of the interface; projects, works, devices and systems are named by string.
@@ -48,13 +52,16 @@ pub enum Page {
     Norms(String),
     Work { project: String, work: String },
     SystemPicker(String),
+    LinkPick(String),
     NewProject,
+    AddExisting,
     NewSession,
     PickLinks,
     PickDevices,
     Folders(FolderTarget),
     Processes,
     Run { project: String, run: String },
+    Attempt { project: String, unit: String },
     Connect,
     Device(String),
     DeviceNew,
@@ -121,6 +128,9 @@ pub trait PageImpl {
         false
     }
 
+    /// Empties the text field under the cursor, if there is one.
+    fn clear_field(&self, _app: &mut App, _win: &Win) {}
+
     fn commit_edit(&self, _app: &mut App, _win: &Win, _kind: EditKind, _text: &str) {}
 
     /// A click on a row: select it and open it.
@@ -143,10 +153,12 @@ pub fn implementation(page: &Page) -> &'static dyn PageImpl {
         Page::Projects => &projects::Projects,
         Page::Work { .. } => &work::Work,
         Page::SystemPicker(_) => &system_picker::SystemPicker,
+        Page::LinkPick(_) => &card::linkpick::LinkPick,
         Page::PickLinks => &pick::PickLinks,
         Page::PickDevices => &pick::PickDevices,
         Page::Processes => &processes::Processes,
         Page::Run { .. } => &run::Run,
+        Page::Attempt { .. } => &attempt::Attempt,
         Page::Device(_) => &device::Device,
         Page::Harness(_) => &harness::Harness,
         Page::HarnessNew => &harness_new::HarnessNew,
@@ -156,6 +168,7 @@ pub fn implementation(page: &Page) -> &'static dyn PageImpl {
         Page::Project(_) => &card::Card,
         Page::Norms(_) => &norms::Norms,
         Page::NewProject => &newproject::Newproject,
+        Page::AddExisting => &addexisting::AddExisting,
         Page::NewSession => &new_session::NewSession,
         Page::Folders(_) => &folders::Folders,
         Page::Connect => &connect::Connect,
@@ -185,7 +198,9 @@ mod tests {
                 work: name(),
             },
             Page::SystemPicker(name()),
+            Page::LinkPick(name()),
             Page::NewProject,
+            Page::AddExisting,
             Page::NewSession,
             Page::PickLinks,
             Page::PickDevices,
@@ -195,6 +210,10 @@ mod tests {
             Page::Run {
                 project: name(),
                 run: name(),
+            },
+            Page::Attempt {
+                project: name(),
+                unit: name(),
             },
             Page::Connect,
             Page::Device(name()),

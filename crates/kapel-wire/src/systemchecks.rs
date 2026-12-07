@@ -3,12 +3,15 @@
 use crate::declaredfacts::project_facts;
 use crate::declaredlog::replay_overrides;
 use crate::declaredvalue::DeclaredValueError;
+use crate::projectflag::project_flag;
+use crate::settingenv::{export_block, with_exports};
 use crate::systemword::{JournalSystemsError, systems_from_journal};
 use kapel_env::checkscope::{ScopeError, Step, read_scope};
 use kapel_env::class::{Element, ElementKind};
 use kapel_env::declared::{Value, parse_declaration};
 use kapel_journal::Recorded;
 use kapel_project::systemuse::system_of_unit;
+use std::path::Path;
 
 /// An enabled check of a system: the element's id and the script the gate runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,16 +33,16 @@ pub enum SystemChecksError {
     Settings(#[from] DeclaredValueError),
 }
 
-/// The names of the settings declared among a system's enabled elements whose effective value for the
-/// project is off or none: the override when it fits the declaration, else the default.
-pub(crate) fn switched_off(
+/// The effective value of each setting declared among a system's enabled elements, as text: the override when it
+/// fits the declaration, else the default; a number as its plain decimal text, words joined by a comma.
+pub(crate) fn effective_values(
     elements: &[Element],
     project: &str,
     events: &[Recorded],
-) -> Result<Vec<String>, DeclaredValueError> {
+) -> Result<Vec<(String, String)>, DeclaredValueError> {
     let overrides = replay_overrides(events, project)?;
     let facts = project_facts(events, project);
-    let mut off = Vec::new();
+    let mut values = Vec::new();
     for element in elements.iter().filter(|e| e.kind == ElementKind::Setting && e.enabled) {
         let declaration = parse_declaration(&element.text).map_err(|error| DeclaredValueError::Declaration {
             id: element.id.clone(),
@@ -47,18 +50,56 @@ pub(crate) fn switched_off(
         })?;
         let own = overrides.values.get(&declaration.name);
         let own = own.filter(|value| declaration.domain.fits(value));
-        let value = own.unwrap_or(declaration.default_for(&facts).0);
-        if matches!(value, Value::Text(text) if text == "off" || text == "none") {
-            off.push(declaration.name.clone());
-        }
+        let text = match own.unwrap_or(declaration.default_for(&facts).0) {
+            Value::Text(text) => text.clone(),
+            Value::Number(number) => number.to_string(),
+            Value::Words(words) => words.join(","),
+        };
+        values.push((declaration.name.clone(), text));
     }
-    Ok(off)
+    Ok(values)
+}
+
+/// The names of the settings declared among a system's enabled elements whose effective value for the
+/// project is off or none.
+pub(crate) fn switched_off(
+    elements: &[Element],
+    project: &str,
+    events: &[Recorded],
+) -> Result<Vec<String>, DeclaredValueError> {
+    let values = effective_values(elements, project, events)?;
+    Ok(values
+        .into_iter()
+        .filter(|(_, value)| value == "off" || value == "none")
+        .map(|(name, _)| name)
+        .collect())
 }
 
 /// The enabled checks of the gate step that no setting switches off, in package order, of the current content of the system the
 /// unit was given out under; guards and rules are not gate steps. Empty when no give-out under a
 /// system was recorded.
 pub fn system_checks(project: &str, unit: &str, events: &[Recorded]) -> Result<Vec<SystemCheck>, SystemChecksError> {
+    system_checks_when(project, unit, events, &|_| false)
+}
+
+/// As `system_checks`, and a check that says `when: <key>` stays only when the project file at `base` has the key true.
+pub fn system_checks_at(
+    project: &str,
+    unit: &str,
+    events: &[Recorded],
+    repo: &Path,
+    base: &str,
+) -> Result<Vec<SystemCheck>, SystemChecksError> {
+    system_checks_when(project, unit, events, &|key| project_flag(repo, base, key))
+}
+
+/// As `system_checks`, with `flag` telling whether a project key is true.
+pub fn system_checks_when(
+    project: &str,
+    unit: &str,
+    events: &[Recorded],
+    flag: &dyn Fn(&str) -> bool,
+) -> Result<Vec<SystemCheck>, SystemChecksError> {
     let Some(name) = system_of_unit(project, unit, events) else {
         return Ok(Vec::new());
     };
@@ -67,7 +108,8 @@ pub fn system_checks(project: &str, unit: &str, events: &[Recorded]) -> Result<V
         return Err(SystemChecksError::Unknown(name));
     };
     let elements = &entry.system().package.elements;
-    let off = switched_off(elements, project, events)?;
+    let values = effective_values(elements, project, events)?;
+    let block = export_block(&values);
     let mut checks = Vec::new();
     for element in elements {
         if element.kind != ElementKind::Check || !element.enabled {
@@ -77,10 +119,17 @@ pub fn system_checks(project: &str, unit: &str, events: &[Recorded]) -> Result<V
             check: element.id.clone(),
             error,
         })?;
-        if scope.step == Step::Gate && !scope.setting.is_some_and(|name| off.contains(&name)) {
+        let value_of = |name: &String| values.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
+        let runs = match (&scope.setting, &scope.setting_value) {
+            (Some(name), Some(wanted)) => value_of(name) == Some(wanted.as_str()),
+            (Some(name), None) => !matches!(value_of(name), Some("off" | "none")),
+            _ => true,
+        };
+        let wanted = scope.when_key.as_deref().is_none_or(flag);
+        if scope.step == Step::Gate && runs && wanted {
             checks.push(SystemCheck {
                 id: element.id.clone(),
-                script: element.text.clone(),
+                script: with_exports(&element.text, &block),
             });
         }
     }
@@ -200,6 +249,41 @@ mod tests {
     }
 
     #[test]
+    fn a_when_check_stays_only_for_a_project_with_the_key_true() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("systemchecks", "when")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let who = |role| Who {
+            role,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "p",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let check = |id, text| scoped(id, ElementKind::Check, text);
+        let elements = vec![check("ui", "#kapel when: user_interface\ntrue"), check("plain", "true")];
+        create_system(&mut core, asked, system("web", elements)).map_err(|e| format!("{e:?}"))?;
+        let guard = element("guard", ElementKind::Guard);
+        let reg = register(1, "p", ProjectKind::New, &system("x", vec![guard]).package);
+        core.record(registration_event(
+            &reg.map_err(|e| format!("{e:?}"))?,
+            who(Role::Owner),
+        )?)?;
+        switch_project_system(&mut core, "p", who(Role::Owner), "web")?;
+        let record = given_out_event("p", "U-1", core.events_after(0)).ok_or("no record")?;
+        core.record(record)?;
+        for (has, want) in [(false, vec!["plain"]), (true, vec!["ui", "plain"])] {
+            let got = system_checks_when("p", "U-1", core.events_after(0), &|key| has && key == "user_interface")?;
+            assert_eq!(got.iter().map(|check| check.id.as_str()).collect::<Vec<_>>(), want);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_unit_gets_the_enabled_checks_of_its_give_out_system() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("systemchecks", "giveout")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
@@ -308,6 +392,10 @@ mod tests {
             );
             elements.push(scoped(name, ElementKind::Setting, &text));
         }
+        let text = "name = 'ui'\ngroup = 'g'\ndomain = { values = ['off', 'text', 'check'] }\n\
+                    default = 'check'\nreason = 'r'";
+        elements.push(scoped("ui", ElementKind::Setting, text));
+        elements.push(scoped("c-ui", ElementKind::Check, "#kapel setting: ui=check\ntrue"));
         for name in ["tls", "log", "fmt", "ghost"] {
             let text = format!("#kapel setting: {name}\ntrue");
             elements.push(scoped(&format!("c-{name}"), ElementKind::Check, &text));
@@ -328,19 +416,89 @@ mod tests {
             let checks = system_checks("p", "U-1", core.events_after(0))?;
             Ok(checks.into_iter().map(|check| check.id).collect())
         };
-        assert_eq!(ids(&core)?, ["c-fmt", "c-ghost"]);
+        assert_eq!(ids(&core)?, ["c-ui", "c-fmt", "c-ghost"]);
 
-        for (name, value) in [("tls", "on"), ("fmt", "off")] {
+        for (name, value) in [("tls", "on"), ("fmt", "off"), ("ui", "text")] {
             let all = effective_settings(core.events_after(0), "p")?;
             let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
             let value = Value::Text(value.into());
             override_setting(&mut core, "p", &settings, name, value, &Actor::Center, "why")?;
         }
         assert_eq!(ids(&core)?, ["c-tls", "c-ghost"]);
+        let all = effective_settings(core.events_after(0), "p")?;
+        let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
+        override_setting(
+            &mut core,
+            "p",
+            &settings,
+            "ui",
+            Value::Text("off".into()),
+            &Actor::Center,
+            "why",
+        )?;
+        assert_eq!(ids(&core)?, ["c-tls", "c-ghost"]);
 
         // The unit keeps the declarations of the system it was given out under.
         switch_project_system(&mut core, "p", who(Role::Owner), "docs")?;
         assert_eq!(ids(&core)?, ["c-tls", "c-ghost"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_gate_script_holds_the_values_of_the_settings_and_an_override_changes_them()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("systemchecks", "exports")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let who = |role| Who {
+            role,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "p",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let audit = "name = 'dependency_audit'\ngroup = 'g'\ndomain = { values = ['off', 'high', 'any'] }\n\
+                     default = 'high'\nreason = 'r'";
+        let limit = "name = 'limit'\ngroup = 'g'\ndomain = 'number'\ndefault = 3\nreason = 'r'";
+        let check = scoped("c", ElementKind::Check, "#!/bin/sh\n#kapel step: gate\ntrue");
+        let elements = vec![
+            scoped("dependency_audit", ElementKind::Setting, audit),
+            scoped("limit", ElementKind::Setting, limit),
+            check,
+        ];
+        create_system(&mut core, asked, system("web", elements)).map_err(|e| format!("{e:?}"))?;
+        let guard = element("guard", ElementKind::Guard);
+        let reg = register(1, "p", ProjectKind::New, &system("x", vec![guard]).package);
+        core.record(registration_event(
+            &reg.map_err(|e| format!("{e:?}"))?,
+            who(Role::Owner),
+        )?)?;
+        switch_project_system(&mut core, "p", who(Role::Owner), "web")?;
+        let record = given_out_event("p", "U-1", core.events_after(0)).ok_or("no record")?;
+        core.record(record)?;
+        let script = |core: &Core| -> Result<String, SystemChecksError> {
+            Ok(system_checks("p", "U-1", core.events_after(0))?.remove(0).script)
+        };
+        let first = "#!/bin/sh\n#kapel step: gate\nexport KAPEL_SETTING_DEPENDENCY_AUDIT=high\n";
+        assert_eq!(script(&core)?, format!("{first}export KAPEL_SETTING_LIMIT=3\ntrue"));
+
+        let all = effective_settings(core.events_after(0), "p")?;
+        let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
+        let any = Value::Text("any".into());
+        override_setting(
+            &mut core,
+            "p",
+            &settings,
+            "dependency_audit",
+            any,
+            &Actor::Center,
+            "why",
+        )?;
+        assert!(script(&core)?.contains("export KAPEL_SETTING_DEPENDENCY_AUDIT=any\n"));
         Ok(())
     }
 }

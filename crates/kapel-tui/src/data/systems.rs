@@ -1,5 +1,7 @@
 //! Data and actions of the Systems page (R-125).
 
+use kapel_link::{SystemItem, SystemVersion};
+
 use crate::data::Refusal;
 
 /// A system of work that projects are built by.
@@ -10,8 +12,10 @@ pub struct SystemInfo {
     pub archived: bool,
     /// The names of the projects built by it.
     pub used_by: Vec<String>,
-    /// The parts of the system: title and lines.
-    pub parts: Vec<(String, Vec<String>)>,
+    /// The parts of the system: title and elements.
+    pub parts: Vec<(String, Vec<SystemItem>)>,
+    /// The versions of the package, the newest first.
+    pub packages: Vec<SystemVersion>,
     /// The changes of the system: when and what.
     pub history: Vec<(String, String)>,
     /// The ids of the sessions that work on the system.
@@ -43,6 +47,16 @@ pub trait SystemsSource {
     fn start_system_session(&mut self, _name: Option<&str>) -> Result<String, Refusal> {
         Err(Refusal::Unavailable)
     }
+
+    /// Sets the model of a role of the system; `why` is the owner's reason.
+    fn set_role_model(&mut self, _system: &str, _role: &str, _model: &str, _why: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
+    /// Sets what the system does at the usage threshold: `stop` or `hand_over`.
+    fn set_usage_action(&mut self, _system: &str, _action: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
 }
 
 #[cfg(test)]
@@ -63,5 +77,10 @@ mod tests {
             Err(Refusal::Unavailable)
         );
         assert_eq!(source.start_system_session(None), Err(Refusal::Unavailable));
+        assert_eq!(
+            source.set_role_model("s", "runner", "m", "why"),
+            Err(Refusal::Unavailable)
+        );
+        assert_eq!(source.set_usage_action("s", "stop"), Err(Refusal::Unavailable));
     }
 }

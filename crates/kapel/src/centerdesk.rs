@@ -5,6 +5,7 @@ use crate::sessionnumbers::next_name;
 use crate::viewdesk::{self, ViewCall};
 use kapel_core::core::Core;
 use kapel_core::failures::core_started;
+use kapel_gate::counter::{CounterAction, StuckReason};
 use kapel_journal::{Event, Recorded};
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_sessions::{SessionRecord, SessionState, created_event};
@@ -14,13 +15,18 @@ use kapel_wire::centercase::{Case, open_cases};
 use kapel_wire::centerfacts::case_prompt;
 use kapel_wire::centerhandover::start_next_center;
 use kapel_wire::centerreply::{Reply, handle_answer};
+use kapel_wire::centerreports::{mark_read, reports_text};
 use kapel_wire::centerturn::{CenterRef, CenterTurn, center_turn};
 use kapel_wire::connlimit::limited_connections;
 use kapel_wire::handovertext::handover_text;
 use kapel_wire::inbox::{record_item, waiting_from_events};
 use kapel_wire::reportcase::{self, Report};
+use kapel_wire::reviewcounter::review_counter;
 use kapel_wire::session::{record_created, registry_of};
 use kapel_wire::subcentercase::case_owner;
+use kapel_wire::subcenterreport::unread_reports;
+use kapel_wire::systemcounters::count_system_counters;
+use kapel_wire::unitcounter::counter_settings;
 use kapel_wire::viewchange::ViewRequest;
 use kapel_wire::waveanswer;
 use kapel_wire::wavereview::{self, Review};
@@ -91,8 +97,14 @@ impl CenterDesk {
         if self.parts.project.roles.center.is_none() {
             return;
         }
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        // A reached threshold is recorded before the events are read, so it is a case of this look (R-090).
+        let now_ms = u64::try_from(now.as_millis()).unwrap_or(u64::MAX);
+        if let Err(e) = count_system_counters(core, &project, now_ms) {
+            eprintln!("kapel: cannot count the system counters of {project}: {e}");
+        }
         let events = core.events_after(0).to_vec();
-        let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let now_secs = now.as_secs();
         let turn = center_turn(&events, &project, now_secs);
         if let Some(ViewCall { number, .. }) = &self.view {
             if limited_session(core, &events, number, now_secs).is_some() {
@@ -143,6 +155,15 @@ impl CenterDesk {
         }
     }
 
+    /// The hand-over text of the session that `next` follows, if it ran on another connection or broke off.
+    fn hand_over(&self, events: &[Recorded], next: Option<&(String, Option<CenterRef>)>) -> Option<String> {
+        let (connection, after) = next?;
+        let after = after.as_ref()?;
+        let moved = after.connection.is_some() && after.connection.as_ref() != Some(connection);
+        let told = moved || broke_off(events, &after.number);
+        told.then(|| handover_text(events, &self.parts.project.name, &after.number))?
+    }
+
     /// Launches a center session for `subject`; `next` is its connection and the session it follows.
     fn call(
         &mut self,
@@ -153,10 +174,12 @@ impl CenterDesk {
     ) {
         let project = self.parts.project.name.clone();
         let connection = next.as_ref().map(|(connection, _)| connection.clone());
-        let after = next.as_ref().and_then(|(_, after)| after.as_ref());
-        let told =
-            after.filter(|a| (a.connection.is_some() && a.connection != connection) || broke_off(events, &a.number));
-        let text = told.and_then(|a| handover_text(events, &project, &a.number));
+        let mut text = self.hand_over(events, next.as_ref());
+        let own = !matches!(subject, Subject::Report(_));
+        let reports = own.then(|| reports_text(core, &project));
+        if let Some(Some(more)) = reports {
+            text = Some(format!("{}{more}", text.map(|t| t + "\n").unwrap_or_default()));
+        }
         let launched = match &subject {
             Subject::Unit(case) => launch_center(&self.parts, events, case, connection, text.as_deref()),
             Subject::Wave(review) => {
@@ -180,6 +203,15 @@ impl CenterDesk {
                 return;
             }
         };
+        if own {
+            let seqs: Vec<u64> = unread_reports(core.events_after(0), &project)
+                .iter()
+                .map(|e| e.seq)
+                .collect();
+            if let Err(e) = mark_read(core, &project, &seqs) {
+                eprintln!("kapel: cannot record the read of the reports: {e}");
+            }
+        }
         let (unit, cause, data) = match &subject {
             Subject::Unit(case) => {
                 let data = json!({"case": case.kind.name(), "session": number});
@@ -243,7 +275,8 @@ impl CenterDesk {
     ) {
         let number = next_name(&format!("center-{}", request.id), events);
         let connection = next.as_ref().map(|(connection, _)| connection.clone());
-        let started = viewdesk::launch(&self.parts, events, number, &request, connection)
+        let text = self.hand_over(events, next.as_ref());
+        let started = viewdesk::launch(&self.parts, events, number, &request, connection, text.as_deref())
             .and_then(|record| self.record_launched(core, record, next.as_ref()));
         match started {
             Ok(number) => {
@@ -394,29 +427,80 @@ fn record_review_give_up(core: &mut Core, project: &str, review: &Review, reason
             review.wave
         );
     }
-    let id = format!("wave-review-gave-up-{project}-{}", review.seq);
+    let title = format!("The review of wave {} is given up: {reason}", review.wave);
+    tell_owner(core, project, review, ("wave-review-gave-up", &title));
+    count_review(core, project, review);
+}
+
+/// Counts the give-up in the review counter, records its failures and action and, when the loop is stuck, tells the
+/// owner once for this review (R-048).
+fn count_review(core: &mut Core, project: &str, review: &Review) {
+    let events = core.events_after(0);
+    let Ok(settings) = counter_settings(events, project) else {
+        return;
+    };
+    let (counter, action) = review_counter(events, project, &settings);
+    let name = match action {
+        CounterAction::Continue => "continue",
+        CounterAction::CutFiner => "cut_finer",
+        CounterAction::Stuck { .. } => "stuck",
+    };
+    let data = json!({"failures": counter.failures, "action": name});
+    let event = review_event(project, "review_counter", review, data);
+    let CounterAction::Stuck { reason, .. } = action else {
+        return record_or_say(core, event);
+    };
+    record_or_say(core, event);
+    let seen = |e: &Recorded| e.event().kind == "review_stuck" && e.event().cause == Some(review.seq);
+    if core.events_after(0).iter().any(seen) {
+        return;
+    }
+    let reason = match reason {
+        StuckReason::TwoCutsFailed => "two_cuts_failed",
+        StuckReason::NoMovement => "no_movement",
+    };
+    record_or_say(
+        core,
+        review_event(project, "review_stuck", review, json!({"reason": reason})),
+    );
+    let title = format!("The review loop of wave {} is stuck: {reason}", review.wave);
+    tell_owner(core, project, review, ("wave-review-stuck", &title));
+}
+
+/// A program event of the review loop of `project`, caused by the review and with no unit.
+fn review_event(project: &str, kind: &str, review: &Review, data: Value) -> Event {
+    Event {
+        kind: kind.into(),
+        project: project.into(),
+        cause: Some(review.seq),
+        data: Some(data),
+        ..core_started(false)
+    }
+}
+
+/// Records an event of the review loop; a failure is only said.
+fn record_or_say(core: &mut Core, event: Event) {
+    let kind = event.kind.clone();
+    if let Err(e) = core.record(event) {
+        eprintln!("kapel: cannot record {kind}: {e}");
+    }
+}
+
+/// Tells the owner once per review, by an inbox item of the id `prefix` and the review's seq.
+fn tell_owner(core: &mut Core, project: &str, review: &Review, (prefix, title): (&str, &str)) {
+    let id = format!("{prefix}-{project}-{}", review.seq);
     if waiting_from_events(core.events_after(0))
         .iter()
         .any(|item| item.id == id)
     {
         return;
     }
-    let title = format!("The review of wave {} is given up: {reason}", review.wave);
-    let item = InboxItem::new(
-        &id,
-        project,
-        InboxKind::CenterQuestion,
-        &title,
-        &review.wave.to_string(),
-    );
+    let item = InboxItem::new(&id, project, InboxKind::CenterQuestion, title, &review.wave.to_string());
     if let Err(e) = item
         .map_err(|e| format!("{e:?}"))
         .and_then(|item| record_item(core, &item).map_err(|e| format!("{e:?}")))
     {
-        eprintln!(
-            "kapel: cannot tell the owner of the give-up of wave {}: {e}",
-            review.wave
-        );
+        eprintln!("kapel: cannot tell the owner about wave {}: {e}", review.wave);
     }
 }
 
@@ -455,7 +539,7 @@ fn record_end(core: &mut Core, project: &str, number: &str, reason: &str) {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::drive::Feed;
@@ -471,8 +555,11 @@ mod tests {
     use kapel_project::registry::registration_event;
     use kapel_sessions::{Asker, SessionExtras, session_rule_with};
     use kapel_system::connection::{Connection, added_event};
+    use kapel_wire::active::{ActiveKind, record_active_started};
     use kapel_wire::centerhandover::center_links;
+    use kapel_wire::projectlife::switch_project_system;
     use kapel_wire::status::record_move_in;
+    use kapel_wire::systemauthored::apply_authored;
     use kapel_wire::viewchange::record_request;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
@@ -489,15 +576,9 @@ mod tests {
     fn stuck_unit(tag: &str) -> Result<(std::path::PathBuf, Core, CenterParts), Box<dyn std::error::Error>> {
         let dir = std::env::temp_dir().join(format!("kapel-centerdesk-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("units/U-1"))?;
-        let claude = dir.join("claude");
-        let write = r#"printf '#!/bin/sh\ncat >> "$0.in"\n' > "$1" && chmod +x "$1""#;
-        assert!(
-            std::process::Command::new("sh")
-                .args(["-c", write, "sh"])
-                .arg(&claude)
-                .status()?
-                .success()
-        );
+        // The stand-in keeps every line it is sent in `claude.in`.
+        let script = format!("serve\non\t\tsave-line\t{}\n", dir.join("claude.in").display());
+        let claude = crate::standin::install(&dir, "claude", &script)?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let proof = MoveProof {
             merged: false,
@@ -519,18 +600,21 @@ mod tests {
         Ok((dir, core, parts))
     }
 
-    /// An executor that asks a question, keeps the answer it gets in the file named by `$0` and ends its turn.
-    const ASKING: &str = r#"while read -r line; do case "$line" in
-        *'"type":"user"'*) echo '{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"which colour?","options":[]}]}}}' ;;
-        *'"type":"control_response"'*) printf '%s\n' "$line" > "$0"
-            echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}' ;;
-    esac; done"#;
+    /// An executor that asks a question, keeps the answer it gets in the file `got` and ends its turn.
+    fn asking(got: &std::path::Path) -> String {
+        let question = r#"{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"which colour?","options":[]}]}}}"#;
+        let result = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}"#;
+        format!(
+            "serve\non\t\"type\":\"user\"\tprint\t{question}\non\t\"type\":\"control_response\"\tsave-line\t{}\nthen\tprint\t{result}\n",
+            got.display()
+        )
+    }
 
-    const ANSWERING: &str = r#"#!/bin/sh
-while read -r line; do
-    printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"DECISION: answer\n{\"text\": \"take blue\"}"}'
-done
-"#;
+    const ANSWERING: &str = concat!(
+        "serve\non\t\tprint\t",
+        r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"DECISION: answer\n{\"text\": \"take blue\"}"}"#,
+        "\n"
+    );
 
     /// Runs the asking executor in a feed, with a center that is the script `center` or with no center role, until
     /// its answer is journaled; the answer must say `want` and nothing may reach the owner.
@@ -539,11 +623,9 @@ done
         if center.is_none() {
             parts.project.roles.center = None;
         }
-        let write = r#"printf '%s' "$1" > "$2""#;
-        let mut sh = std::process::Command::new("sh");
-        sh.args(["-c", write, "sh", center.unwrap_or_default()])
-            .arg(&parts.claude);
-        assert!(sh.status()?.success());
+        if let Some(script) = center {
+            crate::standin::install(&dir, "claude", script)?;
+        }
         let host = parts.host.clone();
         let mut feed = LocalFeed::new(FeedParts {
             repo: parts.repo.clone(),
@@ -560,8 +642,7 @@ done
         // The first call recovers a restart: it comes before any session of this run exists.
         feed.signals(&mut core);
         let got = dir.join("got");
-        let mut launching = crate::sessiontask::tests::launching("sh")?;
-        launching.args = vec!["-c".into(), ASKING.into(), got.to_string_lossy().into_owned()];
+        let mut launching = crate::sessiontask::tests::launching_script(&asking(&got))?;
         launching.tag.unit = "U-1".into();
         let extras = SessionExtras::default();
         launching.notes = extras.notes.clone();
@@ -569,7 +650,8 @@ done
         kapel_wire::session::record_created(&mut core, &launching.tag.record, "demo")?;
         host.launch(launching)?;
         let deadline = Instant::now() + Duration::from_secs(10);
-        while (called(&core, "permission_answered") == 0 || !got.exists()) && Instant::now() < deadline {
+        let kept = || std::fs::read_to_string(&got).is_ok_and(|said| said.ends_with('\n'));
+        while (called(&core, "permission_answered") == 0 || !kept()) && Instant::now() < deadline {
             feed.reading(&mut core);
             feed.signals(&mut core);
             std::thread::sleep(Duration::from_millis(10));
@@ -594,7 +676,7 @@ done
     fn a_dropped_center_leaves_no_executor_waiting() -> Result<(), Box<dyn std::error::Error>> {
         asked(
             "silent",
-            Some("#!/bin/sh\nread -r line\n"),
+            Some("read\n"),
             "The center answers: the center gave no answer",
         )
     }
@@ -621,6 +703,67 @@ done
         assert!(desk.turn_ended(&mut core, "other", false, "x").is_empty() && desk.open.is_some());
         desk.turn_ended(&mut core, &number, false, "DECISION: rework\n{\"note\":\"try again\"}");
         assert_eq!((called(&core, "center_decision"), desk.open.is_none()), (1, true));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_counter_gets_one_center_session_whose_answer_closes_the_case() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let (dir, mut core, mut parts) = stuck_unit("refused-counter")?;
+        parts.plan = kapel_plan::parse_plan("wave=1\n").map_err(|e| format!("{e:?}"))?;
+        let data = json!({"counter": "c1", "result": "refused: no rule"});
+        let (kind, project) = ("counter_reached".into(), "demo".into());
+        core.record(Event {
+            kind,
+            project,
+            data: Some(data),
+            ..core_started(false)
+        })?;
+        let mut desk = CenterDesk::new(parts, 80);
+        for _ in 0..2 {
+            desk.advance(&mut core, UsageReading { percent: 10 });
+        }
+        assert_eq!(called(&core, "center_called"), 1);
+        let number = desk.open.as_ref().map(|call| call.0.clone()).ok_or("no call")?;
+        desk.turn_ended(
+            &mut core,
+            &number,
+            false,
+            "DECISION: answer\n{\"text\":\"keep the limit\"}",
+        );
+        assert_eq!((called(&core, "center_decision"), desk.open.is_none()), (1, true));
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!((called(&core, "center_called"), desk.open.is_none()), (1, true));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_system_counter_at_its_threshold_is_recorded_and_called_as_a_case() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, mut parts) = stuck_unit("system-counter")?;
+        parts.plan = kapel_plan::parse_plan("wave=1\n").map_err(|e| format!("{e:?}"))?;
+        let body = "threshold = 2\naction = 'cut'\nevent = 'gate'\nwindow_days = 1\n[filter]\nresult = 'red'";
+        let file = json!({
+            "name": "web", "logic": "build in steps", "plan_template": "template",
+            "steps": [], "rules": [], "utilities": [], "hooks": [], "watchers": [],
+            "counters": [{"id": "reds", "description": "red gates", "location": "counters/reds", "body": body}],
+            "package": {"version": 1, "docs": [], "elements": [{"id": "guard", "kind": "guard",
+                "class": "quality", "topic": "other", "enabled": true, "text": "run"}]},
+        });
+        apply_authored(&mut core, "system-1", None, &file.to_string())?;
+        list_connections(&mut core)?;
+        let owner = event("demo", CONNECTIONS_SET, Role::Owner, None, json!(null)).who;
+        switch_project_system(&mut core, "demo", owner, "web")?;
+        for _ in 0..2 {
+            core.record(event("demo", "gate", Role::Program, None, json!({"result": "red"})))?;
+        }
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!(
+            (called(&core, "counter_reached"), called(&core, "center_called")),
+            (1, 1)
+        );
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
@@ -712,6 +855,58 @@ done
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!(called(&core, "wave_review_gave_up"), 4);
         assert_eq!(called(&core, "center_called"), calls);
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn repeated_failed_reviews_of_an_ended_wave_are_counted_and_end_stuck() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, parts) = stuck_unit("counter")?;
+        let plan = PLAN.replace("wave=1\n", "wave=2\n[[item]]\nid='P'\ntitle='t'\nwave=1\n");
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.parts.plan = kapel_plan::parse_plan(&plan).map_err(|e| format!("{e:?}"))?;
+        let ended = json!({"wave": 1, "open_items": ["P"]});
+        for _ in 0..12 {
+            core.record(event("demo", "wave_ended", Role::Program, None, ended.clone()))?;
+            desk.advance(&mut core, UsageReading { percent: 10 });
+            let number = desk.open.as_ref().map(|call| call.0.clone()).ok_or("no review call")?;
+            desk.dropped(&mut core, &number, None);
+            if called(&core, "review_stuck") > 0 {
+                break;
+            }
+        }
+        let events = core.events_after(0);
+        let counted = events.iter().map(|e| e.event()).filter(|e| e.kind == "review_counter");
+        let rows: Vec<_> = counted
+            .map(|e| (e.unit.clone(), e.data.clone().unwrap_or_default()))
+            .collect();
+        let gave_up = called(&core, "wave_review_gave_up");
+        assert_eq!(rows.len(), gave_up);
+        assert_eq!(rows[0], (None, json!({"failures": 1, "action": "continue"})));
+        assert!(rows.iter().any(|(_, data)| data["action"] == "cut_finer"));
+        assert_eq!(
+            rows.last().map(|(_, data)| data["action"].clone()),
+            Some(json!("stuck"))
+        );
+        let stuck = events
+            .iter()
+            .map(|e| e.event())
+            .filter(|e| e.kind == "review_stuck")
+            .count();
+        assert_eq!(stuck, 1);
+        let stuck = events
+            .iter()
+            .map(|e| e.event())
+            .find(|e| e.kind == "review_stuck")
+            .ok_or("no stuck")?;
+        let seq = stuck.cause.ok_or("no cause")?;
+        let items = waiting_from_events(events);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.id == format!("wave-review-stuck-demo-{seq}"))
+        );
+        assert_eq!(items.len(), gave_up + 1);
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
@@ -907,6 +1102,43 @@ done
     }
 
     #[test]
+    fn a_broken_off_view_retelling_is_followed_by_one_that_gets_the_hand_over() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let (dir, mut core, parts) = view_only("viewbroke")?;
+        list_connections(&mut core)?;
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        let first = desk
+            .view
+            .as_ref()
+            .map(|call| call.number.clone())
+            .ok_or("no first call")?;
+        core.record(event("demo", "session_init", Role::Center, Some(&first), json!({})))?;
+        let data = json!({"session": first});
+        core.record(event("demo", "session_broke_off", Role::Program, None, data))?;
+        desk.dropped(&mut core, &first, None);
+        assert!(desk.view.is_none());
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        let next = desk
+            .view
+            .as_ref()
+            .map(|call| call.number.clone())
+            .ok_or("no second call")?;
+        assert_eq!(center_links(core.events_after(0), "demo"), [(first.clone(), next)]);
+        let wanted = format!("Previous central session {first} ran on a");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let seen = || std::fs::read_to_string(dir.join("claude.in")).unwrap_or_default();
+        while !seen().contains(&wanted) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let text = seen();
+        let line = text.lines().find(|line| line.contains(&wanted)).ok_or(text.clone())?;
+        assert!(line.contains("changed a view. Retell"), "{line}");
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
     fn a_view_call_on_a_limited_connection_is_ended_and_its_request_stays_pending()
     -> Result<(), Box<dyn std::error::Error>> {
         let (dir, mut core, parts) = view_only("viewlimit")?;
@@ -971,6 +1203,46 @@ done
         assert_eq!((reads.len(), reason), (2, Some("the center's turn failed: boom")));
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert!(desk.open.is_none());
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_report_is_in_the_prompt_of_the_next_center_session_is_marked_read_and_missing_from_the_one_after()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, parts) = stuck_unit("reports")?;
+        let data = json!({"session": "C-1", "items": ["P-1"], "reason": "line_cap"});
+        core.record(event("demo", "subcenter_report", Role::Program, None, data))?;
+        let seen = || std::fs::read_to_string(dir.join("claude.in")).unwrap_or_default();
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        let first = desk.open.as_ref().map(|call| call.0.clone()).ok_or("no call")?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !seen().contains("Report of sub-center") && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(seen().contains("ended by") && seen().contains("line_cap"));
+        assert_eq!(called(&core, "center_report_read"), 1);
+        let mut record = registry_of(&core).get(&first).ok_or("no session")?.record.clone();
+        (record.number, record.started_by) = ("S-9".into(), Some(first.clone()));
+        record_created(&mut core, &record, "demo")?;
+        record_active_started(&mut core, "demo", ActiveKind::Line, "L-1", Some("U-1"), "S-9")?;
+        desk.turn_ended(&mut core, &first, false, "DECISION: rework\n{\"note\":\"again\"}");
+        std::fs::write(dir.join("claude.in"), "")?;
+        for to in [Running, Stuck] {
+            let proof = MoveProof {
+                merged: false,
+                full_run_green: false,
+            };
+            record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert!(desk.open.is_some());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !seen().contains("leads") && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(seen().contains("Sub-center S-9 leads L-1") && !seen().contains("Report of sub-center"));
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }

@@ -8,6 +8,7 @@ mod notices;
 mod other;
 mod sessions;
 mod settings;
+mod systemset;
 mod work;
 
 use std::cell::RefCell;
@@ -82,6 +83,16 @@ impl ProjectsSource for Live {
             Some(Page::Projects(rows)) => rows.into_iter().map(project_row).collect(),
             _ => Vec::new(),
         }
+    }
+
+    fn add_existing(&mut self, folder: &str, device: &str, connection: &str, system: &str) -> Result<(), Refusal> {
+        let action = Action::AddProject {
+            folder: self.full(device, folder)?,
+            device: device.to_owned(),
+            connection: connection.to_owned(),
+            system: system.to_owned(),
+        };
+        self.act_saying(&action)
     }
 
     fn archive_project(&mut self, name: &str) -> Result<(), Refusal> {

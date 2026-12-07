@@ -71,6 +71,27 @@ async fn sent_line_is_written_whole_with_newline() -> R {
 }
 
 #[tokio::test]
+async fn spawn_in_starts_the_child_in_the_given_folder() -> R {
+    let dir = std::env::temp_dir().join(format!("kapel-claude-cwd-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let program = fake_claude()?;
+    let program = program.to_str().ok_or("path is not UTF-8")?;
+    let mut process = Process::spawn_in(program, &["cwd".into()], Some(&dir))?;
+    let mut printed = None;
+    while let Some(event) = next(&mut process).await? {
+        if let Event::Line(Ok(Incoming::Other(v))) = event {
+            printed = v["cwd"].as_str().map(std::path::PathBuf::from);
+            break;
+        }
+    }
+    process.close().await?;
+    let printed = printed.ok_or("no cwd line")?;
+    assert_eq!(printed.canonicalize()?, dir.canonicalize()?);
+    std::fs::remove_dir(&dir)?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn missing_program_is_an_error() {
     assert!(Process::spawn("/nonexistent/claude", &[]).is_err());
 }

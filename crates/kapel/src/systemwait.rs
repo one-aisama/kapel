@@ -13,7 +13,7 @@ fn item_id(project: &str, unit: &str, system: Os) -> String {
     format!("device-for-system-{project}-{unit}-{}", system_name(system))
 }
 
-fn is_waiting(core: &Core, id: &str) -> bool {
+pub(crate) fn is_waiting(core: &Core, id: &str) -> bool {
     waiting_from_events(core.events_after(0))
         .iter()
         .any(|item| item.id == id)

@@ -1,16 +1,16 @@
 //! Wiring of the usage counter to the journal.
 
 use crate::base::draft_in;
-use crate::merge::record_failure;
-use crate::status::{MoveRecordError, record_move_in};
-use kapel_core::core::{Core, CoreError};
+use crate::buildloop::LoopError;
+use crate::mergeapply::apply_merge_failure;
+use crate::unitcounter::unit_counter;
+use kapel_core::core::Core;
 use kapel_gate::counter::{CounterAction, CounterSettings, UnitCounter};
 use kapel_journal::Recorded;
 use kapel_merge::queue::Failed;
-use kapel_metrics::settings::Settings;
-use kapel_model::{Role, RunOutcome, UnitStatus};
-use kapel_plan::MoveProof;
+use kapel_model::{Role, RunOutcome};
 use serde_json::json;
+use std::collections::HashMap;
 
 /// Rebuilds the failure counter of one unit from its `merge_failed` events, in journal order (R-048, R-059, R-075).
 pub fn counter_from_events(
@@ -31,51 +31,42 @@ pub fn counter_from_events(
     (counter, action)
 }
 
-/// Records the failure count of a unit and the advised action, for the center to read (R-048, R-075).
-pub fn record_counter(core: &mut Core, project: &str, unit: &str, settings: &Settings) -> Result<(), CoreError> {
-    let mut limits = CounterSettings::default();
-    if let Some(attempts) = settings.get("stuck_red_attempts") {
-        limits.threshold = u32::try_from(attempts).unwrap_or(u32::MAX);
-    }
-    let (counter, action) = counter_from_events(core.events_after(0), project, unit, &limits);
+/// Records the failure count of a unit and the action the journaled limits give, for the center to read (R-048, R-075).
+pub fn record_counter(core: &mut Core, project: &str, unit: &str, action: &CounterAction) -> Result<(), LoopError> {
+    let failures = unit_counter(core.events_after(0), project, unit)?.counter.failures;
     let action = match action {
         CounterAction::Continue => "continue",
         CounterAction::CutFiner => "cut_finer",
         CounterAction::Stuck { .. } => "stuck",
     };
-    let data = json!({"failures": counter.failures, "action": action});
-    core.record(draft_in(project, "unit_counter", Role::Program, Some(unit), data))
-        .map(drop)
+    let data = json!({"failures": failures, "action": action});
+    core.record(draft_in(project, "unit_counter", Role::Program, Some(unit), data))?;
+    Ok(())
 }
 
-/// Why a failed merge was not fully handled; the failure itself stays recorded when the move is the cause.
-#[derive(Debug)]
-pub enum MergeFailError {
-    Core(CoreError),
-    Move(MoveRecordError),
-}
-
-/// Records the failure, moves the culprit to rolled back and returns the counter action (R-041, R-075, R-099).
+/// The one path of a failed merge: records the failure, rolls the unit back when that move is legal and returns
+/// the action of its counter, read with the journaled limits of the project (R-041, R-048, R-075, R-099).
 pub fn on_merge_failed(
     core: &mut Core,
     project: &str,
     f: &Failed,
-    settings: &CounterSettings,
-    proof: &MoveProof,
-) -> Result<CounterAction, MergeFailError> {
-    record_failure(core, project, f).map_err(MergeFailError::Core)?;
-    let unit = &f.removed.unit;
-    record_move_in(core, project, unit, UnitStatus::RolledBack, Role::Program, proof).map_err(MergeFailError::Move)?;
-    Ok(counter_from_events(core.events_after(0), project, unit, settings).1)
+    starters: &HashMap<String, String>,
+) -> Result<CounterAction, LoopError> {
+    apply_merge_failure(core, project, f, starters)?;
+    Ok(unit_counter(core.events_after(0), project, &f.removed.unit)?.action)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::merge::record_failure;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
-    use kapel_core::core::{Core, CoreError};
+    use kapel_core::core::CoreError;
     use kapel_journal::State;
     use kapel_merge::queue::{Check, Entry, Queue};
+    use kapel_model::UnitStatus;
+    use kapel_plan::MoveProof;
 
     /// Records one merge failure per name in `culprits` ("c1" is unit U-1) and returns the journal events.
     fn journal(name: &str, culprits: &[&str]) -> Result<Vec<Recorded>, CoreError> {
@@ -194,7 +185,7 @@ mod tests {
     #[test]
     fn a_failure_after_merge_rolls_the_unit_back_and_continues() -> Result<(), CoreError> {
         let (_dir, mut core) = merged_core("first", "U-1")?;
-        let action = on_merge_failed(&mut core, "p", &failed("c1")?, &CounterSettings::default(), &NONE);
+        let action = on_merge_failed(&mut core, "p", &failed("c1")?, &HashMap::new());
         assert!(matches!(action, Ok(CounterAction::Continue)));
         assert!(core.events_after(0).iter().any(|r| r.event().kind == "merge_failed"));
         let state = State::from_events(core.events_after(0));
@@ -208,7 +199,7 @@ mod tests {
         for _ in 0..2 {
             record_failure(&mut core, "p", &failed("c2")?)?;
         }
-        let action = on_merge_failed(&mut core, "p", &failed("c2")?, &CounterSettings::default(), &NONE);
+        let action = on_merge_failed(&mut core, "p", &failed("c2")?, &HashMap::new());
         assert!(matches!(action, Ok(CounterAction::CutFiner)));
         Ok(())
     }

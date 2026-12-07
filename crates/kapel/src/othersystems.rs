@@ -9,19 +9,22 @@ use kapel_device::Os;
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::required::system_name;
 use kapel_gate::results::RunDecision;
-use kapel_gate::steps::Gate;
+use kapel_gate::steps::{Gate, StepResult};
+use kapel_gate::systemstore::OsResultStore;
 use kapel_journal::Recorded;
 use kapel_model::RunOutcome;
 use kapel_runs::local::Step;
+use kapel_wire::inbox::{record_item, record_withdrawal};
 use kapel_wire::settingslog::device_loss_retries;
 use kapel_wire::systemgate::{record_system_mark, system_store};
+use kapel_word::{InboxItem, InboxKind};
 use serde_json::json;
 
 use crate::recover::program_event;
 use crate::remoteclone::RemoteRepo;
 use crate::reviews::ReviewCtx;
 use crate::systemsgate::{pick, spawn_system_gate};
-use crate::systemwait::{ask_for_system, withdraw_system_wait};
+use crate::systemwait::{ask_for_system, is_waiting, withdraw_system_wait};
 
 /// The journal kind of one more try of a gate with no result.
 const RETRIED: &str = "system_gate_retried";
@@ -110,6 +113,16 @@ impl OtherSystems {
         system: Os,
         steps: &dyn Fn(Os) -> Vec<(Step, bool)>,
     ) -> Result<bool, CoreError> {
+        // Ahead of the stored mark: the step may be added while the refused commit is still handed in.
+        let refusal = refusal_id(ctx.project, unit, system);
+        if is_waiting(core, &refusal) && !steps(system).is_empty() {
+            record_withdrawal(
+                core,
+                ctx.project,
+                &refusal,
+                "the project has a gate step for the system",
+            )?;
+        }
         let fingerprint = Fingerprint::of(commit, ctx.env_version);
         let mut store =
             system_store(core.events_after(0)).map_err(|error| CoreError::JournalFault(error.to_string()))?;
@@ -135,6 +148,11 @@ impl OtherSystems {
             }
             gates.swap_remove(index);
         }
+        let planned = steps(system);
+        if planned.is_empty() {
+            refuse(core, ctx, (unit, commit), system, &mut store, fingerprint)?;
+            return Ok(true);
+        }
         let further = further_tries(core, ctx, (unit, commit), system);
         let Some(remote) = pick(&self.fleet, system, further) else {
             ask_for_system(core, ctx.project, unit, system)?;
@@ -142,7 +160,7 @@ impl OtherSystems {
         };
         withdraw_system_wait(core, ctx.project, unit, system)?;
         let (repo, commit) = (ctx.repo.to_path_buf(), commit.to_owned());
-        let thread = spawn_system_gate(remote, repo, unit.to_owned(), commit, steps(system));
+        let thread = spawn_system_gate(remote, repo, unit.to_owned(), commit, planned);
         gates.push(Gating {
             system,
             fingerprint,
@@ -150,6 +168,60 @@ impl OtherSystems {
         });
         Ok(false)
     }
+}
+
+fn refusal_id(project: &str, unit: &str, system: Os) -> String {
+    format!("no-gate-step-{project}-{unit}-{}", system_name(system))
+}
+
+/// Refuses a required system that has no gate step: no device is asked, the refusal is journalled
+/// once per commit, the owner is told once while the item waits, and a red mark with the reason
+/// settles the unit as rework instead of a wait (R-064).
+fn refuse(
+    core: &mut Core,
+    ctx: &ReviewCtx,
+    (unit, commit): (&str, &str),
+    system: Os,
+    store: &mut OsResultStore,
+    fingerprint: Fingerprint,
+) -> Result<(), CoreError> {
+    let name = system_name(system);
+    let reason = match system {
+        Os::Windows => format!("the project requires {name} and no gate step is marked for it"),
+        _ => format!("the project requires {name} and has no gate step for it"),
+    };
+    let journalled = core.events_after(0).iter().map(Recorded::event).any(|e| {
+        e.kind == "system_gate_refused"
+            && e.project == ctx.project
+            && e.unit.as_deref() == Some(unit)
+            && e.commit.as_deref() == Some(commit)
+            && e.data.as_ref().is_some_and(|data| data["system"] == name)
+    });
+    if !journalled {
+        let mut event = program_event(ctx.project, "system_gate_refused", Some(unit));
+        event.commit = Some(commit.to_owned());
+        event.data = Some(json!({"system": name, "reason": reason}));
+        core.record(event)?;
+    }
+    let id = refusal_id(ctx.project, unit, system);
+    if !is_waiting(core, &id) {
+        let item = InboxItem::new(&id, ctx.project, InboxKind::DeviceNeeded, &reason, unit)
+            .map_err(|error| CoreError::JournalFault(format!("{error:?}")))?;
+        record_item(core, &item)?;
+    }
+    let steps = vec![StepResult {
+        name: reason,
+        exit: Some(1),
+    }];
+    record_system_mark(
+        core,
+        ctx.project,
+        store,
+        unit,
+        system,
+        GateMark::from_gate(&Gate { steps }, fingerprint),
+    )?;
+    Ok(())
 }
 
 /// The further tries of the gate of `system` journalled for the unit and commit under the
@@ -288,6 +360,82 @@ mod tests {
         assert_eq!(data["mark"]["outcome"], json!(expected), "{run}");
         let fingerprint = Fingerprint::of(&commit, "env-1");
         assert_eq!(data["mark"]["fingerprint"], json!(fingerprint));
+        Ok(())
+    }
+
+    #[test]
+    fn a_required_system_with_no_gate_step_is_refused_once_with_the_reason() -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new("othersystems-nosteps", "exit 99");
+        let (commit, repo) = (fixture.commit(), fixture.0.join("repo"));
+        let mut core = Core::open(&fixture.0.join("j.jsonl"))?;
+        let mut others = OtherSystems::new(BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]));
+        let ctx = ReviewCtx {
+            repo: &repo,
+            project: "proj-a",
+            env_version: "env-1",
+            system: Os::Linux,
+        };
+        for _ in 0..3 {
+            let ready = others.ready(&mut core, &ctx, "U-1", &commit, &[Os::Windows], Os::Linux, &|_| {
+                Vec::new()
+            });
+            assert!(ready);
+        }
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let kinds: Vec<_> = events.clone().map(|e| e.kind.as_str()).collect();
+        assert_eq!(
+            kinds[1..],
+            ["system_gate_refused", "inbox_item_added", "system_gate_result"]
+        );
+        let reason = "the project requires windows and no gate step is marked for it";
+        let mark = events.next_back().and_then(|e| e.data.as_ref()).ok_or("no mark")?;
+        assert_eq!(
+            (&mark["mark"]["outcome"], &mark["mark"]["failed_steps"]),
+            (&json!("red"), &json!([reason]))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn each_commit_is_refused_in_the_journal_and_a_new_step_withdraws_the_item()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new("othersystems-withdraw", "exit 99");
+        let mut core = Core::open(&fixture.0.join("j.jsonl"))?;
+        let mut others = OtherSystems::default();
+        let ctx = ReviewCtx {
+            repo: &fixture.0,
+            project: "proj-a",
+            env_version: "env-1",
+            system: Os::Windows,
+        };
+        let none = |_| Vec::new();
+        let step = |_| {
+            let step = Step {
+                name: "s".into(),
+                run: "true".into(),
+                heavy: false,
+                timeout_secs: 60,
+            };
+            vec![(step, false)]
+        };
+        for commit in ["abc", "abc", "def", "def"] {
+            assert!(others.ready(&mut core, &ctx, "U-1", commit, &[Os::Linux], Os::Windows, &none));
+        }
+        let count = |core: &Core, kind: &str| core.events_after(0).iter().filter(|r| r.event().kind == kind).count();
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let refused: Vec<_> = events.filter(|e| e.kind == "system_gate_refused").collect();
+        let commits: Vec<_> = refused.iter().map(|e| e.commit.as_deref()).collect();
+        assert_eq!(commits, [Some("abc"), Some("def")]);
+        let reason = "the project requires linux and has no gate step for it";
+        assert_eq!(refused[0].data, Some(json!({"system": "linux", "reason": reason})));
+        assert_eq!(count(&core, "inbox_item_added"), 1);
+        assert_eq!(count(&core, "inbox_item_withdrawn"), 0);
+        // The step is added while the refused commit keeps its mark, then more passes follow.
+        for _ in 0..2 {
+            assert!(others.ready(&mut core, &ctx, "U-1", "def", &[Os::Linux], Os::Windows, &step));
+        }
+        assert_eq!(count(&core, "inbox_item_withdrawn"), 1);
+        assert!(!is_waiting(&core, &refusal_id("proj-a", "U-1", Os::Linux)));
         Ok(())
     }
 

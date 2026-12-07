@@ -1,15 +1,15 @@
 //! Build loop: one step answers give-out and line start, gate and review result, rework, merge outcome, full run (R-091).
 
 use crate::batchstart::review_waiting;
-use crate::counter::record_counter;
+use crate::counter::{on_merge_failed, record_counter};
 use crate::counteract::counteract;
-use crate::gated::{end_run, gated, no_hand_in, unclear};
+use crate::gated::{diff_red, end_run, gated, no_hand_in, unclear};
 use crate::gatepath::{GateInput, GatePathError};
 use crate::gateresult::settle_at_gate;
 use crate::giveout::GiveOutError;
 use crate::handin::accept_hand_in;
 use crate::linestart::{Executor, LineStart, StartLineError, open_run, start_line};
-use crate::mergeapply::{apply_merge, apply_merge_failure, finish_and_give_out};
+use crate::mergeapply::{apply_merge, finish_and_give_out};
 use crate::pick::{LoopContext, enlist, give_out_ready, record_system};
 use crate::projectlife::{ProjectLifeError, leave_merge_queue};
 use crate::runevents::{record_codemap_built, record_merge_finished};
@@ -23,7 +23,7 @@ use kapel_core::core::{Core, CoreError};
 use kapel_device::card::Os;
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::Verdict;
-use kapel_gate::steps::Gate;
+use kapel_gate::steps::{Gate, StepResult};
 use kapel_journal::{Recorded, State};
 use kapel_merge::queue::{Admitted, Failed};
 use kapel_model::{Role, UnitStatus};
@@ -63,6 +63,13 @@ pub enum Signal {
         system: Os,
         gate: Gate,
         verdict: Verdict,
+    },
+    /// The diff checks of `commit` of a unit were red: the attempt ends with no review (R-050).
+    DiffRed {
+        unit: String,
+        steps: Vec<StepResult>,
+        commit: String,
+        env_version: String,
     },
     /// The executor's session hands in `commit` as the result of `unit` (R-015).
     HandedIn {
@@ -178,10 +185,12 @@ pub enum StepOutcome {
 pub enum LoopError {
     Move(MoveRecordError),
     Core(CoreError),
-    /// The unit is not running, or its open run does not fit the signal: `Worked`, `Gated`, `NoHandIn` and `Unclear` need one, `Rework` none.
+    /// The unit is not running, or its open run does not fit the signal: `Worked`, `Gated`, `DiffRed`, `NoHandIn` and `Unclear` need one, `Rework` none.
     NotRunning(String),
     /// The question of an unclear view of this unit is blank.
     BlankQuestion(String),
+    /// A red diff signal of this unit with no step other than green.
+    NoFailedStep(String),
     /// An admitted or removed unit is not in the merge queue.
     NotQueued(String),
     /// The unit of a full run is not merged.
@@ -284,7 +293,10 @@ pub fn step(
             gate,
             verdict,
         } => {
+            let item = ctx.plan.units.iter().find(|u| u.id == unit).map(|u| u.item.as_str());
+            let parents = ctx.plan.items.iter().find(|i| Some(i.id.as_str()) == item);
             let input = GateInput {
+                parents: parents.map_or(&[], |i| i.parent.as_slice()),
                 project: ctx.project,
                 unit: &unit,
                 repo: &repo,
@@ -296,6 +308,15 @@ pub fn step(
                 let settled = gated(core, ctx, &input, system, &gate, &verdict)?;
                 keep_out_of_queue(core, ctx.project, settled)
             })?);
+        }
+        Signal::DiffRed {
+            unit,
+            steps,
+            commit,
+            env_version,
+        } => {
+            let tip = Fingerprint::of(&commit, &env_version);
+            outcomes.push(core.batch(|core| diff_red(core, ctx.project, unit, steps, tip))?);
         }
         Signal::HandedIn { session, unit, commit } => {
             outcomes.extend(accept_hand_in(core, ctx, executor, &session, unit, commit)?);
@@ -407,8 +428,8 @@ fn merge_failed(core: &mut Core, ctx: &LoopContext, failed: &Failed) -> Result<S
     if !is_queued(core.events_after(0), project, &unit) {
         return Err(LoopError::NotQueued(unit));
     }
-    apply_merge_failure(core, project, failed, &starters(core.events_after(0), project))?;
-    record_counter(core, project, &unit, ctx.settings)?;
+    let action = on_merge_failed(core, project, failed, &starters(core.events_after(0), project))?;
+    record_counter(core, project, &unit, &action)?;
     if is_queued(core.events_after(0), project, &unit) {
         let proof = MoveProof {
             merged: false,
@@ -986,10 +1007,11 @@ pub(crate) mod tests {
         let events = core.events_after(0);
         let counted = events.iter().map(Recorded::event).filter(|e| e.kind == "unit_counter");
         let counted: Vec<_> = counted.map(|e| (e.unit.as_deref(), e.data.clone())).collect();
-        let [first, second] = [1, 2].map(|n| json!({"failures": n, "action": "continue"}));
+        // The journaled threshold of 1 makes every failed merge a due cut, not the default of 3.
+        let cut = json!({"failures": 0, "action": "cut_finer"});
         assert_eq!(
             counted,
-            [(Some("U-1"), Some(first)), (Some("U-1"), Some(second.clone()))]
+            [(Some("U-1"), Some(cut.clone())), (Some("U-1"), Some(cut.clone()))]
         );
         let case = Case {
             unit: "U-1".into(),
@@ -997,7 +1019,7 @@ pub(crate) mod tests {
             seq: 1,
         };
         let facts = case_prompt(events, "demo", &plan, &case, &[], "/code");
-        assert!(facts.contains(&format!("unit_counter {second}\n")));
+        assert!(facts.contains(&format!("unit_counter {cut}\n")));
         Ok(())
     }
 

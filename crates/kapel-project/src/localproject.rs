@@ -33,6 +33,9 @@ pub struct LocalProject {
     /// The files of the project's code rules; none when the key is absent.
     #[serde(default)]
     pub code_rules: Vec<String>,
+    /// The kinds of the project, which pick the code rules that apply; none when the key is absent.
+    #[serde(default)]
+    pub kinds: Vec<String>,
     /// The longest rules core, in lines; the settings default applies when absent.
     #[serde(default)]
     pub rules_core_limit: Option<u64>,
@@ -46,6 +49,15 @@ pub struct LocalProject {
     pub fast: Option<FastChecks>,
     /// The `[mutants]` table; no mutant runs when absent (R-056).
     pub mutants: Option<Mutants>,
+    /// The paths of authentication, cryptography and permissions; none when absent (R-154).
+    #[serde(default)]
+    pub sensitive_paths: Vec<String>,
+    /// The languages of the stack that need test signs; none when absent (R-146).
+    #[serde(default)]
+    pub languages: Vec<String>,
+    /// The project has a user interface, which switches on the checks that say `when: user_interface` (R-157).
+    #[serde(default)]
+    pub user_interface: bool,
     pub roles: Roles,
     /// What the owner's no on a stable version does; there is no default (R-106).
     pub on_stable_no: Option<String>,
@@ -157,6 +169,12 @@ pub fn parse_project(text: &str) -> Result<LocalProject, ProjectFileError> {
     Ok(project)
 }
 
+/// The first character of `text` that the Windows launcher cannot pass (R-064): a double quote,
+/// a percent sign or a newline.
+pub fn launcher_unfit(text: &str) -> Option<char> {
+    text.chars().find(|c| matches!(c, '"' | '%' | '\n'))
+}
+
 fn check_values(project: &LocalProject) -> Result<(), ProjectFileError> {
     let refuse = |field, problem| {
         Err(ProjectFileError::Value {
@@ -196,6 +214,12 @@ fn check_values(project: &LocalProject) -> Result<(), ProjectFileError> {
         }
     }
     check_code_rules(project)?;
+    if crate::sensitive::check_paths(&project.sensitive_paths).is_err() {
+        return refuse(
+            "sensitive_paths",
+            "holds a blank path or one that is not relative inside the project",
+        );
+    }
     let blank = |sign: &DeclaredSign| sign.extension.trim().is_empty() || sign.pattern.trim().is_empty();
     if project.type_signs.iter().any(blank) {
         return refuse("type_signs", "is blank");
@@ -274,6 +298,18 @@ pub(crate) fn check_steps(
             }
             if step.windows {
                 return refuse(list, named(), "is on a step marked windows, whose run is never split");
+            }
+        }
+        if step.windows {
+            let problem = match launcher_unfit(&step.run) {
+                Some('"') => Some("holds a double quote, which the Windows launcher cannot pass"),
+                Some('%') => Some("holds a percent sign, which the Windows launcher cannot pass"),
+                Some('\n') => Some("holds a newline, which the Windows launcher cannot pass"),
+                Some(_) => Some("holds a character which the Windows launcher cannot pass"),
+                None => None,
+            };
+            if let Some(problem) = problem {
+                return refuse(run, named(), problem);
             }
         }
         match (&step.list, step.run.contains("{tests}")) {
@@ -355,6 +391,7 @@ effort = "high"
             required_systems: vec!["linux".into(), "windows".into()],
             env_version: "3".into(),
             code_rules: Vec::new(),
+            kinds: Vec::new(),
             rules_core_limit: None,
             type_signs: Vec::new(),
             gate: vec![
@@ -363,6 +400,9 @@ effort = "high"
             ],
             fast: None,
             mutants: None,
+            sensitive_paths: Vec::new(),
+            languages: Vec::new(),
+            user_interface: false,
             roles: Roles {
                 executor: role("model-a", Effort::Medium),
                 reviewer: role("model-b", Effort::High),
@@ -382,6 +422,32 @@ effort = "high"
         let project = parse_project(&format!("{top}{roles}"))?;
         assert_eq!(project.gate, Vec::new());
         assert_eq!(project.code_map, None);
+        Ok(())
+    }
+
+    #[test]
+    fn sensitive_paths_are_read_default_to_none_and_bad_ones_are_refused() -> Result<(), ProjectFileError> {
+        let with = |value: &str| {
+            FULL.replacen(
+                "env_version = \"3\"",
+                &format!("env_version = \"3\"\nsensitive_paths = {value}"),
+                1,
+            )
+        };
+        assert_eq!(
+            parse_project(&with("[\"src/auth/\", \"src/key.rs\"]"))?.sensitive_paths,
+            ["src/auth/", "src/key.rs"]
+        );
+        assert!(parse_project(FULL)?.sensitive_paths.is_empty());
+        for bad in ["[\"\"]", "[\"/etc\"]", "[\"a/../b\"]"] {
+            assert!(matches!(
+                parse_project(&with(bad)),
+                Err(ProjectFileError::Value {
+                    field: "sensitive_paths",
+                    ..
+                })
+            ));
+        }
         Ok(())
     }
 
@@ -491,6 +557,25 @@ effort = "high"
     }
 
     #[test]
+    fn windows_step_with_quote_percent_or_newline_is_refused_by_name() {
+        for (run, problem) in [
+            ("echo \\\"a\\\"", "holds a double quote"),
+            ("echo %PATH%", "holds a percent sign"),
+            ("echo a\\necho b", "holds a newline"),
+        ] {
+            let to = format!("run = \"{run}\"\nwindows = true");
+            let message = format!(": gate.run (step \"fmt\"): {problem}, which the Windows launcher cannot pass");
+            refused("run = \"cargo fmt --check\"", &to, &message);
+        }
+    }
+
+    #[test]
+    fn same_run_without_windows_is_accepted() {
+        let to = "run = \"echo %PATH% \\\"a\\\"\\necho b\"";
+        assert!(parse_project(&FULL.replacen("run = \"cargo fmt --check\"", to, 1)).is_ok());
+    }
+
+    #[test]
     fn blank_list_and_list_on_a_windows_step_are_refused() {
         for (keys, problem) in [
             ("list = \"  \"", "is blank"),
@@ -589,6 +674,18 @@ effort = "high"
         let project = parse_project(&set)?;
         assert_eq!(project.code_rules, ["rules/a.md", "rules/b.md"]);
         assert_eq!(project.rules_core_limit, Some(150));
+        Ok(())
+    }
+
+    #[test]
+    fn kinds_are_read_and_default_to_empty() -> Result<(), ProjectFileError> {
+        assert!(parse_project(FULL)?.kinds.is_empty());
+        let set = FULL.replacen(
+            "env_version = \"3\"",
+            "env_version = \"3\"\nkinds = [\"ui\", \"cli\"]",
+            1,
+        );
+        assert_eq!(parse_project(&set)?.kinds, ["ui", "cli"]);
         Ok(())
     }
 

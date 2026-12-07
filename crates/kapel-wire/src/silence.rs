@@ -13,6 +13,8 @@ const BROKE_OFF: &str = "session_broke_off";
 const TURN: &str = "subcenter_turn";
 /// A case or a keep-alive was sent to a sub-center.
 const SENT: &str = "subcenter_sent";
+/// The owner sent a message to the session; it moves a waiting sub-center like a send does.
+const OWNER: &str = "owner_message";
 
 /// A working session that has been silent longer than the threshold.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +36,7 @@ pub fn last_movement(events: &[Recorded], project: &str, unit: &str) -> Option<u
 
 /// The working sessions of the project whose latest event is older at `now_ms` than `session_silent_secs`
 /// and that have not broken off yet, in list order; a threshold of 0 finds none. A sub-center that ended
-/// its turn and was sent nothing since waits and is not silent.
+/// its turn and was sent nothing since (by the desk or the owner) waits and is not silent.
 pub fn silent(events: &[Recorded], project: &str, now_ms: u64) -> Result<Vec<Silent>, SettingsLogError> {
     let settings = settings_from_events(events, project)?;
     let secs = settings.get("session_silent_secs").unwrap_or(1800);
@@ -59,7 +61,7 @@ pub fn silent(events: &[Recorded], project: &str, now_ms: u64) -> Result<Vec<Sil
         };
         let silent_ms = now_ms.saturating_sub(last.at_ms());
         let mut kinds = events.iter().filter(of_session).map(|r| r.event().kind.as_str());
-        let waiting = kinds.rfind(|kind| [TURN, SENT].contains(kind)) == Some(TURN);
+        let waiting = kinds.rfind(|kind| [TURN, SENT, OWNER].contains(kind)) == Some(TURN);
         if broke_off || waiting || silent_ms <= limit_ms {
             continue;
         }
@@ -204,6 +206,22 @@ mod tests {
         assert_eq!(found[0].last_movement_ms, at);
         event(&mut core, "1", TURN)?;
         assert_eq!(silent(core.events_after(0), "p", at + 9_000_000)?, []);
+        Ok(())
+    }
+
+    #[test]
+    fn an_owner_message_to_a_waiting_subcenter_ends_its_waiting() -> R {
+        let (_dir, mut core) = working("owner")?;
+        event(&mut core, "1", TURN)?;
+        let later = last_at(&core) + 9_000_000;
+        assert_eq!(silent(core.events_after(0), "p", later)?, []);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        event(&mut core, "1", OWNER)?;
+        let at = last_at(&core);
+        assert_eq!(silent(core.events_after(0), "p", at + 1_800_000)?, []);
+        let found = silent(core.events_after(0), "p", at + 1_800_001)?;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].last_movement_ms, at);
         Ok(())
     }
 

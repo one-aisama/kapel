@@ -134,6 +134,11 @@ mod tests {
 
     fn system() -> System {
         let part = |id: &str| json!({"id": id, "description": "d", "location": "l", "body": "b"});
+        let counter = |id: &str| {
+            let mut counter = part(id);
+            counter["body"] = json!("threshold = 1\naction = \"a\"\nevent = \"e\"\nwindow_days = 0");
+            counter
+        };
         let hook = |id: &str| {
             json!({"part": part(id), "moment": "after_action", "action": "change_file",
                 "enabled": true, "class": "quality", "topic": "other"})
@@ -148,7 +153,7 @@ mod tests {
             "rules": [part("english"), part("short")],
             "utilities": [part("tool")],
             "watchers": [part("watch")],
-            "counters": [part("count")],
+            "counters": [counter("count")],
             "hooks": [hook("format"), hook("lint")],
             "package": {"version": 3, "elements": [element("guard"), element("check")], "docs": []},
         });
@@ -164,7 +169,7 @@ mod tests {
         became.rules[0].body = "new".into();
         became.rules.extend(system().steps);
         became.watchers = std::mem::take(&mut became.utilities);
-        became.counters.push(became.watchers[0].clone());
+        became.counters.push(became.counters[0].clone());
         became.counters[1].id = "added".into();
         let mut result = system();
         for step in steps(&result, &became).unwrap_or_default() {

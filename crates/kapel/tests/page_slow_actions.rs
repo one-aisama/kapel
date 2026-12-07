@@ -126,6 +126,7 @@ fn another_page_is_answered_while_a_slow_ssh_action_waits() -> R {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         },
     };
     let mut done = Vec::new();

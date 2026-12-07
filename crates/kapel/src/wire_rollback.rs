@@ -64,7 +64,7 @@ impl Rollbacks {
             let failed = match ran.map_or_else(Settled::Held, |ran| settle(core, ran)) {
                 Settled::Signals(signals) if signals.iter().any(|s| matches!(s, Signal::Merged { .. })) => None,
                 Settled::Signals(_) => Some("the merge gate is red or the merge conflicts".to_owned()),
-                Settled::Held(why) => Some(why),
+                Settled::Held(why) | Settled::Dirty(why, _) => Some(why),
                 Settled::Retry(_) | Settled::Left => return,
             };
             // Stable changes only now, after the revert is in main.
@@ -117,6 +117,7 @@ impl Rollbacks {
             base: None,
             prepared: Default::default(),
             suites: Suites::of(project, core.events_after(0)),
+            trailers: None,
         };
         let device = device_name(None);
         let run = noted(gaterun::begin_rollback(core, &project.name, &ask.unit, device));
@@ -231,9 +232,8 @@ mod tests {
             );
         }
         let (mut core, project) = (Core::open(&dir.join("j.jsonl"))?, parse_project(PROJECT)?);
-        let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
         for (at_ms, commit) in (1..).zip(&commits) {
-            let version = publish_version(&mut core, "p", commit)?;
+            let version = publish_version(&mut core, "p", commit, &[])?;
             let subject = Subject {
                 project: "p".into(),
                 target: version.to_string(),
@@ -248,7 +248,13 @@ mod tests {
                 None,
             );
             record_word(&mut core, &word.map_err(|e| format!("{e:?}"))?)?;
-            crate::wire_versions::answer_version(&mut core, &project, &plan, &version.to_string())?;
+            crate::wire_versions::answer_version(
+                &mut core,
+                &project,
+                &repo,
+                &version.to_string(),
+                &Limiter::default(),
+            )?;
         }
         let subject = Subject {
             project: "p".into(),
@@ -264,7 +270,7 @@ mod tests {
             None,
         );
         record_word(&mut core, &no.map_err(|e| format!("{e:?}"))?)?;
-        crate::wire_versions::answer_version(&mut core, &project, &plan, "0.1.1")?;
+        crate::wire_versions::answer_version(&mut core, &project, &repo, "0.1.1", &Limiter::default())?;
         let stable = |core: &Core| channels_from_journal(core.events_after(0), "p").map(|c| c.stable);
         let before = stable(&core)?;
         assert_eq!(before.len(), 2);

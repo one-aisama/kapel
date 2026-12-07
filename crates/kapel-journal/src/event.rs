@@ -8,6 +8,25 @@ use serde_json::Value;
 /// Project registration refuses a blank name, so no real project collides.
 pub const KAPEL_WIDE: &str = "";
 
+/// Kind of the event that holds the hot spots of an existing project (R-111); its data is [`HotSpotsFound`].
+pub const HOT_SPOTS_FOUND: &str = "hot_spots_found";
+
+/// A file path and the number of commits that changed it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Spot {
+    pub path: String,
+    pub changes: u32,
+}
+
+/// The most changed files, ranked, in the history up to `commit`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HotSpotsFound {
+    pub spots: Vec<Spot>,
+    pub commit: String,
+}
+
 /// Who made the event (R-100): role, session number, environment with version, model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

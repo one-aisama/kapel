@@ -1,24 +1,37 @@
 //! The creation session of a new project: its start, what is refused, and its launch (R-142).
 
+use crate::centerlaunch::CenterParts;
 use crate::centerlaunch::gifted_launch;
-use crate::claudeargs::claude_args;
+use crate::claudeargs::claude_flags;
+use crate::connectionstart::apply_choice;
+use crate::existingprompt::existing_prompt;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
 use crate::ownersession::continuation;
+use crate::pagessshfolders::on_device;
+use crate::projectfiles::load_project;
 use crate::sessionnumbers::next_name;
 use crate::sessiontask::Pin;
 use crate::stepnotes::step_note;
+use crate::wire_register::register_at;
 use kapel_core::core::Core;
-use kapel_journal::Recorded;
+use kapel_core::pages::Refusal;
+use kapel_device::{SshDevice, linux_script, quote_sh};
+use kapel_journal::{Recorded, Who};
 use kapel_link::NewProject;
 use kapel_model::Role;
+use kapel_project::card::ProjectKind;
 use kapel_project::folders::ensure_folder;
+use kapel_project::localproject::parse_project;
+use kapel_project::projectsystem::current_system;
 use kapel_project::registry::registry;
 use kapel_sessions::rolemodel::ModelRole;
 use kapel_sessions::start::Started;
 use kapel_sessions::workerinput::WorkerInput;
-use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, StartItem, SystemRef, WorkerRequest};
+use kapel_sessions::{Effort, NewSession, Permissions, Registry, SessionRecord, StartItem, SystemRef, WorkerRequest};
 use kapel_sessions::{author_rules, start_center};
+use kapel_wire::connectionlife::set_project_connections;
+use kapel_wire::projectlife::switch_project_system;
 use kapel_wire::rolemodel::system_role_models;
 use kapel_wire::session::record_created;
 use kapel_wire::systemgift::started_version;
@@ -26,12 +39,62 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// What the start of a creation session works with.
+#[derive(Clone)]
 pub struct CreationParts {
     pub host: Arc<Host>,
     pub claude: String,
     pub model: String,
     pub effort: Effort,
     pub pin: Option<Pin>,
+}
+
+/// Registers the project the folder of `new` holds, on this device or on `far`, with its connection and system,
+/// and names `new` after it; answers the seq of the registration. A refusal records nothing.
+pub(crate) fn register_existing(
+    core: &mut Core,
+    far: Option<&SshDevice>,
+    new: &mut NewProject,
+) -> Result<u64, Refusal> {
+    let no_project = |why: String| {
+        let why = why.replace(&format!("{}/", new.folder), "");
+        Refusal::Refused(format!("cannot add: {}", why.replace(&new.folder, "the folder")))
+    };
+    let (folder, name) = match far {
+        None => {
+            let files = load_project(Path::new(&new.folder)).map_err(no_project)?;
+            (files.repo.display().to_string(), files.file.name)
+        }
+        Some(far) => {
+            let folder = quote_sh(&new.folder);
+            let file = quote_sh(&format!("{}/.kapel/project.toml", new.folder));
+            // A folder without the file answers nothing, which is no project; exit 3 means no folder.
+            let script = linux_script(&format!("[ -d {folder} ] || exit 3; [ ! -f {file} ] || cat {file}"));
+            let text = String::from_utf8(on_device(far, &script)?).map_err(|e| no_project(e.to_string()))?;
+            let file = parse_project(&text).map_err(|e| no_project(e.to_string()))?;
+            (new.folder.clone(), file.name)
+        }
+    };
+    (new.name, new.folder) = (name, folder);
+    let who = Who {
+        role: Role::Owner,
+        session: None,
+        env: None,
+        model: None,
+    };
+    let seq = core.batch(|core| -> Result<u64, Box<dyn std::error::Error>> {
+        register_at(core, &new.name, ProjectKind::Existing, &new.device, new.folder.clone())?;
+        let listed = std::slice::from_ref(&new.connection);
+        set_project_connections(core, &new.name, who.clone(), listed, &new.connection)
+            .map_err(|e| format!("the connection {}: {e}", new.connection))?;
+        if current_system(&new.name, core.events_after(0)).as_ref() != Some(&new.system) {
+            switch_project_system(core, &new.name, who, &new.system)
+                .map_err(|e| format!("the system {}: {e}", new.system))?;
+        }
+        let mut events = core.events_after(0).iter().rev().map(|r| r.event());
+        let registered = events.find(|e| e.kind == "project_registered");
+        Ok(registered.ok_or("the registration is not recorded")?.seq)
+    });
+    seq.map_err(|e| Refusal::Refused(e.to_string()))
 }
 
 /// Builds, without launching it, the start of the creation session of `new` on this device.
@@ -54,7 +117,7 @@ pub(crate) fn center_start(parts: &CreationParts, events: &[Recorded], new: &New
     let model = models.get(ModelRole::Center).unwrap_or(&parts.model).to_string();
     let version = started_version(events, &new.system)?;
     let version = version.unwrap_or_else(|| registration.package.version.0.to_string());
-    let request = WorkerRequest {
+    let mut request = WorkerRequest {
         session: NewSession {
             device: new.device.clone(),
             folder: new.folder.clone(),
@@ -72,6 +135,7 @@ pub(crate) fn center_start(parts: &CreationParts, events: &[Recorded], new: &New
         inputs: vec![WorkerInput::Task],
         items: vec![StartItem::Rules],
     };
+    apply_choice(events, Some(&new.connection), &mut request.session);
     let mut started =
         start_center(request, &new.name, "", prompt(events, new)).map_err(|refused| refused.error.to_string())?;
     started.record.connection = Some(new.connection.clone());
@@ -89,7 +153,7 @@ pub fn launch_creation(parts: &CreationParts, core: &mut Core, new: &NewProject)
 /// Builds, without launching it, the launch of the creation session of `new` on this device.
 fn creation_launching(parts: &CreationParts, events: &[Recorded], new: &NewProject) -> Result<Launching, String> {
     let started = creation_start(parts, events, new)?;
-    built(parts, events, started, Vec::new())
+    built(parts, &new.name, events, started, Vec::new())
 }
 
 /// Whether `closed` is a creation session of this device: its continuation is a creation session again.
@@ -118,29 +182,61 @@ pub(crate) fn continue_creation(
         record,
     };
     let resume = vec!["--resume".to_string(), harness];
-    let launching = built(parts, events, started, resume)?;
+    let launching = built(parts, project, events, started, resume)?;
     launch_recorded(parts, core, project, launching)
+}
+
+/// Continues the creation session `number` that a restart of the core lost, with the messages held for it.
+pub(crate) fn continue_lost(
+    desk: &CenterParts,
+    core: &mut Core,
+    number: &str,
+    message: &str,
+) -> Result<SessionRecord, String> {
+    let registry = Registry::from_events(core.events_after(0));
+    let entry = registry.get(number).ok_or("it has no session record")?;
+    let closed = entry.record.clone();
+    if !continues_creation(&closed) {
+        return Err(format!("it ran on {}, not on this device", closed.device));
+    }
+    let parts = CreationParts {
+        host: desk.host.clone(),
+        claude: desk.claude.clone(),
+        model: closed.model.clone(),
+        effort: closed.effort,
+        pin: desk.pin.clone(),
+    };
+    continue_creation(&parts, core, &desk.project.name, closed, message)
 }
 
 /// The launch of the creation session `started` on this device; `extra` ends the arguments of the harness.
 fn built(
     parts: &CreationParts,
+    project: &str,
     events: &[Recorded],
     started: Started,
     extra: Vec<String>,
 ) -> Result<Launching, String> {
     let here = Some(Path::new(&started.record.folder));
-    let (mut launch, notes) = gifted_launch(&started, events, local_os(), author_rules(), String::new(), here)?;
+    let (mut launch, notes) = gifted_launch(
+        &started,
+        project,
+        events,
+        local_os(),
+        author_rules(),
+        String::new(),
+        here,
+    )?;
     launch.args.extend(extra);
     let record = started.record;
-    let folder = Path::new(&record.folder);
     Ok(Launching {
+        folder: Some(PathBuf::from(&record.folder)),
         tag: Tag {
             record: record.clone(),
             unit: String::new(),
         },
-        program: "sh".into(),
-        args: claude_args(&record, &parts.claude, folder, launch.args),
+        program: parts.claude.clone(),
+        args: claude_flags(&record, launch.args),
         hooks: launch.hooks,
         rule: launch.rule,
         prompt: started.prompt,
@@ -171,11 +267,20 @@ pub(crate) fn launch_recorded(
 fn prompt(events: &[Recorded], new: &NewProject) -> String {
     let devices = new.extra_devices.iter();
     let devices: Vec<String> = devices.map(|d| format!("{} ({})", d.device, d.folder)).collect();
+    let mut registered = registry(events).into_iter();
+    let existing = registered.any(|reg| reg.card.name == new.name && reg.card.kind == ProjectKind::Existing);
+    let opening = if existing {
+        existing_prompt(&new.name, &new.folder)
+    } else {
+        format!("Create the new project \"{}\" in the folder {}.", new.name, new.folder)
+    };
+    let idea = match new.idea.trim() {
+        "" => String::new(),
+        idea => format!("\nThe owner's idea: {idea}"),
+    };
     format!(
-        "Create the new project \"{}\" in the folder {}. It is built by the system \"{}\".\n\
-         Additional connections: {}.\nAdditional devices: {}.{}",
-        new.name,
-        new.folder,
+        "{opening} It is built by the system \"{}\".\n\
+         Additional connections: {}.\nAdditional devices: {}.{idea}{}",
         new.system,
         listed(&new.extra_connections),
         listed(&devices),
@@ -190,24 +295,29 @@ fn listed(items: &[String]) -> String {
     items.join(", ")
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pageslive::HostLive;
     use crate::serve::tests::sample;
     use crate::wire_register::register_event;
     use kapel_claude::Incoming;
     use kapel_claude::session::Answer;
+    use kapel_core::pages::Pages;
     use kapel_env::change::Actor;
     use kapel_env::package::{Package, Version};
-    use kapel_journal::Who;
-    use kapel_link::DeviceFolder;
-    use kapel_project::card::ProjectKind;
+    use kapel_link::{Action, DeviceFolder};
+    use kapel_pages::backend::Backend;
+    use kapel_project::connections::project_connections;
     use kapel_project::description::Description;
     use kapel_project::steplog::step_event;
     use kapel_project::template::Step;
+    use kapel_system::connection::{Connection, added_event};
+    use kapel_system::shipped::DEFAULT_SYSTEM;
     use kapel_system::{record::Author, system::System};
+    use kapel_wire::connectionchoice::set_connection_choice;
     use kapel_wire::rolemodel::set_system_role_model;
-    use kapel_wire::systemword::{Asked, create_system};
+    use kapel_wire::systemword::{Asked, copy_system, create_system};
     use serde_json::json;
     use std::time::{Duration, Instant};
 
@@ -220,17 +330,12 @@ mod tests {
         core.record(registered.ok_or("already registered")?.1)?;
         let created = json!({"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}});
         core.record(serde_json::from_value(created)?)?;
-        let claude = dir.0.join("claude");
-        let script = r#"#!/bin/sh
-{ pwd -P; while read -r line; do printf '%s\n' "$line"; case "$line" in *'"type":"user"'*) break ;; esac; done
-} > "$0.part" && mv "$0.part" "$0.seen"
-cat > /dev/null
-"#;
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = std::process::Command::new("sh");
-        sh.args(["-c", write, "sh", script]).arg(&claude);
-        assert!(sh.status()?.success());
+        let line_file = dir.0.join("claude.line");
+        let script = format!(
+            "note-args\nread-note\t\"type\":\"user\"\t{}\ndrain\n",
+            line_file.display()
+        );
+        let claude = crate::standin::install(&dir.0, "claude", &script)?;
         let parts = CreationParts {
             host: Arc::new(Host::new()?),
             claude: claude.to_string_lossy().into_owned(),
@@ -246,19 +351,21 @@ cat > /dev/null
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let record = launch_creation(&parts, &mut core, &new)?;
-        let seen_file = dir.0.join("claude.seen");
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !seen_file.exists() && Instant::now() < deadline {
+        let mut line = String::new();
+        while !line.ends_with('\n') && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
+            line = std::fs::read_to_string(&line_file).unwrap_or_default();
         }
-        let seen = std::fs::read_to_string(&seen_file)?;
-        assert_eq!(
-            seen.lines().next().map(Path::new),
-            Some(folder.canonicalize()?.as_path())
-        );
-        assert!(seen.contains("Create the new project"), "{seen}");
+        assert!(line.contains("Create the new project"), "{line}");
+        let mut seen_file = claude.into_os_string();
+        seen_file.push(".seen");
+        let seen = std::fs::read_to_string(seen_file)?;
+        let cwd = seen.lines().next().ok_or("no working folder")?;
+        assert_eq!(Path::new(cwd).canonicalize()?, folder.canonicalize()?);
         let mut events = core.events_after(0).iter().map(|r| r.event());
         let event = events
             .find(|e| e.kind == "session_created")
@@ -298,6 +405,7 @@ cat > /dev/null
                 folder: "/work/far".into(),
             }],
             system: "web".into(),
+            idea: String::new(),
         };
         let missing = NewProject {
             folder: dir.0.join("none").to_string_lossy().into_owned(),
@@ -395,6 +503,7 @@ cat > /dev/null
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         for (system, model, asked_for) in [("cli", "model-o", "model-c"), ("web", "model-w", "model-w")] {
             set_system_role_model(&mut core, system, ModelRole::Center, model, "owner", "why", 1)?;
@@ -402,6 +511,86 @@ cat > /dev/null
             assert_eq!((record.model.as_str(), record.effort), (asked_for, Effort::Low));
             assert_eq!(record.system.package_version, "7");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_creation_start_takes_the_model_and_effort_chosen_for_its_connection() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let (dir, folder) = sample("creationchoice")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        let created = json!({"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}});
+        core.record(serde_json::from_value(created)?)?;
+        let parts = CreationParts {
+            host: Arc::new(Host::new()?),
+            claude: "claude".into(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let new = NewProject {
+            name: "demo".into(),
+            connection: "claude_code".into(),
+            device: "local".into(),
+            folder: folder.to_string_lossy().into_owned(),
+            extra_connections: Vec::new(),
+            extra_devices: Vec::new(),
+            system: "web".into(),
+            idea: String::new(),
+        };
+        let plain = creation_start(&parts, core.events_after(0), &new)?.record;
+        assert_eq!((plain.model.as_str(), plain.effort), ("model-c", Effort::Low));
+        set_connection_choice(&mut core, "claude_code", Some("model-x"), Some("max"))?;
+        let chosen = creation_start(&parts, core.events_after(0), &new)?.record;
+        assert_eq!((chosen.model.as_str(), chosen.effort), ("model-x", Effort::Max));
+        Ok(())
+    }
+
+    #[test]
+    fn adding_a_project_records_its_system_and_connection_and_refuses_another_folder()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, folder) = sample("addproject")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        core.record(added_event(&Connection {
+            name: "conn-a".into(),
+            harness: "claude_code".into(),
+            login: "work".into(),
+            device: "local".into(),
+        }))?;
+        let who: Who = serde_json::from_value(json!({"role": "center", "session": "s7"}))?;
+        let author = Author::new(who).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "kapel",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        copy_system(&mut core, asked, DEFAULT_SYSTEM, "web").map_err(|e| format!("{e:?}"))?;
+        let mut pages = Backend::new(HostLive::new(Arc::new(Host::new()?)));
+        let mut add = |core: &mut Core, folder: &Path| {
+            let action = Action::AddProject {
+                folder: folder.display().to_string(),
+                device: "local".into(),
+                connection: "conn-a".into(),
+                system: "web".into(),
+            };
+            pages.act(core, &action)
+        };
+        let refused = add(&mut core, &dir.0);
+        assert!(
+            matches!(&refused, Err(Refusal::Refused(why)) if why == "the folder is not a git repository"),
+            "{refused:?}"
+        );
+        add(&mut core, &folder).map_err(|e| format!("{e:?}"))?;
+        let events = core.events_after(0);
+        let mut registered = events.iter().filter(|r| r.event().kind == "project_registered");
+        let name = &registered.next_back().ok_or("not registered")?.event().project;
+        assert_eq!(current_system(name, events).as_deref(), Some("web"));
+        let listed = project_connections(name, events).ok_or("no connections")?;
+        assert_eq!(listed.order(), ["conn-a"]);
         Ok(())
     }
 
@@ -420,6 +609,7 @@ cat > /dev/null
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let fresh = prompt(core.events_after(0), &new);
         for part in [
@@ -456,6 +646,51 @@ cat > /dev/null
         let done = prompt(core.events_after(0), &new);
         assert!(!done.contains("template step"), "{done}");
         assert!(!done.contains(".kapel/template"), "{done}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_prompt_of_an_existing_project_asks_to_recover_it_and_a_new_one_to_create_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, folder) = sample("creationkind")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        for (name, kind) in [("fresh", ProjectKind::New), ("old", ProjectKind::Existing)] {
+            let registered = register_event(core.events_after(0), name, kind, who.clone())?;
+            core.record(registered.ok_or("already registered")?.1)?;
+        }
+        let mut new = NewProject {
+            name: "old".into(),
+            connection: "conn-a".into(),
+            device: "local".into(),
+            folder: folder.to_string_lossy().into_owned(),
+            extra_connections: vec!["conn-b".into()],
+            extra_devices: Vec::new(),
+            system: "web".into(),
+            idea: String::new(),
+        };
+        let old = prompt(core.events_after(0), &new);
+        for part in [
+            "change no code",
+            "system \"web\"",
+            "conn-b",
+            "devices: none",
+            "template step",
+        ] {
+            assert!(old.contains(part), "{part}: {old}");
+        }
+        assert!(!old.contains("Create the new project"), "{old}");
+        assert!(!old.contains("owner's idea"), "{old}");
+        new.name = "fresh".into();
+        new.idea = "a shared shopping list".into();
+        let fresh = prompt(core.events_after(0), &new);
+        assert!(fresh.contains("\nThe owner's idea: a shared shopping list"), "{fresh}");
+        let opening = format!(
+            "Create the new project \"fresh\" in the folder {}. It is built",
+            new.folder
+        );
+        assert!(fresh.starts_with(&opening), "{fresh}");
+        assert!(!fresh.contains("recovered.toml"), "{fresh}");
         Ok(())
     }
 }

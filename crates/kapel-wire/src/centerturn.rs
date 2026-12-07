@@ -4,7 +4,7 @@ use crate::connlimit::limited_connections;
 use kapel_journal::Recorded;
 use kapel_model::Role;
 use kapel_project::connections::project_connections;
-use kapel_sessions::Registry;
+use kapel_sessions::{Entry, Registry, SessionState};
 
 /// A central session as the one that follows refers to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +29,32 @@ pub enum CenterTurn {
     NoConnection,
 }
 
+/// The center the program only recorded as `main-<project>[-<n>]`: nothing was launched, so no session event ever.
+pub(crate) fn is_placeholder(entry: &Entry, project: &str) -> bool {
+    let rest = entry.record.number.strip_prefix("main-");
+    let suffix = rest.and_then(|rest| rest.strip_prefix(project));
+    let numbered = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    entry.state.is_none() && suffix.is_some_and(|s| s.is_empty() || s.strip_prefix('-').is_some_and(numbered))
+}
+
+/// The number of the project's main center among those with no starter: the latest unended one, else the latest ended
+/// one; a placeholder only when there is no other.
+pub fn main_center(events: &[Recorded], project: &str) -> Option<String> {
+    let registry = Registry::from_events(events);
+    let created = events.iter().rev().map(Recorded::event);
+    created
+        .filter(|e| e.kind == "session_created" && e.project == project)
+        .filter_map(|e| registry.get(e.who.session.as_deref()?))
+        .filter(|e| e.project == project && e.record.role == Role::Center && e.record.started_by.is_none())
+        .min_by_key(|e| {
+            (
+                is_placeholder(e, project),
+                e.state.is_some_and(SessionState::is_terminal),
+            )
+        })
+        .map(|e| e.record.number.clone())
+}
+
 /// The turn of the central session of `project` at `now_secs`.
 pub fn center_turn(events: &[Recorded], project: &str, now_secs: u64) -> CenterTurn {
     let Some(listing) = project_connections(project, events) else {
@@ -37,7 +63,9 @@ pub fn center_turn(events: &[Recorded], project: &str, now_secs: u64) -> CenterT
     let limited = limited_connections(events, now_secs);
     let registry = Registry::from_events(events);
     let sessions = registry.by_project_role(project, Role::Center);
-    let latest = sessions.into_iter().rfind(|e| e.record.started_by.is_none());
+    let latest = sessions
+        .into_iter()
+        .rfind(|e| e.record.started_by.is_none() && !is_placeholder(e, project));
     if let Some(entry) = &latest {
         let open = entry.state.is_none_or(|state| !state.is_terminal());
         let connection = entry.record.connection.as_ref();
@@ -229,6 +257,26 @@ mod tests {
                 "latest",
                 Keep("10".into()),
                 [ran("2", Some("a"), true), ran("10", Some("b"), false), others].concat(),
+            ),
+            (
+                "placeholder",
+                start("b", None),
+                vec![created(&session("main-p", Some("a")), "p")],
+            ),
+            (
+                "placeholder-after",
+                start("a", Some(("center-1", Some("a")))),
+                [
+                    ran("center-1", Some("a"), true),
+                    vec![created(&session("main-p-2", None), "p")],
+                ]
+                .concat(),
+            ),
+            ("reported", Keep("main-p".into()), ran("main-p", Some("b"), false)),
+            (
+                "unreported",
+                Keep("1".into()),
+                vec![created(&session("1", Some("b")), "p")],
             ),
         ];
         for (name, expected, events) in rows {

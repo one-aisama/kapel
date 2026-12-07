@@ -1,104 +1,137 @@
-//! The requirements and kind of a run, read strictly; a refused run is journaled (R-065, R-069).
+//! The kind of a run, read strictly from the closed list, and the needs of a unit (R-065, R-067, R-069).
 
-use kapel_core::core::Core;
-use kapel_runs::run::{RequirementError, Requirements, RunId, RunKind};
-use serde_json::{Value, json};
-
-use crate::recover::program_event;
-
-/// Reads the requirements the center put on a run; an empty text asks for nothing. A refused
-/// document records `run_refused`, makes no inbox item and gives `None`: the run is not listed.
-pub fn needs_of(core: &mut Core, project: &str, run: RunId, unit: &str, text: &str) -> Option<Requirements> {
-    if text.is_empty() {
-        return Some(Requirements::default());
-    }
-    let reason = match Requirements::from_json(text) {
-        Ok(needs) => return Some(needs),
-        Err(RequirementError::Unknown { field }) => format!("unknown requirement field `{field}`"),
-        Err(RequirementError::Invalid(why)) => format!("bad requirements: {why}"),
-    };
-    let mut refused = program_event(project, "run_refused", Some(unit));
-    refused.run = Some(run.0.to_string());
-    refused.data = Some(json!({"reason": reason}));
-    drop(core.record(refused));
-    None
-}
+use crate::localos::local_os;
+use kapel_device::Os;
+use kapel_plan::PlanFile;
+use kapel_runs::run::{Os as RunOs, Requirements, RunKind};
+use serde_json::Value;
 
 /// The run kind of this name, from the closed list; `None` for any other name.
 pub fn kind_of(name: &str) -> Option<RunKind> {
     serde_json::from_value(Value::String(name.to_owned())).ok()
 }
 
+/// What a run of the unit needs by the plan.
+pub fn needs_of(plan: &PlanFile, unit: &str) -> Requirements {
+    let planned = plan.units.iter().find(|u| u.id == unit);
+    needs_from(planned.and_then(|u| u.needs.as_deref()))
+}
+
+/// The needs written in this text of a planned unit; the default when it is absent or unreadable (R-067).
+pub fn needs_from(text: Option<&str>) -> Requirements {
+    text.and_then(|text| Requirements::from_json(text).ok())
+        .unwrap_or_default()
+}
+
+/// What a try of a run that covers `units` needs: the programs of all of them and the largest memory, on
+/// the operating system of this device; the first named device stays (R-067).
+pub fn needs_of_all<'a>(plan: &PlanFile, units: impl IntoIterator<Item = &'a String>) -> Requirements {
+    let each = units.into_iter().map(|unit| needs_of(plan, unit));
+    let mut all = each.fold(Requirements::default(), |mut all, needs| {
+        all.programs.extend(needs.programs);
+        all.min_memory_mb = all.min_memory_mb.max(needs.min_memory_mb);
+        all.device = all.device.or(needs.device);
+        all
+    });
+    all.programs.sort();
+    all.programs.dedup();
+    on_local_os(all)
+}
+
+/// What a further try of a gate needs: `needs`, on the operating system of this device (R-067).
+pub fn on_local_os(needs: Requirements) -> Requirements {
+    let os = match local_os() {
+        Os::Linux => RunOs::Linux,
+        Os::Windows => RunOs::Windows,
+        Os::Macos => RunOs::Macos,
+    };
+    Requirements { os: Some(os), ..needs }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_runs::list::{Run, RunList};
-    use kapel_runs::run::{Os, ProjectId};
 
     #[test]
-    fn an_unknown_field_refuses_the_run_in_the_journal_without_an_inbox_item() -> Result<(), Box<dyn std::error::Error>>
-    {
-        let dir = std::env::temp_dir().join(format!("kapel-runneeds-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
-        let mut core = Core::open(&dir.join("j.jsonl"))?;
-        let mut list = RunList::default();
-        let needs = needs_of(&mut core, "p", RunId(7), "U-1", r#"{"os":"linux","gpu":"big"}"#);
-        assert_eq!(needs, None);
-        if let Some(requirements) = needs {
-            list.enqueue(Run {
-                id: RunId(7),
-                project: ProjectId("p".to_owned()),
-                kind: RunKind::Short,
-                requirements,
-                enqueued_at: 0,
-            });
+    fn a_name_from_the_closed_list_gives_its_kind() {
+        assert_eq!(kind_of("long"), Some(RunKind::Long));
+    }
+
+    #[test]
+    fn a_name_outside_the_closed_list_gives_none() {
+        assert_eq!(kind_of("forever"), None);
+    }
+
+    #[test]
+    fn the_needs_of_a_unit_are_read_and_are_the_default_without_them() -> Result<(), kapel_plan::PlanError> {
+        let plan = kapel_plan::parse_plan(
+            r#"
+wave = 1
+[[unit]]
+id = "U-1"
+item = "P-1"
+title = "t"
+files = []
+size = 1
+what = "w"
+needs = '{"programs":["cc"]}'
+[[unit]]
+id = "U-2"
+item = "P-1"
+title = "t"
+files = []
+size = 1
+what = "w"
+needs = "much"
+"#,
+        )?;
+        assert_eq!(needs_of(&plan, "U-1").programs, ["cc"]);
+        for unit in ["U-2", "U-3"] {
+            assert_eq!(needs_of(&plan, unit), Requirements::default());
         }
-        assert!(list.runs().is_empty());
-        let events = core.events_after(0);
-        let kinds: Vec<_> = events.iter().map(|r| r.event().kind.as_str()).collect();
-        assert!(!kinds.iter().any(|k| k.starts_with("inbox_item")));
-        let refused: Vec<_> = events
-            .iter()
-            .map(|r| r.event())
-            .filter(|e| e.kind == "run_refused")
-            .collect();
-        assert_eq!(refused.len(), 1);
-        let event = refused[0];
-        assert_eq!(
-            (event.project.as_str(), event.unit.as_deref(), event.run.as_deref()),
-            ("p", Some("U-1"), Some("7"))
-        );
-        assert_eq!(event.data, Some(json!({"reason": "unknown requirement field `gpu`"})));
-        drop(std::fs::remove_dir_all(&dir));
+        let retry = on_local_os(needs_of(&plan, "U-1"));
+        assert!(retry.os.is_some());
+        assert_eq!(retry.programs, ["cc"]);
         Ok(())
     }
 
     #[test]
-    fn a_known_document_gives_sorted_programs_and_a_bad_value_is_named() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-runneeds-ok-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
-        let mut core = Core::open(&dir.join("j.jsonl"))?;
-        let text = r#"{"os":"windows","programs":["git","cargo","git"],"min_memory_mb":512}"#;
-        let expected = Requirements {
-            os: Some(Os::Windows),
-            programs: vec!["cargo".to_owned(), "git".to_owned()],
-            min_memory_mb: 512,
-            device: None,
-        };
-        assert_eq!(needs_of(&mut core, "p", RunId(1), "U-1", text), Some(expected));
-        assert_eq!(
-            needs_of(&mut core, "p", RunId(2), "U-1", ""),
-            Some(Requirements::default())
-        );
-        assert!(core.events_after(0).iter().all(|r| r.event().kind != "run_refused"));
-        assert_eq!(needs_of(&mut core, "p", RunId(3), "U-1", r#"{"os":"beos"}"#), None);
-        let named = core.events_after(0).iter().any(|r| {
-            let data = r.event().data.as_ref();
-            data.is_some_and(|d| d["reason"].as_str().is_some_and(|why| why.contains("beos")))
-        });
-        assert!(named);
-        assert_eq!((kind_of("long"), kind_of("forever")), (Some(RunKind::Long), None));
-        drop(std::fs::remove_dir_all(&dir));
+    fn a_needs_text_is_parsed_and_is_the_default_when_absent_or_unreadable() {
+        assert_eq!(needs_from(Some(r#"{"programs":["cc"]}"#)).programs, ["cc"]);
+        for text in [None, Some("much")] {
+            assert_eq!(needs_from(text), Requirements::default());
+        }
+    }
+
+    #[test]
+    fn the_needs_of_two_units_are_joined_and_are_the_default_without_them() -> Result<(), kapel_plan::PlanError> {
+        let plan = kapel_plan::parse_plan(
+            r#"
+wave = 1
+[[unit]]
+id = "U-1"
+item = "P-1"
+title = "t"
+files = []
+size = 1
+what = "w"
+needs = '{"os":"windows","programs":["cc"],"min_memory_mb":2048}'
+[[unit]]
+id = "U-2"
+item = "P-1"
+title = "t"
+files = []
+size = 1
+what = "w"
+needs = '{"os":"macos","programs":["node","cc"],"min_memory_mb":512}'
+"#,
+        )?;
+        let all = needs_of_all(&plan, &["U-1".to_owned(), "U-2".to_owned()]);
+        assert_eq!(all.programs, ["cc", "node"]);
+        assert_eq!(all.min_memory_mb, 2048);
+        assert_eq!(all.os, on_local_os(Requirements::default()).os);
+        let none = needs_of_all(&plan, &["U-3".to_owned()]);
+        assert_eq!(none, on_local_os(Requirements::default()));
         Ok(())
     }
 }

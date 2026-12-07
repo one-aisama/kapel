@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use crate::local::{Limiter, Step};
+use crate::local::{Limiter, Step, Unstarted};
 use crate::sandbox::Sandbox;
 use crate::winconfig::WindowsGate;
 use crate::winowner::run_step;
@@ -25,39 +25,66 @@ pub struct Windows {
 /// Whether a command that cannot fail by itself gives exit 0 as the gate user. Only then does
 /// `local.rs` run the prepares of the sandbox, all before the first step and as on Linux.
 pub(crate) fn usable(folder: &Path, sandbox: &Sandbox) -> bool {
-    run(folder, "exit 0", PROBE_TIMEOUT_SECS, sandbox, None) == Some(0)
+    run(folder, "exit 0", PROBE_TIMEOUT_SECS, sandbox, None) == Ok(0)
 }
 
-/// Exit code of one step; `None` is no result.
+/// Exit code of one step; `None` is no result. A step that did not start is added to
+/// `unstarted` with why (R-058).
 pub(crate) fn exit_of(
     folder: &Path,
     step: &Step,
     limiter: &Limiter,
     sandbox: &Sandbox,
     cancel: Option<&AtomicBool>,
+    unstarted: &mut Vec<Unstarted>,
 ) -> Option<i32> {
-    // The owner side runs inside this process, so the run limiter cannot wrap it: a heavy step
-    // with a limiter has no result, because it must not run past the limit.
-    if step.heavy && !limiter.prefix.is_empty() {
+    let cancelled = || cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed));
+    if cancelled() {
         return None;
     }
-    run(folder, &step.run, step.timeout_secs, sandbox, cancel)
+    // The owner side runs inside this process, so the run limiter cannot wrap it: a heavy step
+    // with a limiter has no result, because it must not run past the limit.
+    let outcome = if step.heavy && !limiter.prefix.is_empty() {
+        Err(Some("the run limiter cannot wrap a Windows step".to_owned()))
+    } else {
+        run(folder, &step.run, step.timeout_secs, sandbox, cancel)
+    };
+    match outcome {
+        Ok(code) => Some(code),
+        Err(why) => {
+            if let Some(text) = why.filter(|_| !cancelled()) {
+                unstarted.push(Unstarted {
+                    step: step.name.clone(),
+                    text,
+                });
+            }
+            None
+        }
+    }
 }
 
-/// Runs `text` with `cmd.exe` as the gate user.
-fn run(folder: &Path, text: &str, limit_secs: u64, sandbox: &Sandbox, cancel: Option<&AtomicBool>) -> Option<i32> {
-    let windows = sandbox.windows.as_ref()?;
+/// Runs `text` with `cmd.exe` as the gate user. The errors are those of [`run_step`].
+fn run(
+    folder: &Path,
+    text: &str,
+    limit_secs: u64,
+    sandbox: &Sandbox,
+    cancel: Option<&AtomicBool>,
+) -> Result<i32, Option<String>> {
+    let no_settings = || "there are no Windows gate settings".to_owned();
+    let windows = sandbox.windows.as_ref().ok_or_else(no_settings)?;
     let text = text.trim_end();
     // `cmd.exe` would drop the lines after the first: a green step must have run all of its text.
     if text.contains(['\r', '\n']) {
-        return None;
+        return Err(Some("the command has several lines".to_owned()));
     }
     // The words are for bubblewrap and not used here; its refusals of paths hold on Windows too.
-    sandbox.command_line(folder)?;
+    let refused = || "the sandbox refuses a path".to_owned();
+    sandbox.command_line(folder).ok_or_else(refused)?;
     // Never the caller's cargo home, which holds credentials: without a project one, an empty folder.
     let empty = || windows.gate.work_root.join("no-cargo-home");
     let cargo_home = sandbox.cargo_home.clone().unwrap_or_else(empty);
-    fs::create_dir_all(&cargo_home).ok()?;
+    fs::create_dir_all(&cargo_home).map_err(|error| format!("the cargo home cannot be made: {error}"))?;
     // The output of a step is not kept, as on Linux; one name per call.
     static CALLS: AtomicU64 = AtomicU64::new(0);
     let call = CALLS.fetch_add(1, Ordering::Relaxed);
@@ -79,6 +106,36 @@ fn run(folder: &Path, text: &str, limit_secs: u64, sandbox: &Sandbox, cancel: Op
     // A step that did not start left no file.
     drop(fs::remove_file(&output));
     code
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    #[test]
+    fn a_step_that_did_not_start_is_reported_and_a_cancelled_one_is_not() {
+        let step = Step {
+            name: "build".into(),
+            run: "exit 0".into(),
+            heavy: true,
+            timeout_secs: 30,
+        };
+        let limited = Limiter {
+            prefix: vec!["limiter".into()],
+            ..Limiter::default()
+        };
+        let (folder, sandbox) = (std::env::temp_dir(), Sandbox::default());
+        let cancel = AtomicBool::new(true);
+        for limiter in [limited, Limiter::default()] {
+            let mut unstarted = Vec::new();
+            assert_eq!(exit_of(&folder, &step, &limiter, &sandbox, None, &mut unstarted), None);
+            assert_eq!(unstarted.len(), 1);
+            assert!(unstarted[0].step == "build" && !unstarted[0].text.is_empty());
+            unstarted.clear();
+            let exit = exit_of(&folder, &step, &limiter, &sandbox, Some(&cancel), &mut unstarted);
+            assert_eq!((exit, unstarted), (None, Vec::new()));
+        }
+    }
 }
 
 #[cfg(all(test, windows))]
@@ -153,12 +210,22 @@ mod tests {
             prefix: vec!["limiter".into()],
             ..Limiter::default()
         };
-        assert_eq!(exit_of(&folder, &making(true), &limited, &sandbox, None), None);
+        assert_eq!(
+            exit_of(&folder, &making(true), &limited, &sandbox, None, &mut Vec::new()),
+            None
+        );
         assert!(!cargo_home.exists());
         assert!(!folder.join("made").exists());
         // The same step with no prefix goes that way.
         assert_eq!(
-            exit_of(&folder, &making(true), &Limiter::default(), &sandbox, None),
+            exit_of(
+                &folder,
+                &making(true),
+                &Limiter::default(),
+                &sandbox,
+                None,
+                &mut Vec::new()
+            ),
             None
         );
         assert!(cargo_home.exists());

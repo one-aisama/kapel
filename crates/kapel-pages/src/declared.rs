@@ -140,7 +140,7 @@ pub fn set(core: &mut Core, project: &str, name: &str, value: &str, why: &str, a
     let verdict = Some(Verdict::Yes);
     let word = WordRecorder::new()
         .record(origin, kind, why.into(), subject, at_ms, verdict, None, None)
-        .map_err(|e| refused(format!("{e:?}")))?;
+        .map_err(|e| refused(e.to_string()))?;
     core.batch(|core| {
         record_word(core, &word)?;
         let seq = core.events_after(0).last().map(|r| r.event().seq);
@@ -313,7 +313,7 @@ mod tests {
                 set("p", "auth", "strict", "x"),
                 "strict is not a choice of auth; the choices are: off, on",
             ),
-            (set("p", "auth", "on", "x"), "SameValue"),
+            (set("p", "auth", "on", "x"), "the setting already has this value"),
             (set("p", "auth", "off", " "), "why must not be empty"),
             (set("p", "nope", "off", "x"), "no declared setting nope"),
             (set("q", "auth", "off", "x"), "no project q"),

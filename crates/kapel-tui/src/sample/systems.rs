@@ -1,5 +1,7 @@
 //! Sample data of the Systems page.
 
+use kapel_link::{SystemItem, SystemVersion};
+
 use super::Sample;
 use crate::data::Refusal;
 use crate::data::notices::{NoticeKind, NoticeSource, Target};
@@ -48,6 +50,12 @@ const STANDARD_HISTORY: [(&str, &str); 3] = [
 
 const QUICK_HISTORY: [(&str, &str); 1] = [("2 days ago", "created as a copy of \"Standard build\"")];
 
+/// Version, session and description of a package, the newest first.
+const STANDARD_PACKAGES: [(u32, &str, &str); 2] = [
+    (2, "build-change", "a hook before a merge added"),
+    (1, "build-start", "the first package"),
+];
+
 /// Sample state of the Systems page.
 pub struct State {
     /// The systems; their projects and security requests are filled in when they are read.
@@ -56,7 +64,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> Self {
-        let standard = system(
+        let mut standard = system(
             "Standard build",
             "Full cycle: sessions, lines, review, merge, releases.",
             &STANDARD_PARTS,
@@ -68,6 +76,13 @@ impl Default for State {
             &QUICK_PARTS,
             &QUICK_HISTORY,
         );
+        let package = |(version, session, description): (u32, &str, &str)| SystemVersion {
+            version,
+            session: session.to_owned(),
+            location: format!("packages/{version}"),
+            description: description.to_owned(),
+        };
+        standard.packages = STANDARD_PACKAGES.map(package).to_vec();
         quick.sessions = vec!["quick-fixes".to_owned()];
         Self {
             systems: vec![standard, quick],
@@ -78,8 +93,15 @@ impl Default for State {
 /// A system that is not archived and has no session.
 fn system(name: &str, description: &str, parts: &[PartRow], history: &[(&str, &str)]) -> SystemInfo {
     let parts = parts.iter().map(|(title, lines)| {
-        let lines = lines.iter().map(|line| (*line).to_owned());
-        ((*title).to_owned(), lines.collect())
+        let items = lines.iter().enumerate().map(|(at, line)| {
+            let id = format!("{}-{}", title.to_lowercase(), at + 1);
+            SystemItem {
+                location: format!("parts/{id}"),
+                id,
+                description: (*line).to_owned(),
+            }
+        });
+        ((*title).to_owned(), items.collect())
     });
     let history = history
         .iter()
@@ -90,6 +112,7 @@ fn system(name: &str, description: &str, parts: &[PartRow], history: &[(&str, &s
         archived: false,
         used_by: Vec::new(),
         parts: parts.collect(),
+        packages: Vec::new(),
         history: history.collect(),
         sessions: Vec::new(),
         pending_security: false,
@@ -123,6 +146,7 @@ impl SystemsSource for Sample {
         let copy = SystemInfo {
             name: copy_name,
             archived: false,
+            packages: Vec::new(),
             history: vec![("now".to_owned(), line)],
             sessions: Vec::new(),
             ..source.clone()
@@ -155,6 +179,29 @@ impl SystemsSource for Sample {
         let id = self.sessions.start_system(&format!("change of \"{name}\""));
         system.sessions.push(id.clone());
         Ok(id)
+    }
+
+    fn set_role_model(&mut self, system: &str, role: &str, model: &str, why: &str) -> Result<(), Refusal> {
+        let found = self.systems.systems.iter_mut().find(|s| s.name == system);
+        let line = format!("the model of {role} set to {model}: {why}");
+        found
+            .ok_or(Refusal::NotFound)?
+            .history
+            .insert(0, ("now".to_owned(), line));
+        Ok(())
+    }
+
+    fn set_usage_action(&mut self, system: &str, action: &str) -> Result<(), Refusal> {
+        if !matches!(action, "stop" | "hand_over") {
+            return Err(Refusal::Invalid);
+        }
+        let found = self.systems.systems.iter_mut().find(|s| s.name == system);
+        let line = format!("at the usage threshold: {action}");
+        found
+            .ok_or(Refusal::NotFound)?
+            .history
+            .insert(0, ("now".to_owned(), line));
+        Ok(())
     }
 }
 
@@ -228,5 +275,18 @@ mod tests {
         }
         assert_eq!(sample.start_system_session(Some("nope")), Err(Refusal::NotFound));
         assert_eq!(sample.sessions().len(), before + 2);
+    }
+
+    #[test]
+    fn a_setting_is_recorded_in_the_history() {
+        let mut sample = Sample::default();
+        assert_eq!(sample.set_role_model("Quick fixes", "runner", "m", "cheaper"), Ok(()));
+        assert_eq!(sample.set_usage_action("Quick fixes", "hand_over"), Ok(()));
+        let history = &sample.systems()[1].history;
+        assert_eq!(history[0].1, "at the usage threshold: hand_over");
+        assert_eq!(history[1].1, "the model of runner set to m: cheaper");
+        assert_eq!(sample.set_usage_action("Quick fixes", "x"), Err(Refusal::Invalid));
+        assert_eq!(sample.set_usage_action("nope", "stop"), Err(Refusal::NotFound));
+        assert_eq!(sample.set_role_model("nope", "r", "m", "w"), Err(Refusal::NotFound));
     }
 }

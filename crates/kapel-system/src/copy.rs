@@ -5,6 +5,7 @@ use serde_json::json;
 
 use crate::record::{LifeAuthor, SystemEvent};
 use crate::store::{Origin, StoreError, SystemStore};
+use crate::system::check_counter;
 
 /// Why a copy of a system is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +19,22 @@ impl SystemStore {
     /// Saves the current content of `source` under `new_name` and returns the journal record;
     /// on error the store is unchanged. The checks are those of `create_with` (R-088).
     pub fn copy_system(
+        &mut self,
+        source: &str,
+        new_name: &str,
+        actor: &Actor,
+        author: impl Into<LifeAuthor>,
+    ) -> Result<SystemEvent, CopyError> {
+        if let Some(entry) = self.entries.get(source) {
+            let mut counters = entry.system.counters.iter();
+            let checked = counters.try_for_each(check_counter);
+            checked.map_err(|e| CopyError::Refused(StoreError::Invalid(e)))?;
+        }
+        self.copy_stored(source, new_name, actor, author)
+    }
+
+    /// `copy_system` without the counter check, for replay: an old journal still opens.
+    pub(crate) fn copy_stored(
         &mut self,
         source: &str,
         new_name: &str,

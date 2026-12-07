@@ -1,0 +1,102 @@
+//! Tools a unit needs that a device card's programs do not list, and the install note.
+
+use std::collections::BTreeMap;
+
+/// The needed tool names the card does not list, sorted and unique.
+pub fn tools_to_install(needed: &[String], programs: &BTreeMap<String, String>) -> Vec<String> {
+    let mut missing: Vec<String> = needed
+        .iter()
+        .filter(|name| !programs.contains_key(*name))
+        .cloned()
+        .collect();
+    missing.sort();
+    missing.dedup();
+    missing
+}
+
+/// One line `install: a, b`, or None when nothing is to be installed.
+pub fn install_note(tools: &[String]) -> Option<String> {
+    if tools.is_empty() {
+        None
+    } else {
+        Some(format!("install: {}", tools.join(", ")))
+    }
+}
+
+/// The project setting that switches off the shipped check reporting `tool`, None for an unknown tool.
+pub fn tool_setting(tool: &str) -> Option<&'static str> {
+    match tool {
+        "bandit" | "eslint" | "cargo-clippy" => Some("static_analysis"),
+        "advisory-list" | "registry-list" => Some("dependency_audit"),
+        "cargo-metadata" | "npm-licence-data" | "python-licence-data" => Some("licence_check"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn card(list: &[&str]) -> BTreeMap<String, String> {
+        list.iter().map(|s| (s.to_string(), "1.0".to_string())).collect()
+    }
+
+    #[test]
+    fn lists_only_missing_sorted_unique() {
+        let needed = names(&["zip", "git", "zip", "curl"]);
+        let got = tools_to_install(&needed, &card(&["git"]));
+        assert_eq!(got, names(&["curl", "zip"]));
+    }
+
+    #[test]
+    fn nothing_missing_gives_empty() {
+        let got = tools_to_install(&names(&["git"]), &card(&["git", "curl"]));
+        assert!(got.is_empty());
+    }
+
+    #[test]
+    fn note_joins_names() {
+        assert_eq!(install_note(&names(&["a", "b"])), Some("install: a, b".to_string()));
+    }
+
+    #[test]
+    fn note_is_none_for_empty() {
+        assert_eq!(install_note(&[]), None);
+    }
+
+    #[test]
+    fn every_missing_tool_of_the_shipped_checks_has_the_setting_of_its_check() -> std::io::Result<()> {
+        let checks = concat!(env!("CARGO_MANIFEST_DIR"), "/../../templates/default-system/checks");
+        let mut found = 0;
+        for entry in std::fs::read_dir(checks)? {
+            let script = std::fs::read_to_string(entry?.path())?;
+            let setting = script.lines().find_map(|line| line.strip_prefix("#kapel setting: "));
+            for line in script.lines().map(str::trim) {
+                // A name is written in the report line itself or given to a helper that writes it.
+                let name = if let Some((_, rest)) = line.split_once("missing-tool: ") {
+                    rest.split('"').next()
+                } else if line.starts_with("no_analyser ") || line.starts_with("blind ") {
+                    line.split_whitespace().last()
+                } else {
+                    None
+                };
+                // `nothing-to-analyse` is no tool: checks of different settings report it.
+                if let Some(name) = name.filter(|name| !name.starts_with('$') && *name != "nothing-to-analyse") {
+                    assert_eq!(tool_setting(name), setting, "{name}");
+                    found += 1;
+                }
+            }
+        }
+        assert_eq!(found, 8);
+        Ok(())
+    }
+
+    #[test]
+    fn an_unknown_tool_has_no_setting() {
+        assert_eq!(tool_setting("zip"), None);
+    }
+}
