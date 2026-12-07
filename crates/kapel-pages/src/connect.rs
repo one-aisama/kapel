@@ -443,13 +443,17 @@ mod tests {
             let check = found(draft);
             Some(Box::new(move || Ok(check)))
         }
+
+        fn connect_device(&mut self, _core: &mut Core, draft: &DeviceDraft) -> Result<u64, Refusal> {
+            Ok(draft.name.len() as u64)
+        }
     }
 
     #[test]
     fn a_filled_draft_is_probed_and_a_blank_field_is_refused() -> R {
         let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-check-device-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
-        let core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
         let mut backend = Backend::new(Probe);
         let draft = DeviceDraft {
             name: "n".into(),
@@ -458,6 +462,11 @@ mod tests {
             key_path: "k".into(),
             work_folder: "w".into(),
         };
+        let connect = Action::ConnectDevice { draft: draft.clone() };
+        let done = backend.act(&mut core, &connect);
+        assert!(done.is_ok_and(|done| done.seq == Some(1)));
+        let none = Backend::new(NoLive).act(&mut core, &connect);
+        assert!(matches!(none, Err(Refusal::Unavailable(_))), "{none:?}");
         let query = Query::CheckDevice { draft: draft.clone() };
         let expected = Ok(Page::DeviceCheck(found(&draft)));
         assert_eq!(backend.page_at(&core, &query, 0), expected);
@@ -475,6 +484,8 @@ mod tests {
         for blank in blanks {
             let mut draft = draft.clone();
             blank(&mut draft);
+            let refused = backend.act(&mut core, &Action::ConnectDevice { draft: draft.clone() });
+            assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
             let query = Query::CheckDevice { draft };
             assert!(backend.later_at(&core, &query).is_none());
             let refused = backend.page_at(&core, &query, 0);

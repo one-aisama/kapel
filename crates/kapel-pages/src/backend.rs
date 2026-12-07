@@ -443,6 +443,11 @@ impl<L: Live> Pages for Backend<L> {
                 model,
                 why,
             } => systempage::set_role_model(core, system, role, model, why, now_ms()),
+            Action::ConnectDevice { draft } => {
+                connect::filled(draft)?;
+                let seq = live.connect_device(core, draft)?;
+                Ok(Done { seq: Some(seq) })
+            }
             Action::WithdrawDevice { device } => deviceactions::withdraw(core, &mut self.list, live, device),
             Action::ReconnectDevice { device } => deviceactions::reconnect(core, live, device, now_ms()),
             Action::SetDevicePlaces { device, places } => deviceactions::places(core, device, *places),
