@@ -35399,3 +35399,25 @@ files = ["crates/kapel-wire/src/findings.rs"]
 size = 30
 check = "cargo test -p kapel-wire findings"
 what = """The test of the edit unit limit over a cut family cannot tell an inbox item keyed by the original unit from one keyed by the part: only one part overflows. Add the case where two parts of one cut unit both go over the limit and assert that exactly one inbox item exists, named after the original unit. Test only."""
+
+# ---------- units added by a sub-center for item P-093: SC-149: planning pass 4, a plan unit that could never be given out
+
+[[unit]]
+id = "U-3203"
+item = "P-093"
+title = "The Plan step refuses a unit that could never be given out"
+deps = ["U-3131", "U-3174"]
+files = ["crates/kapel/src/wire_steps.rs"]
+size = 80
+check = "cargo test -p kapel -- plan_"
+what = """R-023, R-035: a plan unit that a fixed give-out condition refuses stands for ever with its dependents and only stderr says why. At the Plan step apply the give-out conditions that do not change with time (kapel-plan giveout.rs: size above the plan's limit, no files, no check, an item linked to no known requirement, a horizontal cut without a contract), with all dependencies taken as done, and refuse the step naming each unit and its condition. Use the existing give-out check, not a copy of it. Test that fails before the fix."""
+
+[[unit]]
+id = "U-3204"
+item = "P-093"
+title = "The plan note names the unit size limit and what every unit has"
+deps = ["U-3132"]
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 25
+check = "cargo test -p kapel stepnotes"
+what = """In the Plan step note say the largest unit size the plan allows (the number the give-out check uses by default) and that every unit has a non-empty files list and a check command, and every item names at least one existing requirement as parent (R-035). Test the text."""
