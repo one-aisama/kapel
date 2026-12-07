@@ -21,8 +21,8 @@ pub(crate) const LIMITER_BUSY: &str = "no result; the run limiter was busy";
 /// The whole output of a red linter part or a red system check (R-112).
 #[derive(Debug, PartialEq, Eq)]
 pub struct RedOutput {
-    /// `linter`, or the id of the check.
-    pub id: String,
+    /// The id of the check; `None` for the linter part, which no check id can imitate.
+    pub check: Option<String>,
     pub output: String,
 }
 
@@ -148,7 +148,10 @@ pub(crate) fn failed_checks(
         let (outcome, note, output) = run_alone(files, limiter, tip, unit, step, missing);
         notes.extend(note);
         let id = check.id.clone();
-        red.extend(output.map(|output| RedOutput { id, output }));
+        red.extend(output.map(|output| RedOutput {
+            check: Some(id),
+            output,
+        }));
         outcome == RunOutcome::Green
     };
     let numbered = checks.iter().enumerate();

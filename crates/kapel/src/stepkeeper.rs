@@ -22,6 +22,7 @@ use crate::knownredstart::record_step_event;
 use crate::recover::program_event;
 use crate::remoteclone::RemoteRepo;
 use crate::rulesortstart::sort_after_step;
+use crate::skeletonknown::event_of;
 use crate::stepattempt::Attempt;
 use crate::stepmail::{Creation, owner_words};
 use crate::steprun::Running;
@@ -254,7 +255,7 @@ impl StepKeeper {
             Some(Attempt::Reviewed(journal, inner)) => {
                 for event in journal {
                     let seq = core.next_seq().map_err(|e| format!("{e:?}"))?;
-                    core.append(event.into_event(seq)).map_err(|e| format!("{e:?}"))?;
+                    core.append(event_of(event, seq)).map_err(|e| format!("{e:?}"))?;
                 }
                 Some(*inner)
             }

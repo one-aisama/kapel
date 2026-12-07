@@ -7,6 +7,7 @@ use crate::knownredstart::{record_step_event, tell_start};
 use crate::localconfig::local_config_text;
 use crate::projectfiles::load_project_or;
 use crate::rulesortstart::{sort_after_step, tell_sorting};
+use crate::skeletonknown::event_of;
 use crate::wire_rebaseline::{raise_waiting, record_rebaseline, view_waiting};
 use crate::wire_register::{ask_core, register_in};
 use crate::wire_secrets::secrets;
@@ -108,7 +109,7 @@ pub fn step(journal: &Path, socket: &Path, project: &Path, step_name: &str, env:
         let name = event.project.clone();
         for event in journal {
             let seq = core.next_seq().map_err(|e| format!("{e:?}"))?;
-            core.append(event.into_event(seq)).map_err(|e| format!("{e:?}"))?;
+            core.append(event_of(event, seq)).map_err(|e| format!("{e:?}"))?;
         }
         record_step_event(core, event)?;
         sort_after_step(core, project, &name, step);
