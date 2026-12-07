@@ -110,7 +110,7 @@ mod tests {
     use kapel_system::shipped::DEFAULT_SYSTEM;
     use kapel_wire::inbox::waiting_from_events;
     use kapel_wire::projectlife::switch_project_system;
-    use kapel_wire::systemchecks::{SystemChecksError, system_checks};
+    use kapel_wire::systemchecks::{SystemChecksError, system_checks_when};
     #[cfg(target_os = "linux")]
     use {
         crate::gatejob::{spawn_gate, with_system_checks},
@@ -174,7 +174,7 @@ mod tests {
         let given = given_out_event("p", "U-1", core.events_after(0)).ok_or("no system")?;
         core.record(given)?;
         let analysed = |core: &Core| {
-            let checks = system_checks("p", "U-1", core.events_after(0))?;
+            let checks = system_checks_when("p", "U-1", core.events_after(0), &|_| false)?;
             Ok::<_, SystemChecksError>(checks.iter().any(|check| check.id == "static-analysis-gate"))
         };
         assert!(analysed(&core)?);
