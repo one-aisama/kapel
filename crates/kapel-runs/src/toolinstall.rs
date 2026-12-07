@@ -1,4 +1,4 @@
-//! Gate tools: a pinned bandit and a pinned eslint installed into the project store (R-158).
+//! Gate tools: a pinned bandit and eslint for the project store, clippy for its toolchain (R-158).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use crate::host::Host;
 use crate::prepare::isolated;
+use crate::toolchain::read_pin;
 
 /// The release 1.9.4 of `bandit` on the Python package index.
 const BANDIT: &str = "1.9.4";
@@ -35,6 +36,38 @@ const ESLINT_FILES: [(&str, &str); 3] = [
         include_str!("../../../templates/default-system/tools/eslint/eslint.config.mjs"),
     ),
 ];
+
+/// Adds clippy to the toolchain of the project in `folder` if `cargo clippy --version` fails
+/// for it. The pin is read as data and the commands run outside the project, which therefore
+/// names no program for them. `run` and the error are as for [`install_bandit`].
+pub fn add_clippy(
+    folder: &Path,
+    host: &Host,
+    deadline: Instant,
+    mut run: impl FnMut(&mut Command, Instant) -> Option<Output>,
+) -> Result<(), String> {
+    let pin = read_pin(folder).map_err(|error| format!("toolchain pin not used: {error:?}"))?;
+    let channel = pin.as_ref().map(|pin| pin.channel.as_str());
+    let mut step = |program: &str, args: &[&str]| {
+        let mut command = isolated(program, host, deadline, None).ok_or("no time left for the install")?;
+        command.args(args);
+        command.envs(channel.map(|channel| ("RUSTUP_TOOLCHAIN", channel)));
+        run(&mut command, deadline).ok_or_else(|| format!("{program} gave no result"))
+    };
+    if step("cargo", &["clippy", "--version"])?.status.success() {
+        return Ok(());
+    }
+    let mut add = vec!["component", "add", "clippy"];
+    if let Some(channel) = channel {
+        add.extend(["--toolchain", channel]);
+    }
+    let status = step("rustup", &add)?.status;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("rustup {} failed: {status}", add.join(" ")))
+    }
+}
 
 /// The folder of the pinned eslint and its rules under `store_tools_dir`, installed if no
 /// complete copy is there. `run` and the error are as for [`install_bandit`].
@@ -349,6 +382,53 @@ mod tests {
         let (result, runs) = eslint(&root, 0);
         assert!(result.is_err_and(|reason| reason.contains("is a link")));
         assert_eq!(runs, 0);
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn clippy_is_added_to_the_pinned_toolchain_only_when_it_is_lacking() -> std::io::Result<()> {
+        let root = temp("clippy");
+        fs::create_dir_all(&root)?;
+        // The exit codes of `cargo` and of `rustup`.
+        let add = |codes: [i32; 2]| {
+            let mut seen = Vec::new();
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let result = add_clippy(&root, &Host::from_env(), deadline, |command, _| {
+                assert_eq!(command.get_current_dir(), Some(Path::new("/")));
+                let args: Vec<_> = command.get_args().skip(3).map(|arg| arg.to_string_lossy()).collect();
+                let pinned = command.get_envs().find(|(name, _)| *name == "RUSTUP_TOOLCHAIN");
+                let pinned = pinned.and_then(|(_, value)| value?.to_str());
+                seen.push(format!("{} @{}", args.join(" "), pinned.unwrap_or("default")));
+                Some(Output {
+                    status: ExitStatus::from_raw(codes[seen.len() - 1] << 8),
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                })
+            });
+            (result, seen)
+        };
+        assert_eq!(
+            add([0, 0]),
+            (Ok(()), vec!["cargo clippy --version @default".to_owned()])
+        );
+        assert_eq!(add([1, 0]).1[1], "rustup component add clippy @default");
+        fs::write(root.join("rust-toolchain"), "1.90.0\n")?;
+        let (result, seen) = add([101, 0]);
+        assert_eq!(result, Ok(()));
+        let expected = [
+            "cargo clippy --version @1.90.0",
+            "rustup component add clippy --toolchain 1.90.0 @1.90.0",
+        ];
+        assert_eq!(seen, expected);
+        assert!(
+            add([1, 1])
+                .0
+                .is_err_and(|reason| reason.contains("component add clippy"))
+        );
+        fs::write(root.join("rust-toolchain"), "-x\n")?;
+        let (result, seen) = add([0, 0]);
+        assert!(result.is_err_and(|reason| reason.contains("pin")));
+        assert!(seen.is_empty());
         fs::remove_dir_all(root)
     }
 }

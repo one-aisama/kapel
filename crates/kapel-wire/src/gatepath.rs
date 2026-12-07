@@ -95,7 +95,8 @@ pub fn settle_unit_gate(
     )?;
     let raw = read_unit_raw_diff(input.repo, input.base, input.commit)?;
     let signs = codegate::project_signs(input.repo, input.base, &languages)?;
-    let mut findings = codegate::find_weakenings(&change, &signs, &judging_signs(languages));
+    let judged = judging_signs(languages);
+    let mut findings = codegate::find_weakenings(&change, &signs, &judged);
     let reviewed = codegate::weakening_reviewed(core.events_after(0), input.project, input.unit, &tip);
     let on = codegate::weakening_check_on(core.events_after(0), input.project)?;
     let mut steps = if on {
@@ -109,9 +110,14 @@ pub fn settle_unit_gate(
         _ => codegate::system_marks(input.project, input.unit, core.events_after(0))?,
     };
     if !marks.is_empty() {
-        let document = codegate::requirements_at(input.repo, input.base);
-        findings.trace = codegate::trace_findings(&marks, &document, input.parents, &change.diff);
-        let red = mode == "gate" && !findings.trace.is_empty();
+        let applicable = codegate::touches_code(&change.diff, &judged, &marks);
+        findings.trace = if applicable {
+            let document = codegate::requirements_at(input.repo, input.base);
+            codegate::trace_findings(&marks, &document, input.parents, &change.diff)
+        } else {
+            vec!["not applicable: the unit changes no source or test file".to_string()]
+        };
+        let red = applicable && mode == "gate" && !findings.trace.is_empty();
         let exit = Some(i32::from(red));
         steps.push(StepResult {
             name: codegate::TRACE_STEP.to_string(),
@@ -553,6 +559,39 @@ mod tests {
         assert_eq!(off.gate(0)?.2, json!([]));
         let steps = off.core.events_after(0).iter().filter_map(|r| r.event().data.clone());
         assert!(steps.into_iter().all(|d| d["step"] != "traceability"));
+        Ok(())
+    }
+
+    #[test]
+    fn traceability_is_not_applicable_without_a_changed_source_or_test_file() -> Outcome {
+        let not_applicable = json!(["not applicable: the unit changes no source or test file"]);
+        let lacking = json!(["finding: requirements | R-001 has no test naming it in this unit"]);
+        // The file the unit writes, or removes when there is no text.
+        let cases = [
+            ("gate", "notes.md", Some("a\n"), &not_applicable, json!([])),
+            ("report", "notes.md", Some("a\n"), &not_applicable, json!([])),
+            ("gate", "t.py", None, &lacking, json!(["traceability"])),
+            ("gate", "new.rs", Some("//! N.\n"), &lacking, json!(["traceability"])),
+        ];
+        for (mode, file, text, found, red) in cases {
+            let name = format!("applicable-{mode}-{file}");
+            // "report" is the default, which cannot be set over itself.
+            let set = (mode == "gate").then_some(("req_traceability", mode));
+            let mut unit = signed_unit(&name, &[], "", set)?;
+            unit.parents = vec!["R-001".to_string()];
+            unit.base = unit.tip.clone();
+            match text {
+                Some(text) => std::fs::write(unit.repo.join(file), text)?,
+                None => std::fs::remove_file(unit.repo.join(file))?,
+            }
+            unit.tip = commit(&unit.repo)?;
+            assert_eq!(unit.gate(0)?.2, red, "{name}");
+            let events = unit.core.events_after(0).iter().filter_map(|r| r.event().data.as_ref());
+            let step = events.into_iter().find(|d| d["step"] == "traceability");
+            let exit = i32::from(red != json!([]));
+            let expected = json!({"step": "traceability", "exit": exit, "findings": found});
+            assert_eq!(step, Some(&expected), "{name}");
+        }
         Ok(())
     }
 

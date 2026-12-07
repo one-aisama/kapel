@@ -163,6 +163,7 @@ exec sh -c "$last"
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         // The root of a device tells its folder list which system it is.
         let mut linux = device.clone();
@@ -305,6 +306,7 @@ cat > /dev/null
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let devices = parse_ssh_devices(&config)?;
         let mut live = HostLive::new(parts.host.clone())

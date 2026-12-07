@@ -119,7 +119,7 @@ pub fn record(core: &mut Core, new: &NewProject) -> Result<u64, Refusal> {
         others: new.extra_devices.iter().map(|d| on(&d.device, &d.folder)).collect(),
     };
     let folders = folders_event(&new.name, who.clone(), &folders).map_err(|e| Refusal::Refused(format!("{e:?}")))?;
-    let store = systems_from_journal(events).map_err(|e| Refusal::Refused(format!("{e:?}")))?;
+    let store = systems_from_journal(events).map_err(|e| Refusal::Refused(e.to_string()))?;
     let Some(entry) = store.get(&new.system).filter(|entry| !entry.is_archived()) else {
         return Err(refused("no such system"));
     };
@@ -312,6 +312,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let blank = |step: &str| format!("the step {step} of the new project is blank");
         let connection = "no connection is chosen, connect an IDE on the Connect page".to_string();
@@ -347,6 +348,7 @@ mod tests {
             (
                 NewProject {
                     system: String::new(),
+                    idea: String::new(),
                     ..full
                 },
                 blank("system"),
@@ -399,6 +401,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let action = Action::CreateProject { project: new.clone() };
         let mut backend = Backend::new(Slow);
@@ -479,6 +482,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let before = core.events_after(0).len();
         let why = "the folder cannot be used: no".to_string();
@@ -507,6 +511,7 @@ mod tests {
                 folder: "/work/q".into(),
             }],
             system: "web".into(),
+            idea: String::new(),
         };
         add(&mut core, "conn-a")?;
         add(&mut core, "conn-b")?;

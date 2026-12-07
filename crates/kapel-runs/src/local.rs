@@ -5,12 +5,11 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::Duration;
-#[cfg(not(test))]
 use std::time::Instant;
 use std::time::SystemTime;
 
@@ -32,6 +31,7 @@ use crate::sandbox::{BuildDir, Sandbox};
 use crate::stacktools::absent_tool;
 use crate::store::ProjectStore;
 use crate::storeuse::StoreLock;
+use crate::toolinstall::add_clippy;
 #[cfg(not(test))]
 use crate::toolinstall::{install_bandit, install_eslint};
 use crate::toolmiss::{REPORT_VAR, TOOL_MISSING_EXIT, read_report};
@@ -255,6 +255,7 @@ pub fn run_gate_telling(
     }
     let (mut listed, lists, mut reasons) = with_lists(folder, sandbox, store, cancel);
     reasons.extend(with_analysers(folder, &mut listed, store, cancel));
+    reasons.extend(with_clippy(folder, sandbox, cancel));
     run.prepare_output = (!reasons.is_empty()).then(|| reasons.join("\n"));
     for (step, result) in steps.iter().zip(&mut run.gate.steps) {
         let (crashed, busy, unstarted) = (&mut run.crashed, &mut run.limiter_busy, &mut run.unstarted);
@@ -407,6 +408,50 @@ fn with_analysers(
         }
     }
     reasons
+}
+
+/// Adds clippy to the toolchain of a Rust project that lacks it; why it cannot be added.
+fn with_clippy(folder: &Path, sandbox: &Sandbox, cancel: Option<&AtomicBool>) -> Option<String> {
+    let wanted = sandbox.prepare.contains(&Prepare::Lists) && !is_set(cancel);
+    let mut host = sandbox.host.clone();
+    let rustup = if cfg!(windows) { "rustup.exe" } else { "rustup" };
+    let found = std::env::split_paths(&host.path).any(|path| path.join(rustup).is_file());
+    if !wanted || !found || !folder.join("Cargo.toml").is_file() {
+        return None;
+    }
+    // The cargo home that the steps see.
+    if let Some(cargo_home) = &sandbox.cargo_home {
+        host.cargo_home.clone_from(cargo_home);
+    }
+    let deadline = Instant::now() + Duration::from_secs(PREPARE_TIMEOUT_SECS);
+    let added = add_clippy(folder, &host, deadline, |command, deadline| {
+        (!is_set(cancel)).then(|| run_clippy(command, deadline)).flatten()
+    });
+    added.err().map(|reason| format!("clippy could not be added: {reason}"))
+}
+
+#[cfg(not(test))]
+fn run_clippy(command: &mut Command, deadline: Instant) -> Option<Output> {
+    finish(command, deadline)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The commands for clippy in a test: no test changes a toolchain of the device.
+    static CLIPPY: std::cell::Cell<fn(&Command) -> Option<Output>> = const {
+        std::cell::Cell::new(|_| {
+            Some(Output {
+                status: ExitStatus::default(),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        })
+    };
+}
+
+#[cfg(test)]
+fn run_clippy(command: &mut Command, _: Instant) -> Option<Output> {
+    CLIPPY.get()(command)
 }
 
 /// [`install_bandit`] or [`install_eslint`], as `tool` names, over the network, until the time
@@ -2002,6 +2047,36 @@ mod tests {
         let folder = Folder::new("signal")?;
         let killed = [step("kill -KILL $$", false)];
         assert_eq!(exits(&folder, &killed, &Limiter::default()), [None]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_clippy_add_is_told_and_the_steps_still_run() -> std::io::Result<()> {
+        let (folder, data) = (Folder::new("clippy")?, Folder::new("clippy-data")?);
+        std::fs::write(folder.0.join("Cargo.toml"), "")?;
+        std::fs::write(data.0.join("rustup"), "")?;
+        let mut sandbox = Sandbox {
+            prepare: vec![Prepare::Lists],
+            ..Sandbox::default()
+        };
+        sandbox.host.path = format!("{}:/usr/bin:/bin", data.0.display()).into();
+        sandbox.host.data_home.clone_from(&data.0);
+        CLIPPY.set(|_| None);
+        let got = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
+        let reason = "clippy could not be added: cargo gave no result".to_owned();
+        assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), Some(reason)));
+        // The runner fails every command, so `None` says that nothing was run.
+        assert_eq!(with_clippy(&data.0, &sandbox, None), None);
+        let unlisted = Sandbox {
+            prepare: Vec::new(),
+            ..sandbox.clone()
+        };
+        assert_eq!(with_clippy(&folder.0, &unlisted, None), None);
+        // Without rustup on the host path nothing is asked.
+        std::fs::remove_file(data.0.join("rustup"))?;
+        sandbox.host.path = data.0.clone().into();
+        assert_eq!(with_clippy(&folder.0, &sandbox, None), None);
         Ok(())
     }
 }

@@ -9,6 +9,7 @@ use kapel_model::Role;
 use kapel_plan::{Item, PlanFile};
 use kapel_reqs::remark::{Parent, Placing, Refusal, Remark, place_item};
 use serde_json::{Value, json};
+use std::fmt;
 
 /// What the owner's input gives for a new plan item; `base` is the id wanted for it.
 #[derive(Debug, Clone, Copy)]
@@ -26,6 +27,22 @@ pub enum OwnerItemError {
     Versions(VersionsError),
     Refused(Refusal),
     Core(CoreError),
+}
+
+impl fmt::Display for OwnerItemError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let why = match self {
+            Self::Versions(e) => return e.fmt(f),
+            Self::Core(e) => return e.fmt(f),
+            Self::Refused(Refusal::UnknownRemark) => "there is no such remark",
+            Self::Refused(Refusal::UnknownVersion) => "there is no such version",
+            Self::Refused(Refusal::NotCenter) => "only the center places a plan item",
+            Self::Refused(Refusal::EmptyId) => "the plan item has no valid id",
+            Self::Refused(Refusal::EmptyTitle) => "the plan item has no title",
+            Self::Refused(Refusal::RemarkItem) => "a plan item made from a remark cannot be discarded",
+        };
+        f.write_str(why)
+    }
 }
 
 impl From<CoreError> for OwnerItemError {

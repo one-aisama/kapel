@@ -155,6 +155,7 @@ mod tests {
             extra_connections: vec!["codex-1".to_owned()],
             extra: vec![("console-linux".to_owned(), "~/builds".to_owned())],
             system: "Standard build".to_owned(),
+            idea: String::new(),
         };
         let created = sample.create_project(&draft);
         let sessions = sample.sessions();

@@ -25,6 +25,11 @@ const SETTINGS: &[(&str, Class, &str)] = &[
         include_str!("../../../templates/default-system/settings/weakening_check.toml"),
     ),
     (
+        "safety_nets",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/safety_nets.toml"),
+    ),
+    (
         "mutants",
         Class::Quality,
         include_str!("../../../templates/default-system/settings/mutants.toml"),
@@ -386,7 +391,7 @@ mod tests {
     fn the_requirements_settings_parse_with_their_norms() -> Result<(), String> {
         let language = declared("req_wording_language")?;
         assert_eq!(language.group, "requirements");
-        assert_eq!(language.default, Value::Words(vec!["english".into()]));
+        assert_eq!(language.default, Value::Words(vec!["project".into()]));
         assert_eq!(language.clause.as_deref(), Some("5.2.7"));
         let trace = declared("req_traceability")?;
         assert_eq!(trace.norm.as_deref(), Some("iso-iec-29148"));
@@ -407,6 +412,7 @@ mod tests {
     fn the_tests_settings_parse_and_carry_their_defaults() -> Result<(), String> {
         let expected = [
             ("weakening_check", "on", "kapel-gate-integrity"),
+            ("safety_nets", "on", "kapel-gate-integrity"),
             ("mutants", "sensitive_paths", "petrovic-mutants"),
             ("flaky_quarantine", "on", "se-at-google"),
             ("review_tests_question", "on", "iso-iec-29119-4"),
@@ -529,6 +535,9 @@ mod tests {
     }
 
     #[cfg(unix)]
+    const UV_LOCK: &str = "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\n\n[[package]]\nname = \"flask\"\nversion = \"2.0.1\"\nsource = { registry = \"https://pypi.org/simple\" }\n";
+
+    #[cfg(unix)]
     fn audit(name: &str, file: &str, content: &str, list: Option<&str>, level: &str) -> Result<(i32, String), String> {
         use std::process::Command;
         let dir = std::env::temp_dir().join(format!("kapel-audit-{}-{name}", std::process::id()));
@@ -548,24 +557,25 @@ mod tests {
         command
             .arg(&script)
             .current_dir(&dir)
+            .env("KAPEL_TOOL_REPORT", dir.join("report"))
             .env("KAPEL_SETTING_DEPENDENCY_AUDIT", level);
         match list {
             Some(_) => command.env("KAPEL_ADVISORY_LIST", &advisories),
             None => command.env_remove("KAPEL_ADVISORY_LIST"),
         };
         let out = command.output().map_err(|x| x.to_string())?;
+        let report = std::fs::read_to_string(dir.join("report")).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&dir);
         Ok((
             out.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stdout).into_owned() + &report,
         ))
     }
 
     #[cfg(unix)]
     #[test]
     fn the_dependency_audit_refuses_by_level_and_never_runs_blind() -> Result<(), String> {
-        let lock =
-            "[[package]]\nname = \"serde\"\nversion = \"1.0.1\"\n\n[[package]]\nname = \"tiny\"\nversion = \"0.2.0\"\n";
+        let lock = "[[package]]\nname = \"serde\"\nversion = \"1.0.1\"\n\n[[package]]\nname = \"tiny\"\nversion = \"0.2.0\"\nsource = \"registry+x\"\n";
         let high = Some("tiny|0.2.0|high|TEST-1\n");
         let (code, out) = audit("high", "Cargo.lock", lock, high, "high")?;
         assert_eq!(code, 1);
@@ -578,7 +588,12 @@ mod tests {
         assert_eq!(audit("low-any", "Cargo.lock", lock, low, "any")?.0, 1);
         let (code, out) = audit("unset", "Cargo.lock", lock, None, "high")?;
         let note = "note: dependency audit not run: no advisory list prepared";
-        assert_eq!((code, out.trim()), (0, note));
+        assert_eq!((code, out), (69, format!("{note}\nmissing-tool: advisory-list\n")));
+        let bare_folder = audit("no-deps", "notes.txt", "x\n", None, "high")?;
+        assert_eq!(bare_folder, (0, String::new()));
+        let own = "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n";
+        let local_only = audit("local-only", "Cargo.lock", own, None, "high")?;
+        assert_eq!(local_only, (0, String::new()));
         let (code, out) = audit("unreadable", "Cargo.lock", lock, Some("<missing>"), "high")?;
         assert_eq!((code, out.trim()), (1, "finding: - | advisory list unreadable"));
         let (code, out) = audit(
@@ -598,6 +613,21 @@ mod tests {
         let crlf = "flask==2.0.1\r\n";
         let list = Some("flask|2.0.1|critical|TEST-4\n");
         assert_eq!(audit("crlf", "requirements.txt", crlf, list, "high")?.0, 1);
+        let (code, out) = audit("uv", "uv.lock", UV_LOCK, list, "high")?;
+        assert_eq!(code, 1);
+        assert!(out.contains("finding: ./uv.lock:7 | flask 2.0.1 is in"), "{out}");
+        let own = Some("app|*|critical|TEST-5\n");
+        assert_eq!(audit("uv-own", "uv.lock", UV_LOCK, own, "high")?.0, 0);
+        assert_eq!(audit("uv-unset", "uv.lock", UV_LOCK, None, "high")?.0, 69);
+        let npm = "{\n  \"packages\": {\n    \"\": {\n      \"version\": \"1.0.0\"\n    },\n    \"node_modules/own\": {\n      \"version\": \"1.0.0\",\n      \"link\": true\n    },\n    \"node_modules/a/node_modules/@s/b\": {\n      \"version\": \"2.0.0\",\n      \"dependencies\": {\n        \"version\": \"^9\"\n      }\n    }\n  }\n}\n";
+        let list = Some("own|*|critical|TEST-6\n@s/b|2.0.0|high|TEST-7\n");
+        let (code, out) = audit("npm", "package-lock.json", npm, list, "high")?;
+        let want = "finding: ./package-lock.json:10 | @s/b 2.0.0 is in advisory TEST-7\n";
+        assert_eq!((code, out.as_str()), (1, want));
+        assert_eq!(audit("npm-unset", "package-lock.json", npm, None, "high")?.0, 69);
+        let tabbed = npm.replace("  ", "\t");
+        let (code, out) = audit("npm-tabs", "package-lock.json", &tabbed, list, "high")?;
+        assert_eq!((code, out.as_str()), (1, want));
         Ok(())
     }
 
@@ -618,9 +648,24 @@ mod tests {
         let text = format!("old|1.0.0|{}\nfresh|2.0.0|{}\n", now - 90 * 86400, now - 3 * 86400);
         std::fs::write(&registry, text).map_err(|x| x.to_string())?;
         let mut command = Command::new("bash");
-        command.arg(&script).current_dir(&dir);
+        command
+            .arg(&script)
+            .current_dir(&dir)
+            .env("KAPEL_TOOL_REPORT", dir.join("report"))
+            .env_remove("KAPEL_REGISTRY_LIST_KEPT");
+        if list == Some("<kept>") {
+            command.env("KAPEL_REGISTRY_LIST_KEPT", "1");
+        }
+        if list == Some("<none>") {
+            std::fs::write(dir.join("Cargo.lock"), "[[package]]\nname = \"mine\"\n").map_err(|x| x.to_string())?;
+        }
+        if list == Some("<uv>") {
+            std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
+            std::fs::write(dir.join("uv.lock"), UV_LOCK).map_err(|x| x.to_string())?;
+        }
         match list {
             Some("<missing>") => command.env("KAPEL_REGISTRY_LIST", dir.join("none")),
+            Some("<none>") => command.env_remove("KAPEL_REGISTRY_LIST"),
             Some(_) => command.env("KAPEL_REGISTRY_LIST", &registry),
             None => command.env_remove("KAPEL_REGISTRY_LIST"),
         };
@@ -629,10 +674,11 @@ mod tests {
             None => command.env_remove("KAPEL_SETTING_NEW_DEPENDENCY_MIN_AGE_DAYS"),
         };
         let out = command.output().map_err(|x| x.to_string())?;
+        let report = std::fs::read_to_string(dir.join("report")).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&dir);
         Ok((
             out.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stdout).into_owned() + &report,
         ))
     }
 
@@ -661,9 +707,27 @@ mod tests {
         assert!(out.contains("finding: - | the age limit 1.5 is not"), "{out}");
         let (code, out) = age("nolist", None, None)?;
         let note = "note: dependency age not checked: no registry list prepared";
-        assert_eq!((code, out.trim()), (0, note));
+        assert_eq!((code, out), (69, format!("{note}\nmissing-tool: registry-list\n")));
+        assert_eq!(age("no-deps", Some("<none>"), None)?, (0, String::new()));
+        let (code, out) = age("kept", Some("<kept>"), Some("2"))?;
+        assert_eq!(code, 69);
+        assert!(
+            out.contains("note: gone 3.0.0 is not in the older kept") && out.contains("missing-tool: registry-list\n"),
+            "{out}"
+        );
+        let (code, out) = age("kept-finding", Some("<kept>"), None)?;
+        assert_eq!(code, 1);
+        assert!(
+            out.contains("fresh 2.0.0 is newer")
+                && !out.contains("finding: ./Cargo.lock:12")
+                && !out.contains("missing-tool"),
+            "{out}"
+        );
         let (code, out) = age("unreadable", Some("<missing>"), None)?;
         assert_eq!((code, out.trim()), (1, "finding: - | registry list unreadable"));
+        let (code, out) = age("uv", Some("<uv>"), None)?;
+        let want = "finding: ./uv.lock:7 | flask 2.0.1 is not in the registry list\n";
+        assert_eq!((code, out.as_str()), (1, want));
         Ok(())
     }
 
@@ -699,6 +763,8 @@ mod tests {
             .current_dir(&dir)
             .env("PATH", dir.join("bin"))
             .env("KAPEL_TOOL_REPORT", dir.join("report"))
+            .env("KAPEL_ESLINT", dir.join("prepared/eslint"))
+            .env("KAPEL_ESLINT_CONFIG", "default.mjs")
             .output()
             .map_err(|x| x.to_string())?;
         let report = std::fs::read_to_string(dir.join("report")).unwrap_or_default();
@@ -785,16 +851,25 @@ mod tests {
             "{out}"
         );
         let eslint = "node_modules/.bin/eslint";
-        let (code, out) = analyse(
-            "ts",
-            "package.json",
-            eslint,
-            ". -f unix",
-            "src/a.ts:4:2: Unexpected any [Error/no-explicit-any]",
-            1,
-        )?;
-        assert_eq!((code, out.trim()), (1, "finding: src/a.ts:4 | Unexpected any"));
-        assert_eq!(analyse("ts-green", "package.json", eslint, ". -f unix", "", 0)?.0, 0);
+        let own = ". --no-color -f stylish";
+        let dir = std::env::temp_dir().join(format!("kapel-static-{}-ts", std::process::id()));
+        let rows = format!(
+            "\n{}/src/a.ts\n  4:2  error  Unexpected any  no-explicit-any\n  9:1  warning  Parsing error: x\n\n2 problems",
+            dir.display()
+        );
+        let (code, out) = analyse("ts", "package.json", eslint, own, &rows, 1)?;
+        let found = "finding: src/a.ts:4 | Unexpected any\nfinding: src/a.ts:9 | Parsing error: x";
+        assert_eq!((code, out.trim()), (1, found));
+        assert_eq!(analyse("ts-green", "package.json", eslint, own, "", 0)?.0, 0);
+        let prepared = "prepared/eslint";
+        let default = ". --config default.mjs --no-color -f stylish";
+        assert_eq!(analyse("ts-default", "package.json", prepared, default, "", 0)?.0, 0);
+        for (name, files) in [
+            ("ts-flat", "package.json,eslint.config.js"),
+            ("ts-rc", "package.json,.eslintrc.json"),
+        ] {
+            assert_eq!(analyse(name, files, prepared, own, "", 0)?.0, 0, "{name}");
+        }
         Ok(())
     }
 
@@ -900,10 +975,37 @@ mod tests {
                 assert_eq!(levels, [Some(1), Some(2), Some(3)]);
             }
             if let Some(rule) = held {
-                assert!(norm.clauses.iter().any(|c| c.elements == [rule]));
+                assert!(norm.clauses.iter().any(|c| c.elements.iter().any(|e| e == rule)));
                 let holder = package.elements.iter().find(|e| e.id == rule);
                 assert_eq!(holder.map(|e| e.kind), Some(ElementKind::Rule));
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_norm_clauses_name_existing_checks_and_the_security_group_counts_them() -> Result<(), String> {
+        let package = crate::wire_register::default_package()?;
+        let mut values = std::collections::BTreeMap::new();
+        for e in package.elements.iter().filter(|e| e.kind == ElementKind::Setting) {
+            let d = parse_declaration(&e.text).map_err(|x| format!("{}: {x:?}", e.id))?;
+            values.insert(d.name, d.default);
+        }
+        let marks = kapel_env::normmark::mark_norms(&package, &values);
+        for (norm, _) in &marks.norms {
+            for id in norm.clauses.iter().flat_map(|c| &c.elements) {
+                assert!(package.elements.iter().any(|e| &e.id == id), "{}: {id}", norm.name);
+            }
+        }
+        let security = marks.groups.get(&Some("security".to_string()));
+        assert_eq!(security.map(|c| c.held_by_checks), Some(4));
+        for name in ["reproducible-build", "wcag"] {
+            let found = marks.norms.iter().find(|(n, _)| n.name == name);
+            let (_, clauses) = found.ok_or(format!("{name} is missing"))?;
+            let checked = clauses.iter().any(|mark| {
+                matches!(mark, kapel_env::normmark::Mark::Held(h) if h.iter().any(|e| e.kind == ElementKind::Check))
+            });
+            assert!(checked, "{name}");
         }
         Ok(())
     }

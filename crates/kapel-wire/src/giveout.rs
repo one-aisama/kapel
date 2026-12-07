@@ -2,7 +2,7 @@
 
 use crate::pick::statuses;
 use crate::refusals::record_hold;
-use crate::safetyheld::{covered_spots, record_spots_held};
+use crate::safetyheld::{covered_spots, record_spots_held, safety_nets_on};
 use crate::safetynet::{SAFETY_NET, spots_without_net};
 use crate::status::{MoveRecordError, record_move_in};
 use crate::usageguard::{check_usage, give_out};
@@ -46,7 +46,8 @@ impl From<MoveRecordError> for GiveOutError {
 }
 
 /// Refuses a unit of an existing project while its hot spots are not read from a local folder, or when it
-/// touches a hot spot without a done safety net (R-111). The paths are the open spots, if those hold it.
+/// touches a hot spot without a done safety net (R-111), unless the setting safety_nets is off. The paths are
+/// the open spots, if those hold it.
 fn safety_net_hold(
     events: &[Recorded],
     project: &str,
@@ -58,7 +59,7 @@ fn safety_net_hold(
     let existing = registry(events)
         .iter()
         .any(|reg| reg.card.name == project && reg.card.kind == ProjectKind::Existing);
-    if !existing {
+    if !existing || !safety_nets_on(events, project) {
         return None;
     }
     let latest = events
@@ -136,15 +137,20 @@ mod tests {
     use super::*;
     use crate::base::draft_in;
     use crate::pick::enlist;
+    use crate::projectlife::switch_project_system;
     use crate::refusals::record_refusal;
     use crate::safetyheld::SAFETY_NET_HELD;
+    use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
+    use kapel_env::change::Actor;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
     use kapel_journal::Who;
     use kapel_plan::parse_plan;
     use kapel_project::projectfolders::{DeviceFolder, ProjectFolders, folders_event};
     use kapel_project::registry::{register_next, registration_event};
+    use kapel_system::record::Author;
+    use kapel_system::system::System;
 
     const PLAN: &str = "wave = 1\nitem = [{ id = \"P-1\", title = \"t\", parent = [\"R-1\"], wave = 1 }]\n\
         unit = [{ id = \"U-1\", item = \"P-1\", title = \"t\", files = [\"a.rs\"], size = 50, check = \"cargo test\", what = \"w\", deps = [DEPS] }]";
@@ -347,6 +353,79 @@ mod tests {
             record_move_in(&mut core, "demo", "U-2", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         assert!(give(&mut core, "U-1").is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn safety_nets_off_holds_no_unit_for_hot_spots() -> Result<(), Box<dyn std::error::Error>> {
+        for (value, read) in [("on", false), ("on", true), ("off", false), ("off", true)] {
+            let dir = TestDir::new("giveout", &format!("nets-{value}-{read}"))?;
+            let mut core = Core::open(&dir.join("journal.jsonl"))?;
+            register_existing(&mut core, Role::Program)?;
+            let declared = format!(
+                "name = 'safety_nets'\ngroup = 'tests'\ndomain = {{ values = ['off', 'on'] }}\n\
+                 default = '{value}'\nreason = 'r'"
+            );
+            let element = |id: &str, kind, text: String| Element {
+                id: id.into(),
+                kind,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text,
+            };
+            let made = System {
+                name: "s".into(),
+                logic: "build".into(),
+                steps: vec![],
+                rules: vec![],
+                utilities: vec![],
+                hooks: vec![],
+                watchers: vec![],
+                counters: vec![],
+                plan_template: "template".into(),
+                package: Package {
+                    version: Version(1),
+                    elements: vec![
+                        element("guard", ElementKind::Guard, "g".into()),
+                        element("safety_nets", ElementKind::Setting, declared),
+                    ],
+                    docs: vec![],
+                },
+            };
+            let session = Some("s7".into());
+            let author = Author::new(Who {
+                session,
+                ..who(Role::Center)
+            })
+            .map_err(|e| format!("{e:?}"))?;
+            let asked = Asked {
+                project: "demo",
+                actor: &Actor::Center,
+                author: &author,
+            };
+            create_system(&mut core, asked, made).map_err(|e| format!("{e:?}"))?;
+            switch_project_system(&mut core, "demo", who(Role::Owner), "s")?;
+            let folders = ProjectFolders {
+                primary: DeviceFolder {
+                    device: "local".into(),
+                    folder: "/p".into(),
+                },
+                others: vec![],
+            };
+            let set = folders_event("demo", who(Role::Owner), &folders).map_err(|e| format!("{e:?}"))?;
+            core.record(set)?;
+            if read {
+                let spots = serde_json::json!({"spots": [{"path": "a.rs", "changes": 9}], "commit": "abc"});
+                core.record(draft_in("demo", HOT_SPOTS_FOUND, Role::Program, None, spots))?;
+            }
+            let plan = parse_plan(&PLAN.replace("DEPS", "")).map_err(|e| format!("{e:?}"))?;
+            enlist(&mut core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
+            let reading = UsageReading { percent: 10 };
+            let settings = Settings::default();
+            let result = give_out_next(&mut core, "demo", &plan, "U-1", &inputs(), reading, &settings, &[]);
+            assert_eq!(result.is_ok(), value == "off", "{value} {read}: {result:?}");
+        }
         Ok(())
     }
 

@@ -76,7 +76,7 @@ pub struct FullRunner {
     bisecting: Option<Bisecting>,
     /// The commit whose version publish was refused with no journal fault: only a restart tries it again.
     unpublished: Option<String>,
-    /// The published versions whose files are still to be kept, as the limiter was busy, each with the time of its next try.
+    /// The published versions whose files are still to be kept, as their keeping was put off, each with the time of its next try.
     unkept: Vec<(Version, Instant)>,
     /// Whether the versions the previous process put off are back in `unkept`.
     restored: bool,
@@ -112,9 +112,9 @@ impl FullRunner {
                 if Instant::now() < *due {
                     return true;
                 }
-                let busy = !keep_fast(core, name, repo, *version, &parts.limiter);
+                let put_off = !keep_fast(core, name, repo, *version, &parts.limiter);
                 *due = Instant::now() + RETRY;
-                busy
+                put_off
             });
         }
         if core.journal_fault().is_none()
@@ -814,7 +814,12 @@ mod tests {
     fn a_busy_release_check_waits_and_a_new_runner_on_the_journal_tries_it_again() -> Outcome {
         // Busy for the first call, then it runs the command it is given.
         let script = r#"echo >> "$0"; [ "$(wc -l < "$0")" -gt 1 ] || exit 78; exec "$@""#;
-        for (label, check, kept) in [("kept", "true", 1), ("red", "false", 0)] {
+        let cases = [
+            ("kept", "true", 1),
+            ("red", "false", 0),
+            ("missing", "echo 'file: dist/none'", 0),
+        ];
+        for (label, check, kept) in cases {
             let (temp, parts, mut core) = merged(&format!("fullrun-release-{label}"), PROJECT, script)?;
             let head = temp.git(&["rev-parse", "main"])?;
             let check = format!("#kapel step: release\n{check}");
@@ -833,7 +838,12 @@ mod tests {
                 assert_eq!(runner.unkept.len(), usize::from(pass < 3), "{label} {pass}");
             }
             assert_eq!(of_kind(&core, "release_files_deferred").len(), 1);
-            assert_eq!(of_kind(&core, "release_files_failed").len(), 1 - kept);
+            let failed = of_kind(&core, "release_files_failed");
+            assert_eq!(failed.len(), 1 - kept);
+            assert!(failed.iter().all(|data| data["reason"].is_string()), "{failed:?}");
+            if label == "missing" {
+                assert!(failed[0].to_string().contains("dist/none"), "{failed:?}");
+            }
             // One busy call and one that ran the check: nothing is tried after it.
             assert_eq!(std::fs::read_to_string(temp.0.join("calls"))?.lines().count(), 2);
         }

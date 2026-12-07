@@ -32,6 +32,8 @@ pub(super) const DEVICE: usize = 2;
 const CONNECTIONS: usize = 4;
 const DEVICES: usize = 5;
 pub(super) const SYSTEM: usize = 6;
+/// The optional typed step after the system, only of a new project.
+const IDEA: usize = 7;
 
 /// The draft of a new project while its steps are filled in; `None` stands for the default.
 #[derive(Default)]
@@ -48,6 +50,8 @@ pub struct NewProjectDraft {
     /// The additional devices, each with its folder: (device, folder).
     pub extra: Vec<(String, String)>,
     pub system: Option<String>,
+    /// What the project is about; may stay empty.
+    pub idea: String,
 }
 
 impl NewProjectDraft {
@@ -111,6 +115,15 @@ fn typed(value: &str, selected: bool) -> Cell {
     cs(format!("{value}{cursor}"), theme::bright())
 }
 
+/// A typed text, or its placeholder while it is empty and not selected.
+fn entry(value: &str, placeholder: &str, selected: bool) -> Cell {
+    if value.is_empty() && !selected {
+        cs(t(placeholder), theme::dim())
+    } else {
+        typed(value, selected)
+    }
+}
+
 /// How many extras there are.
 fn count(n: usize) -> Cell {
     match n {
@@ -138,11 +151,8 @@ fn form_rows(app: &App, selected: usize) -> Vec<Row> {
         let found = links.iter().find(|link| link.id == *id);
         found.map_or_else(|| id.clone(), HarnessLink::label)
     };
-    let name = if draft.name.is_empty() && selected != NAME {
-        cs(t("newproject.name_placeholder"), theme::dim())
-    } else {
-        typed(&draft.name, selected == NAME)
-    };
+    let name = entry(&draft.name, "newproject.name_placeholder", selected == NAME);
+    let idea = entry(&draft.idea, "newproject.idea_placeholder", selected == IDEA);
     let none = || t("newproject.no_connections");
     let primary = draft.primary_link(source).map_or_else(none, |link| link.label());
     let connections = draft.extra_connections.iter().map(|id| (label(id), String::new()));
@@ -155,6 +165,7 @@ fn form_rows(app: &App, selected: usize) -> Vec<Row> {
         ("newproject.step_connections", count(draft.extra_connections.len())),
         ("newproject.step_devices", count(draft.extra.len())),
         ("newproject.step_system", choice(draft.system_name(source))),
+        ("newproject.step_idea", idea),
     ];
     // The lines under the two steps of the extras, by the position of the step.
     let mut extras = [(CONNECTIONS, connections.collect()), (DEVICES, draft.extra.clone())]
@@ -268,6 +279,7 @@ fn create(app: &mut App) {
         extra_connections: draft.extra_connections.clone(),
         extra: draft.extra.clone(),
         system: draft.system_name(source),
+        idea: draft.idea.trim().to_owned(),
     };
     if project.device != LOCAL_DEVICE
         && let Err(refusal) = make_folder(app.source.as_mut(), &project.device, &project.folder)
@@ -322,7 +334,7 @@ fn step_hints(selected: usize) -> Vec<(String, String)> {
         _ => {}
     }
     let create = t("newproject.hint_create");
-    pairs.push(("Enter", if selected <= SYSTEM { &*next } else { &*create }));
+    pairs.push(("Enter", if selected <= IDEA { &*next } else { &*create }));
     pairs.push(("Esc", &*back));
     hints(&pairs)
 }
@@ -345,7 +357,7 @@ impl PageImpl for Newproject {
 
     fn enter(&self, app: &mut App, win: &Win) {
         // The row after the last step is the create row.
-        if win.sel == SYSTEM + 1 {
+        if win.sel == IDEA + 1 {
             create(app);
         }
     }
@@ -353,8 +365,12 @@ impl PageImpl for Newproject {
     fn form_key(&self, app: &mut App, win: &Win, key: KeyEvent) -> bool {
         let command = key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         match (win.sel, key.code) {
-            // A Ctrl or Alt combination is not text of the name.
-            (NAME, KeyCode::Char(_)) if command => {}
+            // A Ctrl or Alt combination is not text of the name or the idea.
+            (NAME | IDEA, KeyCode::Char(_)) if command => {}
+            (IDEA, KeyCode::Char(ch)) => app.pages.new_project.idea.push(ch),
+            (IDEA, KeyCode::Backspace) => {
+                app.pages.new_project.idea.pop();
+            }
             (NAME, KeyCode::Char(ch)) => app.pages.new_project.name.push(ch),
             (NAME, KeyCode::Backspace) => {
                 app.pages.new_project.name.pop();
@@ -386,7 +402,7 @@ impl PageImpl for Newproject {
             (PRIMARY | DEVICE | SYSTEM, KeyCode::Right) => {
                 change(&mut app.pages.new_project, app.source.as_ref(), win.sel, true);
             }
-            (NAME..=SYSTEM, KeyCode::Enter) => {
+            (NAME..=IDEA, KeyCode::Enter) => {
                 if let Some(w) = app.win_mut() {
                     w.sel = win.sel + 1;
                 }
@@ -429,11 +445,12 @@ pub(super) mod tests {
             step(6, "newproject.step_devices", "1"),
             "└─  console-linux ~/builds".to_owned(),
             step(7, "newproject.step_system", "‹ Standard build ›"),
+            step(8, "newproject.step_idea", &t("newproject.idea_placeholder")),
             format!(" {}", t("newproject.create")),
             t("newproject.create_hint"),
         ];
         assert_eq!(lines, expected);
-        assert_eq!(view.selectable(), 8);
+        assert_eq!(view.selectable(), 9);
     }
 
     #[test]
@@ -460,7 +477,7 @@ pub(super) mod tests {
         assert_eq!(chosen(&app), expect("claude-3", "laptop-windows"));
         press(&mut app, &[KeyCode::Left]);
         assert_eq!(chosen(&app), expect("grok-1", "laptop-windows"));
-        press(&mut app, &[KeyCode::End, KeyCode::Up, KeyCode::Left]);
+        press(&mut app, &[KeyCode::End, KeyCode::Up, KeyCode::Up, KeyCode::Left]);
         assert_eq!(app.pages.new_project.system.as_deref(), Some("Light build"));
     }
 
@@ -581,6 +598,9 @@ pub(super) mod tests {
             self.asked.borrow_mut().push(project.name.clone());
             if self.records {
                 self.listed.push(project.name.clone());
+            }
+            if !project.idea.is_empty() {
+                self.asked.borrow_mut().push(project.idea.clone());
             }
             self.answer.clone().map_or(Ok(String::new()), Err)
         }
@@ -755,6 +775,22 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn the_typed_idea_reaches_the_action() {
+        let source = bare();
+        let asked = Rc::clone(&source.asked);
+        let mut app = App::new(Box::new(source));
+        app.go(Page::NewProject);
+        app.pages.new_project.name = "sample-app".to_owned();
+        app.pages.new_project.device = Some(LOCAL_DEVICE.to_owned());
+        press(&mut app, &[KeyCode::End, KeyCode::Up]);
+        typed(&mut app, "a shop botx");
+        ctrl(&mut app, 'z');
+        press(&mut app, &[KeyCode::Backspace, KeyCode::Enter, KeyCode::Enter]);
+        assert_eq!(*asked.borrow(), ["sample-app", "a shop bot"]);
+        assert!(app.pages.new_project.idea.is_empty());
+    }
+
+    #[test]
     fn a_taken_name_keeps_the_draft() {
         let source = Bare {
             answer: Some(Refusal::Already),
@@ -805,10 +841,11 @@ pub(super) mod tests {
             (CONNECTIONS, vec![pair("→", "newproject.hint_add_connection"), remove()]),
             (DEVICES, vec![pair("→", "newproject.hint_add_device"), remove()]),
             (SYSTEM, choose()),
-            (SYSTEM + 1, vec![]),
+            (IDEA, vec![]),
+            (IDEA + 1, vec![]),
         ];
         for (step, keys) in own {
-            let enter = if step <= SYSTEM {
+            let enter = if step <= IDEA {
                 "newproject.hint_next"
             } else {
                 "newproject.hint_create"

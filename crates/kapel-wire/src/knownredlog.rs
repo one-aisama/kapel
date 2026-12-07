@@ -1,15 +1,18 @@
-//! Known red of an existing project, recorded in the journal and replayed (R-112).
+//! Known red and known findings of an existing project, recorded in the journal and replayed (R-112).
 
 use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
+use kapel_gate::knownfindings::{Entry, KnownFindings};
 use kapel_gate::knownred::KnownRed;
 use kapel_journal::Recorded;
 use kapel_model::Role;
 use kapel_project::card::ProjectKind;
 use kapel_project::registry::registry;
-use serde_json::json;
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 const KIND: &str = "known_red_recorded";
+const FINDINGS_KIND: &str = "known_findings_recorded";
 
 /// The known red of the project: the names of its latest event; empty when none was recorded.
 pub fn known_red(events: &[Recorded], project: &str) -> KnownRed {
@@ -24,9 +27,34 @@ pub fn known_red(events: &[Recorded], project: &str) -> KnownRed {
     KnownRed::from_names(&names)
 }
 
+/// The known findings of the project: those of its latest event; empty when none was recorded.
+pub fn known_findings(events: &[Recorded], project: &str) -> KnownFindings {
+    let latest = events.iter().rev().map(Recorded::event);
+    let mut own = latest.filter(|e| e.kind == FINDINGS_KIND && e.project == project);
+    let entries = own.find_map(|e| e.data.as_ref()?.get("entries")?.as_array().cloned());
+    let entries = entries.iter().flatten();
+    KnownFindings::from_entries(entries.filter_map(|v| Entry::deserialize(v).ok()))
+}
+
 /// Journals the failing names of an existing project at a commit; a project that is not registered
 /// as existing is refused.
 pub fn record_known_red(core: &mut Core, project: &str, commit: &str, names: &[String]) -> Result<(), CoreError> {
+    record(core, project, commit, KIND, json!({"names": names}))
+}
+
+/// Journals the known findings of an existing project at a commit; a project that is not
+/// registered as existing is refused.
+pub fn record_known_findings(
+    core: &mut Core,
+    project: &str,
+    commit: &str,
+    known: &KnownFindings,
+) -> Result<(), CoreError> {
+    let data = json!({"entries": known.entries()});
+    record(core, project, commit, FINDINGS_KIND, data)
+}
+
+fn record(core: &mut Core, project: &str, commit: &str, kind: &str, data: Value) -> Result<(), CoreError> {
     let registered = registry(core.events_after(0))
         .into_iter()
         .find(|r| r.card.name == project);
@@ -35,7 +63,7 @@ pub fn record_known_red(core: &mut Core, project: &str, commit: &str, names: &[S
             "project {project} is not registered as an existing project: it has no known red"
         )));
     }
-    let mut event = draft_in(project, KIND, Role::Program, None, json!({"names": names}));
+    let mut event = draft_in(project, kind, Role::Program, None, data);
     event.commit = Some(commit.to_string());
     core.record(event)?;
     Ok(())
@@ -121,6 +149,43 @@ mod tests {
         let unknown = record_known_red(&mut core, "nobody", "c1", &[]);
         assert!(unknown.is_err());
         assert_eq!(known_red(core.events_after(0), "fresh"), KnownRed::default());
+        Ok(())
+    }
+
+    fn found(path: &str) -> KnownFindings {
+        let output = format!("finding: {path}:3 | B101 assert used\n");
+        KnownFindings::from_outputs([("lint", output.as_str())])
+    }
+
+    #[test]
+    fn the_latest_findings_win() -> Result<(), Box<dyn std::error::Error>> {
+        let mut core = open("findings-latest", &[("p", ProjectKind::Existing)])?;
+        assert_eq!(known_findings(core.events_after(0), "p"), KnownFindings::default());
+        record_known_findings(&mut core, "p", "c1", &found("a.py"))?;
+        record_known_findings(&mut core, "p", "c2", &found("b.py"))?;
+        assert_eq!(known_findings(core.events_after(0), "p"), found("b.py"));
+        let last = core.events_after(0).last().map(|r| r.event().commit.clone());
+        assert_eq!(last, Some(Some("c2".to_string())));
+        Ok(())
+    }
+
+    #[test]
+    fn findings_of_projects_stay_apart() -> Result<(), Box<dyn std::error::Error>> {
+        let both = [("p", ProjectKind::Existing), ("q", ProjectKind::Existing)];
+        let mut core = open("findings-apart", &both)?;
+        record_known_findings(&mut core, "p", "c1", &found("a.py"))?;
+        record_known_findings(&mut core, "q", "c2", &found("z.py"))?;
+        assert_eq!(known_findings(core.events_after(0), "p"), found("a.py"));
+        assert_eq!(known_findings(core.events_after(0), "q"), found("z.py"));
+        Ok(())
+    }
+
+    #[test]
+    fn findings_of_a_new_project_are_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let mut core = open("findings-refused", &[("fresh", ProjectKind::New)])?;
+        let refused = record_known_findings(&mut core, "fresh", "c1", &found("a.py"));
+        assert!(refused.is_err_and(|e| e.to_string().contains("fresh")));
+        assert_eq!(known_findings(core.events_after(0), "fresh"), KnownFindings::default());
         Ok(())
     }
 }

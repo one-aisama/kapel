@@ -1,6 +1,7 @@
 //! The start of one hosted session: what it is started with and what it shows (R-005, R-010).
 
 use crate::transcript::Transcripts;
+use crate::winfiles;
 use kapel_claude::Incoming;
 use kapel_claude::outgoing::HookSpec;
 use kapel_claude::session::{Answer, Rule, Session, SessionError};
@@ -11,7 +12,7 @@ use kapel_sessions::{
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -109,7 +110,14 @@ pub enum Command {
 
 /// Starts the process of a session and sends it the first prompt.
 pub(crate) async fn start(l: Launching) -> Result<Session, String> {
-    let started = Session::start_in(&l.program, &l.args, &l.hooks, &[], l.rule, l.folder.as_deref()).await;
+    let mut args = l.args;
+    // A local Windows command line is too short for the long texts (R-133); ssh has its own files.
+    if cfg!(windows) && Path::new(&l.program).file_stem().is_none_or(|stem| stem != "ssh") {
+        let dir = std::env::temp_dir().join("kapel-args");
+        let tag = format!("{}.{}", std::process::id(), l.tag.record.number);
+        args = winfiles::short_args(&args, &dir, &tag)?;
+    }
+    let started = Session::start_in(&l.program, &args, &l.hooks, &[], l.rule, l.folder.as_deref()).await;
     let mut session = started.map_err(|e| e.to_string())?;
     session.send_user_message(&l.prompt).await.map_err(|e| e.to_string())?;
     Ok(session)

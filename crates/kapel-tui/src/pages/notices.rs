@@ -3,11 +3,18 @@
 use crate::app::{App, Edit, EditKind};
 use crate::data::Refusal;
 use crate::data::notices::{Notice, NoticeKind, Target};
-use crate::draw::rows::{Table, c, cols, cs, item, keys, text};
+use crate::draw::rows::{Table, c, cols, cs, item, keys, text, text_cells};
 use crate::draw::view::{View, hints};
+use crate::draw::widgets::{width, wrap};
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
 use crate::theme;
+
+/// Columns of a text row in the window of an 80 column screen, the narrowest to be read.
+const TEXT_W: usize = 58;
+/// Cap of the source column, and the empty cells between two columns.
+const SOURCE_W: u16 = 24;
+const GAP: usize = 3;
 
 /// The page.
 pub struct Notices;
@@ -17,43 +24,55 @@ impl PageImpl for Notices {
         t("notices.crumb")
     }
 
-    fn view(&self, app: &App, _win: &Win) -> View {
-        let table = Table::new(&[24], &[], 14);
+    fn view(&self, app: &App, win: &Win) -> View {
+        let table = Table::new(&[SOURCE_W], &[], 14);
         let names = ["notices.col_source", "notices.col_text", "notices.col_kind"].map(t);
         let mut rows = vec![cols(&table, &names.each_ref().map(String::as_str))];
         let list = app.source.notices();
+        let by_digit = list.get(win.sel).map(|n| n.kind.by_digit());
         if list.is_empty() {
             rows.push(text(t("notices.empty")));
         }
-        for notice in list {
-            let seen_only = notice.options.len() == 1 && notice.options[0] == "Seen";
-            let kind = t(match notice.kind {
-                NoticeKind::Question if seen_only => "notices.kind_seen",
-                NoticeKind::Question => "notices.kind_question",
-                NoticeKind::Release => "notices.kind_release",
-                NoticeKind::Security => "notices.kind_security",
-                NoticeKind::Usage => "notices.kind_usage",
-                NoticeKind::Other => "notices.kind_other",
-            });
+        let kinds: Vec<String> = list.iter().map(kind_word).collect();
+        // The first line shares its row with the source and the kind, fitted to their longest.
+        let sources = list.iter().map(|n| width(&n.source));
+        let source_w = sources.chain([width(&names[0])]).max().unwrap_or(0);
+        let kind_w = kinds.iter().chain([&names[2]]).map(|k| width(k)).max().unwrap_or(0);
+        let taken = source_w.min(SOURCE_W) + kind_w;
+        let label_w = TEXT_W.saturating_sub(usize::from(taken) + 2 * GAP);
+        for (notice, kind) in list.into_iter().zip(kinds) {
             let answers = answers(&notice);
             let mut lines = notice.text.lines();
-            let cells = vec![
-                cs(notice.source, theme::text()),
-                cs(lines.next().unwrap_or_default(), theme::bright()),
-                c(kind),
-            ];
+            let title = lines.next().unwrap_or_default();
+            let first = wrap(title, label_w).swap_remove(0);
+            // What did not fit beside the source goes on below, over the whole width.
+            let words = title.split_whitespace().skip(first.split_whitespace().count());
+            let rest = words.collect::<Vec<_>>().join(" ");
+            let cells = vec![cs(notice.source, theme::text()), cs(first, theme::bright()), c(kind)];
             rows.push(item(cells).t(&table));
-            rows.extend(lines.map(text));
+            if !rest.is_empty() {
+                let wrapped = wrap(&rest, TEXT_W).into_iter();
+                rows.extend(wrapped.map(|line| text_cells(vec![cs(line, theme::bright())])));
+            }
+            rows.extend(lines.flat_map(|line| wrap(line, TEXT_W)).map(text));
             rows.push(keys(&answers));
         }
-        let pairs = [
-            ("↑↓", &*t("notices.hint_select")),
-            ("1–9", &*t("notices.hint_answer")),
-            ("y", &*t("notices.yes")),
-            ("n", &*t("notices.no")),
-            ("Enter", &*t("notices.hint_go")),
-            ("Esc", &*t("notices.hint_close")),
-        ];
+        let [select, answer, yes, no, go, close] = [
+            "notices.hint_select",
+            "notices.hint_answer",
+            "notices.yes",
+            "notices.no",
+            "notices.hint_go",
+            "notices.hint_close",
+        ]
+        .map(t);
+        let mut pairs = vec![("↑↓", &*select)];
+        match by_digit {
+            Some(true) => pairs.push(("1–9", &*answer)),
+            Some(false) => pairs.extend([("y", &*yes), ("n", &*no)]),
+            None => {}
+        }
+        pairs.extend([("Enter", &*go), ("Esc", &*close)]);
         View {
             rows,
             hints: hints(&pairs),
@@ -127,6 +146,19 @@ impl PageImpl for Notices {
         let result = app.source.answer_with_reason(&notice.id, SWITCH_OFF, reason);
         report(app, &notice, &word, result);
     }
+}
+
+/// The word of the kind column of an item.
+fn kind_word(notice: &Notice) -> String {
+    let seen_only = notice.options.len() == 1 && notice.options[0] == "Seen";
+    t(match notice.kind {
+        NoticeKind::Question if seen_only => "notices.kind_seen",
+        NoticeKind::Question => "notices.kind_question",
+        NoticeKind::Release => "notices.kind_release",
+        NoticeKind::Security => "notices.kind_security",
+        NoticeKind::Usage => "notices.kind_usage",
+        NoticeKind::Other => "notices.kind_other",
+    })
 }
 
 /// The option of a missing-tool item that switches the check off.
@@ -220,6 +252,29 @@ mod tests {
     }
 
     #[test]
+    fn the_end_of_a_long_title_is_on_a_small_screen() {
+        let mut sample = Sample::default();
+        let title = format!("{}the very end", "a long title ".repeat(12));
+        sample.notices.pending.insert(
+            0,
+            Notice {
+                id: "inbox/other/1".to_owned(),
+                source: "shop-bot".to_owned(),
+                text: title,
+                kind: NoticeKind::Other,
+                options: Vec::new(),
+                target: Target::Project("shop-bot".to_owned()),
+            },
+        );
+        let mut app = App::new(Box::new(sample));
+        ctrl(&mut app, 'w');
+        press(&mut app, &[KeyCode::Down]);
+        let shown = render_text(&mut app, 80, 24);
+        assert!(shown.contains("the very end"), "{shown}");
+        assert!(!shown.contains('…'), "{shown}");
+    }
+
+    #[test]
     fn y_on_a_digit_item_says_its_own_text() {
         let mut sample = Sample::default();
         sample.notices.pending.push(Notice {
@@ -238,5 +293,25 @@ mod tests {
         typed(&mut app, "y");
         assert_eq!(app.toast, Some(t("notices.need_digit_usage")));
         assert_ne!(t("notices.need_digit_usage"), t("notices.need_digit"));
+    }
+
+    #[test]
+    fn the_footer_names_the_keys_of_the_selected_item() {
+        let mut app = sample_app();
+        ctrl(&mut app, 'w');
+        let footer = |app: &App| {
+            let view = app.win().map(|win| Notices.view(app, win));
+            let hints = view.map(|v| v.hints).unwrap_or_default();
+            hints.into_iter().map(|(key, _)| key).collect::<Vec<_>>()
+        };
+        for row in 0..app.source.notices().len() {
+            let notice = app.source.notices().into_iter().nth(row);
+            let keys: &[&str] = match notice.map(|n| n.kind.by_digit()) {
+                Some(true) => &["↑↓", "1–9", "Enter", "Esc"],
+                _ => &["↑↓", "y", "n", "Enter", "Esc"],
+            };
+            assert_eq!(footer(&app), keys, "row {row}");
+            press(&mut app, &[KeyCode::Down]);
+        }
     }
 }

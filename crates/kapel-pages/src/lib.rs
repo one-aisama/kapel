@@ -42,4 +42,5 @@ pub mod untested;
 pub mod usageaction;
 pub mod versions;
 pub mod viewaction;
+pub mod violationaction;
 pub mod withdrawunit;

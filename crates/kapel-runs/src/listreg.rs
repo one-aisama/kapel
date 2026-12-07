@@ -8,6 +8,7 @@ pub fn registry_url(dep: &Dep) -> String {
     match dep.eco {
         Eco::Cargo => format!("https://crates.io/api/v1/crates/{}", dep.name),
         Eco::PyPi => format!("https://pypi.org/pypi/{}/json", dep.name),
+        Eco::Npm => format!("https://registry.npmjs.org/{}", dep.name),
     }
 }
 
@@ -43,6 +44,8 @@ fn iso_secs(text: &str) -> Option<u64> {
 pub fn published_secs(dep: &Dep, body: &str) -> Option<u64> {
     let json: Value = serde_json::from_str(body).ok()?;
     let text = match dep.eco {
+        // The publish time of npm is not read yet.
+        Eco::Npm => return None,
         Eco::Cargo => json
             .get("versions")?
             .as_array()?

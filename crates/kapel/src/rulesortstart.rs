@@ -37,6 +37,12 @@ struct OldRules {
     rule: Vec<Row>,
 }
 
+/// The rules of the text of an old rules file.
+pub(crate) fn parse_rules(text: &str) -> Result<Vec<OldRule>, toml::de::Error> {
+    let rows: OldRules = toml::from_str(text)?;
+    Ok(rows.rule.into_iter().map(|row| row.0).collect())
+}
+
 /// [`record_rules`] as the text told after a registration; the project stays registered when sorting fails.
 pub(crate) fn tell_sorting(core: &mut Core, folder: &Path) -> String {
     record_rules(core, folder).unwrap_or_else(|e| format!("no rule sorting: {e}"))
@@ -51,8 +57,7 @@ fn record_rules(core: &mut Core, folder: &Path) -> Result<String, String> {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(format!("no rules sorted: no file {RULES}")),
         Err(e) => return Err(format!("{RULES}: {e}")),
     };
-    let rows: OldRules = toml::from_str(&text).map_err(|e| format!("{RULES}: {e}"))?;
-    let rules: Vec<OldRule> = rows.rule.into_iter().map(|row| row.0).collect();
+    let rules = parse_rules(&text).map_err(|e| format!("{RULES}: {e}"))?;
     let name = &files.file.name;
     let settings = settings_from_events(core.events_after(0), name).map_err(|e| e.to_string())?;
     let limit = settings.get("rules_core_limit").ok_or("no setting rules_core_limit")?;

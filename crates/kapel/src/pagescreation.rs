@@ -84,10 +84,10 @@ pub(crate) fn register_existing(
         register_at(core, &new.name, ProjectKind::Existing, &new.device, new.folder.clone())?;
         let listed = std::slice::from_ref(&new.connection);
         set_project_connections(core, &new.name, who.clone(), listed, &new.connection)
-            .map_err(|e| format!("the connection {}: {e:?}", new.connection))?;
+            .map_err(|e| format!("the connection {}: {e}", new.connection))?;
         if current_system(&new.name, core.events_after(0)).as_ref() != Some(&new.system) {
             switch_project_system(core, &new.name, who, &new.system)
-                .map_err(|e| format!("the system {}: {e:?}", new.system))?;
+                .map_err(|e| format!("the system {}: {e}", new.system))?;
         }
         let mut events = core.events_after(0).iter().rev().map(|r| r.event());
         let registered = events.find(|e| e.kind == "project_registered");
@@ -273,9 +273,13 @@ fn prompt(events: &[Recorded], new: &NewProject) -> String {
     } else {
         format!("Create the new project \"{}\" in the folder {}.", new.name, new.folder)
     };
+    let idea = match new.idea.trim() {
+        "" => String::new(),
+        idea => format!("\nThe owner's idea: {idea}"),
+    };
     format!(
         "{opening} It is built by the system \"{}\".\n\
-         Additional connections: {}.\nAdditional devices: {}.{}",
+         Additional connections: {}.\nAdditional devices: {}.{idea}{}",
         new.system,
         listed(&new.extra_connections),
         listed(&devices),
@@ -346,6 +350,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let record = launch_creation(&parts, &mut core, &new)?;
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -399,6 +404,7 @@ mod tests {
                 folder: "/work/far".into(),
             }],
             system: "web".into(),
+            idea: String::new(),
         };
         let missing = NewProject {
             folder: dir.0.join("none").to_string_lossy().into_owned(),
@@ -496,6 +502,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         for (system, model, asked_for) in [("cli", "model-o", "model-c"), ("web", "model-w", "model-w")] {
             set_system_role_model(&mut core, system, ModelRole::Center, model, "owner", "why", 1)?;
@@ -531,6 +538,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let plain = creation_start(&parts, core.events_after(0), &new)?.record;
         assert_eq!((plain.model.as_str(), plain.effort), ("model-c", Effort::Low));
@@ -572,7 +580,7 @@ mod tests {
         };
         let refused = add(&mut core, &dir.0);
         assert!(
-            matches!(&refused, Err(Refusal::Refused(why)) if why.starts_with("cannot add: ") && !why.contains(&*dir.0.to_string_lossy())),
+            matches!(&refused, Err(Refusal::Refused(why)) if why == "the folder is not a git repository"),
             "{refused:?}"
         );
         add(&mut core, &folder).map_err(|e| format!("{e:?}"))?;
@@ -600,6 +608,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let fresh = prompt(core.events_after(0), &new);
         for part in [
@@ -657,6 +666,7 @@ mod tests {
             extra_connections: vec!["conn-b".into()],
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let old = prompt(core.events_after(0), &new);
         for part in [
@@ -669,8 +679,11 @@ mod tests {
             assert!(old.contains(part), "{part}: {old}");
         }
         assert!(!old.contains("Create the new project"), "{old}");
+        assert!(!old.contains("owner's idea"), "{old}");
         new.name = "fresh".into();
+        new.idea = "a shared shopping list".into();
         let fresh = prompt(core.events_after(0), &new);
+        assert!(fresh.contains("\nThe owner's idea: a shared shopping list"), "{fresh}");
         let opening = format!(
             "Create the new project \"fresh\" in the folder {}. It is built",
             new.folder

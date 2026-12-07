@@ -71,6 +71,7 @@ fn create(name: &str, folder: &Path) -> Action {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         },
     }
 }

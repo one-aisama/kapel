@@ -1,5 +1,6 @@
 //! The live hook of the pages over the session host: owner answers and closes reach the sessions (R-125, R-139).
 
+use crate::adoptfolder::adopt_unregistered;
 use crate::devload::MeasuredLoads;
 use crate::host::{Host, Launching};
 use crate::ownersession::{OwnerProject, continue_owner, launch_owner};
@@ -25,7 +26,7 @@ use crate::wire_versions::answer_version;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_device::{DeviceCard, Os, SshDevice};
-use kapel_journal::Recorded;
+use kapel_journal::{Event, Recorded};
 use kapel_link::{
     Ask, Conversation, DeviceCheck, DeviceDraft, Document, Folders, Machine, NewProject, SessionDefaults,
 };
@@ -35,9 +36,11 @@ use kapel_plan::PlanFile;
 use kapel_project::archive::archived;
 use kapel_project::projectfolders::project_folders;
 use kapel_runs::list::RunList;
+use kapel_runs::local::Limiter;
 use kapel_sessions::brief_of;
 use kapel_sessions::{NewSession, OwnerReply, Registry, SessionRecord};
 use kapel_wire::planrebuild::from_journal;
+use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -49,6 +52,32 @@ fn this_device(device: &str) -> Result<(), Refusal> {
         let why = format!("there is no folder browser for the device {device}");
         Err(Refusal::Unavailable(why))
     }
+}
+
+/// Journals the creation of `new` by the owner, which the start of its creation session reads (R-111).
+fn record_created_project(core: &mut Core, new: &NewProject) -> Result<(), Refusal> {
+    let created = json!({"seq": 0, "kind": "project_created", "project": new.name,
+        "who": {"role": "owner"}, "data": new});
+    let created = serde_json::from_value::<Event>(created).map_err(|e| Refusal::Unavailable(e.to_string()))?;
+    let recorded = core.record(created);
+    recorded.map(drop).map_err(|e| Refusal::Unavailable(format!("{e:?}")))
+}
+
+/// The answer to an added project: a creation session that did not start is journaled and told.
+fn added_with_session(core: &mut Core, project: &str, seq: u64, started: Result<(), Refusal>) -> Result<u64, Refusal> {
+    let Err(refusal) = started else {
+        return Ok(seq);
+    };
+    let (kind, reason): (fn(String) -> Refusal, String) = match refusal {
+        Refusal::Refused(reason) => (Refusal::Refused, reason),
+        Refusal::Unavailable(reason) => (Refusal::Unavailable, reason),
+    };
+    let failed = json!({"seq": 0, "kind": "creation_session_failed", "project": project,
+        "who": {"role": "program"}, "data": {"reason": reason}});
+    let failed = serde_json::from_value::<Event>(failed).map_err(|e| Refusal::Unavailable(e.to_string()))?;
+    // The project is added; a failed append sets the journal fault, which the core keeps.
+    drop(core.record(failed));
+    Err(kind(format!("added, but its session did not start: {reason}")))
 }
 
 /// The new session the owner's `parameters` ask for.
@@ -122,6 +151,8 @@ pub struct HostLive {
     local_check: Option<(String, String)>,
     /// Where a device of the window form goes; without it none is checked or connected.
     pub window: Option<WindowDevices>,
+    /// The run limiter of the local config, read at start; the release checks of a version answer go through it.
+    limiter: Limiter,
 }
 
 impl HostLive {
@@ -138,12 +169,19 @@ impl HostLive {
             loads: MeasuredLoads::default(),
             local_check: None,
             window: None,
+            limiter: Limiter::default(),
         }
     }
 
     /// Has this device checked again on connect, as at the first start, with `claude` and `config_text` (R-062).
     pub fn with_local_check(mut self, claude: String, config_text: String) -> HostLive {
         self.local_check = Some((claude, config_text));
+        self
+    }
+
+    /// Gives the run limiter the full runner is built with (R-152).
+    pub fn with_limiter(mut self, limiter: Limiter) -> HostLive {
+        self.limiter = limiter;
         self
     }
 
@@ -539,6 +577,8 @@ impl Live for HostLive {
         if device != "local" && far.is_none() {
             return Err(Refusal::Refused(format!("the device {device} is unknown")));
         }
+        let adopted = device == "local"
+            && adopt_unregistered(Path::new(folder), core.events_after(0)).map_err(Refusal::Refused)?;
         let mut new = NewProject {
             name: String::new(),
             connection: connection.to_string(),
@@ -547,8 +587,15 @@ impl Live for HostLive {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: system.to_string(),
+            idea: String::new(),
         };
         let seq = register_existing(core, far, &mut new)?;
+        if adopted {
+            record_created_project(core, &new)?;
+            // The start takes the newcomer hook itself.
+            let started = self.start_creation_session(core, &new);
+            return added_with_session(core, &new.name, seq, started);
+        }
         if self.awaits_newcomer(&new)
             && let Some(hook) = &mut self.newcomer
         {
@@ -711,7 +758,7 @@ impl Live for HostLive {
         };
         let files = load_project_or(folder, |name| from_journal(core.events_after(0), name));
         let files = files.map_err(Refusal::Refused)?;
-        answer_version(core, &files.file, &files.repo, &files.plan, version).map_err(Refusal::Refused)?;
+        answer_version(core, &files.file, &files.repo, version, &self.limiter).map_err(Refusal::Refused)?;
         Ok(())
     }
 
@@ -753,15 +800,17 @@ mod tests {
     use super::*;
     use crate::host::Seen;
     use crate::pagescreation::creation_start;
+    use crate::remoteclone::core_git;
     #[cfg(unix)]
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+    use crate::seedfolder::AS_KAPEL;
     use crate::serve::tests::sample;
     use crate::sessiontask::tests::launching_script;
     use crate::wire_register::register_event;
     use kapel_claude::Incoming;
     use kapel_core::pages::Pages;
     #[cfg(unix)]
-    use kapel_journal::{Event, Who};
+    use kapel_journal::Who;
     #[cfg(unix)]
     use kapel_model::Role;
     use kapel_pages::backend::Backend;
@@ -773,9 +822,18 @@ mod tests {
     #[cfg(unix)]
     use kapel_sessions::Permissions;
     use kapel_sessions::created_event;
+    use kapel_system::connection::{Connection, added_event};
+    use kapel_system::shipped::DEFAULT_SYSTEM;
     use kapel_wire::planjournal::record_plan_file;
     use kapel_wire::runevents::record_run_queued_with;
     use std::time::{Duration, Instant};
+    #[cfg(target_os = "linux")]
+    use {
+        crate::wire_versions::tests::with_system,
+        kapel_wire::versions::publish_version_noted,
+        kapel_wire::word::record_word,
+        kapel_word::{OwnerWord, Subject, Verdict, WordKind},
+    };
 
     /// A stand-in script that asks a question on a user message and answers each reply with an echo.
     const ASKING: &str = concat!(
@@ -920,6 +978,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let before = core.events_after(0).len();
         let mut live = HostLive::new(Arc::new(Host::new()?));
@@ -932,6 +991,46 @@ mod tests {
             ..new
         };
         assert_eq!(live.folder_fit(&far), Ok(()));
+        Ok(())
+    }
+
+    #[test]
+    fn an_added_ordinary_repository_is_created_and_gets_a_creation_session() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = crate::testdir::TestDir::new("kapel-pageslive", "adopted")?;
+        let repo = dir.join("ordinary");
+        std::fs::create_dir_all(&repo)?;
+        core_git(&repo, &["init", "-q", "-b", "main"])?;
+        let commit = ["commit", "-q", "--allow-empty", "-m", "x"];
+        core_git(&repo, &[&AS_KAPEL[..], &commit].concat())?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        core.record(added_event(&Connection {
+            name: "conn-a".into(),
+            harness: "claude_code".into(),
+            login: "work".into(),
+            device: "local".into(),
+        }))?;
+        let claude = crate::standin::install(&dir, "claude", "read\nread\n")?;
+        let host = Arc::new(Host::with_transcript_folder(dir.join("transcripts"))?);
+        let parts = Arc::new(CreationParts {
+            host: host.clone(),
+            claude: claude.to_string_lossy().into_owned(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        });
+        let mut live = HostLive::new(host.clone()).with_creation(parts);
+        let folder = repo.to_string_lossy();
+        let added = live.add_project(&mut core, &folder, "local", "conn-a", DEFAULT_SYSTEM);
+        let seq = added.map_err(|e| format!("{e:?}"))?;
+        let events: Vec<_> = core.events_after(0).iter().map(|r| r.event()).collect();
+        let of = |kind: &str| events.iter().find(|e| e.kind == kind && e.project == "ordinary");
+        assert_eq!(of("project_registered").map(|e| e.seq), Some(seq));
+        let created = of("project_created").ok_or("not created")?;
+        let data: NewProject = serde_json::from_value(created.data.clone().ok_or("no data")?)?;
+        assert_eq!((data.name.as_str(), data.system.as_str()), ("ordinary", DEFAULT_SYSTEM));
+        assert!(!polled(&host, 1).is_empty());
+        assert!(of("session_created").is_some());
         Ok(())
     }
 
@@ -986,6 +1085,42 @@ mod tests {
         assert!(matches!(&malformed, Err(Refusal::Refused(text)) if text.contains("not a version number")));
         std::fs::remove_file(repo.join("plan.toml"))?;
         assert_eq!(live.plan("demo"), None);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_busy_limiter_releases_nothing_on_a_version_answer() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, repo) = sample("pagesbusy")?;
+        let git = "git init -q -b main && git -c user.name=t -c user.email=t@localhost \
+            -c commit.gpgsign=false commit -qm work --allow-empty && git rev-parse HEAD";
+        let made = std::process::Command::new("sh")
+            .current_dir(&repo)
+            .args(["-c", git])
+            .output()?;
+        assert!(made.status.success(), "{made:?}");
+        let commit = String::from_utf8(made.stdout)?.trim().to_owned();
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        with_system(&mut core, "demo", "stable", "#kapel step: release\ntrue")?;
+        let version = publish_version_noted(&mut core, "demo", &commit, &[], &[])?;
+        let subject = Subject {
+            project: "demo".into(),
+            target: version.to_string(),
+        };
+        let yes = Some(Verdict::Yes);
+        let word = OwnerWord::new(WordKind::Version, "yes".into(), subject, 1, yes, None, None);
+        record_word(&mut core, &word.map_err(|e| format!("{e:?}"))?)?;
+        let busy = Limiter {
+            prefix: ["sh", "-c", "exit 78"].map(str::to_owned).to_vec(),
+            ..Limiter::default()
+        };
+        let mut live = HostLive::new(Arc::new(Host::new()?))
+            .with_project("demo".into(), repo)
+            .with_limiter(busy);
+        let before = core.events_after(0).len();
+        let answered = live.version_answered(&mut core, "demo", &version.to_string());
+        assert!(matches!(&answered, Err(Refusal::Refused(text)) if text.contains("The limiter is busy")));
+        assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }
 
@@ -1070,6 +1205,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let started = HostLive::new(Arc::new(Host::new()?)).start_creation_session(&mut core, &new);
         assert_eq!(started, Err(Refusal::Unavailable("no live session host".into())));
@@ -1103,6 +1239,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let kept = dir.0.join("transcripts");
         let first = Arc::new(Host::with_transcript_folder(&kept)?);
@@ -1164,6 +1301,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let closed = creation_start(&parts, core.events_after(0), &new)?.record;
         let mut init = created_event(&closed, "demo");
