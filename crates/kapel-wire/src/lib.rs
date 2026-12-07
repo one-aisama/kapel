@@ -108,6 +108,7 @@ pub mod reviewcounter;
 pub mod reviewfacts;
 pub mod rolemodel;
 pub mod rollbackbranch;
+pub mod rulegate;
 pub mod rulereport;
 pub mod rulescheck;
 pub mod rulesortlog;
