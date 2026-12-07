@@ -1139,10 +1139,20 @@ mod tests {
 
     #[test]
     fn a_full_run_notes_the_steps_of_a_missed_tool_and_its_green_repeat_withdraws_the_item() -> Outcome {
-        let heavy = PROJECT.replace("timeout = 60 }", "timeout = 60, heavy = true }");
-        let script = r#"echo >> "$0"; [ "$(wc -l < "$0")" -gt 1 ] || { echo 'missing-tool: bandit' > "$KAPEL_TOOL_REPORT"; exit 69; }; exec "$@""#;
-        let (_temp, parts, mut core) = merged("fullrun-tool", &heavy, script)?;
+        let (_temp, parts, mut core) = merged("fullrun-tool", PROJECT, "exit 1")?;
         let mut runner = FullRunner::default();
+        assert!(runner.advance(&mut core, &parts).is_empty());
+        // The first run ends as one whose step missed a tool; its repeat is a real green run.
+        let missed = std::thread::spawn(|| GateRun {
+            gate: kapel_gate::steps::Gate::planned(["shared"]),
+            prepare_output: None,
+            crashed: Vec::new(),
+            limiter_busy: false,
+            unstarted: Vec::new(),
+            missing_tools: vec!["bandit".to_owned()],
+        });
+        let going = runner.going.as_mut().ok_or("no full run")?;
+        drop(std::mem::replace(&mut going.thread, missed).join());
         let deadline = Instant::now() + Duration::from_secs(60);
         while runner.advance(&mut core, &parts).is_empty() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));

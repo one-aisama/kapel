@@ -1021,7 +1021,7 @@ mod tests {
             runs += 1;
             let mut run = green_run();
             if runs == 1 {
-                run.gate.steps[0].exit = Some(69);
+                run.gate.steps[0].exit = None;
                 run.missing_tools = vec!["bandit".to_owned()];
             }
             std::thread::spawn(move || run)
