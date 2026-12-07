@@ -35047,3 +35047,15 @@ files = ["crates/kapel-wire/src/centercase.rs"]
 size = 40
 check = "cargo test -p kapel-wire centercase"
 what = """A merge_blocked event opens a center case MergeBlocked for a unit in the merge queue. A merge_blocked event whose data has a files list is a dirty checkout of the owner: only the owner can clean it and the merge tries again by itself, so it opens no center case. Other merge_blocked events keep their case. Test first."""
+
+# ---------- cut of U-3166 by the center: the file list left out releaserun.rs, which calls store. U-3166 dropped; its draft is on unit/U-3166.
+
+[[unit]]
+id = "U-3171"
+item = "P-066"
+title = "Release file storing failures carry a kind up to the caller"
+deps = ["U-3146"]
+files = ["crates/kapel-merge/src/releasekeep.rs", "crates/kapel-wire/src/releaserun.rs", "crates/kapel/src/wire_versions.rs"]
+size = 90
+check = "cargo test -p kapel-merge -p kapel-wire -p kapel"
+what = """R-152. Review note. Keeping release files treats a failure to store them as passing by matching the start of an error text written in kapel-merge, so it breaks silently when the text changes. `store` gives an error with a kind: a passing write failure of the device (tried again later) apart from a refusal of the list of files itself, such as a clash or a link in the way (recorded as final). `run_release` of releaserun.rs, which calls `store`, passes the kind on, and wire_versions.rs matches the kind instead of the text. Test both kinds."""
