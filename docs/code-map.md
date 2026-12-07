@@ -771,7 +771,7 @@
 | `crates/kapel/src/hotspotsstart.rs` | The hot spots of a registered existing project, read from its history and recorded (R-111). |
 | `crates/kapel/src/journaled.rs` | The projects of the journal that `kapel serve` serves again after a restart (R-010, R-060, R-134, R-142). |
 | `crates/kapel/src/journalgate.rs` | The turn's look at the journal: a faulted journal stops the turn until it is written again (R-118). |
-| `crates/kapel/src/judgechecks.rs` | Judges a red system check or linter of a unit gate by what the project already had (R-112). |
+| `crates/kapel/src/judgechecks.rs` | Judges the steps of a unit gate by what the project already had (R-112). |
 | `crates/kapel/src/keyplace.rs` | Project keys placed as files on a Linux or Windows device, the value only on stdin (R-070, R-102). |
 | `crates/kapel/src/knownredstart.rs` | The first test run of a registered existing project: its known red and the plan items to fix it (R-112). |
 | `crates/kapel/src/lib.rs` | Library of the `kapel` program: what the binary drives. |
