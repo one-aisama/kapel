@@ -183,6 +183,7 @@ pub mod systemturn;
 mod systemwait;
 #[cfg(test)]
 mod testdir;
+pub mod toolregate;
 mod touched;
 pub mod transcript;
 pub mod tuicore;
