@@ -3,7 +3,7 @@
 use crate::centerplan::with_cuts;
 use crate::linestart::{open_run, queued_runs};
 use kapel_journal::{Event, Recorded, State, state::STATUS_KIND};
-use kapel_metrics::kind::{RUN_FINISHED, RUN_QUEUED};
+use kapel_metrics::kind::{PLAN_CHANGE, RUN_FINISHED, RUN_QUEUED};
 use kapel_model::UnitStatus;
 use kapel_plan::PlanFile;
 use serde_json::Value;
@@ -95,8 +95,14 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
         .filter(|item| item.wave == view.wave && !item.unclear && !view.units.iter().any(|u| u.item == item.id));
     let uncomposed = empty.map(|item| {
         let made = last_seq(events, |e| {
-            let id = e.data.as_ref().and_then(|d| d.get("id"));
-            e.kind == "plan_item_added" && e.project == project && id.and_then(Value::as_str) == Some(item.id.as_str())
+            let field = |key| e.data.as_ref().and_then(|d| d.get(key)).and_then(Value::as_str);
+            // An owner item is added by a plan change; the plan file's own changes carry a source.
+            let id = match e.kind.as_str() {
+                "plan_item_added" => field("id"),
+                PLAN_CHANGE if field("change") == Some("added") && field("source").is_none() => field("item"),
+                _ => None,
+            };
+            e.project == project && id == Some(item.id.as_str())
         });
         Case {
             unit: item.id.clone(),
