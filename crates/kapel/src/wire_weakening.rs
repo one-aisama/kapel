@@ -11,21 +11,20 @@ use std::path::Path;
 
 use crate::reviews::ReviewCtx;
 
-/// One text line per weakened test of the unit's change; empty when none or when the diff cannot be read.
+/// One text line per weakened test of the unit's change; empty when none, an error when the diff cannot be read.
 pub fn weakening_lines(
     events: &[Recorded],
     (project, unit): (&str, &str),
     repo: &Path,
     (base, commit): (&str, &str),
-) -> Vec<String> {
-    let Ok((languages, change)) = unit_judged_change(events, project, unit, repo, (base, commit)) else {
-        return Vec::new();
-    };
-    find_weakenings(&change, &[], &judging_signs(languages))
+) -> Result<Vec<String>, String> {
+    let (languages, change) = unit_judged_change(events, project, unit, repo, (base, commit))
+        .map_err(|error| format!("the weakened-tests check has no result: {error}"))?;
+    Ok(find_weakenings(&change, &[], &judging_signs(languages))
         .tests
         .iter()
         .map(|weakening| format!("{weakening:?}"))
-        .collect()
+        .collect())
 }
 
 /// True when the journal holds an accepted weakening review of this unit and tip.
@@ -94,7 +93,7 @@ pub(crate) fn next(
     if asked {
         return Ok(Next::Wait);
     }
-    let findings = weakening_lines(core.events_after(0), (ctx.project, unit), ctx.repo, (base, commit));
+    let findings = weakening_lines(core.events_after(0), (ctx.project, unit), ctx.repo, (base, commit))?;
     if findings.is_empty() {
         return Ok(Next::Gated);
     }
@@ -208,11 +207,19 @@ mod tests {
     }
 
     #[test]
-    fn a_deleted_test_gives_one_line_and_a_bad_diff_gives_none() -> R {
+    fn a_deleted_test_gives_one_line_and_a_bad_base_gives_an_error_not_gated() -> R {
         let (dir, base, commit) = repo("lines")?;
         let unit = ("p", "U-1");
-        assert_eq!(weakening_lines(&[], unit, &dir, (&base, &commit)).len(), 1);
-        assert!(weakening_lines(&[], unit, &dir, ("nope", &commit)).is_empty());
+        assert_eq!(weakening_lines(&[], unit, &dir, (&base, &commit))?.len(), 1);
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let ctx = ReviewCtx {
+            repo: &dir,
+            project: "p",
+            env_version: "e",
+            system: kapel_device::card::Os::Linux,
+        };
+        let bad = next(&mut core, &ctx, ("U-1", &commit, "nope"), false, None);
+        assert!(matches!(bad, Err(reason) if reason.starts_with("the weakened-tests check has no result: ")));
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
