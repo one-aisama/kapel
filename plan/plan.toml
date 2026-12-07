@@ -34883,3 +34883,35 @@ files = ["crates/kapel/src/remotedeps.rs", "crates/kapel/src/remoterun.rs"]
 size = 70
 check = "cargo test -p kapel"
 what = """In remotedeps.rs: a folder with package.json is installed on the remote device into <project>.deps with the flags of npmdeps.rs (npm ci --ignore-scripts and the rest, in a copy of the two files, HOME there) and the node_modules folder is given to sandbox_words. Tests with the stand-in ssh."""
+
+# ---------- units added by a sub-center for item P-097: SC-155: the old rules of an added repository are never asked for or sorted (R-114)
+
+[[unit]]
+id = "U-3157"
+item = "P-097"
+title = "The existing-project prompt asks for the old rules with their marks (R-114)"
+deps = []
+files = ["crates/kapel/src/existingprompt.rs", "crates/kapel/src/rulesortstart.rs"]
+size = 55
+check = "cargo test -p kapel existingprompt"
+what = """In existingprompt.rs ask the session to write .kapel/old-rules.toml: the text rules it finds in the repository (agent instruction files, contributing and style documents), an array `rule` with exactly the fields that rulesortstart.rs reads (id, text, no_exceptions, checkable_after_fact, judgment, outdated, owner_view), with a short example. Expose the parse of rulesortstart.rs to the crate and test that the example of the prompt parses with it."""
+
+[[unit]]
+id = "U-3158"
+item = "P-097"
+title = "The old rules of an added existing project are sorted on the running core once the session wrote them (R-114)"
+deps = ["U-3157", "U-3018"]
+files = ["crates/kapel/src/rulesortstart.rs", "crates/kapel/src/stepkeeper.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """For a project of kind Existing whose journal has `project_created`: when its Requirements step passes in the step keeper and .kapel/old-rules.toml exists, run the sorting of rulesortstart.rs (tell_sorting) once; not again when the journal already has rule_sorted events of the project. Print the outcome. A project of a new kind is unchanged. Keep the change in stepkeeper.rs to a small call. Test: the sorting runs once."""
+
+[[unit]]
+id = "U-3159"
+item = "P-097"
+title = "End to end: the old rules of an added repository become checks, guards and kept rules (R-114)"
+deps = ["U-3158"]
+files = ["crates/kapel/tests/existing_rules.rs"]
+size = 90
+check = "cargo test -p kapel --test existing_rules"
+what = """New test file crates/kapel/tests/existing_rules.rs after the R-114 Check: an added repository (register_in kind Existing, a `project_created` event, the session files up to Requirements) with 10 old rules in .kapel/old-rules.toml, 3 of them mechanical, driven through the public step path: 3 plan items with parent R-114 and rule_sorted events; an outdated rule that carries the owner's view is not removed. Fix in crates/kapel/src only what the test shows is broken."""
