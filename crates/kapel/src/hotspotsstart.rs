@@ -17,13 +17,22 @@ use kapel_project::card::ProjectKind;
 use kapel_project::projectfolders::project_folders;
 use kapel_project::projectsystem::current_system;
 use kapel_project::registry::registry;
+use kapel_wire::inbox::{record_item, waiting_from_events};
+use kapel_wire::safetyheld::safety_nets_on;
 use kapel_wire::systemword::systems_from_journal;
+use kapel_word::{InboxItem, InboxKind};
 
 /// How many files are kept.
 const TOP: usize = 20;
 
 /// How long after a failed read the project is read again.
 const RETRY: Duration = Duration::from_secs(60);
+
+/// How many failed reads in a row raise an item for the owner.
+const FAILURES: u32 = 10;
+
+/// The id of the owner's item about an unreadable history starts with this.
+const ITEM_PREFIX: &str = "hot-spots-";
 
 /// The history of a project and its commit, not yet recorded.
 struct History {
@@ -38,6 +47,8 @@ pub(crate) struct Reader {
     seen: HashSet<String>,
     /// When each project whose read failed may be read again.
     retry_at: HashMap<String, Instant>,
+    /// The failed reads of each project in a row.
+    failures: HashMap<String, u32>,
     running: Vec<(String, JoinHandle<Result<History, String>>)>,
 }
 
@@ -62,6 +73,12 @@ impl Reader {
                 self.seen.insert(card.name);
                 continue;
             }
+            let asked = waiting_from_events(events)
+                .iter()
+                .any(|i| i.id.starts_with(ITEM_PREFIX) && i.project == card.name);
+            if asked || !safety_nets_on(events, &card.name) {
+                continue;
+            }
             let primary = project_folders(&card.name, events).map(|folders| folders.primary);
             let Some(primary) = primary.filter(|primary| primary.device == "local") else {
                 continue;
@@ -79,13 +96,39 @@ impl Reader {
         self.running = still;
         for (name, thread) in ended {
             let history = thread.join().map_err(|_| "the history read panicked".to_owned());
-            if let Err(error) = history.and_then(|history| record(core, &name, history?)) {
-                eprintln!("kapel serve: no hot spots of {name}: {error}");
-                self.seen.remove(&name);
-                self.retry_at.insert(name, now + RETRY);
+            let Err(error) = history.and_then(|history| record(core, &name, history?)) else {
+                self.failures.remove(&name);
+                continue;
+            };
+            eprintln!("kapel serve: no hot spots of {name}: {error}");
+            self.seen.remove(&name);
+            let failed = self.failures.entry(name.clone()).or_default();
+            *failed += 1;
+            if *failed >= FAILURES {
+                match ask_owner(core, &name, &error) {
+                    // The answer starts a new count, and the read does not wait for the interval.
+                    Ok(()) => {
+                        self.failures.remove(&name);
+                        self.retry_at.remove(&name);
+                        continue;
+                    }
+                    Err(error) => eprintln!("kapel serve: no item about {name}: {error}"),
+                }
             }
+            self.retry_at.insert(name, now + RETRY);
         }
     }
+}
+
+/// Records the owner's item about the history of `name`, which could not be read for `reason`.
+fn ask_owner(core: &mut Core, name: &str, reason: &str) -> Result<(), String> {
+    let id = format!("{ITEM_PREFIX}{name}-{}", core.events_after(0).len());
+    let title = format!("The history of {name} cannot be read: {reason}");
+    let mut item = InboxItem::new(&id, name, InboxKind::CenterQuestion, &title, name).map_err(|e| format!("{e:?}"))?;
+    item.options = ["read the history again", "build without safety nets"]
+        .map(String::from)
+        .to_vec();
+    record_item(core, &item).map_err(|e| format!("{e:?}"))
 }
 
 /// Reads the history of `folder` and the commit it is at.
@@ -162,6 +205,10 @@ mod tests {
     use crate::wire_register::register_in;
     use crate::wire_skeleton::tests::commit_skeleton;
     use crate::wire_steps::tests::Dir;
+    use kapel_env::change::Actor;
+    use kapel_env::declared::Value;
+    use kapel_wire::declaredlog::override_setting;
+    use kapel_wire::declaredvalue::effective_settings;
 
     #[test]
     fn only_an_existing_project_gets_its_ranked_hot_spots() -> Result<(), Box<dyn std::error::Error>> {
@@ -242,6 +289,58 @@ mod tests {
         assert!(reader.running.is_empty());
         reader.tick_at(&mut core, start + RETRY);
         assert_eq!(reader.running.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn the_tenth_failed_read_in_a_row_asks_the_owner_once() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir::new("hot-asks")?;
+        commit_skeleton(&dir.0, ["true", "true", "true"])?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        register_in(&mut core, &dir.0, ProjectKind::Existing)?;
+        std::fs::rename(dir.0.join(".git"), dir.0.join("git-away"))?;
+        let mut reader = Reader::default();
+        let mut now = Instant::now();
+        let mut try_read = |reader: &mut Reader, core: &mut Core| {
+            now += RETRY;
+            reader.tick_at(core, now);
+            let started = !reader.running.is_empty();
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !reader.running.is_empty() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+                reader.tick_at(core, now);
+            }
+            started
+        };
+        for _ in 1..FAILURES {
+            assert!(try_read(&mut reader, &mut core));
+        }
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
+        assert!(try_read(&mut reader, &mut core));
+        assert!(!try_read(&mut reader, &mut core));
+        let waiting = waiting_from_events(core.events_after(0));
+        let [item] = waiting.as_slice() else {
+            return Err(format!("not one item: {waiting:?}").into());
+        };
+        assert!(item.id.starts_with(ITEM_PREFIX));
+        assert_eq!((item.kind.as_str(), &item.waits_unit), ("center_question", &None));
+        assert!(item.title.contains(&item.project) && item.title.contains("git"));
+        let added = core.events_after(0).iter().map(Recorded::event);
+        let options = added
+            .filter(|e| e.kind == "inbox_item_added")
+            .find_map(|e| e.data.as_ref().map(|data| data["options"].clone()));
+        let expected = serde_json::json!(["read the history again", "build without safety nets"]);
+        assert_eq!(options, Some(expected));
+        let (name, id) = (item.project.clone(), item.id.clone());
+        kapel_wire::inbox::record_withdrawal(&mut core, &name, &id, "answered")?;
+        assert!(try_read(&mut reader, &mut core));
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
+        let all = effective_settings(core.events_after(0), &name)?;
+        let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
+        let off = Value::Text("off".into());
+        override_setting(&mut core, &name, &settings, "safety_nets", off, &Actor::Center, "test")?;
+        assert!(!try_read(&mut reader, &mut core));
         Ok(())
     }
 
