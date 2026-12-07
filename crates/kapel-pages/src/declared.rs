@@ -313,7 +313,7 @@ mod tests {
                 set("p", "auth", "strict", "x"),
                 "strict is not a choice of auth; the choices are: off, on",
             ),
-            (set("p", "auth", "on", "x"), "SameValue"),
+            (set("p", "auth", "on", "x"), "the setting already has this value"),
             (set("p", "auth", "off", " "), "why must not be empty"),
             (set("p", "nope", "off", "x"), "no declared setting nope"),
             (set("q", "auth", "off", "x"), "no project q"),

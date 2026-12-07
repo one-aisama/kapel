@@ -3,6 +3,7 @@
 use crate::class::{Class, Element};
 use crate::devicecheck::EnvEvent;
 use serde_json::json;
+use std::fmt;
 
 /// Default limit of the share of "did not help" marks, in percent.
 pub const DEFAULT_LIMIT_PERCENT: u32 = 10;
@@ -18,6 +19,15 @@ pub struct Mark {
 pub enum MarkError {
     EmptyReason,
     MoreMarksThanTriggers,
+}
+
+impl fmt::Display for MarkError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            MarkError::EmptyReason => "a mark needs a reason",
+            MarkError::MoreMarksThanTriggers => "there would be more marks than times the check was triggered",
+        })
+    }
 }
 
 /// Trigger and mark counts of one check.
@@ -160,5 +170,14 @@ mod tests {
         assert_eq!(s.mark_not_helped("again"), Err(MarkError::MoreMarksThanTriggers));
         assert_eq!(s.marks.len(), 1);
         assert_eq!(metrics_line(&s), "not_helped=1 triggers=1");
+    }
+
+    #[test]
+    fn a_refused_mark_is_told_in_words() {
+        assert_eq!(MarkError::EmptyReason.to_string(), "a mark needs a reason");
+        assert_eq!(
+            MarkError::MoreMarksThanTriggers.to_string(),
+            "there would be more marks than times the check was triggered"
+        );
     }
 }
