@@ -72,6 +72,7 @@ fn info_rows(card: &CardInfo) -> Vec<Row> {
     rows.push(kv(&t("card.project_system"), &card.system));
     rows.push(kv(&t("card.sessions_total"), total(card.sessions_total)));
     rows.push(kv(&t("card.jobs_total"), total(card.jobs_total)));
+    rows.extend(hot_spot_rows(&card.hot_spots));
     rows
 }
 
@@ -198,7 +199,6 @@ impl PageImpl for Info {
         let card = app.source.card_info(name);
         let none = || vec![text(t("card.no_info"))];
         let mut rows = card.map_or_else(none, |card| info_rows(&card));
-        rows.extend(hot_spot_rows(&app.source.hot_spots(name)));
         let env = app.source.environment(name);
         rows.extend(env.iter().flat_map(environment_rows));
         if let Some(versions) = app.source.versions(name) {
@@ -278,6 +278,16 @@ mod tests {
         let expected = [String::new(), t("card.head_hot_spots"), format!("src/a.rs {count}")];
         assert_eq!(lines, expected);
         assert!(hot_spot_rows(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_hot_spots_of_a_card_reach_its_rows() {
+        let card = sample_app().source.card_info("shop-bot").map(|mut card| {
+            card.hot_spots = vec![("src/a.rs".to_owned(), 7)];
+            info_rows(&card).iter().map(row_text).collect::<Vec<_>>()
+        });
+        let line = format!("src/a.rs {}", fill("card.hot_spot_changes", &[("count", "7")]));
+        assert_eq!(card.and_then(|mut lines| lines.pop()), Some(line));
     }
 
     #[test]
