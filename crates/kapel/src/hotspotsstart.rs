@@ -1,12 +1,13 @@
 //! The hot spots of a registered existing project, read from its history and recorded (R-111).
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use kapel_code::hotspots::{from_log_of, read_log};
+use kapel_code::hotspots::{from_log_of, log_command, read_log};
 use kapel_code::signsdata::{builtin_rust, parse_signs};
 use kapel_core::core::Core;
 use kapel_env::class::ElementKind;
@@ -21,6 +22,8 @@ use kapel_wire::inbox::{record_item, waiting_from_events};
 use kapel_wire::safetyheld::safety_nets_on;
 use kapel_wire::systemword::systems_from_journal;
 use kapel_word::{InboxItem, InboxKind};
+
+use crate::remoteclone::RemoteRepo;
 
 /// How many files are kept.
 const TOP: usize = 20;
@@ -43,6 +46,8 @@ struct History {
 /// The history reads of a running core, each on its own thread.
 #[derive(Default)]
 pub(crate) struct Reader {
+    /// The local config text that names the ssh devices; `None` reads that of this machine.
+    pub(crate) config: Option<String>,
     /// The projects whose read is running, succeeded or is already recorded: none of them is read again.
     seen: HashSet<String>,
     /// When each project whose read failed may be read again.
@@ -53,8 +58,8 @@ pub(crate) struct Reader {
 }
 
 impl Reader {
-    /// Records the reads that have ended and starts one for each existing project on this device that has no hot
-    /// spots yet; never waits for a read.
+    /// Records the reads that have ended and starts one for each existing project that has no hot spots
+    /// yet, on the device of its primary folder; never waits for a read.
     pub(crate) fn tick(&mut self, core: &mut Core) {
         self.tick_at(core, Instant::now());
     }
@@ -80,14 +85,29 @@ impl Reader {
                 continue;
             }
             let primary = project_folders(&card.name, events).map(|folders| folders.primary);
-            let Some(primary) = primary.filter(|primary| primary.device == "local") else {
+            let Some(primary) = primary else {
                 continue;
             };
+            let remote = (primary.device != "local").then(|| self.remote(&primary.device, &card.name, events));
             self.seen.insert(card.name.clone());
-            let folder = PathBuf::from(primary.folder);
-            self.running
-                .push((card.name, std::thread::spawn(move || read(&folder))));
+            let folder = primary.folder;
+            let thread = std::thread::spawn(move || match remote {
+                None => read(Path::new(&folder)),
+                Some(remote) => read_there(&*remote?, &folder),
+            });
+            self.running.push((card.name, thread));
         }
+    }
+
+    /// The connection to `device` for `project`, as the fleet has it.
+    fn remote(&self, device: &str, project: &str, events: &[Recorded]) -> Result<Arc<RemoteRepo>, String> {
+        let config = match &self.config {
+            Some(config) => config.clone(),
+            None => crate::localconfig::local_config_text(&|name| std::env::var(name).ok())?,
+        };
+        let mut fleet = crate::fleet::fleet(&config, events, project)?;
+        let remote = fleet.remove(device);
+        remote.ok_or_else(|| format!("device {device} is not connected"))
     }
 
     fn record_ended(&mut self, core: &mut Core, now: Instant) {
@@ -142,6 +162,25 @@ fn read(folder: &Path) -> Result<History, String> {
         return Err(format!("cannot read the commit: {}", error.trim()));
     }
     let commit = String::from_utf8_lossy(&head.stdout).trim().to_owned();
+    Ok(History { log, commit })
+}
+
+/// Like `read`, for a `folder` on the device of `remote`.
+fn read_there(remote: &RemoteRepo, folder: &str) -> Result<History, String> {
+    let run = |args: &[&str]| {
+        let output = remote.git(args, &[], b"")?;
+        if output.code == 0 {
+            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+        }
+        // What ssh prints may name the address, and the reason goes to the journal.
+        let device = remote.device.id.as_str();
+        Err(format!("git on device {device} failed with exit code {}", output.code))
+    };
+    let command = log_command();
+    let mut args = vec!["-C", folder];
+    args.extend(command.iter().map(String::as_str));
+    let log = run(&args)?;
+    let commit = run(&["-C", folder, "rev-parse", "HEAD"])?.trim().to_owned();
     Ok(History { log, commit })
 }
 
@@ -341,6 +380,50 @@ mod tests {
         let off = Value::Text("off".into());
         override_setting(&mut core, &name, &settings, "safety_nets", off, &Actor::Center, "test")?;
         assert!(!try_read(&mut reader, &mut core));
+        Ok(())
+    }
+
+    #[test]
+    fn a_remote_project_is_read_on_its_device_once_it_is_connected() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        let fixture = Fixture::new("hot-remote", LOCAL_SH);
+        std::fs::write(fixture.0.join("repo/\u{e9}.rs"), "one")?;
+        crate::remoteclone::core_git(&fixture.0.join("repo"), &["init", "-q"])?;
+        crate::remoteclone::core_git(&fixture.0.join("repo"), &["add", "-A"])?;
+        let head = fixture.commit();
+        let mut core = Core::open(&fixture.0.join("j.jsonl"))?;
+        let folder = fixture.0.join("repo").display().to_string();
+        crate::wire_register::register_at(&mut core, "demo", ProjectKind::Existing, "dev-a", folder)?;
+        let config = format!(
+            "[[ssh_device]]\nid = 'dev-a'\nuser = 'builder'\naddress = 'host.example'\nkey = '/k/test-key'\n\
+             ssh = '{}'\nroot = '/work'\nprojects = ['demo']\nenv_version = '0.1'\n",
+            fixture.0.join("ssh").display()
+        );
+        let mut reader = Reader {
+            config: Some(config),
+            ..Reader::default()
+        };
+        let start = Instant::now();
+        let finish = |reader: &mut Reader, core: &mut Core, now| {
+            reader.tick_at(core, now);
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !reader.running.is_empty() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+                reader.tick_at(core, now);
+            }
+        };
+        finish(&mut reader, &mut core, start);
+        assert_eq!(reader.failures.get("demo"), Some(&1));
+        let card = serde_json::json!({"os": "linux", "os_version": "6.1", "memory_mib": 4096, "cores": 8,
+            "cpu_model": "cpu-x", "programs": {}, "env_version": "0.1", "projects": ["demo"], "kind": "own"});
+        let id = kapel_device::DeviceId::new("dev-a").map_err(|e| format!("{e:?}"))?;
+        core.record(kapel_wire::device::device_event("device_added", &id, card))?;
+        finish(&mut reader, &mut core, start + RETRY);
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let data = events.find(|e| e.kind == HOT_SPOTS_FOUND).and_then(|e| e.data.clone());
+        let found: HotSpotsFound = serde_json::from_value(data.ok_or("no event")?)?;
+        let ranked: Vec<_> = found.spots.iter().map(|s| (s.path.as_str(), s.changes)).collect();
+        assert_eq!((ranked, found.commit), (vec![("\u{e9}.rs", 1)], head));
         Ok(())
     }
 
