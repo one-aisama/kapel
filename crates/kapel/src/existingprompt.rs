@@ -28,7 +28,7 @@ judgment = false
 outdated = false
 owner_view = false
 ```
-Your retelling is the recovered view that the owner confirms. For the stack, structure, skeleton and plan record what the repository already uses; the skeleton names its real build, linter and test commands."#
+Your retelling is the recovered view that the owner confirms. For the stack, structure, skeleton and plan record what the repository already uses; the skeleton names its real build, linter and test commands. The test command prints one line `test-outcome: <name> | pass` or `| fail` per test, so tests that fail today are recorded as known red; the code stays unchanged."#
     )
 }
 

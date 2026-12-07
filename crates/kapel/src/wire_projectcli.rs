@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::knownredstart::tell_start;
+use crate::knownredstart::{record_step_event, tell_start};
 use crate::localconfig::local_config_text;
 use crate::projectfiles::load_project_or;
 use crate::rulesortstart::tell_sorting;
@@ -104,7 +104,7 @@ pub fn step(journal: &Path, socket: &Path, project: &Path, step_name: &str, env:
             }
         };
         let name = event.project.clone();
-        core.record(event).map_err(|e| format!("{e:?}"))?;
+        record_step_event(core, event)?;
         let next = progress(&name, core.events_after(0)).next();
         Ok(format!(
             "step {} done; next {}",
