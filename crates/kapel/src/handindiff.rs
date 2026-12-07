@@ -7,6 +7,7 @@ use kapel_gate::mark::Fingerprint;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::codegate::TESTS_STEP;
 use kapel_wire::gatepath::{GateInput, diff_steps};
+use kapel_wire::sizegate::SIZE_STEP;
 use serde_json::json;
 
 use crate::recover::program_event;
@@ -67,7 +68,7 @@ impl DiffDesk {
                     text.push_str(&format!("- {finding}\n"));
                 }
                 // The size step records no findings, so its limit is said here.
-                if name == "unit size" {
+                if name == SIZE_STEP {
                     let limit = limits.unit_size_limit;
                     text.push_str(&format!("- the limit is {limit} added code lines\n"));
                 }
