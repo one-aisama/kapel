@@ -1,6 +1,6 @@
 //! The step keeper: records the template steps of creation sessions and sends the next one (R-109, R-124, R-010).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,6 +15,7 @@ use kapel_sessions::Registry;
 use sha2::{Digest, Sha256};
 
 use crate::basereviewrounds::STRUCTURE_FAILED;
+use crate::existingcommit::LeftOut;
 use crate::gatejob::SYSTEM_CHECK;
 use crate::gatenotice;
 use crate::host::Host;
@@ -46,6 +47,8 @@ pub struct StepKeeper {
     remote: Option<Arc<RemoteRepo>>,
     rebase: ViewRebase,
     announced: u32,
+    /// The sets of left-out paths already sent to a session.
+    left_told: HashSet<LeftOut>,
     taken_up: bool,
     /// The creation session found at the start that no process runs: it is continued once for its mail.
     lost: Option<String>,
@@ -67,6 +70,7 @@ impl StepKeeper {
             remote: None,
             rebase: ViewRebase::default(),
             announced: 0,
+            left_told: HashSet::new(),
             taken_up: false,
             lost: None,
             pause: RETRY_PAUSE,
@@ -239,10 +243,43 @@ impl StepKeeper {
         core.record(event).map(drop).map_err(|error| format!("{error:?}"))
     }
 
+    /// Tells the session once per set of paths what was not committed, and the owner which new files to remove (R-111).
+    fn tell_left_out(&mut self, core: &mut Core, project: &str, number: &str, left: LeftOut) {
+        let names: Vec<&str> = left.iter().map(|(path, _)| path.as_str()).collect();
+        let created: Vec<&str> = left
+            .iter()
+            .filter(|(_, new)| *new)
+            .map(|(path, _)| path.as_str())
+            .collect();
+        if !created.is_empty() {
+            let created = created.join(", ");
+            let id = format!("left-out/{project}/{:x}", Sha256::digest(&created));
+            let title = format!(
+                "An existing project's creation made new files; please remove them (the session has no shell): {created}"
+            );
+            gatenotice::raise(core, project, &id, &title, "creation");
+        }
+        let text = format!(
+            "an existing project's creation changes no code; not committed: {}; write modified files back as they were",
+            names.join(", ")
+        );
+        if self.left_told.insert(left) {
+            let session = self.sessions.entry(number.into()).or_default();
+            session.outbox.push(text);
+        }
+    }
+
     /// Applies what a finished attempt gave.
     fn returned(&mut self, core: &mut Core, project: &str, run: Running) -> Result<(), String> {
         let (number, step, words) = (run.number.clone(), run.step, run.words);
         let (tip, outcome) = run.join()?;
+        let outcome = match outcome {
+            Some(Attempt::LeftOut(left, inner)) => {
+                self.tell_left_out(core, project, &number, left);
+                Some(*inner)
+            }
+            other => other,
+        };
         let outcome = match outcome {
             Some(Attempt::Missing(tools, inner)) => {
                 record_missing_tools(core, project, &tools);
@@ -274,7 +311,7 @@ impl StepKeeper {
                     self.start(core.events_after(0), project, number);
                 }
             }
-            Some(Attempt::Done(_) | Attempt::Reviewed(..) | Attempt::Missing(..)) => {}
+            Some(Attempt::Done(_) | Attempt::Reviewed(..) | Attempt::Missing(..) | Attempt::LeftOut(..)) => {}
             // Nothing changed since the refusal and the turn has ended: the session is told it again.
             None => session.again(project, core.events_after(0)),
             Some(Attempt::NotWritten) => session.not_written(project, core.events_after(0), step),
@@ -364,6 +401,52 @@ mod tests {
         let events = core.events_after(0).iter();
         let items = events.filter(|r| r.event().kind == "inbox_item_added");
         assert_eq!(items.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn left_out_paths_are_told_to_the_session_and_the_owner_once() -> Result<(), Box<dyn std::error::Error>> {
+        use kapel_project::card::ProjectKind;
+        let dir = Dir::new("keeper-left-out")?;
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        std::fs::write(dir.0.join("source.rs"), "old")?;
+        crate::stepattempt::commit_folder(&dir.0, &[])?;
+        let mut core = Core::open(&dir.0.join(".git/keeper.jsonl"))?;
+        let who = serde_json::from_value(serde_json::json!({"role": "owner"}))?;
+        let registered = crate::wire_register::register_event(&[], "demo", ProjectKind::Existing, who)?;
+        core.record(registered.ok_or("registered")?.1)?;
+        let created =
+            serde_json::json!({"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}});
+        core.record(serde_json::from_value(created)?)?;
+        // The journal of the test folder is not a change of the session.
+        std::fs::write(dir.0.join(".git/info/exclude"), "journal.jsonl\n")?;
+        let host = Host::new()?;
+        let mut keeper = StepKeeper::new(dir.0.clone(), "claude".into(), Limiter::default());
+        let told = |keeper: &StepKeeper| {
+            let outbox = &keeper.sessions["creation-1"].outbox;
+            let of_left = outbox.iter().filter(|text| text.contains("not committed"));
+            of_left.cloned().collect::<Vec<_>>()
+        };
+        let file = dir.0.join(".kapel/template/description.toml");
+        std::fs::write(&file, "not = [valid")?;
+        turn(&mut keeper, &mut core, &host)?;
+        assert!(told(&keeper).is_empty());
+        assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        std::fs::write(dir.0.join("source.rs"), "new")?;
+        std::fs::write(dir.0.join("added.rs"), "new")?;
+        // Each changed description makes a new attempt with the same left-out paths.
+        for text in ["still = [bad", "again = [bad"] {
+            std::fs::write(&file, text)?;
+            assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::Description));
+        }
+        let message = "an existing project's creation changes no code; not committed: source.rs, added.rs; \
+                       write modified files back as they were";
+        assert_eq!(told(&keeper), [message]);
+        let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
+        assert_eq!(waiting.len(), 1);
+        let title = &waiting[0].title;
+        assert!(title.contains("remove") && title.contains("added.rs"), "{title}");
+        assert!(!title.contains("source.rs"), "{title}");
         Ok(())
     }
 
