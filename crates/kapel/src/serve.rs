@@ -265,6 +265,7 @@ impl Newcomers {
     pub fn tick(&mut self, core: &mut Core, served: &[Driver]) -> Vec<Driver> {
         let config = self.config.as_deref();
         crate::wire_register::apply_requests(core, &mut self.handled, config, &mut self.known_red);
+        self.hot_spots.config.clone_from(&self.config);
         self.hot_spots.tick(core);
         let count = registered(core.events_after(0));
         if count == std::mem::replace(&mut self.projects, count) {
