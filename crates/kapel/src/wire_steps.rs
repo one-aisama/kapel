@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crate::asvsgaps::{gaps, level_of, links};
 use crate::basereviewrounds::{STRUCTURE_FAILED, at_limit, failed_rounds, structure_failed_rounds};
+use crate::knownredstart::{STEP_RED, excuse_tests};
 use crate::projectfiles::{load_project_or, read_local};
 use crate::wire_basereview::{requirements_ask, review_journaled, structure_ask};
 use crate::wire_rebaseline::view_waiting;
@@ -396,7 +397,7 @@ pub(crate) fn record_step_journaled(
             let refused = |error: String| format!("step {} refused: {error}", step.label());
             let checks = skeleton_checks(project, events).map_err(|error| refused(error.to_string()))?;
             let signed = signed_languages(project, events);
-            let (skeleton, failed, notes) = run_skeleton(&files, &env.limiter, &checks, &signed, missing)?;
+            let (mut skeleton, failed, notes) = run_skeleton(&files, &env.limiter, &checks, &signed, missing)?;
             let notes: String = notes.iter().map(|note| format!("\n{note}")).collect();
             if !failed.is_empty() {
                 let (ids, problems) = (failed.join(", "), skeleton.problems());
@@ -404,6 +405,7 @@ pub(crate) fn record_step_journaled(
                     "skeleton checks not green: {ids}; {problems:?}{notes}"
                 )));
             }
+            let red = excuse_tests(&files, &env.limiter, events, &mut skeleton)?;
             let mut event = record(Evidence::Skeleton(&skeleton))
                 .map_err(|error| format!("{error}: {:?}{notes}", skeleton.problems()))?;
             let text = std::fs::read_to_string(files.repo.join(".kapel/template/skeleton.toml"))
@@ -415,6 +417,7 @@ pub(crate) fn record_step_journaled(
                 .collect();
             if let Some(data) = event.data.as_mut().and_then(serde_json::Value::as_object_mut) {
                 data.insert("gate_steps".into(), gate_steps.into());
+                data.extend(red.map(|red| (STEP_RED.to_owned(), red)));
             }
             Ok(event)
         }

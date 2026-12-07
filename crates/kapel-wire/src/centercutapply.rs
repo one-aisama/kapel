@@ -76,8 +76,13 @@ fn resolved(parts: &[Part], unit_check: &str) -> Result<Vec<Part>, ApplyError> {
 }
 
 /// How many of the project's cuts in a row led to the unit.
-pub(crate) fn cuts_in_a_row<'a>(events: &'a [Recorded], project: &str, mut unit: &'a str) -> usize {
-    let mut count = 0;
+pub(crate) fn cuts_in_a_row(events: &[Recorded], project: &str, unit: &str) -> usize {
+    cut_lineage(events, project, unit).len() - 1
+}
+
+/// The unit itself and every unit of the project it was cut from, nearest first.
+pub(crate) fn cut_lineage<'a>(events: &'a [Recorded], project: &str, mut unit: &'a str) -> Vec<&'a str> {
+    let mut line = vec![unit];
     // A cut is older than the cuts of its parts, so one pass from the newest event finds the line.
     let newest_first = events.iter().rev().map(Recorded::event);
     for event in newest_first.filter(|e| e.kind == "center_decision" && e.project == project) {
@@ -86,10 +91,11 @@ pub(crate) fn cuts_in_a_row<'a>(events: &'a [Recorded], project: &str, mut unit:
         if let Some(from) = &event.unit
             && ids.is_some_and(|ids| ids.iter().any(|id| id == unit))
         {
-            (unit, count) = (from, count + 1);
+            unit = from;
+            line.push(unit);
         }
     }
-    count
+    line
 }
 
 #[cfg(test)]

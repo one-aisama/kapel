@@ -19,7 +19,7 @@ fn author() -> Result<LifeAuthor, Refusal> {
         env: None,
         model: None,
     };
-    LifeAuthor::new(who).map_err(|e| Refusal::Refused(format!("{e:?}")))
+    LifeAuthor::new(who).map_err(|e| Refusal::Refused(e.to_string()))
 }
 
 fn finish(core: &Core, result: Result<(), LiveError>) -> Result<Done, Refusal> {
@@ -28,7 +28,7 @@ fn finish(core: &Core, result: Result<(), LiveError>) -> Result<Done, Refusal> {
             seq: core.events_after(0).last().map(|r| r.event().seq),
         }),
         Err(LiveError::Journal(e)) => Err(Refusal::Unavailable(e.to_string())),
-        Err(other) => Err(Refusal::Refused(format!("{other:?}"))),
+        Err(other) => Err(Refusal::Refused(other.to_string())),
     }
 }
 
@@ -127,7 +127,7 @@ mod tests {
         assert_eq!(archived.seq, core.events_after(0).last().map(|r| r.event().seq));
         let refused = archive(&mut core, "web");
         assert!(
-            matches!(&refused, Err(Refusal::Refused(r)) if r.contains("shop")),
+            matches!(&refused, Err(Refusal::Refused(r)) if r == "the system builds these projects: shop"),
             "{refused:?}"
         );
         drop(std::fs::remove_dir_all(&dir));

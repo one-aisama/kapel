@@ -11,6 +11,7 @@ pub fn osv_query_body(deps: &[Dep]) -> String {
             let ecosystem = match dep.eco {
                 Eco::Cargo => "crates.io",
                 Eco::PyPi => "PyPI",
+                Eco::Npm => "npm",
             };
             json!({
                 "package": {"name": dep.name, "ecosystem": ecosystem},
@@ -82,11 +83,16 @@ mod tests {
 
     #[test]
     fn query_body_names_ecosystems() {
-        let body = osv_query_body(&[dep(Eco::Cargo, "serde", "1.0.1"), dep(Eco::PyPi, "flask", "2.0")]);
+        let body = osv_query_body(&[
+            dep(Eco::Cargo, "serde", "1.0.1"),
+            dep(Eco::PyPi, "flask", "2.0"),
+            dep(Eco::Npm, "left-pad", "1.3.0"),
+        ]);
         let value: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(value["queries"][0]["package"]["ecosystem"], "crates.io");
         assert_eq!(value["queries"][1]["package"]["ecosystem"], "PyPI");
         assert_eq!(value["queries"][1]["version"], "2.0");
+        assert_eq!(value["queries"][2]["package"]["ecosystem"], "npm");
     }
 
     #[test]

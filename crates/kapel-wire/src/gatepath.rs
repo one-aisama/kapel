@@ -72,19 +72,14 @@ pub fn judging_signs(languages: Vec<LanguageSigns>) -> Vec<LanguageSigns> {
     }
 }
 
-/// Settles the unit by the mark of its commit over the required systems, made worse by the code
-/// checks of its real diff, size and formatting included; a diff or type signs that cannot be read
-/// settle nothing.
-pub fn settle_unit_gate(
+/// The code, size and format steps of the real diff of the unit's commit at `tip`, each recorded
+/// as a fact of the journal; no gate result and no verdict.
+pub fn diff_steps(
     core: &mut Core,
     input: &GateInput,
-    store: &OsResultStore,
-    settings: &Settings,
+    tip: &Fingerprint,
     limits: &kapel_plan::Settings,
-    verdict: &Verdict,
-) -> Result<CommitSettled, GatePathError> {
-    let tip = Fingerprint::of(input.commit, input.env_version);
-    let required = required_systems(settings)?;
+) -> Result<Vec<StepResult>, GatePathError> {
     let events = core.events_after(0);
     let (languages, change) = unit_judged_change(
         events,
@@ -97,7 +92,7 @@ pub fn settle_unit_gate(
     let signs = codegate::project_signs(input.repo, input.base, &languages)?;
     let judged = judging_signs(languages);
     let mut findings = codegate::find_weakenings(&change, &signs, &judged);
-    let reviewed = codegate::weakening_reviewed(core.events_after(0), input.project, input.unit, &tip);
+    let reviewed = codegate::weakening_reviewed(core.events_after(0), input.project, input.unit, tip);
     let on = codegate::weakening_check_on(core.events_after(0), input.project)?;
     let mut steps = if on {
         codegate::code_steps(&findings, reviewed)
@@ -129,6 +124,23 @@ pub fn settle_unit_gate(
     if !on {
         codegate::record_switched_off(core, input.project, input.unit, input.commit)?;
     }
+    Ok(steps)
+}
+
+/// Settles the unit by the mark of its commit over the required systems, made worse by the code
+/// checks of its real diff, size and formatting included; a diff or type signs that cannot be read
+/// settle nothing.
+pub fn settle_unit_gate(
+    core: &mut Core,
+    input: &GateInput,
+    store: &OsResultStore,
+    settings: &Settings,
+    limits: &kapel_plan::Settings,
+    verdict: &Verdict,
+) -> Result<CommitSettled, GatePathError> {
+    let tip = Fingerprint::of(input.commit, input.env_version);
+    let required = required_systems(settings)?;
+    let steps = diff_steps(core, input, &tip, limits)?;
     let mark = codegate::with_code_steps(&store.gate_mark(&tip, &required), &steps);
     settle_commit(core, input.project, input.unit, &mark, verdict, &tip).map_err(GatePathError::Move)
 }
@@ -361,6 +373,31 @@ mod tests {
         unit.back_to_gate()?;
         // The rejected review of the first settle does not turn the same commit into a fix round.
         unit.accept = true;
+        assert_eq!(unit.gate(0)?.2, json!([SIZE_STEP]));
+        assert_eq!(unit.size_records(), ["size_excess"]);
+        Ok(())
+    }
+
+    #[test]
+    fn diff_steps_alone_judge_the_size_and_a_later_settle_keeps_the_step() -> Outcome {
+        let mut unit = Unit::new("steps-alone")?;
+        unit.limits.unit_size_limit = 0;
+        let input = GateInput {
+            project: "demo",
+            unit: "U-1",
+            repo: &unit.repo,
+            base: &unit.base,
+            commit: &unit.tip,
+            env_version: "1",
+            parents: &[],
+        };
+        let before = unit.core.events_after(0).len();
+        let tip = Fingerprint::of(&unit.tip, "1");
+        let steps = diff_steps(&mut unit.core, &input, &tip, &unit.limits)?;
+        let size = steps.iter().find(|s| s.name == SIZE_STEP);
+        assert_eq!(size.and_then(|s| s.exit), Some(1));
+        let mut added = unit.core.events_after(0).iter().skip(before);
+        assert!(added.all(|r| ["code_check", "size_excess"].contains(&r.event().kind.as_str())));
         assert_eq!(unit.gate(0)?.2, json!([SIZE_STEP]));
         assert_eq!(unit.size_records(), ["size_excess"]);
         Ok(())

@@ -34818,7 +34818,7 @@ what = """In kapel-runs, new module pyuv.rs: given the folder, a deps folder in 
 id = "U-3150"
 item = "P-099"
 title = "Gate dependencies: venv and pip for a project without uv or without pyproject.toml"
-deps = ["U-3149"]
+deps = ["U-3176"]
 files = ["crates/kapel-runs/src/pylist.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-runs"
@@ -34848,7 +34848,7 @@ what = """Wire pyuv.rs and pylist.rs into the local gate (local.rs): a new close
 id = "U-3153"
 item = "P-099"
 title = "Gate prepare installs node_modules and the steps use them"
-deps = ["U-3151", "U-3152"]
+deps = ["U-3173", "U-3152"]
 files = ["crates/kapel-runs/src/local.rs"]
 size = 80
 check = "cargo test -p kapel-runs"
@@ -34878,7 +34878,7 @@ what = """The prepare of a remote Linux gate (kapel remoterun.rs prepare is a sh
 id = "U-3156"
 item = "P-099"
 title = "Remote Linux gate prepare installs node_modules"
-deps = ["U-3155", "U-3151"]
+deps = ["U-3155", "U-3173"]
 files = ["crates/kapel/src/remotedeps.rs", "crates/kapel/src/remoterun.rs"]
 size = 70
 check = "cargo test -p kapel"
@@ -35059,3 +35059,133 @@ files = ["crates/kapel-merge/src/releasekeep.rs", "crates/kapel-wire/src/release
 size = 90
 check = "cargo test -p kapel-merge -p kapel-wire -p kapel"
 what = """R-152. Review note. Keeping release files treats a failure to store them as passing by matching the start of an error text written in kapel-merge, so it breaks silently when the text changes. `store` gives an error with a kind: a passing write failure of the device (tried again later) apart from a refusal of the list of files itself, such as a clash or a link in the way (recorded as final). `run_release` of releaserun.rs, which calls `store`, passes the kind on, and wire_versions.rs matches the kind instead of the text. Test both kinds."""
+
+# ---------- cut of U-3151 by the center: over size: 169 added lines. U-3151 dropped; its draft is on unit/U-3151.
+
+[[unit]]
+id = "U-3172"
+item = "P-099"
+title = "node_modules into the project store: the install"
+deps = []
+files = ["crates/kapel-runs/src/npmdeps.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """New module npmdeps.rs of kapel-runs with install_deps(folder, deps_dir, host, deadline, run): when package.json declares dependencies or devDependencies, copy package.json and package-lock.json into deps_dir/node-<fingerprint> and run `npm ci --ignore-scripts --no-audit --no-fund --allow-git=none --allow-directory=none` there (`npm install` with the same flags without a lock), HOME = that folder; done mark; log tail on failure; return the node_modules folder; None when nothing is declared; symlinks refused. One fake-runner test (install once per manifest and lock, ci or install, log tail). Keep it under 150 added lines."""
+
+[[unit]]
+id = "U-3173"
+item = "P-099"
+title = "node_modules install: lock per folder and refusal tests"
+deps = ["U-3172"]
+files = ["crates/kapel-runs/src/npmdeps.rs"]
+size = 70
+check = "cargo test -p kapel-runs"
+what = """In npmdeps.rs: a file lock per install folder so concurrent gates do not install into one folder at once (if the first part has none), and the tests of the refusals (symlinked package.json, lock, deps folder or install folder; half made folder made again; no dependencies gives None)."""
+
+# ---------- units added by a sub-center for item P-093: SC-149: planning pass 1 item 4, the manifest of an existing Python project
+
+[[unit]]
+id = "U-3174"
+item = "P-093"
+title = "An existing project's requirements file or setup.py counts as its Python manifest"
+deps = ["U-3053"]
+files = ["crates/kapel/src/wire_skeleton.rs", "crates/kapel/src/wire_steps.rs"]
+size = 55
+check = "cargo test -p kapel wire_skeleton"
+what = """R-111: the creation session of an added existing project changes no code, so the Skeleton step must not ask it for a new manifest. For a project whose registry card is of kind Existing (the lookup wire_basereview.rs uses: registry(events), card.kind == ProjectKind::Existing), a requirements*.txt or setup.py at the root of the checked tip satisfies the python manifest check. A New project still needs pyproject.toml. Tests: an Existing project with requirements.txt only has no manifest failure; a New one with only requirements.txt still has it."""
+
+# ---------- cut of U-3149 by the center: over size: 178 added lines. U-3149 dropped; its draft is on unit/U-3149.
+
+[[unit]]
+id = "U-3175"
+item = "P-099"
+title = "uv sync into the project store: the module"
+deps = ["U-3148"]
+files = ["crates/kapel-runs/src/pyuv.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """New module pyuv.rs of kapel-runs: sync(folder, deps, host, deadline, run) -> Result<Option<PathBuf>, String> as in the draft, with the fake-runner test of command, failure, done mark and remake. Leave the symlink-refusal test and the real uv test to the next part. Under 150 added lines."""
+
+[[unit]]
+id = "U-3176"
+item = "P-099"
+title = "uv sync: symlink refusal and real uv tests"
+deps = ["U-3175"]
+files = ["crates/kapel-runs/src/pyuv.rs"]
+size = 50
+check = "cargo test -p kapel-runs"
+what = """Add to pyuv.rs the draft's symlink-refusal test and the real uv test with a local wheel (skipped with a note only if uv is absent from the path; look for uv also in the home's .local/bin so the gate runs it)."""
+
+# ---------- units added by a sub-center for item P-051: SC-160: planning pass 3 item 1, the program's diff checks run at hand-in, before the review
+
+[[unit]]
+id = "U-3177"
+item = "P-051"
+title = "R-050: one function judges the diff checks of a commit, for the gate and for hand-in"
+deps = []
+files = ["crates/kapel-wire/src/gatepath.rs", "crates/kapel-wire/src/codegate.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """In gatepath.rs move the part of settle_unit_gate that computes the diff steps (weakened tests, weakened types, traceability, unit size, formatting) and records the code_check events (also the switched-off ones) into one public function `diff_steps(core, input, tip, limits) -> Result<Vec<StepResult>, GatePathError>`; settle_unit_gate calls it and behaves as before. No duplicated logic. Make the step names the weakened-tests step uses public (codegate TESTS_STEP) so a caller can tell it apart. Test: diff_steps on a commit over the size limit gives a red 'unit size' step with no gate result and no verdict, and a settle of the same commit afterwards keeps that size step."""
+
+[[unit]]
+id = "U-3178"
+item = "P-051"
+title = "R-050: a signal ends an attempt red on its diff checks with no review"
+deps = []
+files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/gateresult.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Add Signal::DiffRed { unit, steps: Vec<StepResult>, commit, env_version } to the build loop. In its step (batched, like Gated): end the unit's open run Red through end_run (AtGate), record the gate_result of a mark made of these steps for Fingerprint::of(commit, env_version) (record_gate_result), move the unit back to Running as a red gate does, run counteract, answer NeedsCenter. No review_verdict is recorded (it would count as a failed review and open the size tolerance of a fix round). Put the function in gated.rs next to gated(). Tests: the unit is Running with no open run, a red gate_result names the failed step, no review_verdict, the unit counter counts one failure; a unit that is not running is refused."""
+
+[[unit]]
+id = "U-3179"
+item = "P-051"
+title = "R-050: what follows the diff checks of a handed-in commit"
+deps = ["U-3177", "U-3178"]
+files = ["crates/kapel/src/handindiff.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """New module crates/kapel/src/handindiff.rs. A small desk `DiffDesk` keeps the sessions that already got a diff red back. Its method takes core, the project name, a GateInput (kapel_wire::gatepath), the plan limits, the session number and whether the session is still open; it calls gatepath::diff_steps and answers: Pass (all green); SendBack(message naming the failed steps and their findings from the code_check events, asking to fix, commit all work and end the turn) for the first red of an open session; for a later red or a closed session: Red(Signal::DiffRed ..) when a step other than weakened tests is red, and Pass when only the weakened tests step is red (the separate review of R-054 judges those, so the reviewer must start). Checks that cannot be read give Pass with a line on stderr (the gate judges them). Unit tests on a small real repository for each answer."""
+
+[[unit]]
+id = "U-3180"
+item = "P-051"
+title = "R-050: a hand-in passes the diff checks before any review starts"
+deps = ["U-3179"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/tests/diff_handin.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Wire DiffDesk into feed.rs turn_ended, in the TurnEnd::HandIn branch after the refusal check and before the fast checks and the hand-in, for every project with or without a [fast] table. SendBack: send the message to the session and keep it open (like the fast checks). Red: push the DiffRed signal instead of HandedIn, so no reviewer and no gate start; the session is closed as usual. Pass: go on as before. Parents come from the plan item of the unit, limits from the plan settings. End-to-end test crates/kapel/tests/diff_handin.rs in the style of tests/fast_checks.rs but compact (at most 100 added lines): the PLAN sets a very small unit size limit, no [fast] table, the stand-in executor first commits a code file over the limit, then on the message naming 'unit size' amends to a small one; the journal shows no reviewer session before the second commit, and result_handed_in only for the second one."""
+
+# ---------- units added by a sub-center for item P-100: SC-159: edit units only from queued commits and after their origin (planning pass 3 items 2 and 3, R-051)
+
+[[unit]]
+id = "U-3181"
+item = "P-100"
+title = "Only a commit that enters the merge queue makes edit proposals"
+deps = ["U-3164"]
+files = ["crates/kapel-wire/src/gated.rs"]
+size = 70
+check = "cargo test -p kapel-wire gated"
+what = """gated() calls record_findings for every gated commit, whatever settle_unit_gate gave. Record the review findings only when the unit settled into the merge queue (CommitSettled::Settled(UnitStatus::InMergeQueue)). A commit with a red gate, a rejected review or one still waiting for a further system makes no edit_proposed, no project_note and no inbox item: the next commit is reviewed again. Test first (it must fail before the change): a red gate and a rejected review with FINDING lines record nothing; a queued commit still proposes."""
+
+[[unit]]
+id = "U-3182"
+item = "P-100"
+title = "An edit unit depends on its origin unit"
+deps = []
+files = ["crates/kapel-wire/src/centerplan.rs", "crates/kapel/tests/edit_fork.rs"]
+size = 60
+check = "cargo test -p kapel-wire centerplan"
+what = """add_unit in centerplan.rs adds the unit of a small edit with no dependencies, so it starts from a main without the origin unit's code. Give it exactly one dependency, its origin unit: the id before the last '-F<number>' of the edit unit id; an id without that form keeps no dependency. 'At once' of R-051 means at once after the origin merges. Check that the end-to-end test of edit units (crates/kapel/tests/edit_fork.rs, edit_converge.rs) still holds and adjust edit_fork.rs only if it expected an edit unit before its origin merged. Test first."""
+
+[[unit]]
+id = "U-3183"
+item = "P-100"
+title = "End to end: edit units come only from queued commits and start after the origin"
+deps = ["U-3181", "U-3182", "U-3165"]
+files = ["crates/kapel/tests/edit_converge.rs"]
+size = 90
+check = "cargo test -p kapel --test edit_converge"
+what = """Extend the end-to-end test of edit unit convergence: a red gate whose review has findings adds no edit unit; a green one adds an edit unit that is given out only after the origin unit has merged (R-051)."""

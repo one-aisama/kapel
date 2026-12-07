@@ -85,6 +85,13 @@ fn log_args() -> [String; 5] {
     ]
 }
 
+/// What git is given after `-C <repository>` to read the history, here or on a device.
+pub fn log_command() -> Vec<String> {
+    // Without it git quotes and escapes non-ASCII paths, which hides the extension.
+    let config = ["-c", "core.quotepath=false"].map(String::from);
+    config.into_iter().chain(log_args()).collect()
+}
+
 /// Runs `git log -n 2000 --name-only --pretty=format:` in the repository and returns its output.
 pub fn read_log(repo: &Path) -> Result<String, String> {
     if repo.to_string_lossy().starts_with('-') {
@@ -93,9 +100,7 @@ pub fn read_log(repo: &Path) -> Result<String, String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(repo)
-        // Without it git quotes and escapes non-ASCII paths, which hides the extension.
-        .args(["-c", "core.quotepath=false"])
-        .args(log_args())
+        .args(log_command())
         .output()
         .map_err(|error| format!("cannot run git: {error}"))?;
     if !output.status.success() {
