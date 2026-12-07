@@ -75,14 +75,7 @@ pub(crate) fn switched_off(
         .collect())
 }
 
-/// The enabled checks of the gate step that no setting switches off, in package order, of the current content of the system the
-/// unit was given out under; guards and rules are not gate steps. Empty when no give-out under a
-/// system was recorded.
-pub fn system_checks(project: &str, unit: &str, events: &[Recorded]) -> Result<Vec<SystemCheck>, SystemChecksError> {
-    system_checks_when(project, unit, events, &|_| false)
-}
-
-/// As `system_checks`, and a check that says `when: <key>` stays only when the project file at `base` has the key true.
+/// As `system_checks_when`, with the keys read from the project file at `base`.
 pub fn system_checks_at(
     project: &str,
     unit: &str,
@@ -93,7 +86,10 @@ pub fn system_checks_at(
     system_checks_when(project, unit, events, &|key| project_flag(repo, base, key))
 }
 
-/// As `system_checks`, with `flag` telling whether a project key is true.
+/// The enabled checks of the gate step that no setting switches off, in package order, of the current content of the system the
+/// unit was given out under; guards and rules are not gate steps. Empty when no give-out under a
+/// system was recorded.
+/// A check that says `when: <key>` stays only when `flag` tells that the project key is true.
 pub fn system_checks_when(
     project: &str,
     unit: &str,
@@ -236,11 +232,11 @@ mod tests {
             core.record(record)?;
         }
 
-        let got = system_checks("p", "U-1", core.events_after(0))?;
+        let got = system_checks_when("p", "U-1", core.events_after(0), &|_| false)?;
         let ids: Vec<&str> = got.iter().map(|check| check.id.as_str()).collect();
         assert_eq!(ids, ["named", "plain"]);
 
-        let error = system_checks("p", "U-2", core.events_after(0)).map_err(|error| error.to_string());
+        let error = system_checks_when("p", "U-2", core.events_after(0), &|_| false).map_err(|error| error.to_string());
         assert_eq!(
             error,
             Err("the scope of the check bad cannot be read: line 2: unknown step".to_string())
@@ -313,7 +309,7 @@ mod tests {
             who(Role::Owner),
         )?)?;
         let ids = |core: &Core, unit: &str| -> Result<Vec<(String, String)>, SystemChecksError> {
-            let checks = system_checks("p", unit, core.events_after(0))?;
+            let checks = system_checks_when("p", unit, core.events_after(0), &|_| false)?;
             Ok(checks.into_iter().map(|check| (check.id, check.script)).collect())
         };
         let want = |names: &[&str]| -> Vec<(String, String)> {
@@ -413,7 +409,7 @@ mod tests {
         let record = given_out_event("p", "U-1", core.events_after(0)).ok_or("no record")?;
         core.record(record)?;
         let ids = |core: &Core| -> Result<Vec<String>, SystemChecksError> {
-            let checks = system_checks("p", "U-1", core.events_after(0))?;
+            let checks = system_checks_when("p", "U-1", core.events_after(0), &|_| false)?;
             Ok(checks.into_iter().map(|check| check.id).collect())
         };
         assert_eq!(ids(&core)?, ["c-ui", "c-fmt", "c-ghost"]);
@@ -481,7 +477,9 @@ mod tests {
         let record = given_out_event("p", "U-1", core.events_after(0)).ok_or("no record")?;
         core.record(record)?;
         let script = |core: &Core| -> Result<String, SystemChecksError> {
-            Ok(system_checks("p", "U-1", core.events_after(0))?.remove(0).script)
+            Ok(system_checks_when("p", "U-1", core.events_after(0), &|_| false)?
+                .remove(0)
+                .script)
         };
         let first = "#!/bin/sh\n#kapel step: gate\nexport KAPEL_SETTING_DEPENDENCY_AUDIT=high\n";
         assert_eq!(script(&core)?, format!("{first}export KAPEL_SETTING_LIMIT=3\ntrue"));

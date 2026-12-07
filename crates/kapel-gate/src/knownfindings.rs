@@ -127,6 +127,9 @@ impl KnownFindings {
     }
 
     fn add(&mut self, key: Key, count: u32) {
+        if count == 0 {
+            return;
+        }
         let known = self.counts.entry(key).or_insert(0);
         *known = known.saturating_add(count);
     }
@@ -166,5 +169,42 @@ mod tests {
     fn output_without_a_finding_line_is_not_judgeable() {
         let judged = known().new_in("lint", "error: crashed\n");
         assert_eq!(judged, Judgement::NotJudgeable);
+    }
+
+    #[test]
+    fn a_finding_without_a_key_is_new() {
+        let output = "finding: B101 assert used\nfinding: - | B101 assert used\n";
+        let known = KnownFindings::from_outputs([("lint", output)]);
+        assert_eq!(known, KnownFindings::default());
+        assert_eq!(known.new_in("lint", output), Judgement::New(findings(output)));
+    }
+
+    #[test]
+    fn a_first_word_that_is_no_rule_id_makes_the_text_the_rule() {
+        for text in [
+            "unused import os",
+            "B assert used",
+            "101 assert used",
+            "B1x assert used",
+        ] {
+            let output = format!("finding: a.py:3 | {text}\n");
+            let rules: Vec<String> = keys("lint", &output).into_iter().map(|k| k.rule).collect();
+            assert_eq!(rules, [text]);
+        }
+    }
+
+    #[test]
+    fn the_flat_list_survives_a_serde_round_trip() -> Result<(), serde_json::Error> {
+        let text = serde_json::to_string(&known().entries())?;
+        let entries: Vec<Entry> = serde_json::from_str(&text)?;
+        assert_eq!(KnownFindings::from_entries(entries), known());
+        Ok(())
+    }
+
+    #[test]
+    fn an_entry_of_count_zero_is_not_kept() {
+        let mut entries = known().entries();
+        entries.iter_mut().for_each(|entry| entry.count = 0);
+        assert_eq!(KnownFindings::from_entries(entries), KnownFindings::default());
     }
 }

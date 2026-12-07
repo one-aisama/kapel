@@ -17,21 +17,23 @@ use kapel_wire::systemword::systems_from_journal;
 /// Time limit of a part when skeleton.toml has no `timeout`.
 const TIMEOUT_SECS: u64 = 600;
 
-/// The skeleton, the ids that are not green, the notes and the red outputs of one run.
-pub type SkeletonRun = (Skeleton, Vec<String>, Vec<String>, Vec<RedOutput>);
+/// The skeleton, the ids that are not green, the notes, the red outputs and the commit of one run.
+pub type SkeletonRun = (Skeleton, Vec<String>, Vec<String>, Vec<RedOutput>, String);
 
 /// Runs the parts named in .kapel/template/skeleton.toml (keys build, linter, tests and timeout in seconds), each in
 /// its own gate on a fresh clone of the tip of the main branch, so a red part does not hide the next ones. A blank
 /// command stays a missing part. The outcomes are read from exit codes only (R-058). After the parts the `checks` of
 /// the system run the same way (R-145); the ids of those not green are given with the skeleton, and so is
-/// `signs:<language>` for each declared language that has no test signs among `signed` (R-146). Last comes a note for
-/// each part or check that is not green, with the end of its output, and then the whole output of a red linter and of
-/// each red check (R-112).
+/// `signs:<language>` for each declared language that has no test signs among `signed` (R-146), and so is
+/// `manifest:python` for a Python tip without pyproject.toml (R-158); for an `existing` project a root
+/// requirements*.txt or setup.py is a manifest too (R-111). Last comes a note for each part or check that is
+/// not green, with the end of its output, and then the whole output of a red linter and of each red check (R-112).
 pub fn run_skeleton(
     files: &ProjectFiles,
     limiter: &Limiter,
     checks: &[SystemCheck],
     signed: &[String],
+    existing: bool,
     missing: &mut Vec<String>,
 ) -> Result<SkeletonRun, String> {
     let path = files.repo.join(".kapel/template/skeleton.toml");
@@ -55,8 +57,7 @@ pub fn run_skeleton(
             let (run, note, output) = run_part(files, limiter, &tip, (key, command), timeout, missing);
             notes.extend(note);
             if key == "linter" {
-                let id = key.to_owned();
-                linted = output.map(|output| RedOutput { id, output });
+                linted = output.map(|output| RedOutput { check: None, output });
             }
             run
         }))
@@ -72,8 +73,34 @@ pub fn run_skeleton(
             .into_iter()
             .map(|l| format!("signs:{l}")),
     );
+    if lacks_python_manifest(files, &tip, existing)? {
+        failed.push("manifest:python (pyproject.toml is missing)".to_owned());
+    }
     let red = linted.into_iter().chain(checked).collect();
-    Ok((skeleton, failed, notes, red))
+    Ok((skeleton, failed, notes, red, tip))
+}
+
+/// Whether the project is a Python one, by its languages or a tracked .py file, and `tip` has no root manifest:
+/// pyproject.toml, or for an `existing` project also requirements*.txt or setup.py. Without one
+/// static analysis and dependency checks would pass with nothing to analyse.
+fn lacks_python_manifest(files: &ProjectFiles, tip: &str, existing: bool) -> Result<bool, String> {
+    let mut git = std::process::Command::new("git");
+    git.arg("-C")
+        .arg(&files.repo)
+        .args(["ls-tree", "-r", "-z", "--name-only", tip]);
+    let output = git.output().map_err(|error| format!("cannot run git: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("git ls-tree {tip} failed: {}", stderr.trim()));
+    }
+    let names = || output.stdout.split(|byte| *byte == 0);
+    let declared = files.file.languages.iter().any(|l| l.eq_ignore_ascii_case("python"));
+    let python = declared || names().any(|name| name.ends_with(b".py"));
+    let old = |name: &[u8]| {
+        let listed = name.starts_with(b"requirements") && name.ends_with(b".txt") && !name.contains(&b'/');
+        listed || name == b"setup.py"
+    };
+    Ok(python && !names().any(|name| name == b"pyproject.toml" || (existing && old(name))))
 }
 
 /// The languages of the enabled signs elements of the project's current system.
@@ -159,7 +186,14 @@ pub(crate) mod tests {
         for (index, (commands, problems)) in cases.into_iter().enumerate() {
             let dir = Dir::new(&format!("skeleton-{index}"))?;
             commit_skeleton(&dir.0, commands)?;
-            let (skeleton, ..) = run_skeleton(&load_project(&dir.0)?, &Limiter::default(), &[], &[], &mut Vec::new())?;
+            let (skeleton, ..) = run_skeleton(
+                &load_project(&dir.0)?,
+                &Limiter::default(),
+                &[],
+                &[],
+                false,
+                &mut Vec::new(),
+            )?;
             assert_eq!(skeleton.problems(), problems, "{commands:?}");
         }
         Ok(())
@@ -168,6 +202,7 @@ pub(crate) mod tests {
     #[test]
     fn a_declared_language_without_signs_is_named_in_the_failed_ids() -> Outcome {
         let dir = Dir::new("skeleton-signs")?;
+        std::fs::write(dir.0.join("pyproject.toml"), "")?;
         commit_skeleton(&dir.0, ["true", "true", "true"])?;
         let mut files = load_project(&dir.0)?;
         files.file.languages = vec!["python".into(), "Rust".into()];
@@ -175,8 +210,63 @@ pub(crate) mod tests {
             (vec!["RUST".to_owned()], vec!["signs:python"]),
             (vec!["Python".into(), "rust".into()], vec![]),
         ] {
-            let (_, failed, ..) = run_skeleton(&files, &Limiter::default(), &[], &signed, &mut Vec::new())?;
+            let (_, failed, ..) = run_skeleton(&files, &Limiter::default(), &[], &signed, false, &mut Vec::new())?;
             assert_eq!(failed, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_python_tip_without_pyproject_toml_is_named_in_the_failed_ids() -> Outcome {
+        let refused = vec!["manifest:python (pyproject.toml is missing)"];
+        // The declared language, the files of the tip, and the failed ids.
+        let cases: [(&str, &[&str], Vec<&str>); 7] = [
+            ("PyThon", &[], refused.clone()),
+            ("PyThon", &["pyproject.toml"], vec![]),
+            ("rust", &["tool.py"], refused.clone()),
+            ("rust", &["tool.py", "pyproject.toml"], vec![]),
+            // Only the manifest at the root counts.
+            ("python", &["sub/pyproject.toml"], refused.clone()),
+            // A New project is not satisfied by the older manifests.
+            ("python", &["requirements.txt"], refused.clone()),
+            ("python", &["setup.py"], refused),
+        ];
+        for (index, (language, tracked, expected)) in cases.into_iter().enumerate() {
+            let dir = Dir::new(&format!("skeleton-manifest-{index}"))?;
+            std::fs::create_dir_all(dir.0.join("sub"))?;
+            for name in tracked {
+                std::fs::write(dir.0.join(name), "")?;
+            }
+            commit_skeleton(&dir.0, ["true", "true", "true"])?;
+            let mut files = load_project(&dir.0)?;
+            files.file.languages = vec![language.to_owned()];
+            let signed = [language.to_owned()];
+            let (_, failed, ..) = run_skeleton(&files, &Limiter::default(), &[], &signed, false, &mut Vec::new())?;
+            assert_eq!(failed, expected, "{language} {tracked:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_existing_project_counts_a_root_requirements_file_or_setup_py_as_its_manifest() -> Outcome {
+        // The file of the tip, and whether it is a manifest.
+        let cases = [
+            ("requirements.txt", true),
+            ("requirements-dev.txt", true),
+            ("setup.py", true),
+            ("sub/requirements.txt", false),
+            ("sub/setup.py", false),
+        ];
+        for (index, (name, counts)) in cases.into_iter().enumerate() {
+            let dir = Dir::new(&format!("skeleton-existing-{index}"))?;
+            std::fs::create_dir_all(dir.0.join("sub"))?;
+            std::fs::write(dir.0.join(name), "")?;
+            commit_skeleton(&dir.0, ["true", "true", "true"])?;
+            let mut files = load_project(&dir.0)?;
+            files.file.languages = vec!["python".to_owned()];
+            let signed = ["python".to_owned()];
+            let (_, failed, ..) = run_skeleton(&files, &Limiter::default(), &[], &signed, true, &mut Vec::new())?;
+            assert_eq!(failed.is_empty(), counts, "{name} {failed:?}");
         }
         Ok(())
     }
@@ -187,8 +277,8 @@ pub(crate) mod tests {
             id: id.to_owned(),
             script: script.to_owned(),
         };
-        let red = |id: &str, output: &str| RedOutput {
-            id: id.to_owned(),
+        let red = |id: Option<&str>, output: &str| RedOutput {
+            check: id.map(str::to_owned),
             output: output.to_owned(),
         };
         // Longer than a note holds, so a cut output is told apart.
@@ -201,9 +291,10 @@ pub(crate) mod tests {
             check("tool", "echo 'missing-tool: sample' > \"$KAPEL_TOOL_REPORT\"; exit 1"),
         ];
         let files = load_project(&dir.0)?;
-        let (_, failed, _, output) = run_skeleton(&files, &Limiter::default(), &checks, &[], &mut Vec::new())?;
+        let (_, failed, _, output, _) =
+            run_skeleton(&files, &Limiter::default(), &checks, &[], false, &mut Vec::new())?;
         assert_eq!(failed, ["bad", "tool"]);
-        assert_eq!(output, [red("linter", &long), red("bad", "bad\n")]);
+        assert_eq!(output, [red(None, &long), red(Some("bad"), "bad\n")]);
         Ok(())
     }
 }

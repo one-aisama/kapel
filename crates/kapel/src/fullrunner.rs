@@ -19,6 +19,7 @@ use kapel_wire::buildloop::Signal;
 use kapel_wire::fullrun::{
     FullRuns, fold, full_run_no_result, snapshot_green, snapshot_red, snapshot_taken, snapshot_unreproduced,
 };
+use kapel_wire::mergerun::still_stops_move;
 use kapel_wire::releasekeepwire::wanted;
 use kapel_wire::runevents::{last_full_run_ms, next_run_id, record_full_run_finished, record_full_run_started_on};
 use kapel_wire::settingslog::{device_loss_retries, settings_from_events};
@@ -30,6 +31,7 @@ use crate::fullrunjob::{commit_reverts, full_steps, reused, spawn_full_run};
 use crate::gaterun;
 use crate::localos::local_os;
 use crate::mergejob::{Checked, MergeAsk, Ran, Settled, merge_sandbox};
+use crate::mergestack::{tell, withdraw_notice};
 use crate::placer::Placer;
 use crate::redbisect::spawn_bisect;
 use crate::remoteclone::RemoteRepo;
@@ -85,6 +87,9 @@ pub struct FullRunner {
     rolling: Option<(String, String, Option<RunId>, JoinHandle<Ran>)>,
     /// Whether the revert check runs left open by the previous process are ended.
     swept: bool,
+    /// The unit, its guilty merge commit and the files of the checkout of main that stopped the
+    /// move of its revert.
+    dirty: Option<(String, String, Vec<String>)>,
     /// The devices a further try of a full run, of a bisection or of a rollback gate may run on (R-064).
     pub(crate) fleet: BTreeMap<String, Arc<RemoteRepo>>,
     /// The device pool capacity a further try is placed by (R-067).
@@ -190,7 +195,15 @@ impl FullRunner {
                 }
                 // A failed settle records `rollback_failed` itself.
                 Ok(ran) => match settle_rollback(core, ran, &unit) {
-                    Settled::Held(why) | Settled::Retry(why) | Settled::Dirty(why, _) => why,
+                    Settled::Held(why) | Settled::Retry(why) => why,
+                    // No failure: the revert waits for a clean checkout (R-041).
+                    Settled::Dirty(why, files) => {
+                        let data = json!({"reason": why, "files": &files});
+                        record(core, program_event(parts, "merge_blocked", &unit, data));
+                        tell(core, &parts.project.name, &files);
+                        self.dirty = Some((unit, change, files));
+                        return;
+                    }
                     Settled::Signals(_) | Settled::Left => return,
                 },
                 Err(_) => {
@@ -245,6 +258,19 @@ impl FullRunner {
                     }
                 }
             }
+        } else if let Some((unit, change, files)) = self.dirty.take() {
+            let name = &parts.project.name;
+            match still_stops_move(&parts.repo, &parts.project.main_branch, &files) {
+                Ok(false) => {
+                    withdraw_notice(core, name);
+                    self.revert(core, parts, runs, number, unit, change);
+                    return;
+                }
+                // Another user of the shared notice may have taken it back.
+                Ok(true) => tell(core, name, &files),
+                Err(error) => eprintln!("kapel: the checkout of main cannot be asked: {error}"),
+            }
+            self.dirty = Some((unit, change, files));
         } else if self.tried != Some(number) {
             self.tried = Some(number);
             let folder = parts.units.join(format!("bisect-{number}-{}", std::process::id()));
@@ -661,6 +687,7 @@ mod tests {
     use crate::mergejob::tests::Temp;
     use crate::runmirror::RunMirror;
     use kapel_journal::state::STATUS_KIND;
+    use kapel_wire::inbox::waiting_from_events;
     use std::time::Duration;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -1205,6 +1232,35 @@ mod tests {
             ("dev-a", RunOutcome::Green),
         ];
         assert_eq!(finished_runs(&core), ends.map(|(device, end)| (device.to_owned(), end)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_revert_refused_for_a_dirty_checkout_waits_and_moves_main_once_it_is_clean() -> Outcome {
+        let project = PROJECT.replace("test -f shared", "test ! -f unit.rs");
+        let (temp, parts, mut core) = merged("fullrun-rollback-dirty", &project, "exec \"$@\"")?;
+        let head = temp.git(&["rev-parse", "main"])?;
+        snapshot_red(&mut core, "demo", 1, &head, &["U-1".to_owned()])?;
+        std::fs::write(parts.repo.join("shared"), "owner edit")?;
+        let mut runner = FullRunner::default();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while of_kind(&core, "merge_blocked").is_empty() && Instant::now() < deadline {
+            assert!(runner.advance(&mut core, &parts).is_empty());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(runner.advance(&mut core, &parts).is_empty());
+        assert!(runner.rolling.is_none());
+        assert!(of_kind(&core, "rollback_failed").is_empty());
+        assert_eq!(of_kind(&core, "merge_blocked")[0]["files"], json!(["shared"]));
+        assert_eq!(of_kind(&core, "inbox_item_added").len(), 1);
+        assert_eq!(temp.git(&["rev-parse", "main"])?, head);
+        temp.git(&["checkout", "-q", "shared"])?;
+        while of_kind(&core, "fix_unit_needed").is_empty() && Instant::now() < deadline {
+            assert!(runner.advance(&mut core, &parts).is_empty());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_ne!(temp.git(&["rev-parse", "main"])?, head);
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
         Ok(())
     }
 

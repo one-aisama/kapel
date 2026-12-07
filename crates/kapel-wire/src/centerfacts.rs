@@ -1,7 +1,7 @@
 //! The task text of a center session: the preamble, the case, its unit, what the journal says and the answer format (R-091).
 
 use crate::centeranswer::ANSWER_FORMAT;
-use crate::centercase::{Case, CaseKind, dead_deps};
+use crate::centercase::{Case, CaseKind, dead_deps, fixed_conditions, latest_refusal};
 use crate::centerplan::with_cuts;
 use crate::checkcmd::device_programs;
 use crate::declaredvalue::effective_settings;
@@ -36,7 +36,7 @@ set withdraw_item true to ask to withdraw the item of this unit.
 ";
 
 /// The kinds of events about a unit that the center reads.
-const KINDS: [&str; 21] = [
+const KINDS: [&str; 22] = [
     "executor_question",
     "executor_question_answered",
     "gate_result",
@@ -55,6 +55,7 @@ const KINDS: [&str; 21] = [
     "inbox_item_answered",
     "cut_finer_due",
     "unit_stuck",
+    "stuck_facts",
     "view_redirected",
     "gate_step_output",
     "unit_held",
@@ -208,19 +209,45 @@ fn declined_part(events: &[Recorded], case: &Case) -> String {
     )
 }
 
-/// The dependency that was dropped or deferred behind a unit, and what to decide (R-031).
+/// The dead dependency behind a unit, and what to decide (R-031).
 fn dependency_part(events: &[Recorded], project: &str, plan: &PlanFile, case: &Case) -> String {
     if case.kind != CaseKind::DependencyDropped {
         return String::new();
     }
     let view = with_outcomes(&with_cuts(plan, events, project), events, project);
     let dead = dead_deps(events, project, &view, &case.unit).into_iter();
-    let names: Vec<String> = dead.filter(|(_, seq)| *seq == case.seq).map(|(dep, _)| dep).collect();
+    let (gone, broken): (Vec<_>, Vec<_>) = dead
+        .filter(|(_, seq, _)| *seq == case.seq)
+        .partition(|(_, _, fact)| *fact == "dropped or deferred");
+    let mut text = String::new();
+    if !gone.is_empty() {
+        let names: Vec<String> = gone.into_iter().map(|(dep, _, _)| dep).collect();
+        text += &format!(
+            "Unit {} waits for {}, which is dropped or deferred: it would stay blocked for ever.\n",
+            case.unit,
+            names.join(", ")
+        );
+    }
+    for (dep, _, fact) in broken {
+        text += &format!(
+            "Unit {} waits for {dep}: {fact}; it would stay blocked for ever.\n",
+            case.unit
+        );
+    }
+    text + "Decide: withdraw, cut or ask.\n"
+}
+
+/// The fixed conditions that the give-out check refused a unit for, and what to decide (R-035).
+fn refused_part(events: &[Recorded], project: &str, case: &Case) -> String {
+    if case.kind != CaseKind::GiveOutRefused {
+        return String::new();
+    }
+    let refused = latest_refusal(events, project, &case.unit);
+    let named = refused.map(fixed_conditions).unwrap_or_default().into_iter();
+    let lines: String = named.map(|(condition, why)| format!("{condition}: {why}\n")).collect();
     format!(
-        "Unit {} waits for {}, which is dropped or deferred: it would stay blocked for ever.\n\
-         Decide: withdraw, cut or ask.\n",
-        case.unit,
-        names.join(", ")
+        "Unit {} is not given out, and waiting cannot change this:\n{lines}Decide: cut, withdraw or ask.\n",
+        case.unit
     )
 }
 
@@ -337,6 +364,7 @@ pub fn case_prompt(
     text += &safety_net_part(events, case);
     text += &declined_part(events, case);
     text += &dependency_part(events, project, plan, case);
+    text += &refused_part(events, project, case);
     text += &counter_part(events, project);
     text += &quality_part(events, project);
     if let Some(said) = escalation(events, project, case) {

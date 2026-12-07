@@ -18,7 +18,8 @@ use kapel_wire::plan::plan_change_event;
 use serde_json::json;
 
 /// For an existing project: takes off `failed` each red check whose findings all have a key, and counts a red linter
-/// as passed (a unit gate judges it on the changed files). Gives the events to journal when the step passes: the
+/// as passed (a unit gate judges it on the changed files). Changes nothing when a check remains that refuses the step.
+/// `tip` is the commit the outputs were read at. Gives the events to journal when the step passes: the
 /// known findings and one plan item with parent R-112 for each (check, path) and for the linter.
 pub(crate) fn excuse(
     files: &ProjectFiles,
@@ -26,6 +27,7 @@ pub(crate) fn excuse(
     skeleton: &mut Skeleton,
     failed: &mut Vec<String>,
     outputs: &[RedOutput],
+    tip: &str,
 ) -> Vec<NewEvent> {
     let name = &files.file.name;
     let existing = registry(events)
@@ -35,18 +37,22 @@ pub(crate) fn excuse(
         return Vec::new();
     }
     let mut recorded = Vec::new();
-    failed.retain(|id| {
-        // The output of the linter comes first, so a check of the same name is found from the end.
-        let Some(red) = outputs.iter().rev().find(|red| &red.id == id) else {
+    let mut remaining = failed.clone();
+    remaining.retain(|id| {
+        let Some(red) = outputs.iter().find(|red| red.check.as_ref() == Some(id)) else {
             return true;
         };
         let found = findings(&red.output).len();
         let known = found > 0 && keys(id, &red.output).len() == found;
         if known {
-            recorded.push((id.as_str().to_owned(), red.output.as_str()));
+            recorded.push((id.clone(), red.output.as_str()));
         }
         !known
     });
+    if !remaining.is_empty() {
+        return Vec::new();
+    }
+    failed.clear();
     let known = KnownFindings::from_outputs(recorded.iter().map(|(id, output)| (id.as_str(), *output)));
     let entries = known.entries().into_iter();
     let places: BTreeSet<(String, String)> = entries.map(|entry| (entry.check, entry.path)).collect();
@@ -56,11 +62,15 @@ pub(crate) fn excuse(
         .collect();
     let mut drafts = Vec::new();
     if !titles.is_empty() {
-        drafts.push(findings_draft(name, &known));
+        let mut draft = findings_draft(name, &known);
+        if let Some(data) = &mut draft.data {
+            data[COMMIT] = json!(tip);
+        }
+        drafts.push(draft);
     }
     let linter = skeleton.linter.as_mut();
     if let Some(linter) = linter.filter(|run| run.outcome == Some(RunOutcome::Red))
-        && outputs.first().is_some_and(|red| red.id == "linter")
+        && outputs.iter().any(|red| red.check.is_none())
     {
         linter.outcome = Some(RunOutcome::Green);
         titles.push("linter".to_owned());
@@ -80,6 +90,21 @@ pub(crate) fn excuse(
     drafts.into_iter().map(new_event).collect()
 }
 
+/// Holds the commit of the known findings in the data of a [`NewEvent`], which has no field for it.
+const COMMIT: &str = "commit";
+
+/// The journal event of an event a step handed back; the known findings get their commit.
+pub(crate) fn event_of(mut new: NewEvent, seq: u64) -> Event {
+    let held = new
+        .data
+        .as_object_mut()
+        .filter(|_| new.kind == "known_findings_recorded");
+    let commit = held.and_then(|data| data.remove(COMMIT));
+    let mut event = new.into_event(seq);
+    event.commit = commit.and_then(|commit| commit.as_str().map(str::to_owned));
+    event
+}
+
 fn new_event(event: Event) -> NewEvent {
     NewEvent {
         kind: event.kind,
@@ -93,6 +118,8 @@ fn new_event(event: Event) -> NewEvent {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use super::event_of;
+    use crate::unitdirs::main_tip;
     use crate::wire_skeleton::tests::commit_skeleton;
     use crate::wire_steps::tests::skeleton_dir;
     use crate::wire_steps::{StepEnv, record_step_journaled};
@@ -107,16 +134,27 @@ mod tests {
 
     #[test]
     fn red_checks_and_linter_are_known_for_an_existing_project_only() -> Result<(), Box<dyn std::error::Error>> {
-        for (tag, kind) in [("old", ProjectKind::Existing), ("new", ProjectKind::New)] {
-            let check = Element {
-                id: "scan".into(),
+        let scan = "echo 'finding: a.py:3 | B101 assert used'; exit 1";
+        let cases = [
+            ("old", ProjectKind::Existing, "true"),
+            ("new", ProjectKind::New, "true"),
+            ("silent", ProjectKind::Existing, "echo failed; exit 1"),
+            ("keyless", ProjectKind::Existing, "echo 'finding: no place'; exit 1"),
+        ];
+        for (tag, kind, other) in cases {
+            let check = |(id, run): (&str, &str)| Element {
+                id: id.into(),
                 kind: ElementKind::Check,
                 class: Class::Quality,
                 topic: Topic::Other,
                 enabled: true,
-                text: "#kapel step: skeleton\necho 'finding: a.py:3 | B101 assert used'; exit 1".into(),
+                text: format!("#kapel step: skeleton\n{run}"),
             };
-            let (dir, events) = skeleton_dir(&format!("known-findings-{tag}"), kind, vec![check])?;
+            let (dir, events) = skeleton_dir(
+                &format!("known-findings-{tag}"),
+                kind,
+                [("scan", scan), ("other", other)].map(check).into(),
+            )?;
             commit_skeleton(&dir.0, ["true", "echo old; exit 1", "true"])?;
             let who = Who {
                 role: Role::Program,
@@ -132,8 +170,9 @@ mod tests {
             let mut journal = Vec::new();
             let to = (&mut journal, &mut Vec::new());
             let result = record_step_journaled(&dir.0, &events, who, Step::Skeleton, &env, to);
-            if kind == ProjectKind::New {
-                assert!(result.is_err_and(|error| error.contains("scan")));
+            if tag != "old" {
+                let refused = if other == "true" { "scan" } else { "other" };
+                assert!(result.is_err_and(|error| error.contains(refused) && error.contains("Red(Linter)")));
                 assert!(journal.is_empty());
                 continue;
             }
@@ -141,7 +180,9 @@ mod tests {
             let kinds: Vec<&str> = journal.iter().map(|event| event.kind.as_str()).collect();
             assert_eq!(kinds, ["known_findings_recorded", "plan_change", "plan_change"]);
             assert_eq!(journal[0].data["entries"][0]["path"], "a.py");
-            for (event, title) in journal[1..].iter().zip(["scan in a.py", "linter"]) {
+            let first = event_of(journal.remove(0), 1);
+            assert_eq!(first.commit, main_tip(&dir.0, "main"));
+            for (event, title) in journal.iter().zip(["scan in a.py", "linter"]) {
                 assert_eq!(event.data["parent"], json!(["R-112"]));
                 assert_eq!(event.data["title"], format!("Fix known red: {title}"));
             }

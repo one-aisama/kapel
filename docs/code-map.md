@@ -304,12 +304,13 @@
 | `crates/kapel-runs/src/parts.rs` | Splits a long suite into parts that each fit a time limit (R-071). |
 | `crates/kapel-runs/src/prepare.rs` | Gate prepare step: dependencies are downloaded outside the sandbox without project code (R-077). |
 | `crates/kapel-runs/src/pydeps.rs` | What a Python project declares as third-party dependencies, read as data (R-077, R-110). |
+| `crates/kapel-runs/src/pylist.rs` | Gate dependencies of a Python project without `uv` or `pyproject.toml`: a venv and an install of prebuilt packages (R-077, R-110). |
 | `crates/kapel-runs/src/pyreqs.rs` | The pip requirement list of a Python project, written from its declared lists (R-077, R-110). |
 | `crates/kapel-runs/src/pyuv.rs` | Gate dependencies of a Python project: `uv sync` of prebuilt packages into the project store (R-077, R-110). |
 | `crates/kapel-runs/src/run.rs` | Run kinds and strict requirements (R-065, R-069). |
 | `crates/kapel-runs/src/sandbox.rs` | Gate sandbox: the bubblewrap command with only the step's folders writable (R-077, R-053). |
 | `crates/kapel-runs/src/slotwait.rs` | A wait for a run slot is a list entry with a threshold (R-072). |
-| `crates/kapel-runs/src/stacktools.rs` | Stack tools: what of the device's Python tools a sandbox shows (R-077, R-053). |
+| `crates/kapel-runs/src/stacktools.rs` | Stack tools: what of the device's Python tools and node a sandbox shows (R-077, R-053, R-158). |
 | `crates/kapel-runs/src/store.rs` | Per-project store: the folders of one project on this device (R-077). |
 | `crates/kapel-runs/src/storeuse.rs` | Project store in use: the lock against removal and the last-use marks of its builds (R-077). |
 | `crates/kapel-runs/src/toolchain.rs` | The project's toolchain pin, read as data: rustup never sees the file (R-077). |
@@ -745,6 +746,7 @@
 | `crates/kapel/src/drive.rs` | Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091). |
 | `crates/kapel/src/dropped.rs` | The git branch and the sessions of a withdrawn unit are closed (R-047). |
 | `crates/kapel/src/envcheck.rs` | The environment package held on this device and the version check before work is given out. |
+| `crates/kapel/src/existingcommit.rs` | The program's commit of an existing project holds only the Kapel files (R-111). |
 | `crates/kapel/src/existingprompt.rs` | What the creation session of an added existing project is told first (R-111). |
 | `crates/kapel/src/fastdesk.rs` | The desk of pending fast checks by session: start, forget, and what follows an ended job (R-050). |
 | `crates/kapel/src/fastjob.rs` | The fast checks of a commit: the ask, the listed steps, their run on a fresh clone (R-050, R-052, R-053). |
@@ -853,7 +855,7 @@
 | `crates/kapel/src/runmirror.rs` | The run list mirrored from the run events of the journal (R-065, R-064, R-137). |
 | `crates/kapel/src/runneeds.rs` | The kind of a run, read strictly from the closed list, and the needs of a unit (R-065, R-067, R-069). |
 | `crates/kapel/src/runorder.rs` | Orders the waiting runs with a rule read from the settings at every call (R-066, R-072). |
-| `crates/kapel/src/runparts.rs` | A long suite is queued as parts of limited length; going parts are not interrupted (R-071, R-065). |
+| `crates/kapel/src/runparts.rs` | A long suite is split into parts of limited length, as the settings say (R-071, R-065). |
 | `crates/kapel/src/runplace.rs` | Placement of a waiting run on a device that fits, or the reason it waits (R-067, R-068, R-064). |
 | `crates/kapel/src/runwait.rs` | A wait of a queued run is journaled once with its reason, and the owner is asked for a missing device (R-068, R-072, R-017). |
 | `crates/kapel/src/seedfolder.rs` | The folder of a new project gets its files and a repository (R-142, R-023). |
@@ -889,6 +891,7 @@
 | `crates/kapel/src/systemturn.rs` | The end of a turn of a system session: the written system is saved, or the session is nudged once (R-011, R-136, R-010). |
 | `crates/kapel/src/systemwait.rs` | A handed-in unit waiting for a required system that no fleet device has asks the owner once (R-133, R-068). |
 | `crates/kapel/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
+| `crates/kapel/src/toolregate.rs` | After the owner's answer on a missing tool of a unit's gate, the gate runs again on the same commit (R-125). |
 | `crates/kapel/src/touched.rs` | The paths a handed-in commit changes, and the system checks that apply to them (R-145). |
 | `crates/kapel/src/transcript.rs` | The kept conversations of hosted sessions, held in memory and, with a folder, kept in files (R-125). |
 | `crates/kapel/src/tuicore.rs` | The core as `kapel tui` reaches it: connects when it answers and starts it detached (R-125, R-010). |
@@ -918,6 +921,6 @@
 | `crates/kapel/src/wire_settings.rs` | Rebuilds the settings from the journal, so that a recorded change reaches the running loop (R-106). |
 | `crates/kapel/src/wire_skeleton.rs` | The Skeleton step: build, linter and tests each run in the gate sandbox on a fresh clone of the main tip (R-110). |
 | `crates/kapel/src/wire_steps.rs` | Template step evidence read from the project folder and checked for the journal (R-109, R-023). |
-| `crates/kapel/src/wire_toolmiss.rs` | A tool a gate run reported as missing is journaled and told to the owner once per project. |
+| `crates/kapel/src/wire_toolmiss.rs` | A tool a gate run reported as missing is journaled and told to the owner once per owner answer. |
 | `crates/kapel/src/wire_versions.rs` | The head of a green snapshot gets its version number, and the owner's answer on a version is applied (R-080, R-081, R-082). |
 | `crates/kapel/src/wire_weakening.rs` | The separate review of weakened tests between the ordinary verdict and the Gated signal (R-054). |

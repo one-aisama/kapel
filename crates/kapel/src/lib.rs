@@ -40,6 +40,7 @@ pub mod devreturn;
 pub mod drive;
 mod dropped;
 pub mod envcheck;
+mod existingcommit;
 mod existingprompt;
 pub mod fastdesk;
 pub mod fastjob;
@@ -183,6 +184,7 @@ pub mod systemturn;
 mod systemwait;
 #[cfg(test)]
 mod testdir;
+pub mod toolregate;
 mod touched;
 pub mod transcript;
 pub mod tuicore;

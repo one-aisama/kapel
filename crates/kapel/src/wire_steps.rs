@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::asvsgaps::{gaps, level_of, links};
 use crate::basereviewrounds::{STRUCTURE_FAILED, at_limit, failed_rounds, structure_failed_rounds};
 use crate::knownredstart::{STEP_RED, excuse_tests};
-use crate::projectfiles::{load_project_or, read_local};
+use crate::projectfiles::{known_requirements, load_project_or, read_local};
 use crate::skeletonknown::excuse;
 use crate::wire_basereview::{requirements_ask, review_journaled, structure_ask};
 use crate::wire_rebaseline::view_waiting;
@@ -15,10 +15,13 @@ use crate::wire_skeleton::{run_skeleton, signed_languages};
 use kapel_env::class::{Class, ElementKind};
 use kapel_env::declared::Value;
 use kapel_journal::{Event, Recorded, Who};
+use kapel_model::UnitStatus;
 use kapel_model::outcome::RunOutcome;
-use kapel_plan::Unit;
+use kapel_plan::{Condition, GiveOutFacts, PlanFile, PlanIssue, RefusalKind, Unit, give_out_check, validate_plan};
+use kapel_project::card::ProjectKind;
 use kapel_project::description::Description;
 use kapel_project::projectsystem::current_system;
+use kapel_project::registry::registry;
 use kapel_project::retelling::Retelling;
 use kapel_project::skeletongate::derive_gate;
 use kapel_project::stack::StackRecord;
@@ -26,7 +29,8 @@ use kapel_project::stepcheck::Evidence;
 use kapel_project::steplog;
 use kapel_project::structure::Structure;
 use kapel_project::template::Step;
-use kapel_reqs::form;
+use kapel_reqs::doc::{self, Heading};
+use kapel_reqs::{form, recovered, tracegate};
 use kapel_runs::local::Limiter;
 use kapel_sessions::NewEvent;
 use kapel_wire::checkcmd::startable;
@@ -206,6 +210,68 @@ fn unordered_overlaps(units: &[Unit]) -> Vec<String> {
         }
     }
     refused
+}
+
+/// The requirement ids recovered from the code of a project of kind Existing; none for another project, and
+/// none when the file cannot be read, so each requirement then needs an item (R-111, R-113).
+fn recovered_ids(events: &[Recorded], project: &str, repo: &Path) -> Vec<String> {
+    let existing = registry(events)
+        .iter()
+        .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
+    if !existing {
+        return Vec::new();
+    }
+    let text = std::fs::read_to_string(repo.join(".kapel/recovered.toml")).unwrap_or_default();
+    let items = recovered::parse(&text).unwrap_or_default();
+    items.into_iter().map(|item| item.id).collect()
+}
+
+/// A line for each requirement checked by a test that is the parent of no plan item (R-023, R-149); the
+/// `recovered` ones need none.
+fn unplanned(requirements: &str, items: &[kapel_plan::Item], recovered: &[String]) -> Vec<String> {
+    let planned = |id: &str| items.iter().any(|item| item.parent.iter().any(|parent| parent == id));
+    let orphans: Vec<u32> = doc::parse(requirements)
+        .iter()
+        .filter_map(|block| match block.heading {
+            Heading::Requirement { number, .. } => Some(u32::from(number)),
+            Heading::Malformed(_) => None,
+        })
+        .filter(|number| {
+            let id = format!("R-{number:03}");
+            !planned(&id) && !recovered.contains(&id)
+        })
+        .collect();
+    // With no added test text every requirement checked by a test is lacking.
+    let tested = tracegate::lacking(requirements, &orphans, &[], "");
+    tested
+        .iter()
+        .map(|number| format!("R-{number:03} has no plan item"))
+        .collect()
+}
+
+/// A line for each give-out condition that refuses a unit now and would for ever (R-023, R-035).
+fn never_given_out(plan: &PlanFile, events: &[Recorded], project: &str, requirements: &str) -> Vec<String> {
+    let view = kapel_wire::planview::view(plan, events, project, &known_requirements(requirements));
+    // What changes with time is taken as met: dependencies done, a base to start from, the environment checked.
+    let facts = GiveOutFacts {
+        statuses: plan
+            .units
+            .iter()
+            .flat_map(|unit| &unit.deps)
+            .map(|dep| (dep.clone(), UnitStatus::Done))
+            .collect(),
+        base_tip: Some(String::new()),
+        env_version_checked: true,
+        known_requirements: view.linked,
+    };
+    plan.units
+        .iter()
+        .filter_map(|unit| give_out_check(plan, &unit.id, &facts).err())
+        .flatten()
+        // An unclear item is cleared later.
+        .filter(|refusal| refusal.kind != RefusalKind::Condition(Condition::Unclear))
+        .map(|refusal| refusal.reason.trim_end_matches('.').to_owned())
+        .collect()
 }
 
 /// The Base version and Structure steps start a review, and only when the step is the next one.
@@ -398,19 +464,24 @@ pub(crate) fn record_step_journaled(
             let refused = |error: String| format!("step {} refused: {error}", step.label());
             let checks = skeleton_checks(project, events).map_err(|error| refused(error.to_string()))?;
             let signed = signed_languages(project, events);
-            let (mut skeleton, mut failed, notes, outputs) =
-                run_skeleton(&files, &env.limiter, &checks, &signed, missing)?;
-            let known = excuse(&files, events, &mut skeleton, &mut failed, &outputs);
+            let existing = registry(events)
+                .iter()
+                .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
+            let (mut skeleton, mut failed, notes, outputs, tip) =
+                run_skeleton(&files, &env.limiter, &checks, &signed, existing, missing)?;
+            // A refusal tells the problems as the runs gave them, with nothing excused.
+            let ran = skeleton.clone();
+            let known = excuse(&files, events, &mut skeleton, &mut failed, &outputs, &tip);
             let notes: String = notes.iter().map(|note| format!("\n{note}")).collect();
             if !failed.is_empty() {
-                let (ids, problems) = (failed.join(", "), skeleton.problems());
+                let (ids, problems) = (failed.join(", "), ran.problems());
                 return Err(refused(format!(
                     "skeleton checks not green: {ids}; {problems:?}{notes}"
                 )));
             }
             let red = excuse_tests(&files, &env.limiter, events, &mut skeleton)?;
             let mut event = record(Evidence::Skeleton(&skeleton))
-                .map_err(|error| format!("{error}: {:?}{notes}", skeleton.problems()))?;
+                .map_err(|error| format!("{error}: {:?}{notes}", ran.problems()))?;
             let text = std::fs::read_to_string(files.repo.join(".kapel/template/skeleton.toml"))
                 .map_err(|error| error.to_string())?;
             let derived = derive_gate(&text).map_err(|error| refused(format!("{error:?}")))?;
@@ -438,12 +509,38 @@ pub(crate) fn record_step_journaled(
                 })
                 .collect();
             refused.extend(unordered_overlaps(&files.plan.units));
+            // Units behind such an issue would wait for ever (R-034, R-037).
+            let units = &files.plan.units;
+            refused.extend(
+                validate_plan(&files.plan, &[])
+                    .into_iter()
+                    .filter_map(|issue| match issue {
+                        PlanIssue::UnknownDependency { unit, dep } => {
+                            Some(format!("unit {unit}: dependency {dep} is not a unit of the plan"))
+                        }
+                        PlanIssue::DependencyCycle(id) => Some(format!("unit {id}: dependency cycle")),
+                        PlanIssue::DuplicateId(id) => {
+                            let unit = units.iter().any(|unit| unit.id == id);
+                            let kind = if unit { "unit" } else { "item" };
+                            Some(format!("{kind} {id}: duplicate id"))
+                        }
+                        _ => None,
+                    }),
+            );
             if !refused.is_empty() {
                 return Err(format!("step {} refused: {}", step.label(), refused.join("; ")));
             }
-            record(Evidence::Plan {
+            // After the step's own check: an empty plan or a step out of order is refused as such.
+            let event = record(Evidence::Plan {
                 items: files.plan.items.len(),
-            })
+            })?;
+            let recovered = recovered_ids(events, project, &files.repo);
+            let mut refused = unplanned(&files.requirements, &files.plan.items, &recovered);
+            refused.extend(never_given_out(&files.plan, events, project, &files.requirements));
+            if !refused.is_empty() {
+                return Err(format!("step {} refused: {}", step.label(), refused.join("; ")));
+            }
+            Ok(event)
         }
     }
 }
@@ -601,7 +698,7 @@ roles.reviewer = { model = "model-b", effort = "high" }"#,
         ),
         (
             "plan.toml",
-            "wave = 1\n[[item]]\nid = \"P-001\"\ntitle = \"list\"\nwave = 1",
+            "wave = 1\n[[item]]\nid = \"P-001\"\ntitle = \"list\"\nparent = [\"R-001\"]\nwave = 1",
         ),
         (
             "requirements.md",
@@ -823,6 +920,56 @@ decision = { owner = { option = 0 } }"#,
     }
 
     #[test]
+    fn a_tested_requirement_without_a_plan_item_refuses_the_plan_step() -> Outcome {
+        let mut dir = Dir::new("unplanned")?;
+        walk(&mut dir, Step::Plan)?;
+        let block = |id: &str, check: &str| format!("\n### {id} More\n- What: more\n- Check: {check}\n");
+        let more = [
+            block("R-002", "test: two"),
+            block("R-003", "inspection: look"),
+            block("R-004", "test: four"),
+        ];
+        std::fs::write(dir.0.join(FILES[2].0), format!("{}{}", FILES[2].1, more.concat()))?;
+        let error = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")).err();
+        assert_eq!(
+            error.as_deref(),
+            Some("step Plan refused: R-002 has no plan item; R-004 has no plan item")
+        );
+        let plan = FILES[1].1.replace("\"R-001\"", "\"R-001\", \"R-002\", \"R-004\"");
+        std::fs::write(dir.0.join(FILES[1].0), plan)?;
+        record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn plan_step_asks_no_item_for_a_recovered_requirement_of_an_existing_project() -> Outcome {
+        let recovered = "[[req]]\nid = \"R-001\"\ntext = \"t\"\nmark = \"confirmed\"\ncode = [\"a.rs\"]\n";
+        let more = format!("{}\n### R-002 More\n- What: more\n- Check: test: two\n", FILES[2].1);
+        let plan = FILES[1].1.replace("\"R-001\"", "\"R-002\"");
+        let refused = |id: &str| Some(format!("step Plan refused: {id} has no plan item"));
+        let cases = [
+            (ProjectKind::Existing, &plan, None),
+            (ProjectKind::New, &plan, refused("R-001")),
+            (ProjectKind::Existing, &FILES[1].1.to_owned(), refused("R-002")),
+        ];
+        for (index, (kind, plan, expected)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::of(&format!("recovered-{index}"), kind)?;
+            // The program added the project: only then the template runs for an existing one.
+            let created = serde_json::json!({"seq": 0, "kind": "project_created", "project": "demo", "who": who()});
+            dir.1.append(serde_json::from_value(created)?)?;
+            for step in Step::all().into_iter().take_while(|step| *step != Step::Plan) {
+                dir.1.append(step_event("demo", step, who()))?;
+            }
+            std::fs::write(dir.0.join(".kapel/recovered.toml"), recovered)?;
+            std::fs::write(dir.0.join(FILES[2].0), &more)?;
+            std::fs::write(dir.0.join(FILES[1].0), plan)?;
+            let error = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")).err();
+            assert_eq!(error, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_unit_check_in_prose_refuses_the_plan_step() -> Outcome {
         let mut dir = Dir::new("prose-check")?;
         walk(&mut dir, Step::Plan)?;
@@ -853,7 +1000,7 @@ decision = { owner = { option = 0 } }"#,
         let unit = |id: &str, file: &str, deps: &str| {
             format!(
                 "\n[[unit]]\nid = \"{id}\"\nitem = \"P-001\"\ntitle = \"add\"\nwhat = \"add\"\nsize = 10\n\
-                 files = [\"{file}\"]\ndeps = [{deps}]"
+                 files = [\"{file}\"]\ndeps = [{deps}]\ncheck = \"cargo test\""
             )
         };
         let step =
@@ -875,6 +1022,84 @@ decision = { owner = { option = 0 } }"#,
         );
         step(&dir, "\"U-001\"", "")??;
         step(&dir, "\"U-002\"", "\"U-001\"")??;
+        Ok(())
+    }
+
+    #[test]
+    fn plan_step_refuses_a_unit_that_could_never_be_given_out() -> Outcome {
+        let mut dir = Dir::new("never-given-out")?;
+        walk(&mut dir, Step::Plan)?;
+        let unit = |id: &str, item: &str, rest: &str| {
+            format!("\n[[unit]]\nid = \"{id}\"\nitem = \"{item}\"\ntitle = \"add\"\nwhat = \"add\"\n{rest}")
+        };
+        let good = "size = 10\nfiles = [\"a\"]\ncheck = \"cargo test\"";
+        let bad = [
+            unit("U-001", "P-001", &good.replace("10", "5000")),
+            unit("U-002", "P-001", "size = 10\nfiles = []"),
+            unit("U-003", "P-009", &good.replace("\"a\"", "\"c\"")),
+            unit(
+                "U-004",
+                "P-001",
+                &format!("{}\ncut = \"horizontal\"", good.replace("\"a\"", "\"d\"")),
+            ),
+        ];
+        std::fs::write(dir.0.join("plan.toml"), format!("{}{}", FILES[1].1, bad.concat()))?;
+        let error = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")).err();
+        let error = error.unwrap_or_default();
+        for expected in [
+            "Unit U-001 size 5000 is above the limit",
+            "Unit U-002 has no list of files",
+            "Unit U-002 has no way of checking",
+            "Unit U-003 has no link to a known requirement",
+            "Horizontal unit U-004 names no contract or stub",
+        ] {
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
+        // A dependency not yet done and an unclear item pass with time.
+        let plan = format!("{}\nunclear = true", FILES[1].1);
+        let later = [
+            unit("U-001", "P-001", good),
+            unit("U-002", "P-001", &format!("{good}\ndeps = [\"U-001\"]")),
+        ];
+        std::fs::write(dir.0.join("plan.toml"), format!("{plan}{}", later.concat()))?;
+        record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn plan_step_refuses_unknown_dependencies_cycles_and_duplicate_ids() -> Outcome {
+        let mut dir = Dir::new("bad-deps")?;
+        walk(&mut dir, Step::Plan)?;
+        let unit = |id: &str, file: &str, deps: &str| {
+            format!(
+                "\n[[unit]]\nid = \"{id}\"\nitem = \"P-001\"\ntitle = \"add\"\nwhat = \"add\"\nsize = 10\n\
+                 files = [\"{file}\"]\ndeps = [{deps}]\ncheck = \"cargo test\""
+            )
+        };
+        let cases = [
+            (
+                unit("U-003", "a", "\"P-002\""),
+                "unit U-003: dependency P-002 is not a unit of the plan",
+            ),
+            (
+                unit("U-001", "a", "\"U-002\"") + &unit("U-002", "b", "\"U-001\""),
+                "unit U-001: dependency cycle",
+            ),
+            (
+                unit("U-001", "a", "") + &unit("U-001", "b", ""),
+                "unit U-001: duplicate id",
+            ),
+        ];
+        for (units, expected) in cases {
+            std::fs::write(dir.0.join("plan.toml"), format!("{}{units}", FILES[1].1))?;
+            let error = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")).err();
+            let error = error.unwrap_or_default();
+            assert!(error.starts_with("step Plan refused: "), "{error}");
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
+        let valid = unit("U-001", "a", "") + &unit("U-002", "b", "\"U-001\"");
+        std::fs::write(dir.0.join("plan.toml"), format!("{}{valid}", FILES[1].1))?;
+        record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
         Ok(())
     }
 
@@ -1220,6 +1445,9 @@ decision = { owner = { option = 0 } }"#,
         ];
         for (index, (elements, passes)) in cases.into_iter().enumerate() {
             let (dir, events) = skeleton_dir(&format!("step-signs-{index}"), ProjectKind::New, elements)?;
+            // A Python tip needs its manifest to pass the step.
+            std::fs::write(dir.0.join("pyproject.toml"), "")?;
+            crate::wire_skeleton::tests::commit_skeleton(&dir.0, ["true", "true", "true"])?;
             let file = dir.0.join(".kapel/project.toml");
             let text = std::fs::read_to_string(&file)?;
             std::fs::write(&file, format!("languages = [\"python\", \"go\"]\n{text}"))?;
@@ -1228,6 +1456,21 @@ decision = { owner = { option = 0 } }"#,
             let error = error.unwrap_or_default();
             assert_eq!(error.contains("signs:go"), !passes, "{error}");
             assert!(!error.contains("signs:python"), "{error}");
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_an_existing_project_passes_the_skeleton_step_with_requirements_txt_alone() -> Outcome {
+        for (index, kind) in [ProjectKind::New, ProjectKind::Existing].into_iter().enumerate() {
+            let (dir, events) = skeleton_dir(&format!("step-manifest-{index}"), kind, vec![])?;
+            std::fs::write(dir.0.join("requirements.txt"), "")?;
+            std::fs::write(dir.0.join("tool.py"), "")?;
+            crate::wire_skeleton::tests::commit_skeleton(&dir.0, ["true", "true", "true"])?;
+            let error = record_step(&dir.0, &events, who(), Step::Skeleton, &env("claude")).err();
+            let error = error.unwrap_or_default();
+            assert_eq!(error.contains("manifest:python"), kind == ProjectKind::New, "{error}");
         }
         Ok(())
     }

@@ -8,13 +8,23 @@ use crate::safetynet::SAFETY_NET;
 use kapel_journal::{Event, Recorded, State, state::STATUS_KIND};
 use kapel_metrics::kind::{PLAN_CHANGE, RUN_FINISHED, RUN_QUEUED};
 use kapel_model::UnitStatus;
-use kapel_plan::{ItemOutcome, PlanFile};
+use kapel_plan::{GiveOutFacts, ItemOutcome, PlanFile, RefusalKind, give_out_check};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 /// The event kinds after which a session asks nothing any more.
 const SESSION_ENDS: [&str; 3] = ["session_result", "session_dropped", "session_start_rejected"];
+
+/// The give-out conditions that only a change of the plan lifts.
+const FIXED_CONDITIONS: [&str; 6] = [
+    "size",
+    "own_size_limit",
+    "file_list",
+    "check",
+    "requirement_link",
+    "contract_or_stub",
+];
 
 /// Why a unit waits for the center.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +55,8 @@ pub enum CaseKind {
     DeclinedVersion,
     /// A unit in the list behind a dependency that was dropped or deferred: it would wait for ever (R-031).
     DependencyDropped,
+    /// A unit in the list that the give-out check refuses for a condition that waiting cannot change (R-035).
+    GiveOutRefused,
 }
 
 impl CaseKind {
@@ -66,6 +78,7 @@ impl CaseKind {
             Self::SafetyNet => "safety_net",
             Self::DeclinedVersion => "declined_version",
             Self::DependencyDropped => "dependency_dropped",
+            Self::GiveOutRefused => "give_out_refused",
         }
     }
 }
@@ -106,14 +119,20 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
         });
         let behind = || {
             let dead = dead_deps(events, project, &known, &u.id).into_iter();
-            let mut cases = dead.map(|(_, seq)| Case {
+            let mut cases = dead.map(|(_, seq, _)| Case {
                 unit: u.id.clone(),
                 kind: CaseKind::DependencyDropped,
                 seq,
             });
             cases.find(|case| !handled(case))
         };
-        first.or_else(behind).or_else(|| {
+        let refused = || {
+            let status = state.status_in(project, &u.id);
+            let listed = matches!(status, Some(UnitStatus::InList | UnitStatus::WaitsSlot));
+            let case = listed.then(|| refused_case(events, project, &view, &u.id)).flatten();
+            case.filter(|case| !handled(case))
+        };
+        first.or_else(behind).or_else(refused).or_else(|| {
             let mut own = no_rules.iter().filter(|case| case.unit == u.id);
             own.find(|case| !handled(case)).cloned()
         })
@@ -201,9 +220,16 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
         .collect()
 }
 
-/// The dependencies that keep a unit in the list for ever, each with the seq of the event that dropped it or
-/// deferred its item; `plan` has the cuts applied, so that a cut dependency stands as its last part (R-031).
-pub(crate) fn dead_deps(events: &[Recorded], project: &str, plan: &PlanFile, unit: &str) -> Vec<(String, u64)> {
+/// The dependencies that keep a unit in the list for ever, each with the seq of the event that made it so and
+/// the fact about it; `plan` has the cuts applied, so that a cut dependency stands as its last part (R-031).
+/// An unknown dependency or a cycle has the latest seq of the plan change that added it to the unit, of the
+/// removal of the dependency and of the last wait on the unit or on it, else 0: a new dead one is a new case.
+pub(crate) fn dead_deps(
+    events: &[Recorded],
+    project: &str,
+    plan: &PlanFile,
+    unit: &str,
+) -> Vec<(String, u64, &'static str)> {
     let state = State::from_events(events);
     // As in give-out: a deferral holds back only a unit that still waits.
     let waiting = |id: &str| {
@@ -215,7 +241,43 @@ pub(crate) fn dead_deps(events: &[Recorded], project: &str, plan: &PlanFile, uni
     let Some(own) = plan.units.iter().find(|u| u.id == unit).filter(|_| waiting(unit)) else {
         return Vec::new();
     };
+    // Whether the waiting units lead from the dependency back to itself.
+    let cyclic = |start: &str| {
+        let mut seen = HashSet::new();
+        let mut open = vec![start];
+        while let Some(id) = open.pop() {
+            let found = plan.units.iter().find(|u| u.id == id).filter(|_| waiting(id));
+            for next in found.iter().flat_map(|u| &u.deps) {
+                if next == start {
+                    return true;
+                }
+                if seen.insert(next) {
+                    open.push(next);
+                }
+            }
+        }
+        false
+    };
+    let waited = |dep: &str| {
+        let seq = last_seq(events, |e| {
+            let about = e.unit.as_deref().is_some_and(|u| u == unit || u == dep);
+            let wait = e.data.as_ref().is_some_and(|d| d["outcome"] == "wait");
+            e.kind == "center_decision" && e.project == project && about && wait
+        });
+        let removed = last_seq(events, |e| {
+            let gone = e.data.as_ref().is_some_and(|d| d["change"] == "removed");
+            e.kind == PLAN_CHANGE && e.project == project && e.unit.as_deref() == Some(dep) && gone
+        });
+        seq.max(removed).max(added(events, project, unit, dep)).unwrap_or(0)
+    };
     let dead = own.deps.iter().filter_map(|dep| {
+        let unknown = state.status_in(project, dep).is_none() && !plan.units.iter().any(|u| u.id == *dep);
+        if unknown {
+            return Some((dep.clone(), waited(dep), "unknown dependency"));
+        }
+        if cyclic(dep) {
+            return Some((dep.clone(), waited(dep), "dependency cycle"));
+        }
         let seq = match state.status_in(project, dep) {
             Some(UnitStatus::Done | UnitStatus::Merged) => None,
             Some(UnitStatus::Dropped) => last_seq(events, |e| {
@@ -228,9 +290,20 @@ pub(crate) fn dead_deps(events: &[Recorded], project: &str, plan: &PlanFile, uni
             }
             _ => None,
         };
-        Some((dep.clone(), seq?))
+        Some((dep.clone(), seq?, "dropped or deferred"))
     });
     dead.collect()
+}
+
+/// The seq of the plan change since which the unit's entry has listed the dependency without a break.
+fn added(events: &[Recorded], project: &str, unit: &str, dep: &str) -> Option<u64> {
+    let changes = events.iter().map(Recorded::event);
+    let changes = changes.filter(|e| e.kind == PLAN_CHANGE && e.project == project && e.unit.as_deref() == Some(unit));
+    changes.fold(None, |since, e| {
+        let deps = e.data.as_ref().and_then(|d| d["entry"]["deps"].as_array());
+        let listed = deps.is_some_and(|deps| deps.iter().any(|d| d == dep));
+        listed.then(|| since.unwrap_or(e.seq))
+    })
 }
 
 /// The seq of the outcome that holds the item deferred; as in give-out, any later outcome lifts it.
@@ -243,6 +316,71 @@ fn deferral(events: &[Recorded], project: &str, item: &str) -> Option<u64> {
         ours.then_some((outcome, e.seq))
     });
     latest.filter(|(o, _)| *o == ItemOutcome::Defer).map(|(_, seq)| seq)
+}
+
+/// The conditions of a give-out refusal that waiting cannot change, each with its recorded reason.
+pub(crate) fn fixed_conditions(e: &Event) -> BTreeMap<&str, &str> {
+    let list = |key| e.data.as_ref().and_then(|d| d.get(key)).and_then(Value::as_array);
+    let named = list("conditions").into_iter().flatten();
+    let pairs = named.zip(list("reasons").into_iter().flatten());
+    let texts = pairs.filter_map(|(c, why)| Some((c.as_str()?, why.as_str()?)));
+    texts.filter(|(c, _)| FIXED_CONDITIONS.contains(c)).collect()
+}
+
+/// The unit's latest give-out refusal.
+pub(crate) fn latest_refusal<'a>(events: &'a [Recorded], project: &str, unit: &str) -> Option<&'a Event> {
+    let mut back = events.iter().rev().map(Recorded::event);
+    back.find(|e| e.kind == "give_out_refused" && e.project == project && e.unit.as_deref() == Some(unit))
+}
+
+/// Whether the refusal is still true: no later plan change touched the unit or its item, or one of its
+/// fixed conditions holds in the plan view.
+fn still_holds(events: &[Recorded], project: &str, view: &PlanFile, unit: &str, refusal: &Event) -> bool {
+    let Some(own) = view.units.iter().find(|u| u.id == unit) else {
+        return true;
+    };
+    let changed = |e: &Event, id: &str| e.kind == PLAN_CHANGE && e.project == project && e.unit.as_deref() == Some(id);
+    let mut later = events.iter().map(Recorded::event).filter(|e| e.seq > refusal.seq);
+    if !later.any(|e| changed(e, unit) || changed(e, &own.item)) {
+        return true;
+    }
+    // The view does not know the requirements: a missing link holds while the item names the same parents.
+    let item = view.items.iter().find(|i| i.id == own.item);
+    let parents = item.map(|i| i.parent.as_slice()).unwrap_or_default();
+    let mut earlier = events.iter().rev().map(Recorded::event).filter(|e| e.seq < refusal.seq);
+    let before = earlier.find(|e| changed(e, &own.item));
+    let before = before.and_then(|e| Vec::<String>::deserialize(&e.data.as_ref()?["parent"]).ok());
+    let unlinked = parents.is_empty() || before.is_some_and(|b| b == parents);
+    let facts = GiveOutFacts {
+        known_requirements: if unlinked { Vec::new() } else { parents.to_vec() },
+        ..GiveOutFacts::default()
+    };
+    let violated = give_out_check(view, unit, &facts).err().unwrap_or_default();
+    let recorded = fixed_conditions(refusal);
+    violated
+        .iter()
+        .any(|r| matches!(r.kind, RefusalKind::Condition(c) if recorded.contains_key(c.as_str())))
+}
+
+/// The case of the unit's latest refusal while it holds, handled or not; its seq is that of the first refusal
+/// with the same set of fixed conditions, so one set makes one case.
+fn refused_case(events: &[Recorded], project: &str, view: &PlanFile, unit: &str) -> Option<Case> {
+    let ours = events
+        .iter()
+        .map(Recorded::event)
+        .filter(|e| e.kind == "give_out_refused" && e.project == project && e.unit.as_deref() == Some(unit));
+    let set = |e| fixed_conditions(e).into_keys().collect::<Vec<_>>();
+    let latest = latest_refusal(events, project, unit)?;
+    let now = set(latest);
+    if !still_holds(events, project, view, unit, latest) {
+        return None;
+    }
+    let first = ours.clone().find(|e| !now.is_empty() && set(e) == now)?;
+    Some(Case {
+        unit: unit.to_string(),
+        kind: CaseKind::GiveOutRefused,
+        seq: first.seq,
+    })
 }
 
 /// For each tool, its first request under no rule in a unit of the plan, handled or not (R-006).
@@ -373,7 +511,10 @@ fn last_seq(events: &[Recorded], wanted: impl Fn(&Event) -> bool) -> Option<u64>
 mod tests {
     use super::*;
     use crate::base::draft_in;
+    use crate::centeranswer::Part;
+    use crate::centercutapply::apply_cut;
     use crate::centerfacts::case_prompt;
+    use crate::planjournal::record_plan_file;
     use crate::runevents::{record_run_finished, record_run_queued, record_run_started};
     use crate::status::{record_move_in, status_event_in};
     use crate::testdir::TestDir;
@@ -837,6 +978,149 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-2','U-3']},
         let late = json!({"item": "Q", "outcome": "defer"});
         note(&mut core, "item_outcome", "kapel", "", late)?;
         assert!(found(&core).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn an_unknown_dependency_or_a_cycle_is_a_case_but_a_cut_dependency_is_not() -> R {
+        let (_dir, mut core) = journal("dependency-unknown")?;
+        let text = "wave=1
+unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-9']},\
+{id='U-2',item='P',title='t',what='w',files=[],size=1,deps=['U-3']},\
+{id='U-3',item='P',title='t',what='w',files=[],size=1,deps=['U-2']},\
+{id='U-4',item='P',title='t',what='w',files=[],size=1,deps=['U-5']},\
+{id='U-5',item='P',title='t',what='w',files=[],size=1}]";
+        let plan = parse_plan(text).map_err(|e| format!("{e:?}"))?;
+        let part = json!({"title": "t", "what": "w", "files": [], "size": 1, "check": "c"});
+        let cut = json!({"outcome": "cut", "ids": ["U-5-1"], "parts": [part]});
+        note(&mut core, "center_decision", "kapel", "U-5", cut)?;
+        let found = open_cases(core.events_after(0), "kapel", &plan);
+        let units: Vec<&str> = found.iter().map(|c| c.unit.as_str()).collect();
+        assert_eq!(units, ["U-1", "U-2", "U-3"]);
+        let facts = [
+            "U-9: unknown dependency",
+            "U-3: dependency cycle",
+            "U-2: dependency cycle",
+        ];
+        for (case, fact) in found.iter().zip(facts) {
+            assert_eq!(case.kind, CaseKind::DependencyDropped);
+            let prompt = case_prompt(core.events_after(0), "kapel", &plan, case, &[], "/code");
+            assert!(prompt.contains(fact), "{prompt}");
+        }
+        // A cycle through a unit that already runs will end.
+        moves(&mut core, "U-3", &[InList, Running])?;
+        let left = open_cases(core.events_after(0), "kapel", &plan);
+        assert!(left.iter().all(|c| c.unit == "U-1"), "{left:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn each_new_unknown_dependency_is_a_new_case() -> R {
+        let (_dir, mut core) = journal("dependency-second")?;
+        let plan = |deps: &str, title: &str| {
+            let unit = format!("id='U-1',item='P',title='{title}',what='w',files=[],size=1,deps=[{deps}]");
+            parse_plan(&format!("wave=1\nunit=[{{{unit}}}]")).map_err(|e| format!("{e:?}"))
+        };
+        for (deps, dep) in [("'U-9'", "U-9"), ("'U-9','U-8'", "U-8")] {
+            let changed = plan(deps, "t")?;
+            record_plan_file(&mut core, "kapel", &changed)?;
+            let found = open_cases(core.events_after(0), "kapel", &changed);
+            let [case] = found.as_slice() else {
+                return Err(format!("{dep}: {found:?}").into());
+            };
+            let prompt = case_prompt(core.events_after(0), "kapel", &changed, case, &[], "/code");
+            assert!(prompt.contains(&format!("{dep}: unknown dependency")), "{prompt}");
+            let mut decided = draft_in("kapel", "center_decision", Role::Center, Some("U-1"), json!({}));
+            decided.cause = Some(case.seq);
+            core.record(decided)?;
+            // Another change of the entry does not make the dependency new.
+            let retitled = plan(deps, "other")?;
+            record_plan_file(&mut core, "kapel", &retitled)?;
+            assert_eq!(open_cases(core.events_after(0), "kapel", &retitled), []);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_refused_for_a_fixed_condition_is_one_case_per_set_and_can_be_cut() -> R {
+        let (_dir, mut core) = journal("giveout")?;
+        let text = "wave=1\nunit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,check='cargo test'}]";
+        let plan = parse_plan(text).map_err(|e| format!("{e:?}"))?;
+        let found = |core: &Core| open_cases(core.events_after(0), "kapel", &plan);
+        let refuse = |core: &mut Core, conditions: &[&str]| {
+            let reasons: Vec<String> = conditions.iter().map(|c| format!("why {c}")).collect();
+            let data = json!({"conditions": conditions, "reasons": reasons});
+            note(core, "give_out_refused", "kapel", "U-1", data)
+        };
+        let decide = |core: &mut Core, seq| -> R {
+            let mut event = draft_in("kapel", "center_decision", Role::Center, Some("U-1"), json!({}));
+            event.cause = Some(seq);
+            core.record(event)?;
+            Ok(())
+        };
+        moves(&mut core, "U-1", &[InList])?;
+        refuse(&mut core, &["own_base", "unclear", "env_version"])?;
+        assert!(found(&core).is_empty());
+        let size = refuse(&mut core, &["size", "own_base"])?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::GiveOutRefused,
+            seq: size,
+        };
+        assert_eq!(found(&core), std::slice::from_ref(&case));
+        let facts = case_prompt(core.events_after(0), "kapel", &plan, &case, &[], "/code");
+        assert!(facts.contains("size: why size\n"), "{facts}");
+        assert!(facts.contains("cut, withdraw or ask"), "{facts}");
+        assert!(!facts.contains("why own_base"), "{facts}");
+        decide(&mut core, size)?;
+        refuse(&mut core, &["size", "unclear"])?;
+        assert!(found(&core).is_empty());
+        let more = refuse(&mut core, &["size", "file_list"])?;
+        assert_eq!(
+            found(&core),
+            [Case {
+                seq: more,
+                ..case.clone()
+            }]
+        );
+        let part = json!({"title": "t", "what": "w", "files": ["a.rs"], "size": 1, "check": ""});
+        let parts: Vec<Part> = serde_json::from_value(json!([part, part]))?;
+        let case = Case { seq: more, ..case };
+        apply_cut(&mut core, "kapel", "s", &plan, &case, "too big", &parts).map_err(|e| format!("{e:?}"))?;
+        assert!(found(&core).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_lifted_refusal_opens_no_case_and_the_facts_give_the_latest_reasons() -> R {
+        let (_dir, mut core) = journal("giveout-lifted")?;
+        let plan = |size: u32, parent: &str| {
+            let item = format!("item=[{{id='P',title='t',wave=1,parent=[{parent}]}}]");
+            let unit = format!("id='U-1',item='P',title='t',what='w',files=['a'],size={size},check='c'");
+            parse_plan(&format!("wave=1\n{item}\nunit=[{{{unit}}}]")).map_err(|e| format!("{e:?}"))
+        };
+        moves(&mut core, "U-1", &[InList])?;
+        let big = plan(5000, "'R-1'")?;
+        record_plan_file(&mut core, "kapel", &big)?;
+        let both = ["size", "requirement_link"];
+        let data = json!({"conditions": both, "reasons": ["old size", "old link"]});
+        note(&mut core, "give_out_refused", "kapel", "U-1", data)?;
+        let data = json!({"conditions": both, "reasons": ["new size", "new link"]});
+        note(&mut core, "give_out_refused", "kapel", "U-1", data)?;
+        let found = open_cases(core.events_after(0), "kapel", &big);
+        let [case] = found.as_slice() else {
+            return Err(format!("{found:?}").into());
+        };
+        let facts = case_prompt(core.events_after(0), "kapel", &big, case, &[], "/code");
+        assert!(facts.contains("size: new size\n"), "{facts}");
+        assert!(!facts.contains("old size"), "{facts}");
+        // One condition lifted, the other not: the case stays. Both lifted: no case.
+        for (size, parent, open) in [(1, "'R-1'", 1), (5000, "'R-2'", 1), (1, "'R-2'", 0)] {
+            let fixed = plan(size, parent)?;
+            record_plan_file(&mut core, "kapel", &fixed)?;
+            let found = open_cases(core.events_after(0), "kapel", &fixed);
+            assert_eq!(found.len(), open, "{size} {parent}");
+        }
         Ok(())
     }
 }

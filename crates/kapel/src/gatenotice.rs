@@ -51,14 +51,34 @@ fn tell_at(core: &mut Core, (project, subject, step): (&str, &str, &str), exit: 
 
 /// Raises the owner item `id` about `subject`, unless the journal ever held it; a failure is only printed.
 pub(crate) fn raise(core: &mut Core, project: &str, id: &str, title: &str, subject: &str) {
-    let raised = core
-        .events_after(0)
-        .iter()
-        .map(|recorded| recorded.event())
-        .any(|event| event.kind == "inbox_item_added" && event.data.as_ref().is_some_and(|data| data["id"] == id));
-    if raised {
-        return;
+    if last_of(core, id).is_none() {
+        add(core, project, id, title, subject);
     }
+}
+
+/// [`raise`], but an item the journal holds as withdrawn is raised again.
+pub(crate) fn raise_again(core: &mut Core, project: &str, id: &str, title: &str, subject: &str) {
+    if last_of(core, id).is_none_or(|kind| kind == "inbox_item_withdrawn") {
+        add(core, project, id, title, subject);
+    }
+}
+
+/// The kind of the last event that added, answered or withdrew the item `id`.
+fn last_of<'a>(core: &'a Core, id: &str) -> Option<&'a str> {
+    let events = core.events_after(0).iter().rev().map(|recorded| recorded.event());
+    let mut kinds = events.filter_map(|event| {
+        let key = match event.kind.as_str() {
+            "inbox_item_added" => "id",
+            "inbox_item_answered" | "inbox_item_withdrawn" => "item_id",
+            _ => return None,
+        };
+        let data = event.data.as_ref()?;
+        (data[key] == id).then_some(event.kind.as_str())
+    });
+    kinds.next()
+}
+
+fn add(core: &mut Core, project: &str, id: &str, title: &str, subject: &str) {
     let item = InboxItem::new(id, project, InboxKind::CenterQuestion, title, subject);
     if let Err(error) = item
         .map_err(|error| format!("{error:?}"))
@@ -105,7 +125,7 @@ fn busy_since(core: &Core, project: &str, unit: &str, step: &str) -> Option<u64>
 }
 
 /// What makes two failures the same one: the names of the failing tests, or else how the step ended
-/// and its last lines, before the character cut, without the words that hold a digit. FNV-1a, so no Rust version changes it.
+/// and its last lines, before the character cut, without the words that hold a digit.
 pub(crate) fn fingerprint(ended: &str, output: &str) -> u64 {
     let mut names: BTreeSet<String> = parse_outcomes(output)
         .into_iter()
@@ -130,6 +150,11 @@ pub(crate) fn fingerprint(ended: &str, output: &str) -> u64 {
     } else {
         names.into_iter().collect::<Vec<_>>().join("\n")
     };
+    stable_hash(&text)
+}
+
+/// FNV-1a of `text`, so no Rust version changes it.
+pub(crate) fn stable_hash(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     })
@@ -152,7 +177,7 @@ fn last(output: &str) -> String {
 mod tests {
     use kapel_gate::steps::{Gate, StepResult};
     use kapel_runs::local::Unstarted;
-    use kapel_wire::inbox::waiting_from_events;
+    use kapel_wire::inbox::{record_withdrawal, waiting_from_events};
 
     use crate::findingsjournal::{FindingsJournal, tell_ends};
     use crate::testdir::TestDir;
@@ -226,6 +251,31 @@ mod tests {
             tell(&mut core, "demo", "U-1", "test", Some(1), &output);
         }
         assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_withdrawn_item_is_raised_again() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "withdrawn")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let mut waiting_after_raise = |end: Option<&str>| -> R<usize> {
+            match end {
+                Some("withdrawn") => record_withdrawal(&mut core, "demo", "a/1", "cleared")?,
+                Some(_) => {
+                    let mut answered = crate::recover::program_event("demo", "inbox_item_answered", None);
+                    answered.data = Some(serde_json::json!({"item_id": "a/1"}));
+                    core.record(answered)?;
+                }
+                None => {}
+            }
+            raise_again(&mut core, "demo", "a/1", "title", "plan");
+            let events = core.events_after(0).iter().map(|recorded| recorded.event());
+            Ok(events.filter(|event| event.kind == "inbox_item_added").count())
+        };
+        assert_eq!(waiting_after_raise(None)?, 1);
+        assert_eq!(waiting_after_raise(None)?, 1);
+        assert_eq!(waiting_after_raise(Some("withdrawn"))?, 2);
+        assert_eq!(waiting_after_raise(Some("answered"))?, 2);
         Ok(())
     }
 

@@ -60,7 +60,7 @@ impl Default for Sandbox {
             build: None,
             host: Host::from_env(),
             vars: BTreeMap::new(),
-            prepare: vec![Prepare::CargoFetch, Prepare::Lists],
+            prepare: vec![Prepare::CargoFetch, Prepare::Lists, Prepare::Dependencies],
             cargo_home: None,
             project: None,
             windows: None,
@@ -278,19 +278,30 @@ impl Sandbox {
 }
 
 /// The install folder of the uv-managed python that the venv `bin` links to, and the name the
-/// link gives that folder (uv may name it through a link of its own).
+/// links give that folder (uv may name it through a link of its own).
 fn managed_python(bin: &Path) -> Option<(PathBuf, PathBuf)> {
     let mut named = bin.join("python");
     let real = fs::canonicalize(&named).ok()?;
-    while named.starts_with(bin) {
-        named = bin.join(fs::read_link(&named).ok()?);
-    }
     let install = real.parent()?.parent()?;
+    let python = install.parent()?;
     // Only uv's layout, `python/<version>/bin`: another parent could hold the user's files.
-    if real.starts_with("/usr") || install.parent()?.file_name()? != "python" {
+    if real.starts_with("/usr") || python.file_name()? != "python" {
         return None;
     }
-    Some((install.to_path_buf(), named.parent()?.parent()?.to_path_buf()))
+    loop {
+        // Only a name inside uv's python folder: a link on the way, such as one in
+        // `/usr/bin`, would put the bind over its own folders.
+        if !named.starts_with(bin) {
+            let folder = named.parent()?.parent()?;
+            if fs::canonicalize(folder.parent()?).is_ok_and(|parent| parent == python) {
+                return Some((install.to_path_buf(), folder.to_path_buf()));
+            }
+        }
+        let Ok(target) = fs::read_link(&named) else {
+            return Some((install.to_path_buf(), install.to_path_buf()));
+        };
+        named = named.parent()?.join(target);
+    }
 }
 
 fn push(words: &mut Vec<OsString>, more: &[&str]) {
@@ -613,6 +624,24 @@ mod tests {
             let bound = format!(" --ro-bind {} {} ", install.display(), shown.display());
             assert!(line.contains(&bound), "{line}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_system_link_to_a_uv_python_adds_no_bind_over_its_folder() -> std::io::Result<()> {
+        use std::os::unix::fs::symlink;
+        let temp = Temp::new("systemlink")?;
+        let root = fs::canonicalize(&temp.0)?;
+        let install = root.join("uv/python/cpython-3.12.1");
+        let (system, bin) = (root.join("system/bin"), root.join("installed/bin"));
+        fs::create_dir_all(install.join("bin"))?;
+        fs::create_dir_all(&system)?;
+        fs::create_dir_all(&bin)?;
+        fs::write(install.join("bin/python3"), "")?;
+        symlink(install.join("bin/python3"), system.join("python3"))?;
+        symlink(system.join("python3"), bin.join("python"))?;
+        let found = managed_python(&bin);
+        assert_eq!(found, Some((install.clone(), install)));
         Ok(())
     }
 

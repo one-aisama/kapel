@@ -35604,7 +35604,7 @@ what = """setup.py is never run to learn dependencies. The dependency checks rea
 id = "U-3221"
 item = "P-089"
 title = "The nothing-to-analyse item offers only switching the check off"
-deps = ["U-3138"]
+deps = ["U-3251"]
 files = ["templates/default-system/checks/static_analysis.sh", "templates/default-system/checks/dependency_audit.sh", "templates/default-system/checks/dependency_age.sh", "crates/kapel/src/defaultsystem.rs", "crates/kapel-env/src/toolneed.rs", "crates/kapel/src/wire_toolmiss.rs", "crates/kapel-pages/src/notices.rs", "crates/kapel-pages/src/answer.rs", "crates/kapel-tui/src/pages/notices.rs"]
 size = 90
 check = "cargo test -p kapel-pages"
@@ -35827,3 +35827,369 @@ files = ["crates/kapel-runs/src/sandbox.rs"]
 size = 40
 check = "cargo test -p kapel-runs sandbox"
 what = """Review note of U-3048: when /usr/bin or /usr/local/bin python3 is itself a link to a uv python, the venv links through it and the added bind can hide /usr or /usr/local inside the sandbox. Bind only a folder inside uv's python folder. Test."""
+
+# ---------- units added by a sub-center for item P-097: SC-155: an existing project got the new-project Skeleton and Plan notes, which tell it to write code
+
+[[unit]]
+id = "U-3242"
+item = "P-097"
+title = "The Skeleton note of an existing project asks for the repository's own commands and no new files (R-111)"
+deps = ["U-3217", "U-3174"]
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 60
+check = "cargo test -p kapel stepnotes"
+what = """In stepnotes.rs: when the registry card of the project is of kind Existing and its journal has `project_created` (as in rulesortstart.rs), the Skeleton step text says: name the repository's real build, linter and test commands in .kapel/template/skeleton.toml and write the key languages; write no manifest, no placeholder test and no other project file; a requirements file, setup.py or setup.cfg counts as the Python manifest. A new project keeps today's text unchanged. Tests: the existing note has neither the pyproject.toml sentence nor `placeholder`; the new one has both."""
+
+[[unit]]
+id = "U-3243"
+item = "P-097"
+title = "The Plan note of an existing project asks no item for recovered behaviour and no entry-point rewrite (R-111, R-113)"
+deps = ["U-3242", "U-3213"]
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 50
+check = "cargo test -p kapel stepnotes"
+what = """In stepnotes.rs, for the same kind of existing project, the Plan step text says: requirements listed in .kapel/recovered.toml need no plan item, there is no placeholder entry point to replace, and the first plan item touches at most one part of the project. The sentences about every requirement whose Check is a test and about replacing the placeholder entry point are left out for it. A new project keeps today's text unchanged. Tests for both kinds."""
+
+# ---------- units added by a sub-center for item P-098: SC-158: non-blocking review notes (R-051)
+
+[[unit]]
+id = "U-3244"
+item = "P-098"
+title = "The linter scope also splits at semicolons and equals signs, drops a final dot and ignores colour codes (R-112)"
+deps = []
+files = ["crates/kapel-gate/src/lintscope.rs"]
+size = 40
+check = "cargo test -p kapel-gate lintscope"
+what = """R-112, review note. kapel-gate lintscope.rs does not recognise a changed file written as 'src/new.rs.' at the end of a sentence, as 'file=src/new.rs', before a ';' or wrapped in terminal colour codes; when an old file is also named, the red linter is then wrongly excused. Strip colour codes, split also at ';' and '=', and drop dots at the end of a word. Tests that fail before."""
+
+[[unit]]
+id = "U-3245"
+item = "P-098"
+title = "The Skeleton step excuses the linter only when it passes and journals the commit of the known findings (R-112)"
+deps = []
+files = ["crates/kapel/src/skeletonknown.rs", "crates/kapel/src/skeletonrun.rs", "crates/kapel/src/wire_skeleton.rs", "crates/kapel/src/wire_steps.rs"]
+size = 90
+check = "cargo test -p kapel skeleton"
+what = """R-112, review notes, kapel skeletonknown.rs. (1) The linter is set green before a remaining check refuses the step, so the refusal no longer lists the red linter: change nothing when the step is refused. (2) The linter is excused by the id of the first output being 'linter', so a system check of that id could excuse a red linter without output: tell the linter part from a check by something a check id cannot imitate. (3) The known_findings_recorded event has no commit while record_known_findings sets one: set the tip. (4) Add tests that a red check with no finding line, or with a finding without a key, still refuses."""
+
+[[unit]]
+id = "U-3246"
+item = "P-098"
+title = "Tests of the known findings keys and a refusal that names the findings (R-112)"
+deps = []
+files = ["crates/kapel-gate/src/knownfindings.rs", "crates/kapel-wire/src/knownredlog.rs"]
+size = 60
+check = "cargo test -p kapel-gate -p kapel-wire -- knownfindings knownredlog"
+what = """R-112, review notes. Add tests in kapel-gate knownfindings.rs: a finding without a key (unknown place or '-') is new; a first word that is no rule id makes the whole text the rule; the flat list survives a serde round trip; an entry of count 0 is not kept. In kapel-wire knownredlog.rs the refusal for a project that is not existing says 'it has no known red' also for findings: say what is refused."""
+
+[[unit]]
+id = "U-3247"
+item = "P-098"
+title = "The accessibility command of a project keeps the exit status of a pipeline (R-058)"
+deps = []
+files = ["templates/default-system/checks/ui_accessibility.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 30
+check = "cargo test -p kapel defaultsystem"
+what = """R-058, review note. templates/default-system/checks/ui_accessibility.sh runs the project's declared command through a nested bash -c, which does not inherit pipefail, so a piped command can lose its failure. Run it with pipefail. Test in kapel defaultsystem.rs that a declared command 'false | true' is red."""
+
+# ---------- units added by a sub-center for item P-091: SC-156: non-blocking review note of U-3120 (R-051)
+
+[[unit]]
+id = "U-3248"
+item = "P-091"
+title = "The unjudged-step test passes the run's own step list"
+deps = ["U-3120"]
+files = ["crates/kapel/src/gatejob.rs"]
+size = 15
+check = "cargo test -p kapel gatejob"
+what = """R-112. The test a_red_step_that_names_no_failing_test_stays_red_and_one_without_an_exit_has_no_result passes an empty steps slice to judge_known while the run has one step, so a regression would fail with a slice panic instead of the assertion. Pass the matching one-step list. Test change only."""
+
+# ---------- units added by a sub-center for item P-094: SC-153: non-blocking review notes (R-051)
+
+[[unit]]
+id = "U-3249"
+item = "P-094"
+title = "Project registration commands refuse in plain words"
+deps = []
+files = ["crates/kapel/src/wire_register.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """The wire_register module still formats the registration, folders, project life and journal systems errors with the Debug format, so the owner can read internal names. All of these have Display texts now: use them. A test asserts one refusal in words."""
+
+# ---------- cut of U-3138 by the center: over size: 164 added lines against 150. U-3138 dropped; its draft is on unit/U-3138.
+
+[[unit]]
+id = "U-3250"
+item = "P-089"
+title = "Find the units at the gate whose missing tool the owner answered"
+deps = ["U-3137"]
+files = ["crates/kapel/src/toolregate.rs", "crates/kapel/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel toolregate"
+what = """New module crates/kapel/src/toolregate.rs (declared pub in lib.rs): only the function that tells whether the owner answered a tool of the unit's latest gate_tool_missing events and no gate was queued again since that answer (event kind gate_queued_again), with tests over journal events: unanswered, answered, already queued again, another project or unit. Draft: the dropped unit's code is on branch unit/U-3138 (`git show unit/U-3138:crates/kapel/src/toolregate.rs`); take only this part."""
+
+[[unit]]
+id = "U-3251"
+item = "P-089"
+title = "The owner's answer on a missing tool runs the waiting gates again"
+deps = ["U-3250"]
+files = ["crates/kapel/src/toolregate.rs", "crates/kapel/src/feed.rs"]
+size = 100
+check = "cargo test -p kapel toolregate"
+what = """In crates/kapel/src/toolregate.rs add queue_answered: for each unit at the gate that the function of the previous part names, note gate_queued_again, make it running under a new line run and hand the same handed-in commit with its recorded review answer to the reviews, so the usual gate path settles it; call it from feed.rs once recovery is done. Test: after the answer the unit gets a new gate run. Draft: the dropped unit's code is on branch unit/U-3138 (`git show unit/U-3138:crates/kapel/src/toolregate.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-101: SC-156: center added, follow-ups of SC-159 (dirty checkout of main)
+
+[[unit]]
+id = "U-3252"
+item = "P-101"
+title = "A version rollback refused for a dirty checkout waits and tries again"
+deps = []
+files = ["crates/kapel/src/wire_rollback.rs", "crates/kapel/src/mergestack.rs"]
+size = 95
+check = "cargo test -p kapel rollback"
+what = """R-082. A rollback merge settled as Dirty is handled like a merge: no rollback_failed record, the same one owner notification naming the files (the dirty-main item the merge stack makes; reuse its helpers, no second home), and the rollback runs again once the checkout stops no move; the notification is withdrawn then. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3253"
+item = "P-101"
+title = "The revert of a guilty merge refused for a dirty checkout waits and tries again"
+deps = ["U-3252"]
+files = ["crates/kapel/src/rollbackjob.rs", "crates/kapel/src/fullrunner.rs", "crates/kapel/src/mergestack.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-078. rollbackjob maps the dirty-checkout error of the move to Dirty instead of Held, records no rollback_failed for it, and its caller handles it like a merge: the same one owner notification and a new try once the checkout is clean (reuse the helpers of the version rollback). Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3254"
+item = "P-101"
+title = "A half-done move of main can be finished"
+deps = []
+files = ["crates/kapel-wire/src/mergerun.rs"]
+size = 95
+check = "cargo test -p kapel-wire mergerun"
+what = """R-118. New function in kapel-wire mergerun: given the previous and the new tip of a recorded move, when the main branch is at the new tip and its checkout's index and files are exactly the previous tip (the differences of the checkout are those between the two tips and nothing else), run the read-tree step of move_main to bring the checkout to the new tip. In every other case change nothing. Tests: the half-done state is finished; an extra edit, or an untracked file in the way, changes nothing. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3255"
+item = "P-101"
+title = "At start the core finishes a half-done move of main"
+deps = ["U-3254", "U-3253"]
+files = ["crates/kapel/src/mergestack.rs"]
+size = 60
+check = "cargo test -p kapel mergestack"
+what = """R-118. At the first step of a project's merge stack, before the dirty-checkout notice is made, finish the latest journaled main_move_started (old, new) with the new mergerun function. When it does not apply, the notice stands as now. Write a test that fails before the change."""
+
+# ---------- units added by a sub-center for item P-097: SC-155: center decision of planning pass 7, the creation of an existing project commits no code
+
+[[unit]]
+id = "U-3256"
+item = "P-097"
+title = "The creation of an existing project commits only the Kapel files (R-111)"
+deps = []
+files = ["crates/kapel/src/existingcommit.rs", "crates/kapel/src/stepattempt.rs", "crates/kapel/src/steprun.rs", "crates/kapel/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """stepattempt.rs commit_folder commits every path (`git add -A -- .`), also at the second call in steprun.rs. For a project of kind Existing whose journal has `project_created`, commit only the folder .kapel/, the project's requirements file, its plan file and .gitignore (secret files left out as now); every other changed path stays uncommitted, nothing of it is deleted or restored, and what the owner had staged is not committed either. The function returns the left-out paths, each with whether it is new or modified. A new project is unchanged. A new module existingcommit.rs may hold the logic. Tests: an existing project with a changed source file and a new file commits neither and returns both; a new project commits all."""
+
+[[unit]]
+id = "U-3257"
+item = "P-097"
+title = "The creation session and the owner are told what an existing project's creation did not commit (R-111)"
+deps = ["U-3256"]
+files = ["crates/kapel/src/stepattempt.rs", "crates/kapel/src/stepkeeper.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """The left-out paths of the restricted commit reach the step keeper with the attempt (for example a wrapping Attempt variant, as Missing wraps). The step itself passes or is refused as before. The keeper sends the session once per set of paths: `an existing project's creation changes no code; not committed: <paths>; write modified files back as they were`. When the session created files, one owner notification per set names them and asks the owner to remove them (it has no shell). Tests: message and notification, once; none when nothing is left out."""
+
+# ---------- units added by a sub-center for item P-095: SC-156: non-blocking review notes with a behaviour effect (R-051)
+
+[[unit]]
+id = "U-3258"
+item = "P-095"
+title = "A second unknown dependency of a unit opens a new case"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 70
+check = "cargo test -p kapel-wire centercase"
+what = """R-031. A dependency_dropped case for an unknown dependency or a cycle takes the seq of the last wait decision, else 0, so after one handled case at seq 0 a second unknown dependency added later by a plan change counts as handled and the unit stays blocked with no case. Give such a case an identity that includes which dependency is dead (for example the seq of the plan change that added it), so each new dead dependency opens one case. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3259"
+item = "P-095"
+title = "A refusal that no longer holds opens no give-out case"
+deps = ["U-3258"]
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-035. The give_out_refused case is opened from the latest record even after the plan was fixed and the unit only waits for a slot. Open it only while the recorded fixed conditions still hold for the unit in the current plan view (or no later plan change touched the unit), and show the reasons of the latest refusal in the facts. Write a test that fails before the change."""
+
+# ---------- units added by a sub-center for item P-097: SC-155: with a running core a refused register command told the owner nothing
+
+[[unit]]
+id = "U-3260"
+item = "P-097"
+title = "kapel register --kind existing checks the folder before it is sent to a running core (R-111)"
+deps = []
+files = ["crates/kapel/src/adoptfolder.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 55
+check = "cargo test -p kapel adoptfolder"
+what = """In adoptfolder.rs a read-only function with the checks adopt makes before it writes (a folder; an existing .kapel/project.toml that loads; the folder name; the repository checks); adopt uses it. In wire_projectcli.rs register(), for kind Existing, refuse with its text before ask_core. Test that fails before: a folder with an uncommitted .gitignore is refused in words and nothing is sent to the core or written."""
+
+[[unit]]
+id = "U-3261"
+item = "P-097"
+title = "A register command that the running core refuses reaches the owner (R-111)"
+deps = []
+files = ["crates/kapel/src/wire_register.rs"]
+size = 50
+check = "cargo test -p kapel wire_register"
+what = """In wire_register.rs apply_requests a failed register_project only goes to stderr. Raise one owner notification `cannot add <folder name>: <reason>` per command (the way gatenotice raises an item; the id holds the sequence number of the command; the folder's last name as the project, no full path in the text). Keep the print. Test that fails before: the refused command leaves one open item, also after a second apply."""
+
+# ---------- units added by a sub-center for item P-051: SC-156: review note of U-2514 (R-119 needs a real clock)
+
+[[unit]]
+id = "U-3262"
+item = "P-051"
+title = "A unit ages while the journal is quiet"
+deps = []
+files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/pick.rs", "crates/kapel/src/drive.rs"]
+size = 100
+check = "cargo test -p kapel-wire buildloop"
+what = """R-119. stick_idle takes the time of the journal's latest event as now, and drive sends Next only when the journal changes, so in a quiet journal no unit ever ages and a silent unit is never stuck. Give the loop the real time through the loop context or the core (never a constant; tests set it) and make the serving loop run the idle check also when nothing was journaled, at most once a minute. Write a test that fails before the change."""
+
+# ---------- units added by a sub-center for item P-095: SC-156: planner gap G1, a unit behind a dead dependency cannot be freed (follow-up of U-3233)
+
+[[unit]]
+id = "U-3263"
+item = "P-095"
+title = "The center removes a dead dependency"
+deps = []
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centerwait.rs"]
+size = 95
+check = "cargo test -p kapel-wire center"
+what = """R-031. A new decision `DECISION: undepend` with {"deps":["U-..."],"reason":"..."} (unknown fields and a blank reason refused, added to the answer format text). Accepted only for a case of kind dependency_dropped and only for dependencies that dead_deps names for that unit, otherwise refused with the reason. Recorded as the center's decision {outcome: undepend, deps, reason} and its plan change in one batch, the way wait is recorded. Today no decision removes a dependency and a cut keeps it, so such a unit can only be withdrawn or asked. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3264"
+item = "P-095"
+title = "The plan view drops a removed dependency and the case offers the removal"
+deps = ["U-3263", "U-3259"]
+files = ["crates/kapel-wire/src/centerplan.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 70
+check = "cargo test -p kapel-wire center"
+what = """R-031. centerplan: a recorded undepend decision takes those dependencies out of the unit in the plan view (a unit that was cut afterwards: its first part). centerfacts: the dependency case offers undepend first and says that a cut keeps the unit's dependencies. Test: a unit behind a dropped unit becomes ready after the removal and no second case opens."""
+
+# ---------- units added by a sub-center for item P-097: SC-155: center decisions of planning pass 8, remote ordinary folders and the Stack step of an existing project
+
+[[unit]]
+id = "U-3265"
+item = "P-097"
+title = "An ordinary folder on an ssh device is refused in plain words (R-111)"
+deps = []
+files = ["crates/kapel/src/pagescreation.rs"]
+size = 55
+check = "cargo test -p kapel pagescreation"
+what = """In pagescreation.rs register_existing, for an ssh device: a folder that exists but has no .kapel/project.toml (the script answers nothing) is refused with `an ordinary repository is added from this device; on <device id> add a folder that is a Kapel project`, instead of the multi-line parse error of an empty text. Other refusals are unchanged. Remote adoption is not built. Test that fails before."""
+
+[[unit]]
+id = "U-3266"
+item = "P-097"
+title = "The Stack step of an existing project records the repository's own stack as its one option (R-111, R-029)"
+deps = ["U-3213"]
+files = ["crates/kapel-project/src/stack.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 100
+check = "cargo test -p kapel-project -p kapel"
+what = """stack.rs requires 2 or 3 options. For a project of kind Existing that runs the template (journal has `project_created`), exactly one option, the repository's stack, is also valid; the other findings stay. The owner's item for it is a yes or no question that names the stack, not a choice among options (see the stack item in wire_steps.rs waits_for_word and raise_item in wire_projectcli.rs); a yes passes the step. A new project still needs 2 or 3. Tests: existing with one option passes after a yes and asks Yes/No; new with one option is refused."""
+
+[[unit]]
+id = "U-3267"
+item = "P-097"
+title = "The Stack note of an existing project asks for the repository's own stack (R-111)"
+deps = ["U-3266", "U-3243"]
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 40
+check = "cargo test -p kapel stepnotes"
+what = """In stepnotes.rs, for an existing project that runs the template (as its Skeleton and Plan notes decide it), the Stack step text says: write .kapel/template/stack.toml with one option, the stack the repository already uses; recommended is 0 and decision `{ owner = { option = 0 } }`; the owner answers yes or no. A new project keeps today's text. Tests for both."""
+
+# ---------- units added by a sub-center for item P-094: SC-161: owner items that clear themselves and the open notes of the gate notification work
+
+[[unit]]
+id = "U-3268"
+item = "P-094"
+title = "The plan file notice is withdrawn when the plan parses again"
+deps = []
+files = ["crates/kapel/src/drive.rs", "crates/kapel/src/gatenotice.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """Decision: an owner item raised by a condition is withdrawn when the condition clears (like the dirty checkout notice, see mergestack.rs). In drive.rs read_changed_plan raises plan/<project>/<fingerprint> for a plan file that does not parse and never withdraws it. Withdraw every waiting item with the id prefix plan/<project>/ when the file parses again (a good content from the watch), and also at the first turn after a restart (the project was loaded, so the file parsed). Do not fold the journal for this on every turn; remember whether a check is due. A withdrawn notice must be raised again if the same broken content returns (today gatenotice::raise refuses any id the journal ever held): raise again when the earlier item of this id was withdrawn, not when it waits or was answered; keep raise unchanged for other callers. Adjust the existing test that expects the item to stay. Test first."""
+
+[[unit]]
+id = "U-3269"
+item = "P-094"
+title = "A busy Skeleton step tells the owner only after 30 minutes"
+deps = ["U-3268"]
+files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/gatenotice.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Decision: a busy Skeleton step follows the 30-minute rule of a busy run limiter (gatenotice.rs). In stepkeeper.rs a Skeleton attempt refused for a busy limiter comes back as Attempt::Retry (stepattempt.rs, a line ending with skeletonrun LIMITER_BUSY); a red or other end calls tell_skeleton. Check what happens today for a busy Skeleton step and make it so: nothing is told at once; each busy retry records the gate_step_output of step Skeleton with an output gatenotice recognises as busy (findingsjournal NOT_STARTED followed by kapel_runs LIMITER_BUSY) and exit null, and the owner is told once when the wait lasted 30 minutes, once per wait. busy_since filters on event.unit, which Skeleton events do not have: handle the skeleton subject. A later real (not busy) end of the Skeleton step ends the wait, so a new busy wait counts anew. Test first (give the time as gatenotice tell_at does)."""
+
+[[unit]]
+id = "U-3270"
+item = "P-094"
+title = "Multi-system step names end a busy wait without their system prefix"
+deps = ["U-3269"]
+files = ["crates/kapel/src/gatenotice.rs"]
+size = 40
+check = "cargo test -p kapel gatenotice"
+what = """In gatenotice.rs busy_since a red gate_result ends the busy wait of a step only when failed_steps holds the step name. In a gate of several systems the names are prefixed with the system name and a colon and a space (kapel-gate systemstore.rs gate_mark, for example 'windows: test'). Match such a name without its prefix; strip only a known system name (kapel_gate required::system_name values). Test first."""
+
+[[unit]]
+id = "U-3271"
+item = "P-094"
+title = "A missing tool notice is withdrawn once its steps run green"
+deps = []
+files = ["crates/kapel/src/wire_toolmiss.rs"]
+size = 100
+check = "cargo test -p kapel wire_toolmiss"
+what = """Decision: an owner item raised by a condition is withdrawn when the condition clears; for a missing tool that means the tool is installed. In wire_toolmiss.rs add: (1) a function noting for a gate run which steps of that run did not end green when it reported a tool missing (journal a program event with the tool and those step names; do not change the data of tool_missing); (2) a function that, given a later gate run of the project, withdraws each waiting item tool/<project>/<tool> whose noted step names all ended with exit 0 in that run (reason: the check ran with the tool). An item with no noted steps stays. After a withdrawal a tool that goes missing again is told again (waits_for_answer must treat inbox_item_withdrawn of the item like an answer). Callers are a separate unit; mark the new functions so the build stays clean until then only if needed. Test first."""
+
+[[unit]]
+id = "U-3272"
+item = "P-094"
+title = "Gate runs withdraw missing tool notices and waiting units run again"
+deps = ["U-3271"]
+files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/fullrunner.rs", "crates/kapel/src/toolregate.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """Use the two functions of wire_toolmiss.rs: where a unit gate (reviews.rs) and a full run (fullrunner.rs) record missing tools, also note the steps of that run, and offer every finished gate run to the withdrawal. A unit that waits at the gate for the tool must not stay stuck when the item is withdrawn: toolregate.rs answered() also counts an inbox_item_withdrawn of tool/<project>/<tool> (the data key is item_id) like the owner's answer, so its gate is queued again. Test first."""
+
+[[unit]]
+id = "U-3273"
+item = "P-094"
+title = "The release files notice is withdrawn once the files are kept"
+deps = []
+files = ["crates/kapel/src/wire_versions.rs"]
+size = 70
+check = "cargo test -p kapel wire_versions"
+what = """Decision: an owner item raised by a condition is withdrawn when the condition clears. In wire_versions.rs put_off raises release/<project>/<version>/<since> after 30 minutes of failing to keep the release files. Withdraw the waiting items with the prefix release/<project>/<version>/ once the files of that version are recorded as kept (keep_fast and the stable release in answer_version), and when keep_fast finds that no files are wanted any more. A permanent failure (red or other) leaves the item. Test first."""
+
+[[unit]]
+id = "U-3274"
+item = "P-094"
+title = "Research sessions are told they have no shell"
+deps = []
+files = ["crates/kapel/src/centerlaunch.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """A research session runs with the center role but its prompt does not carry the sentence of the other center prompts. In centerlaunch.rs launch_research add kapel_wire::centerfacts::NO_SHELL to the prompt after the question. Test first."""
+
+[[unit]]
+id = "U-3275"
+item = "P-094"
+title = "A cancelled gate raises no unreadable output notice"
+deps = []
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/findingsjournal.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """In gatejob.rs the gate thread calls findingsjournal::tell_ends after the run. When the cancel flag was set, the cancelled step has no result and no kept output, so the owner is told 'the output of the step could not be read'. For a cancelled gate tell no step end that has no result (a step that did end red may still be told). Test first."""

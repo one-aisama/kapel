@@ -8,6 +8,7 @@ use kapel_project::projectseed::seed_files;
 use kapel_project::template::Step;
 use kapel_sessions::NewEvent;
 
+use crate::existingcommit::{LeftOut, commit_only, kapel_files};
 use crate::projectfiles::read_local;
 use crate::remoteclone::core_git;
 use crate::seedfolder::AS_KAPEL;
@@ -34,7 +35,8 @@ const SECRET_GLOBS: [&str; 13] = [
 ];
 
 /// Commits the changes of the work tree as Kapel, likely secret files left out and unstaged; nothing to commit is fine.
-pub(crate) fn commit_folder(repo: &Path) -> Result<(), String> {
+/// An existing project gets only its Kapel files committed and is given the paths left out (R-111).
+pub(crate) fn commit_folder(repo: &Path, events: &[Recorded]) -> Result<LeftOut, String> {
     let secrets = |magic: &str| SECRET_GLOBS.map(|glob| format!(":({magic}glob){glob}"));
     // What the owner staged earlier stays on disk but is not committed by the program.
     core_git(
@@ -46,6 +48,9 @@ pub(crate) fn commit_folder(repo: &Path) -> Result<(), String> {
         .concat(),
     )?;
     let excluded = secrets("exclude,");
+    if let Some(kept) = kapel_files(repo, events)? {
+        return commit_only(repo, &kept, &excluded);
+    }
     core_git(
         repo,
         &[
@@ -55,10 +60,10 @@ pub(crate) fn commit_folder(repo: &Path) -> Result<(), String> {
         .concat(),
     )?;
     if core_git(repo, &["diff", "--cached", "--name-only"])?.is_empty() {
-        return Ok(());
+        return Ok(LeftOut::new());
     }
     let commit = [&AS_KAPEL[..], &["commit", "-q", "-m", "Kapel step files"]].concat();
-    core_git(repo, &commit).map(drop)
+    core_git(repo, &commit).map(|_| LeftOut::new())
 }
 
 /// What one attempt on a template step gave.
@@ -80,6 +85,8 @@ pub(crate) enum Attempt {
     Reviewed(Vec<NewEvent>, Box<Attempt>),
     /// The runs missed tools: their names for the keeper to record, and what the attempt gave (maybe `Reviewed`).
     Missing(Vec<String>, Box<Attempt>),
+    /// The commit of an existing project left paths out: them, and what the attempt gave (maybe wrapped).
+    LeftOut(LeftOut, Box<Attempt>),
 }
 
 fn program() -> Who {
@@ -98,9 +105,20 @@ pub(crate) fn attempt(project_dir: &Path, events: &[Recorded], step: Step, env: 
     {
         return Attempt::Refused(error);
     }
-    if let Err(error) = commit_folder(project_dir) {
-        return Attempt::Refused(error);
+    let left = match commit_folder(project_dir, events) {
+        Ok(left) => left,
+        Err(error) => return Attempt::Refused(error),
+    };
+    let given = committed(project_dir, events, step, env);
+    if left.is_empty() {
+        given
+    } else {
+        Attempt::LeftOut(left, Box::new(given))
     }
+}
+
+/// Tries to pass `step` on the committed files.
+fn committed(project_dir: &Path, events: &[Recorded], step: Step, env: &StepEnv) -> Attempt {
     if cfg!(windows) && step == Step::Skeleton {
         return Attempt::Refused("the skeleton step needs the sandbox: not on Windows".into());
     }
@@ -277,8 +295,8 @@ mod tests {
         std::fs::write(dir.0.join(".env"), "x")?;
         std::fs::write(dir.0.join(".kapel/server.key"), "x")?;
         // The second call has nothing to commit but the secret files.
-        commit_folder(&dir.0)?;
-        commit_folder(&dir.0)?;
+        commit_folder(&dir.0, &[])?;
+        commit_folder(&dir.0, &[])?;
         let left = core_git(&dir.0, &["status", "--porcelain", "-uall"])?;
         assert_eq!(String::from_utf8(left)?, "?? .env\n?? .kapel/server.key\n");
         assert_eq!(core_git(&dir.0, &["rev-list", "--count", "HEAD"])?, b"1\n");
@@ -292,7 +310,7 @@ mod tests {
             std::fs::write(dir.0.join(name), "x")?;
         }
         core_git(&dir.0, &["add", "-f", "id_rsa", ".env"])?;
-        commit_folder(&dir.0)?;
+        commit_folder(&dir.0, &[])?;
         let left = core_git(&dir.0, &["status", "--porcelain", "-uall"])?;
         assert_eq!(String::from_utf8(left)?, "?? .env\n?? id_rsa\n");
         assert!(dir.0.join("id_rsa").is_file() && dir.0.join(".env").is_file());

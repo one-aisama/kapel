@@ -137,7 +137,7 @@ impl MergeStack {
                 let data = json!({"reason": why, "files": &files});
                 note(core, parts, "merge_blocked", &first.unit, data);
                 held.insert(first.unit.clone());
-                tell(core, parts, &files);
+                tell(core, &parts.project.name, &files);
                 self.notice = Some(files.clone());
                 self.dirty.insert(first.unit, files);
             }
@@ -157,7 +157,8 @@ impl MergeStack {
             files = self.notice.clone().unwrap_or_default();
         }
         match still_stops_move(&parts.repo, &parts.project.main_branch, &files) {
-            Ok(true) => {}
+            // A rollback shares the notice and may have taken it back.
+            Ok(true) => tell(core, &parts.project.name, &files),
             Ok(false) => {
                 for unit in std::mem::take(&mut self.dirty).into_keys() {
                     held.remove(&unit);
@@ -170,10 +171,8 @@ impl MergeStack {
 
     /// Takes the owner's notice back, unless none waits.
     fn withdraw(&mut self, core: &mut Core, parts: &FeedParts) {
-        let name = &parts.project.name;
-        if self.notice.take().is_some() && is_waiting(core, &notice_id(name)) {
-            let reason = "the checkout of main stops no merge any more";
-            noted(record_withdrawal(core, name, &notice_id(name), reason));
+        if self.notice.take().is_some() {
+            withdraw_notice(core, &parts.project.name);
         }
     }
 
@@ -223,8 +222,7 @@ fn is_waiting(core: &Core, id: &str) -> bool {
 }
 
 /// Tells the owner that `files` hold the merges, unless such a notice already waits (R-041).
-fn tell(core: &mut Core, parts: &FeedParts, files: &[String]) {
-    let name = &parts.project.name;
+pub(crate) fn tell(core: &mut Core, name: &str, files: &[String]) {
     let id = notice_id(name);
     if is_waiting(core, &id) {
         return;
@@ -237,6 +235,14 @@ fn tell(core: &mut Core, parts: &FeedParts, files: &[String]) {
     match InboxItem::new(&id, name, InboxKind::CenterQuestion, &title, name) {
         Ok(item) => drop(noted(record_item(core, &item))),
         Err(error) => eprintln!("kapel: cannot tell the owner about the checkout of main: {error}"),
+    }
+}
+
+/// Takes the notice of [`tell`] back, if it waits.
+pub(crate) fn withdraw_notice(core: &mut Core, name: &str) {
+    if is_waiting(core, &notice_id(name)) {
+        let reason = "the checkout of main stops no merge any more";
+        noted(record_withdrawal(core, name, &notice_id(name), reason));
     }
 }
 

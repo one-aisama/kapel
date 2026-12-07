@@ -29,34 +29,13 @@ pub fn sync(
     deadline: Instant,
     mut run: impl FnMut(&mut Command, Instant) -> Option<Output>,
 ) -> Result<Option<PathBuf>, String> {
-    // The command runs in `/`: a relative folder would lie elsewhere for it.
-    if !folder.is_absolute() || !deps.is_absolute() {
-        return Err("the project or deps folder is not an absolute path".to_owned());
-    }
-    let unread = |error| format!("dependencies not used: {error:?}");
-    let Some(print) = fingerprint(folder).map_err(unread)? else {
+    let Some((venv, _held)) = claim(folder, deps, deadline)? else {
         return Ok(None);
     };
-    let venv = deps.join(format!("py-{print}"));
-    let [lock, log] = ["lock", "log"].map(|end| venv.with_extension(end));
     let cache = deps.join("uv-cache");
     let kept = venv.with_extension("uv-lock");
-    let written = [deps, &venv, &lock, &kept, &cache];
-    if let Some(link) = written.into_iter().find(|path| path.is_symlink()) {
-        return Err(format!("{} is a link", link.display()));
-    }
-    let failed = |error: std::io::Error| format!("cannot prepare {}: {error}", venv.display());
-    fs::create_dir_all(deps).map_err(failed)?;
-    // Held until return: concurrent gates do not install into one folder.
-    let held = File::options().create(true).truncate(false).write(true).open(lock);
-    let held = held.map_err(failed)?;
-    while held.try_lock().is_err() {
-        if Instant::now() >= deadline {
-            return Err("no time left: another install holds the lock".to_owned());
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-    if venv.join(DONE).is_file() {
+    let failed = |error| unmade(&venv, error);
+    if is_done(&venv) {
         match fs::read(&kept) {
             // `create_new` writes neither over a file nor through a link.
             Ok(bytes) => match File::create_new(folder.join("uv.lock")) {
@@ -69,12 +48,7 @@ pub fn sync(
         }
         return Ok(Some(venv));
     }
-    if venv.exists() {
-        fs::remove_dir_all(&venv).map_err(failed)?;
-    }
-    // Removed first and made anew, so that nothing is written through a link.
-    let _ = fs::remove_file(&log);
-    let output = File::create_new(&log).map_err(failed)?;
+    let output = fresh(&venv)?;
     let mut command = isolated("uv", host, deadline, Some(&output)).ok_or("no time left for the install")?;
     command
         .args(["--no-config", "sync", "--project"])
@@ -84,27 +58,101 @@ pub fn sync(
         .args(folder.join("uv.lock").exists().then_some("--frozen"))
         .env("UV_PROJECT_ENVIRONMENT", &venv)
         .env("UV_CACHE_DIR", cache);
-    // The sandbox always shows `/usr`: a venv of its python runs there.
-    let system = ["/usr/bin/python3", "/usr/local/bin/python3"]
-        .into_iter()
-        .find(|path| fs::canonicalize(path).is_ok_and(|real| real.starts_with("/usr")));
-    if let Some(system) = system {
+    if let Some(system) = system_python() {
         command.args(["--python", system]);
     }
-    let status = run(&mut command, deadline).ok_or("uv gave no result")?.status;
-    if !status.success() {
-        let bytes = fs::read(&log).map_err(failed)?;
-        let tail = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(TAIL)..]);
-        return Err(format!("uv sync failed: {status}\n{tail}"));
-    }
+    step("uv sync", &mut command, deadline, &venv, &mut run)?;
     fs::create_dir_all(&venv).map_err(failed)?;
     let _ = fs::remove_file(&kept);
     let resolved = folder.join("uv.lock");
     if resolved.is_file() {
         fs::copy(resolved, &kept).map_err(failed)?;
     }
-    fs::write(venv.join(DONE), "").map_err(failed)?;
+    done(&venv)?;
     Ok(Some(venv))
+}
+
+/// The venv folder of the project in `folder` and the lock on it; `None` when the project
+/// declares no dependencies.
+pub(crate) fn claim(folder: &Path, deps: &Path, deadline: Instant) -> Result<Option<(PathBuf, File)>, String> {
+    // The command runs in `/`: a relative folder would lie elsewhere for it.
+    if !folder.is_absolute() || !deps.is_absolute() {
+        return Err("the project or deps folder is not an absolute path".to_owned());
+    }
+    let unread = |error| format!("dependencies not used: {error:?}");
+    let Some(print) = fingerprint(folder).map_err(unread)? else {
+        return Ok(None);
+    };
+    let venv = deps.join(format!("py-{print}"));
+    let lock = venv.with_extension("lock");
+    let cache = deps.join("uv-cache");
+    let kept = venv.with_extension("uv-lock");
+    let written = [deps, &venv, &lock, &kept, &cache];
+    if let Some(link) = written.into_iter().find(|path| path.is_symlink()) {
+        return Err(format!("{} is a link", link.display()));
+    }
+    let failed = |error| unmade(&venv, error);
+    fs::create_dir_all(deps).map_err(failed)?;
+    // Held until return: concurrent gates do not install into one folder.
+    let held = File::options().create(true).truncate(false).write(true).open(lock);
+    let held = held.map_err(failed)?;
+    while held.try_lock().is_err() {
+        if Instant::now() >= deadline {
+            return Err("no time left: another install holds the lock".to_owned());
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Ok(Some((venv, held)))
+}
+
+pub(crate) fn unmade(venv: &Path, error: std::io::Error) -> String {
+    format!("cannot prepare {}: {error}", venv.display())
+}
+
+pub(crate) fn is_done(venv: &Path) -> bool {
+    venv.join(DONE).is_file()
+}
+
+pub(crate) fn done(venv: &Path) -> Result<(), String> {
+    let made = fs::create_dir_all(venv).and_then(|()| fs::write(venv.join(DONE), ""));
+    made.map_err(|error| unmade(venv, error))
+}
+
+/// Removes a half-made venv and opens a new log beside it.
+pub(crate) fn fresh(venv: &Path) -> Result<File, String> {
+    let failed = |error| unmade(venv, error);
+    if venv.exists() {
+        fs::remove_dir_all(venv).map_err(failed)?;
+    }
+    // Removed first and made anew, so that nothing is written through a link.
+    let log = venv.with_extension("log");
+    let _ = fs::remove_file(&log);
+    File::create_new(log).map_err(failed)
+}
+
+/// The sandbox always shows `/usr`: a venv of its python runs there.
+pub(crate) fn system_python() -> Option<&'static str> {
+    ["/usr/bin/python3", "/usr/local/bin/python3"]
+        .into_iter()
+        .find(|path| fs::canonicalize(path).is_ok_and(|real| real.starts_with("/usr")))
+}
+
+/// Runs one command of an install; a failure tells the end of the log.
+pub(crate) fn step(
+    what: &str,
+    command: &mut Command,
+    deadline: Instant,
+    venv: &Path,
+    run: &mut impl FnMut(&mut Command, Instant) -> Option<Output>,
+) -> Result<(), String> {
+    let output = run(command, deadline).ok_or_else(|| format!("{what} gave no result"))?;
+    let status = output.status;
+    if status.success() {
+        return Ok(());
+    }
+    let bytes = fs::read(venv.with_extension("log")).map_err(|error| unmade(venv, error))?;
+    let tail = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(TAIL)..]);
+    Err(format!("{what} failed: {status}\n{tail}"))
 }
 
 #[cfg(all(test, unix))]
