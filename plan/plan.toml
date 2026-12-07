@@ -35597,3 +35597,15 @@ files = ["templates/default-system/checks/dependency_audit.sh", "templates/defau
 size = 60
 check = "cargo test -p kapel defaultsystem"
 what = """setup.py is never run to learn dependencies. The dependency checks read install_requires of setup.cfg when present and treat those names like declared manifest packages; a Python project whose dependencies could only be in setup.py (setup.py present, no setup.cfg, pyproject.toml, requirements*.txt or lock) gives no result with the reason 'dependencies declared only in setup.py'."""
+
+# ---------- units added by a sub-center for item P-089: SC-146: nothing-to-analyse offers only switching off (center decision)
+
+[[unit]]
+id = "U-3221"
+item = "P-089"
+title = "The nothing-to-analyse item offers only switching the check off"
+deps = ["U-3138"]
+files = ["templates/default-system/checks/static_analysis.sh", "templates/default-system/checks/dependency_audit.sh", "templates/default-system/checks/dependency_age.sh", "crates/kapel/src/defaultsystem.rs", "crates/kapel-env/src/toolneed.rs", "crates/kapel/src/wire_toolmiss.rs", "crates/kapel-pages/src/notices.rs", "crates/kapel-pages/src/answer.rs", "crates/kapel-tui/src/pages/notices.rs"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """Center decision (Planning pass 5, item 2): for the missing-tool item 'nothing-to-analyse' there is nothing to install: offer only switching the check off with a reason. The three scripts static_analysis.sh, dependency_audit.sh and dependency_age.sh all report the same name, so the setting cannot be told: report 'nothing-to-analyse-static' from static_analysis.sh and 'nothing-to-analyse-dependencies' from the two dependency scripts, add both to the table of kapel-env toolneed.rs (static_analysis, dependency_audit), fix the tests that expect the old name. For these names the item title (wire_toolmiss.rs) says no install, notices.rs lists only 'Switch the check off', and answer.rs takes that one answer as the switch with the owner's reason; the window must still ask the reason (see kapel-tui live/notices.rs and pages/notices.rs: they ask it for choice index 1 today, so keep the answer at index 1 or make the window ask for the option named 'Switch the check off'). Tests that fail before."""
