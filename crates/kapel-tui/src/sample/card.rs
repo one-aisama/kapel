@@ -239,7 +239,7 @@ impl CardSource for Sample {
 
     fn coverage(&self, project: &str) -> Option<Coverage> {
         (project == "shop-bot").then(|| Coverage {
-            gaps: vec![("Backups".to_owned(), "gap".to_owned())],
+            gaps: vec![("Backups".to_owned(), String::new())],
             untested: vec![3],
             total: 3,
             share_percent: 33,
@@ -447,6 +447,14 @@ mod tests {
         });
         assert_eq!(shown, Some((Some("3".to_owned()), (2, 2))));
         assert_eq!(sample.environment("crm-sync"), None);
+    }
+
+    #[test]
+    fn no_sample_gap_note_repeats_the_gap_word() {
+        let coverage = Sample::default().coverage("shop-bot");
+        let gaps = coverage.map(|c| c.gaps).unwrap_or_default();
+        assert!(!gaps.is_empty());
+        assert!(gaps.iter().all(|(_, note)| note != "gap"));
     }
 
     #[test]
