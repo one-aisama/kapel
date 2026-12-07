@@ -2,16 +2,21 @@
 
 use crate::base::draft_in;
 use crate::buildloop::Signal;
+use crate::centeranswer::{Part, check_cut};
 use crate::centercase::{Case, CaseKind};
 use crate::centercutapply::cuts_in_a_row;
+use crate::owneritems::{OwnerItem, OwnerItemError, record_owner_item};
+use crate::plan::record_plan_change;
 use crate::status::record_move_in;
 use crate::unitcounter::{counter_settings, unit_counter};
 use kapel_core::core::{Core, CoreError};
 use kapel_core::failures::stuck_analysis;
 use kapel_gate::counter::CounterAction;
 use kapel_journal::{Recorded, State};
+use kapel_merge::version::Version;
 use kapel_model::{Role, UnitStatus};
-use kapel_plan::MoveProof;
+use kapel_plan::{MoveProof, PlanFile};
+use kapel_reqs::remark::Parent;
 use serde_json::{Value, json};
 
 /// What an executor is told when the center gave up on its question (R-006).
@@ -123,6 +128,51 @@ pub(crate) fn apply_text_answer(
     record_decision(core, project, session, case, json!({"outcome": "answer", "text": text}))
 }
 
+/// Records the plan item that corrects the declined version of `case` and its composed units, in one batch (R-081).
+pub(crate) fn apply_correction(
+    core: &mut Core,
+    project: &str,
+    session: &str,
+    plan: &PlanFile,
+    case: &Case,
+    units: &[Part],
+) -> Result<(), ApplyError> {
+    check_cut(units, plan.settings.cut_target_lines).map_err(ApplyError::Refused)?;
+    for (n, unit) in units.iter().enumerate() {
+        crate::checkcmd::startable(&unit.check).map_err(|why| ApplyError::Refused(format!("part {n}: {why}")))?;
+    }
+    let number = case.unit.strip_prefix("version:").unwrap_or(&case.unit);
+    let version: Version = number.parse().map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
+    core.batch(|core| {
+        let (base, title) = (format!("fix-{number}"), format!("Correct version {number}"));
+        let new = OwnerItem {
+            base: &base,
+            title: &title,
+            view: true,
+            parent: Parent::Version(version),
+            remarks: &[],
+        };
+        let added = record_owner_item(core, plan, project, new, Role::Center);
+        let item = added.map_err(|e| match e {
+            OwnerItemError::Core(e) => ApplyError::from(e),
+            other => ApplyError::Refused(format!("the correction item is refused: {other:?}")),
+        })?;
+        let state = State::from_events(core.events_after(0));
+        let free = |id: &String| !plan.units.iter().any(|u| u.id == *id) && state.status_in(project, id).is_none();
+        let numbered = (1..).map(|n: u32| format!("{}-{n}", item.id));
+        let ids: Vec<String> = numbered.filter(free).take(units.len()).collect();
+        let data = json!({"outcome": "compose", "item": item.id, "ids": ids, "parts": units});
+        record_decision(core, project, session, case, data)?;
+        let parent = [item.id.clone()];
+        let why = format!("compose the units of item {}", item.id);
+        for id in &ids {
+            let changed = record_plan_change(core, project, "added", id, &parent, Role::Center, &why, &parent);
+            changed.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
+        }
+        Ok(())
+    })
+}
+
 /// Records the answer for the session that asked the question of `case`.
 fn record_answered(core: &mut Core, project: &str, case: &Case, answer: &str) -> Result<(), CoreError> {
     let mut events = core.events_after(0).iter().map(Recorded::event);
@@ -182,10 +232,12 @@ pub fn give_up(core: &mut Core, project: &str, session: &str, case: &Case, reaso
 mod tests {
     use super::*;
     use crate::centercase::open_cases;
+    use crate::centerplan::with_cuts;
     use crate::centerreply::{Reply, handle_answer};
     use crate::settingslog::change_setting;
     use crate::status;
     use crate::testdir::TestDir;
+    use crate::versions::publish_version;
     use UnitStatus::{AtGate, InList, InMergeQueue, Merged, RolledBack, Running, Stuck, WaitsAnswer};
     use kapel_journal::Event;
     use kapel_metrics::settings::Settings;
@@ -430,6 +482,39 @@ mod tests {
         let want = json!({"outcome": "answer", "text": "keep it", "case": "counter_refused"});
         assert_eq!((decision.unit.as_deref(), decision.cause), (Some("c1"), Some(case.seq)));
         assert_eq!(decision.data, Some(want));
+        assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_declined_version_is_corrected_by_a_composed_item() -> R {
+        let dir = TestDir::new("centerapply", "correction")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let number = publish_version(&mut core, "web", "aaa", &[])?.to_string();
+        let data = json!({"version": number, "reason": "too slow"});
+        core.record(draft_in("web", "version_declined", Role::Program, None, data))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = open_cases(core.events_after(0), "web", &plan).pop().ok_or("no case")?;
+        let compose = |check: &str| {
+            let unit = json!({"title": "t", "what": "w", "files": ["a.rs"], "size": 5, "check": check});
+            format!("DECISION: compose\n{}", json!({"units": [unit]}))
+        };
+        let before = core.events_after(0).len();
+        let prose = compose("Make sure it works");
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, &prose);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("part 0: ")), "{got:?}");
+        // Only the refusal itself is recorded.
+        assert_eq!(core.events_after(0).len(), before + 1);
+        let good = compose("cargo test");
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, &good);
+        assert_eq!(got, Reply::Done(Vec::new()));
+        let view = with_cuts(&plan, core.events_after(0), "web");
+        let id = format!("fix-{number}");
+        let item = view.items.iter().find(|i| i.id == id).ok_or("no item")?;
+        assert_eq!(item.title, format!("Correct version {number}"));
+        assert_eq!((&item.parent, item.view), (&vec![format!("version:{number}")], true));
+        let units = view.units.iter().filter(|u| u.item == id);
+        assert_eq!(units.map(|u| u.id.clone()).collect::<Vec<_>>(), [format!("{id}-1")]);
         assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
         Ok(())
     }

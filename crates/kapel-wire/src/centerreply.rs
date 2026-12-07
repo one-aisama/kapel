@@ -4,7 +4,9 @@ use crate::base::draft_in;
 use crate::buildloop::Signal;
 use crate::centeracts;
 use crate::centeranswer::{ANSWER_FORMAT, Decision, parse_decision};
-use crate::centerapply::{ApplyError, apply_answer, apply_rework, apply_text_answer, give_up, record_decision};
+use crate::centerapply::{
+    ApplyError, apply_answer, apply_correction, apply_rework, apply_text_answer, give_up, record_decision,
+};
 use crate::centerask::apply_ask;
 use crate::centercase::{Case, CaseKind};
 use crate::centercompose::apply_compose;
@@ -93,9 +95,16 @@ pub fn handle_answer(
             Decision::Answer { text } if matches!(case.kind, CaseKind::CounterRefused | CaseKind::DeclinedVersion) => {
                 none(apply_text_answer(core, project, session, case, &text))
             }
-            _ if matches!(case.kind, CaseKind::CounterRefused | CaseKind::DeclinedVersion) => {
-                let reason = format!("a {} case accepts only answer", case.kind.name());
-                Err(ApplyError::Refused(reason))
+            Decision::Compose { units } if case.kind == CaseKind::DeclinedVersion => {
+                none(apply_correction(core, project, session, plan, case, &units))
+            }
+            _ if case.kind == CaseKind::CounterRefused => {
+                let reason = "a counter_refused case accepts only answer";
+                Err(ApplyError::Refused(reason.to_string()))
+            }
+            _ if case.kind == CaseKind::DeclinedVersion => {
+                let reason = "a declined_version case accepts only compose or answer";
+                Err(ApplyError::Refused(reason.to_string()))
             }
             Decision::Edit(mark) if case.kind == CaseKind::Edit => {
                 // The view holds an origin unit that is a part of a cut, a fix or an edit unit.
@@ -582,7 +591,7 @@ mod tests {
     }
 
     #[test]
-    fn a_declined_version_case_shows_the_reason_and_takes_only_an_answer() -> R {
+    fn a_declined_version_case_shows_the_reason_and_takes_an_answer() -> R {
         let (_dir, mut core, plan, _) = stuck("declined", &[])?;
         let data = json!({"version": "1.2.0", "reason": "too slow"});
         core.record(draft_in("web", "version_declined", Role::Program, None, data))?;
@@ -599,7 +608,9 @@ mod tests {
         }
         let rework = "DECISION: rework\n{\"note\": \"again\"}";
         let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, rework);
-        assert!(matches!(&got, Reply::Retry(m) if m.contains("a declined_version case accepts only answer")));
+        assert!(
+            matches!(&got, Reply::Retry(m) if m.contains("a declined_version case accepts only compose or answer"))
+        );
         let answer = "DECISION: answer\n{\"text\": \"nothing to change\"}";
         let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, answer);
         assert_eq!(got, Reply::Done(Vec::new()));

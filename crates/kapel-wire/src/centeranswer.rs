@@ -20,7 +20,7 @@ A part may also state needs, a string holding a JSON object with the fields os, 
 DECISION: cut
 {"reason":"two things in one unit","parts":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"},{"title":"wiring","what":"call the parser","files":["src/lib.rs"],"size":40,"check":"cargo test"}]}
 
-Only for a case of kind uncomposed, which accepts only compose or ask: compose the units of the plan item, 1 or more, each with the fields of a part of a cut:
+Only for a case of kind uncomposed, which accepts only compose or ask, and for a case of kind declined_version, which accepts compose or answer: compose the units of the plan item (for a declined version, of its correction), 1 or more, each with the fields of a part of a cut:
 DECISION: compose
 {"units":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"}]}
 
@@ -37,7 +37,7 @@ DECISION: ask
 {"question":"which store?","options":["a file","the journal"],"recommended":1,"withdraw_item":false}
 Two more fields of ask may be added. "about" is what the question is about: "view" (the default), "stack", "money", "risk" or "security_loosening"; for security_loosening the owner answers yes or no, so the options may be left out. "change" proposes to change the item of this unit: "withdraw", "defer" or "override"; with it the options may be left out. "withdraw_item":true means "change":"withdraw" and is refused with another change.
 
-Only for a case of kind question, which accepts only answer or ask, and for a case of kind counter_refused or declined_version, which accepts only answer: answer the executor's question, state what you decided about the refused counter action or say why nothing is changed for the declined version; the text is not blank:
+Only for a case of kind question, which accepts only answer or ask, for a case of kind counter_refused, which accepts only answer, and for a case of kind declined_version, which accepts compose or answer: answer the executor's question, state what you decided about the refused counter action or say why nothing is changed for the declined version; the text is not blank:
 DECISION: answer
 {"text":"keep the old name"}
 
