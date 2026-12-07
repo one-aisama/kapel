@@ -70,6 +70,12 @@ pub(crate) fn register_existing(
             // A folder without the file answers nothing, which is no project; exit 3 means no folder.
             let script = linux_script(&format!("[ -d {folder} ] || exit 3; [ ! -f {file} ] || cat {file}"));
             let text = String::from_utf8(on_device(far, &script)?).map_err(|e| no_project(e.to_string()))?;
+            if text.is_empty() {
+                return Err(Refusal::Refused(format!(
+                    "an ordinary repository is added from this device; on {} add a folder that is a Kapel project",
+                    far.id.as_str()
+                )));
+            }
             let file = parse_project(&text).map_err(|e| no_project(e.to_string()))?;
             (new.folder.clone(), file.name)
         }
@@ -691,6 +697,43 @@ mod tests {
         );
         assert!(fresh.starts_with(&opening), "{fresh}");
         assert!(!fresh.contains("recovered.toml"), "{fresh}");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_ordinary_folder_on_an_ssh_device_is_refused_in_plain_words() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, folder) = sample("ordinaryssh")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let ssh = dir.0.join("ssh");
+        // A child writes the script: no handle of this process can keep it busy when it is run.
+        let stand = "#!/bin/sh\nfor last; do :; done\nexec sh -c \"$last\"\n";
+        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+        let mut sh = std::process::Command::new("sh");
+        assert!(sh.args(["-c", write, "sh", stand]).arg(&ssh).status()?.success());
+        let config = format!(
+            "[[ssh_device]]\nid = 'far'\nuser = 'someone'\naddress = 'host'\nkey = '/test-key'\n\
+             root = '/work'\nprojects = []\nenv_version = '1'\nssh = '{}'\n",
+            ssh.display()
+        );
+        let device = kapel_device::parse_ssh_devices(&config)?.remove(0);
+        let ordinary = folder.join("ordinary");
+        std::fs::create_dir(&ordinary)?;
+        let mut new = NewProject {
+            name: String::new(),
+            connection: "conn-a".into(),
+            device: "far".into(),
+            folder: ordinary.to_string_lossy().into_owned(),
+            extra_connections: Vec::new(),
+            extra_devices: Vec::new(),
+            system: "web".into(),
+            idea: String::new(),
+        };
+        let before = core.events_after(0).len();
+        let refused = register_existing(&mut core, Some(&device), &mut new);
+        let why = "an ordinary repository is added from this device; on far add a folder that is a Kapel project";
+        assert_eq!(refused, Err(Refusal::Refused(why.into())));
+        assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }
 }
