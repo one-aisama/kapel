@@ -1,4 +1,4 @@
-//! Tells the owner once about a gate step of a unit that ended red or with no result (R-017, R-058).
+//! Tells the owner once about a gate step of a unit, or the Skeleton step, that ended red or with no result (R-017, R-058).
 
 use kapel_core::core::Core;
 use kapel_gate::steps::outcome_of;
