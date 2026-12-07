@@ -3,14 +3,17 @@
 use crate::centerapply::{ApplyError, record_decision};
 use crate::centercase::Case;
 use crate::fixplan::with_fixes;
+use crate::linestart::open_run;
 use crate::pick::statuses;
 use crate::plan::record_plan_change;
+use crate::status::record_move_in;
 use kapel_core::core::Core;
 use kapel_model::{Role, UnitStatus};
-use kapel_plan::{PlanFile, topological_order};
+use kapel_plan::{MoveProof, PlanFile, topological_order};
 use serde_json::json;
 
 /// Records that the unit of the case waits for the units of `after`, in one batch; a refusal records nothing.
+/// A halted unit goes back in the list; a running unit with an open run stays running.
 pub fn apply_wait(
     core: &mut Core,
     project: &str,
@@ -53,8 +56,29 @@ pub fn apply_wait(
         let parent = std::slice::from_ref(&item);
         let changed = record_plan_change(core, project, "changed", unit, parent, Role::Center, reason, &affects);
         changed.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
-        Ok(())
+        back_in_list(core, project, unit)
     })
+}
+
+/// Moves a halted unit back in the list, over the statuses the move rules require.
+fn back_in_list(core: &mut Core, project: &str, unit: &str) -> Result<(), ApplyError> {
+    use UnitStatus::{AtGate, InList, Running, Stuck, WaitsAnswer};
+    let path: &[UnitStatus] = match statuses(core, project).get(unit) {
+        Some(Stuck) => &[InList],
+        Some(AtGate) => &[Stuck, InList],
+        Some(WaitsAnswer) => &[Running, Stuck, InList],
+        Some(Running) if open_run(core.events_after(0), project, unit).is_none() => &[Stuck, InList],
+        _ => &[],
+    };
+    let proof = MoveProof {
+        merged: false,
+        full_run_green: false,
+    };
+    for to in path {
+        let moved = record_move_in(core, project, unit, *to, Role::Program, &proof);
+        moved.map_err(|e| ApplyError::Failed(e.to_string()))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -62,9 +86,10 @@ mod tests {
     use super::*;
     use crate::centercase::CaseKind;
     use crate::pick::enlist;
-    use crate::status::record_move_in;
+    use crate::runevents::record_run_started;
     use crate::testdir::TestDir;
-    use kapel_plan::{MoveProof, parse_plan, ready_units};
+    use kapel_plan::{parse_plan, ready_units};
+    use kapel_runs::run::RunId;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -128,6 +153,35 @@ mod tests {
         assert_eq!(new[0].data, Some(want));
         let view = with_fixes(&plan, core.events_after(0), "web");
         assert!(!ready_units(&view, &statuses(&core, "web")).contains(&"C"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_wait_puts_a_halted_unit_back_in_the_list() -> R {
+        use UnitStatus::{AtGate, InList, Running, Stuck, WaitsAnswer};
+        let cases: [(&str, &[UnitStatus], bool, UnitStatus); 5] = [
+            ("stuck", &[Running, Stuck], false, InList),
+            ("gate", &[Running, AtGate], false, InList),
+            ("answer", &[Running, WaitsAnswer], false, InList),
+            ("idle", &[Running], false, InList),
+            ("open", &[Running], true, Running),
+        ];
+        for (name, path, open, want) in cases {
+            let (_dir, mut core, plan, case) = setup(name, "C")?;
+            let proof = MoveProof {
+                merged: false,
+                full_run_green: false,
+            };
+            for to in path {
+                record_move_in(&mut core, "web", "C", *to, Role::Program, &proof).map_err(|e| e.to_string())?;
+            }
+            if open {
+                record_run_started(&mut core, "web", RunId(1), "C", "dev-a")?;
+            }
+            let after = ["A".to_string()];
+            apply_wait(&mut core, "web", "s-1", &plan, &case, &after, "later").map_err(|e| e.to_string())?;
+            assert_eq!(statuses(&core, "web").get("C"), Some(&want), "{name}");
+        }
         Ok(())
     }
 }
