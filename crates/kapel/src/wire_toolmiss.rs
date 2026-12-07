@@ -28,17 +28,40 @@ pub fn record_missing_tools(core: &mut Core, project: &str, tools: &[String]) {
 
 /// The event and the item are written together, so a told tool always has its item.
 fn tell(core: &mut Core, project: &str, tool: &String) -> Result<(), CoreError> {
-    let note = install_note(std::slice::from_ref(tool)).unwrap_or_default();
     let id = format!("tool/{project}/{tool}");
     let setting = tool_setting(tool);
-    let answer = match setting {
-        Some(setting) => format!(
-            "Either {note} (the device card names the tool), \
-             or switch this check off for the project: set {setting} to off with your reason"
-        ),
-        None => format!("To go on, {note} (the device card names the tool)"),
+    // These names are no tools: the check ran and could not judge, so nothing is to be installed.
+    let blind = match tool.as_str() {
+        "nothing-to-analyse" => Some("there was nothing to analyse"),
+        "advisory-list" => Some("there was no usable advisory list"),
+        "registry-list" => Some("there was no usable registry list"),
+        _ => None,
     };
-    let title = format!("The gate could not install {tool}. {answer}");
+    let note = match blind {
+        Some(_) => None,
+        None => install_note(std::slice::from_ref(tool)),
+    };
+    let title = match (blind, &note, setting) {
+        (Some(why), _, setting) => {
+            // Checks of both settings report that they had nothing to analyse.
+            let setting = setting.unwrap_or("static_analysis or dependency_audit (the one of this check)");
+            format!(
+                "A check had no result: {why}. \
+                 To switch this check off for the project, set {setting} to off with your reason"
+            )
+        }
+        (None, note, setting) => {
+            let note = note.as_deref().unwrap_or_default();
+            let answer = match setting {
+                Some(setting) => format!(
+                    "Either {note} (the device card names the tool), \
+                     or switch this check off for the project: set {setting} to off with your reason"
+                ),
+                None => format!("To go on, {note} (the device card names the tool)"),
+            };
+            format!("The gate could not install {tool}. {answer}")
+        }
+    };
     // The closed list of kinds (R-017) has the device as the nearest one for a missing tool.
     let item = InboxItem::new(&id, project, InboxKind::DeviceNeeded, &title, tool)
         .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
@@ -162,6 +185,39 @@ mod tests {
             let waiting = waiting_from_events(core.events_after(0));
             let answer = format!("set {setting} to off");
             assert!(waiting.iter().any(|item| item.title.contains(&answer)), "{answer}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_check_without_a_result_says_why_and_offers_no_install() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-toolmiss", "blind")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let cases = [
+            (
+                "nothing-to-analyse",
+                "nothing to analyse",
+                "static_analysis or dependency_audit",
+            ),
+            (
+                "advisory-list",
+                "no usable advisory list",
+                "set dependency_audit to off",
+            ),
+            (
+                "registry-list",
+                "no usable registry list",
+                "set dependency_audit to off",
+            ),
+        ];
+        for (name, why, answer) in cases {
+            record_missing_tools(&mut core, name, &[name.to_owned()]);
+            let waiting = waiting_from_events(core.events_after(0));
+            let title = &waiting.iter().find(|item| item.project == name).ok_or("no item")?.title;
+            for part in ["no result", why, answer, "reason"] {
+                assert!(title.contains(part), "{title}");
+            }
+            assert!(!title.contains("install"), "{title}");
         }
         Ok(())
     }
