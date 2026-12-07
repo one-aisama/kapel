@@ -170,13 +170,15 @@ fn requirements_line(plan: &PlanFile, unit: &Unit) -> String {
         .flat_map(|item| item.parent.iter().filter(is_requirement))
         .map(String::as_str)
         .collect();
-    let Some(first) = ids.first() else {
+    if ids.is_empty() {
         return String::new();
-    };
+    }
+    let ids = ids.join(", ");
     format!(
-        "\nRequirements: {} (docs of the project). The gate wants, for each of them whose Check is a test, \
-a test of this unit with a comment line naming it: covers: {first}",
-        ids.join(", ")
+        "\nRequirements: {ids} (docs of the project). For each of them whose Check is a test, the commit of this \
+unit must add, in a test file, a comment line of exactly this form next to the test the unit adds or changes: \
+`# covers: {ids}` in Python, `// covers: {ids}` in Rust and TypeScript. \
+A mark that is already in the file does not count, so add the line again."
     )
 }
 
@@ -327,15 +329,17 @@ end the turn with a final text whose first line is UNCLEAR: followed by the ques
         assert_eq!(got.record.number, "S-1");
     }
 
-    // covers: R-005, R-149
+    // covers: R-005, R-058, R-149
     #[test]
     fn prompt_names_the_requirement_parents_of_the_item_and_the_test_mark() {
         let item = r#"item = [{ id = "P-001", title = "t", parent = ["P-000", "R-001", "R-002"], wave = 1 }]"#;
         let plan = parse_plan(&format!("{PLAN}{item}")).expect("plan");
         let statuses = HashMap::from([("U-001".to_string(), UnitStatus::Running)]);
         let got = start_executor(request(), "p", "U-001", &plan, &statuses, &rules(&[]), None).expect("started");
-        let line = "Requirements: R-001, R-002 (docs of the project). The gate wants, for each of them whose Check \
-is a test, a test of this unit with a comment line naming it: covers: R-001";
+        let line = "Requirements: R-001, R-002 (docs of the project). For each of them whose Check is a test, the \
+commit of this unit must add, in a test file, a comment line of exactly this form next to the test the unit adds or \
+changes: `# covers: R-001, R-002` in Python, `// covers: R-001, R-002` in Rust and TypeScript. A mark that is \
+already in the file does not count, so add the line again.";
         let want = TASK.replace("Check: run it", &format!("Check: run it\n{line}"));
         assert_eq!(got.prompt, want);
     }
