@@ -238,7 +238,7 @@ pub fn run_gate_telling(
         run.prepare_output = failed.output;
         return run;
     }
-    let (mut listed, lists) = with_lists(folder, sandbox, store, cancel);
+    let (mut listed, lists) = with_lists(folder, sandbox, cancel);
     run.prepare_output = with_analyser(folder, &mut listed, store, cancel);
     for (step, result) in steps.iter().zip(&mut run.gate.steps) {
         let (crashed, busy, unstarted) = (&mut run.crashed, &mut run.limiter_busy, &mut run.unstarted);
@@ -267,17 +267,12 @@ pub fn run_gate_telling(
 }
 
 /// `sandbox` with the variables of the lists fetched for `folder`, and the folder made for them.
-fn with_lists(
-    folder: &Path,
-    sandbox: &Sandbox,
-    store: Option<&ProjectStore>,
-    cancel: Option<&AtomicBool>,
-) -> (Sandbox, Option<PathBuf>) {
+/// It is made in the build folder only: a step is not shown the store.
+fn with_lists(folder: &Path, sandbox: &Sandbox, cancel: Option<&AtomicBool>) -> (Sandbox, Option<PathBuf>) {
     let mut listed = sandbox.clone();
-    let build = sandbox.build.as_ref().map(|build| build.path.clone());
-    let root = build.or_else(|| store.map(|store| store.root().to_path_buf()));
+    let root = sandbox.build.as_ref().map(|build| &build.path);
     let wanted = sandbox.prepare.contains(&Prepare::Lists) && !is_set(cancel);
-    let Some(dest) = root.filter(|_| wanted).and_then(|root| lists_folder(&root)) else {
+    let Some(dest) = root.filter(|_| wanted).and_then(|root| lists_folder(root)) else {
         return (listed, None);
     };
     let lists = lists_of(folder, &dest, &sandbox.host, cancel);
@@ -1779,6 +1774,12 @@ mod tests {
         });
         let got = report();
         assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), None));
+        // The step is not shown the store, so with no build folder it is told of no list.
+        std::fs::write(folder.0.join("requirements.txt"), "requests==2.31.0\n")?;
+        PAGES.set(|_| Some(r#"{"results":[{}]}"#.to_owned()));
+        let none = r#"test -z "${KAPEL_REGISTRY_LIST+set}${KAPEL_ADVISORY_LIST+set}""#;
+        let got = run_gate_in(&folder.0, &[step(none, false)], &Limiter::default(), &sandbox);
+        assert_eq!(got.steps[0].exit, Some(0));
         Ok(())
     }
 
