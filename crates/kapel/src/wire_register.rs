@@ -1,6 +1,6 @@
 //! Registration of a project in the common journal, with the default environment package (R-108).
 
-use crate::adoptfolder::adopt;
+use crate::adoptfolder::adopt_unregistered;
 use crate::defaultsystem::elements;
 use crate::knownredstart::{Started, record_ended, start};
 use crate::localconfig::local_config_text;
@@ -83,7 +83,7 @@ pub fn record_default_system(core: &mut Core, name: &str, who: Who) -> Result<()
 /// is an error. An existing project that is an ordinary repository gets its project files first (R-111).
 pub fn register_in(core: &mut Core, folder: &Path, kind: ProjectKind) -> Result<String, String> {
     if kind == ProjectKind::Existing {
-        adopt(folder)?;
+        adopt_unregistered(folder, core.events_after(0))?;
     }
     let name = load_project(folder)?.file.name;
     let folder = std::fs::canonicalize(folder).map_err(|e| e.to_string())?;
@@ -367,6 +367,30 @@ mod tests {
         register_in(&mut core, &project, ProjectKind::Existing)?;
         assert_eq!(kinds(&core, "project_registered"), 1);
         assert!(project.join(".kapel/project.toml").is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_folder_of_a_registered_name_is_left_untouched() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-wire-register", "same-name")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        let folders = [dir.join("a/same"), dir.join("b/same")];
+        for folder in &folders {
+            std::fs::create_dir_all(folder)?;
+            core_git(folder, &["init", "-q", "-b", "main"])?;
+            let commit = ["commit", "-q", "--allow-empty", "-m", "x"];
+            core_git(folder, &[&AS_KAPEL[..], &commit].concat())?;
+        }
+        let [first, second] = folders;
+        register_in(&mut core, &first, ProjectKind::Existing)?;
+        let before = core_git(&second, &["rev-parse", "HEAD"])?;
+        assert_eq!(
+            register_in(&mut core, &second, ProjectKind::Existing),
+            Err("a project of this name is already registered".into())
+        );
+        assert_eq!(core_git(&second, &["rev-parse", "HEAD"])?, before);
+        assert!(!second.join(".kapel").exists());
         Ok(())
     }
 

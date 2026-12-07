@@ -1,6 +1,6 @@
 //! The live hook of the pages over the session host: owner answers and closes reach the sessions (R-125, R-139).
 
-use crate::adoptfolder::adopt;
+use crate::adoptfolder::adopt_unregistered;
 use crate::devload::MeasuredLoads;
 use crate::host::{Host, Launching};
 use crate::localconfig::local_config_text;
@@ -542,7 +542,8 @@ impl Live for HostLive {
         if device != "local" && far.is_none() {
             return Err(Refusal::Refused(format!("the device {device} is unknown")));
         }
-        let adopted = device == "local" && adopt(Path::new(folder)).map_err(Refusal::Refused)?;
+        let adopted = device == "local"
+            && adopt_unregistered(Path::new(folder), core.events_after(0)).map_err(Refusal::Refused)?;
         let mut new = NewProject {
             name: String::new(),
             connection: connection.to_string(),
