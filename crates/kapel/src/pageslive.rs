@@ -552,6 +552,7 @@ impl Live for HostLive {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: system.to_string(),
+            idea: String::new(),
         };
         let seq = register_existing(core, far, &mut new)?;
         if adopted {
@@ -939,6 +940,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let before = core.events_after(0).len();
         let mut live = HostLive::new(Arc::new(Host::new()?));
@@ -1129,6 +1131,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let started = HostLive::new(Arc::new(Host::new()?)).start_creation_session(&mut core, &new);
         assert_eq!(started, Err(Refusal::Unavailable("no live session host".into())));
@@ -1162,6 +1165,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let kept = dir.0.join("transcripts");
         let first = Arc::new(Host::with_transcript_folder(&kept)?);
@@ -1223,6 +1227,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let closed = creation_start(&parts, core.events_after(0), &new)?.record;
         let mut init = created_event(&closed, "demo");

@@ -30,6 +30,9 @@ pub struct NewProject {
     pub extra_connections: Vec<String>,
     pub extra_devices: Vec<DeviceFolder>,
     pub system: String,
+    /// What the owner wants built, in their words; may be empty.
+    #[serde(default)]
+    pub idea: String,
 }
 
 /// One action of the owner.
@@ -279,6 +282,7 @@ mod tests {
                 folder: s(),
             }],
             system: s(),
+            idea: String::new(),
         };
         let mut actions = vec![
             Action::ArchiveProject { project: s() },

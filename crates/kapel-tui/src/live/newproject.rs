@@ -76,6 +76,7 @@ impl NewProjectSource for Live {
             extra_connections: project.extra_connections.clone(),
             extra_devices: extra.collect::<Result<_, Refusal>>()?,
             system: project.system.clone(),
+            idea: String::new(),
         };
         self.act_saying(&Action::CreateProject { project: linked })?;
         let created = self.sessions().into_iter().find(|session| {
@@ -171,6 +172,7 @@ mod tests {
                 folder: "/other".to_owned(),
             }],
             system: "s".to_owned(),
+            idea: String::new(),
         };
         assert_eq!(*sent.borrow(), [Action::CreateProject { project: linked }]);
     }

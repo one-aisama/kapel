@@ -273,9 +273,13 @@ fn prompt(events: &[Recorded], new: &NewProject) -> String {
     } else {
         format!("Create the new project \"{}\" in the folder {}.", new.name, new.folder)
     };
+    let idea = match new.idea.trim() {
+        "" => String::new(),
+        idea => format!("\nThe owner's idea: {idea}"),
+    };
     format!(
         "{opening} It is built by the system \"{}\".\n\
-         Additional connections: {}.\nAdditional devices: {}.{}",
+         Additional connections: {}.\nAdditional devices: {}.{idea}{}",
         new.system,
         listed(&new.extra_connections),
         listed(&devices),
@@ -346,6 +350,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let record = launch_creation(&parts, &mut core, &new)?;
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -399,6 +404,7 @@ mod tests {
                 folder: "/work/far".into(),
             }],
             system: "web".into(),
+            idea: String::new(),
         };
         let missing = NewProject {
             folder: dir.0.join("none").to_string_lossy().into_owned(),
@@ -496,6 +502,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         for (system, model, asked_for) in [("cli", "model-o", "model-c"), ("web", "model-w", "model-w")] {
             set_system_role_model(&mut core, system, ModelRole::Center, model, "owner", "why", 1)?;
@@ -531,6 +538,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let plain = creation_start(&parts, core.events_after(0), &new)?.record;
         assert_eq!((plain.model.as_str(), plain.effort), ("model-c", Effort::Low));
@@ -600,6 +608,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let fresh = prompt(core.events_after(0), &new);
         for part in [
@@ -657,6 +666,7 @@ mod tests {
             extra_connections: vec!["conn-b".into()],
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let old = prompt(core.events_after(0), &new);
         for part in [
@@ -669,8 +679,11 @@ mod tests {
             assert!(old.contains(part), "{part}: {old}");
         }
         assert!(!old.contains("Create the new project"), "{old}");
+        assert!(!old.contains("owner's idea"), "{old}");
         new.name = "fresh".into();
+        new.idea = "a shared shopping list".into();
         let fresh = prompt(core.events_after(0), &new);
+        assert!(fresh.contains("\nThe owner's idea: a shared shopping list"), "{fresh}");
         let opening = format!(
             "Create the new project \"fresh\" in the folder {}. It is built",
             new.folder

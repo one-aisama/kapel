@@ -144,6 +144,7 @@ fn a_connection_added_through_the_socket_serves_a_new_project() -> R {
         extra_connections: Vec::new(),
         extra_devices: Vec::new(),
         system: "web".into(),
+        idea: String::new(),
     };
     link.act(&Action::CreateProject { project })
         .map_err(|e| format!("{e:?}"))?;

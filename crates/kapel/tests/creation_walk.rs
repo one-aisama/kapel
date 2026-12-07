@@ -108,6 +108,7 @@ fn a_served_core_walks_a_new_project_from_its_first_step_to_a_building_unit() ->
         extra_connections: Vec::new(),
         extra_devices: Vec::new(),
         system: DEFAULT_SYSTEM.into(),
+        idea: String::new(),
     };
     link.act(&Action::CreateProject { project })
         .map_err(|e| format!("{e:?}"))?;
