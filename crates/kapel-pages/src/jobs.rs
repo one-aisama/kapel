@@ -14,17 +14,21 @@ pub fn jobs(events: &[Recorded], project: Option<&str>) -> Jobs {
         let event = rec.event();
         match event.kind.as_str() {
             "run_queued" => {
-                if let (Some(id), Some(unit)) = (&event.run, &event.unit) {
+                let data = |key| event.data.as_ref()?.get(key)?.as_str();
+                // A gate run names its unit in the data only.
+                let unit = event.unit.as_deref().or_else(|| data("unit"));
+                if let (Some(id), Some(unit)) = (&event.run, unit.filter(|unit| !unit.is_empty())) {
                     run_projects.insert(unit, &event.project);
                     active.push(Job {
                         project: event.project.clone(),
                         id: id.clone(),
-                        unit: Some(unit.clone()),
+                        unit: Some(unit.to_owned()),
                         kind: JobKind::Run,
                         state: JobState::Waiting,
                         device: None,
                         since_ms: rec.at_ms(),
                         waits: None,
+                        session: data("session").map(str::to_owned),
                     });
                 }
             }
@@ -85,6 +89,7 @@ pub fn jobs(events: &[Recorded], project: Option<&str>) -> Jobs {
                             device: None,
                             since_ms: rec.at_ms(),
                             waits: None,
+                            session: None,
                         });
                     }
                 } else if let Some(at) = open {
@@ -182,6 +187,24 @@ mod tests {
         let returned = jobs(core.events_after(0), Some("q"));
         assert_eq!(returned.active[0].state, JobState::Waiting);
         assert_eq!(returned.active[0].device, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_queued_run_names_the_session_that_started_it() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-jobs-session-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let named = json!({"run": "1", "data": {"unit": "U-1", "session": "2"}});
+        put(&mut core, "p", "run_queued", None, named)?;
+        put(&mut core, "p", "run_queued", Some("U-2"), json!({"run": "2"}))?;
+        let all = jobs(core.events_after(0), None);
+        let shown: Vec<_> = all
+            .active
+            .iter()
+            .map(|j| (j.unit.as_deref(), j.session.as_deref()))
+            .collect();
+        assert_eq!(shown, [(Some("U-1"), Some("2")), (Some("U-2"), None)]);
         Ok(())
     }
 
