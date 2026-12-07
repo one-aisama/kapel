@@ -8,7 +8,7 @@ use kapel_journal::Who;
 
 use crate::change::record_owner_word;
 use crate::record::{self, Author, SystemEvent};
-use crate::system::{System, SystemError};
+use crate::system::{System, SystemError, check_counter};
 
 /// One saved version of a system and the session that wrote it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +83,8 @@ impl SystemStore {
     /// Saves a new system and returns its journal record; on error the store is unchanged.
     /// A security guard, check or hook may start switched off only by the owner's word (R-088).
     pub fn create_with(&mut self, system: System, actor: &Actor, author: &Author) -> Result<SystemEvent, StoreError> {
+        let mut counters = system.counters.iter();
+        counters.try_for_each(check_counter).map_err(StoreError::Invalid)?;
         self.save_new(system, actor, author.who())
     }
 
