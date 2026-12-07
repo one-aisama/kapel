@@ -31751,3 +31751,25 @@ files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/gatenotice.rs"]
 size = 80
 check = "cargo test -p kapel"
 what = """R-110, R-017. In crates/kapel/src/stepkeeper.rs, when the attempt on Step::Skeleton is Refused, call gatenotice::tell with subject `skeleton`, step `Skeleton`, exit None when the refusal says no result only (NoOutcome and no Red) else Some(1), and the refusal text as the output (its end holds the output of the failing part). One notification per project. Test: a keeper turn with a red skeleton leaves one waiting notification that holds the output word; a second turn adds none. Fails before the change."""
+
+# ---------- units added by a sub-center for item P-064: SC-137: live check showed a missing analyser on the unit gate path
+
+[[unit]]
+id = "U-2866"
+item = "P-064"
+title = "A missing tool step does not stop the later gate steps"
+deps = []
+files = ["crates/kapel-runs/src/local.rs"]
+size = 40
+check = "cargo test -p kapel-runs local"
+what = """In crates/kapel-runs/src/local.rs the step loop of run_gate_telling stops after the first step that is not green, so a step that exited with TOOL_MISSING_EXIT (no result) also hides the later steps, and a real red after it is never seen. Let the loop go on after such a step only (every other not-green step still stops it); the gate result keeps the rule red over no result over green. Note exit_of gives None for it: tell it apart from other no-result causes. Test that fails before: a step exiting 69 followed by a red step gives a red gate; followed by a green step gives no result with the later step green."""
+
+[[unit]]
+id = "U-2867"
+item = "P-064"
+title = "Unit gates record their missing tools for the owner"
+deps = []
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/skeletonrun.rs", "crates/kapel/src/wire_toolmiss.rs"]
+size = 80
+check = "cargo test -p kapel wire_toolmiss"
+what = """crates/kapel/src/wire_toolmiss.rs record_missing_tools is called for the full run and the merge gate only. Call it also where the GateRun of a unit gate is read (crates/kapel/src/gatejob.rs and the place that takes its result, and crates/kapel/src/skeletonrun.rs), and make sure gatejob keeps missing_tools when it joins two runs. A live Python project without bandit had its unit gates stopped with no notification. Test that fails before, on the real unit gate path: a unit gate whose system check script exits 69 and writes the report line gives no red and one tool_missing event with one owner notification."""
