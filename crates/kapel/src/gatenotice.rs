@@ -70,8 +70,8 @@ fn is_busy(output: &str) -> bool {
     text.is_some_and(|text| text.starts_with(LIMITER_BUSY))
 }
 
-/// The journal time of the first busy end of `step` of `unit` since a gate result of the unit
-/// last had a real outcome of the step.
+/// The journal time of the first busy end of `step` of `unit` since a gate run or a gate result of
+/// the unit last had a real outcome of the step.
 fn busy_since(core: &Core, project: &str, unit: &str, step: &str) -> Option<u64> {
     let mut since = None;
     for recorded in core.events_after(0) {
@@ -89,6 +89,12 @@ fn busy_since(core: &Core, project: &str, unit: &str, step: &str) -> Option<u64>
         let failed = data["failed_steps"].as_array();
         let red = failed.is_some_and(|names| names.iter().any(|name| name == step));
         if event.kind == "gate_result" && (data["outcome"] == "green" || red) {
+            since = None;
+        }
+        // A step may run green in a gate that a later step ends red or with no result.
+        let mut tests = data["tests"].as_array().into_iter().flatten();
+        let ran = tests.any(|test| test["name"] == step && !test["exit"].is_null());
+        if event.kind == "gate_tests_finished" && ran {
             since = None;
         }
     }
@@ -250,6 +256,25 @@ mod tests {
         result.data = Some(serde_json::json!({"outcome": "green", "failed_steps": []}));
         core.record(result)?;
         assert_eq!(busy_since(&core, "demo", "U-1", "test"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_step_that_ran_in_a_gate_ends_its_wait() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "ran")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let output = format!("{NOT_STARTED}{LIMITER_BUSY} (exit 78)");
+        let mut busy = crate::recover::program_event("demo", "gate_step_output", Some("U-1"));
+        busy.data = Some(serde_json::json!({"step": "test", "output": output}));
+        core.record(busy)?;
+        let first = core.events_after(0).last().map_or(0, |recorded| recorded.at_ms());
+        let mut ran = crate::recover::program_event("demo", "gate_tests_finished", Some("U-1"));
+        let tests = serde_json::json!([{"name": "test", "exit": 0}, {"name": "unit check", "exit": 1}]);
+        ran.data = Some(serde_json::json!({"tests": tests}));
+        core.record(ran)?;
+        let of = ("demo", "U-1", "test");
+        tell_at(&mut core, of, None, &output, first + BUSY_WAIT_MS);
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 0);
         Ok(())
     }
 
