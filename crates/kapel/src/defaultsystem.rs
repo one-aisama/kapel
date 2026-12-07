@@ -747,6 +747,11 @@ mod tests {
             out.contains("finding: src/lib.rs:7 | error: this is wrong") && out.contains("missing-tool: bandit\n"),
             "{out}"
         );
+        let unlocked =
+            "clippy --offline --all-targets --message-format short -- -D clippy::correctness -D clippy::suspicious";
+        assert_eq!(analyse("unlocked", "Cargo.toml", cargo, unlocked, "", 0)?.0, 0);
+        let locked = unlocked.replacen("clippy", "clippy --locked", 1);
+        assert_eq!(analyse("locked", "Cargo.toml,Cargo.lock", cargo, &locked, "", 0)?.0, 0);
         let (code, out) = analyse("no-cargo", "Cargo.toml", "", "", "", 0)?;
         assert_eq!((code, out.contains("missing-tool: cargo-clippy")), (69, true));
         assert_eq!(analyse("none", "notes.txt", cargo, "", wrong, 101)?, (0, String::new()));

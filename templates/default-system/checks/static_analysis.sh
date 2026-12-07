@@ -29,8 +29,10 @@ typescript_stack() {
   [ "$code" -eq 0 ] || found=1
 }
 rust_stack() {
-  local out
-  out=$(cargo clippy --locked --offline --all-targets --message-format short -- -D clippy::correctness -D clippy::suspicious 2>&1)
+  local out locked=
+  # A project without a committed lock file is built unlocked.
+  [ -f Cargo.lock ] && locked=--locked
+  out=$(cargo clippy $locked --offline --all-targets --message-format short -- -D clippy::correctness -D clippy::suspicious 2>&1)
   local code=$?
   if [ "$code" -eq 127 ] || [[ "$out" == *"no such command"* ]] || [[ "$out" == *"is not installed for the toolchain"* ]]; then
     no_analyser cargo-clippy
