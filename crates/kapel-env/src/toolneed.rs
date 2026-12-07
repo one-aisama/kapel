@@ -84,7 +84,8 @@ mod tests {
                 } else {
                     None
                 };
-                if let Some(name) = name.filter(|name| !name.starts_with('$')) {
+                // `nothing-to-analyse` is no tool: checks of different settings report it.
+                if let Some(name) = name.filter(|name| !name.starts_with('$') && *name != "nothing-to-analyse") {
                     assert_eq!(tool_setting(name), setting, "{name}");
                     found += 1;
                 }
