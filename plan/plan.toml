@@ -33927,3 +33927,35 @@ files = ["crates/kapel-wire/src/versionanswer.rs", "crates/kapel/src/wire_versio
 size = 90
 check = "cargo test -p kapel-wire -p kapel"
 what = """R-081, R-082. Where `answer_version` now adds the correction item, it adds no plan item: it records the event `version_declined` (data version, reason; role program), once per owner word, and answers `Declined { version, reason }` instead of `Corrected`. The version stays where it is. The owner's sentence says the no is recorded and the center decides on a correction. Rollback and missing-setting paths are unchanged. Update the tests that expected the item (the versionanswer tests and owner_remark.rs: only the remark item is in the plan, and the declined event holds the reason)."""
+
+# ---------- units added by a sub-center for item P-081: SC-152: the real path of a safety-net hold, and the plan file read without a restart (second live check from the window)
+
+[[unit]]
+id = "U-3069"
+item = "P-081"
+title = "The safety-net item takes the parents of the held unit's item"
+deps = ["U-2972"]
+files = ["crates/kapel-wire/src/centersafety.rs"]
+size = 55
+check = "cargo test -p kapel-wire"
+what = """R-111, R-014, R-032. A safety-net item with parent R-111 is rejected by plan intake (kapel_wire::planview) in a project whose requirements have no R-111, so its units never run. In crates/kapel-wire/src/centersafety.rs: the parent of the item (and of its plan change) is the parent list of the plan item of the held unit (the unit of the safety_net_held event whose seq is case.seq, looked up in the plan view). Test: with requirements that hold only the held unit's parent, planview::view accepts the item and its units and rejects nothing."""
+
+[[unit]]
+id = "U-3070"
+item = "P-081"
+title = "end to end: a safety-net hold gets a center session and its test unit runs"
+deps = ["U-3069"]
+files = ["crates/kapel/tests/safety_net.rs"]
+size = 100
+check = "cargo test -p kapel --test safety_net"
+what = """R-111. Live check: a unit of an existing project held for a safety net got no center case, no item and no session, also after a restart. New test file crates/kapel/tests/safety_net.rs (linux, follow tests/compose.rs: sample project and stand-in claude, real build_driver and turns): an existing project whose history makes the file of its one unit a hot spot; after some turns the journal holds the hold, a safety_net_held event and a center session for that case; the stand-in answers DECISION: compose; the safety-net item is accepted (no rejection) and its unit is given out. Also: a journal that already holds only the refusal (a core restarted after the hold) opens the case. Fix in the code whatever the test shows is broken on this path (the case's unit field holds a file path, which has slashes)."""
+
+[[unit]]
+id = "U-3071"
+item = "P-081"
+title = "A running core reads a changed plan file without a restart"
+deps = []
+files = ["crates/kapel/src/planwatch.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-031, R-098; second live check from the window: an edit of the plan file was read only after a core restart. New module crates/kapel/src/planwatch.rs: holds the path of the project's plan file and what was last read; its poll gives the newly parsed plan only when the file's content changed (look at the modification time and length first); a file that does not parse or is gone keeps the old plan and prints the error once per content. In crates/kapel/src/drive.rs the driver, at its turn, takes a changed plan as its new base and records the changes with kapel_wire::planjournal::record_plan_file, so the existing replan follows; crates/kapel/src/serve.rs gives the driver the watch where it builds it, and take_over takes the fresh one. Tests: the watch (changed, unchanged, broken); a unit added to the file of a running driver is given out without a rebuild."""
