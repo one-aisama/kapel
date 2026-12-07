@@ -26,7 +26,7 @@ pub fn draw(buf: &mut Buffer, l: &Lay, app: &mut App) {
 
 /// The current session and the switcher with its place among all sessions.
 fn session_line(buf: &mut Buffer, l: &Lay, app: &mut App) {
-    let all = app.source.sessions();
+    let all = app.sessions_with(app.session.as_deref());
     let at = all.iter().position(|s| Some(&s.id) == app.session.as_ref());
     let line = match at.map(|i| &all[i]) {
         Some(s) => vec![
@@ -163,8 +163,11 @@ fn question(out: &mut Vec<Spans>, text: &str, options: &[String], answered: Opti
 mod tests {
     use super::*;
     use crate::data::work::WorkSource;
+    use crate::live::Live;
     use crate::sample::Sample;
     use crate::source::{Offline, Source};
+    use kapel_link::projects::SessionDetails;
+    use kapel_link::{Action, Done, Link, LinkError, Page, ProjectSessions, Query, SessionNode, SessionState};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -173,6 +176,68 @@ mod tests {
         terminal.draw(|f| crate::screen::draw(f, app)).expect("frame");
         let cells = terminal.backend().buffer().content();
         cells.iter().map(|c| c.symbol()).collect()
+    }
+
+    /// A link with one session of Kapel and one outside session.
+    struct Both;
+
+    impl Link for Both {
+        fn page(&mut self, query: &Query) -> Result<Page, LinkError> {
+            let (active, outside) = match query {
+                Query::Sessions => (vec![own()], Vec::new()),
+                Query::OutsideSessions => (Vec::new(), vec!["fix in f".to_owned()]),
+                _ => {
+                    let reason = "down".to_owned();
+                    return Err(LinkError::Transport { reason });
+                }
+            };
+            Ok(Page::Sessions(vec![ProjectSessions {
+                project: "p".to_owned(),
+                active,
+                finished: Vec::new(),
+                outside,
+            }]))
+        }
+
+        fn act(&mut self, _action: &Action) -> Result<Done, LinkError> {
+            Ok(Done { seq: None })
+        }
+    }
+
+    fn own() -> SessionNode {
+        SessionNode {
+            number: "1".to_owned(),
+            name: "own".to_owned(),
+            state: SessionState::Working,
+            context: None,
+            age_ms: 0,
+            notification: None,
+            children: Vec::new(),
+            details: SessionDetails {
+                device: String::new(),
+                folder: String::new(),
+                model: String::new(),
+                effort: String::new(),
+                role: String::new(),
+                permissions: String::new(),
+                parent: None,
+            },
+        }
+    }
+
+    #[test]
+    fn an_open_outside_session_has_its_line_and_takes_part_in_stepping() {
+        let mut app = App::new(Box::new(Live::new(Box::new(Both))));
+        app.open_session("outside/p/0");
+        let text = frame(&mut app, 160, 48);
+        assert!(text.contains("fix in f") && text.contains("2/2"));
+        assert!(!text.contains(&t("shell.no_session")));
+        app.switch_session(-1);
+        assert_eq!(app.session.as_deref(), Some("1"));
+        assert!(frame(&mut app, 160, 48).contains("1/1"));
+        app.open_session("outside/p/0");
+        app.switch_session(1);
+        assert_eq!(app.session.as_deref(), Some("1"));
     }
 
     #[test]

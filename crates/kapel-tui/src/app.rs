@@ -152,14 +152,17 @@ impl App {
         self.find_session(self.session.as_deref()?)
     }
 
-    /// Outside sessions are asked for only when the id is of one.
     fn find_session(&self, id: &str) -> Option<SessionInfo> {
-        let all = if id.starts_with("outside/") {
+        self.sessions_with(Some(id)).into_iter().find(|s| s.id == id)
+    }
+
+    /// Outside sessions are asked for only when the id is of one.
+    pub(crate) fn sessions_with(&self, id: Option<&str>) -> Vec<SessionInfo> {
+        if id.is_some_and(|id| id.starts_with("outside/")) {
             self.source.all_sessions()
         } else {
             self.source.sessions()
-        };
-        all.into_iter().find(|s| s.id == id)
+        }
     }
 
     /// The session picker, with the selection on the current session.
@@ -173,7 +176,7 @@ impl App {
 
     /// Steps to the next or previous session of the source, round its ends.
     pub fn switch_session(&mut self, step: isize) {
-        let mut all = self.source.sessions();
+        let mut all = self.sessions_with(self.session.as_deref());
         if all.is_empty() {
             return;
         }
