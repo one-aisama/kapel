@@ -7,11 +7,11 @@ mod run;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Local};
-use kapel_link::{Action, DeviceRow, FinishedJob, JobKind, JobOutcome, Page, Query};
+use kapel_link::{Action, DeviceRow, FinishedJob, JobKind, JobOutcome, LinkError, Page, Query};
 
 use super::Live;
 use crate::data::Refusal;
-use crate::data::devices::{DeviceInfo, DeviceSource, Presence};
+use crate::data::devices::{DeviceCheck, DeviceDraft, DeviceInfo, DeviceSource, Presence};
 use crate::data::processes::attempt::AttemptDetails;
 use crate::data::processes::journal::UnitJournal;
 use crate::data::processes::run::RunDetails;
@@ -67,6 +67,29 @@ fn device(row: DeviceRow) -> DeviceInfo {
         cpu_percent: None,
         programs: row.programs,
         projects: row.projects,
+    }
+}
+
+/// A drafted device as the link takes it.
+fn linked(draft: &DeviceDraft) -> kapel_link::DeviceDraft {
+    kapel_link::DeviceDraft {
+        name: draft.name.clone(),
+        address: draft.address.clone(),
+        user: draft.user.clone(),
+        key_path: draft.key.clone(),
+        work_folder: draft.work_folder.clone(),
+    }
+}
+
+/// What the probe found; the link names only the programs that are there.
+fn checked(found: kapel_link::DeviceCheck) -> DeviceCheck {
+    // Rounded up, as the memory of a listed device is.
+    let total = found.memory_mib.div_ceil(1024).to_string();
+    DeviceCheck {
+        os: found.os,
+        memory: fill("connect.memory_total", &[("total", &total)]),
+        processor: found.processor,
+        programs: found.programs.into_iter().map(|name| (name, true)).collect(),
     }
 }
 
@@ -224,15 +247,32 @@ impl DeviceSource for Live {
         let places = u32::try_from(places).map_err(|_| Refusal::Unavailable)?;
         self.act(&Action::SetDevicePlaces { device, places })
     }
+
+    fn check_device(&self, draft: &DeviceDraft) -> Result<DeviceCheck, Refusal> {
+        let query = Query::CheckDevice { draft: linked(draft) };
+        match self.link.borrow_mut().page(&query) {
+            Ok(Page::DeviceCheck(found)) => Ok(checked(found)),
+            Err(LinkError::Refused { reason }) => Err(Refusal::Said(reason)),
+            Err(LinkError::Unavailable { reason }) if !reason.is_empty() => Err(Refusal::Said(reason)),
+            _ => Err(Refusal::Unavailable),
+        }
+    }
+
+    fn connect_device(&mut self, draft: &DeviceDraft) -> Result<(), Refusal> {
+        self.act_saying(&Action::ConnectDevice { draft: linked(draft) })
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use kapel_link::{Done, LinkError, Processes};
+    use kapel_link::{Done, Processes};
 
     use super::super::card::date;
     use super::super::tests::live;
     use super::*;
+    use crate::app::App;
+    use crate::shot::press;
+    use ratatui::crossterm::event::KeyCode;
 
     #[test]
     fn jobs_and_the_journal_are_mapped() {
@@ -444,5 +484,48 @@ mod tests {
         let (mut source, _) = live(Err(error.clone()), Err(error));
         assert!(source.devices().is_empty());
         assert_eq!(source.withdraw_device("a"), Err(Refusal::Unavailable));
+    }
+
+    #[test]
+    fn a_draft_is_checked_and_connected() {
+        let found = kapel_link::DeviceCheck {
+            os: "Linux".to_owned(),
+            memory_mib: 16_000,
+            processor: "cpu".to_owned(),
+            programs: vec!["git".to_owned()],
+        };
+        let (mut source, sent) = live(Ok(Page::DeviceCheck(found)), Ok(Done { seq: Some(1) }));
+        let draft = DeviceDraft {
+            key: "k".to_owned(),
+            ..DeviceDraft::default()
+        };
+        let check = source.check_device(&draft).map(|c| (c.os, c.memory, c.programs));
+        let memory = fill("connect.memory_total", &[("total", "16")]);
+        let programs = vec![("git".to_owned(), true)];
+        assert_eq!(check, Ok(("Linux".to_owned(), memory, programs)));
+        assert_eq!(source.connect_device(&draft), Ok(()));
+        let draft = linked(&draft);
+        assert_eq!(draft.key_path, "k");
+        assert_eq!(*sent.borrow(), [Action::ConnectDevice { draft }]);
+    }
+
+    #[test]
+    fn the_form_shows_the_words_of_a_refusal() {
+        let reason = "no route".to_owned();
+        let refused = LinkError::Refused { reason };
+        let (source, _) = live(Err(refused.clone()), Err(refused));
+        let mut app = App::new(Box::new(source));
+        app.go(crate::pages::Page::DeviceNew);
+        press(&mut app, &[KeyCode::End, KeyCode::Enter]);
+        let said = |key| Some(fill(key, &[("reason", "no route")]));
+        assert_eq!(app.toast, said("connect.check_refused_why"));
+        app.pages.device_form.checked = Some(checked(kapel_link::DeviceCheck {
+            os: String::new(),
+            memory_mib: 0,
+            processor: String::new(),
+            programs: Vec::new(),
+        }));
+        press(&mut app, &[KeyCode::End, KeyCode::Enter]);
+        assert_eq!(app.toast, said("connect.connect_refused_why"));
     }
 }
