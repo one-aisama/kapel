@@ -19,6 +19,9 @@ use kapel_plan::PlanFile;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+/// Said by every prompt of a center session.
+pub const NO_SHELL: &str = "You have no shell: do not call Bash or PowerShell.";
+
 const PREAMBLE: &str = "You are the center of this project's build; one unit waits for you. \
 You only read and decide, the program carries the decision out.
 Decide one of:
@@ -281,7 +284,7 @@ pub fn case_prompt(
     folder: &str,
 ) -> String {
     let programs = programs_note(&device_programs());
-    let mut text = format!("{PREAMBLE}{programs}\nCase: {}\n", case.kind.name());
+    let mut text = format!("{PREAMBLE}{NO_SHELL}\n{programs}\nCase: {}\n", case.kind.name());
     if let Some(unit) = plan.units.iter().find(|u| u.id == case.unit) {
         text += &format!("Unit {}: {}\nWhat: {}\n", unit.id, unit.title, unit.what);
         text += &format!("Files: {}\nSize: {}\n", unit.files.join(", "), unit.size);
@@ -362,6 +365,7 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
             device_programs()
         );
         assert!(text.contains(&want), "{text}");
+        assert!(text.contains(NO_SHELL), "{text}");
         assert_eq!(programs_note(""), "");
         Ok(())
     }
