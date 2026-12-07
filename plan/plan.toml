@@ -34521,3 +34521,25 @@ files = ["crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/notices.rs"
 size = 60
 check = "cargo test -p kapel-pages"
 what = """kapel-pages answer.rs switches static_analysis off for every missing-tool item. Take the setting of the item's tool from the table of kapel-env toolneed.rs; refuse the switch for a tool without a setting; notices.rs offers 'Switch the check off' only when there is a setting. Tests that fail before: an advisory-list item switches dependency_audit off, a bandit item static_analysis, a blank reason is refused."""
+
+# ---------- units added by a sub-center for item P-097: SC-155: a repository with a failing test could never pass the Skeleton step
+
+[[unit]]
+id = "U-3124"
+item = "P-097"
+title = "The Skeleton step of an added existing project records its failing tests as known red (R-112)"
+deps = ["U-3106", "U-3018"]
+files = ["crates/kapel/src/knownredstart.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/existingprompt.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Only for a project of kind Existing. Today a red tests part refuses the Skeleton step, and an added repository may change no code. When the tests part is red and its output names failing tests (lines `test-outcome: <name> | fail`, kapel_gate::testoutcome::parse_outcomes), record them as known red with the R-112 plan items, reusing record_run of knownredstart.rs (a function that takes the output and the tip), and count the tests part as passed. A red build, a red linter, a red system check, or a red tests part that names no test still refuses. A new project is unchanged. In existingprompt.rs add one sentence: the test command prints one line `test-outcome: <name> | pass` or `| fail` per test, so tests that fail today are recorded as known red; the code stays unchanged. Keep the change in wire_steps.rs to a small call. Tests: existing project with one named failing test passes the step and the journal has the known red; a new project is refused."""
+
+[[unit]]
+id = "U-3125"
+item = "P-097"
+title = "End to end: an added repository with one failing test passes the Skeleton and Plan steps (R-111, R-112)"
+deps = ["U-3124", "U-3107"]
+files = ["crates/kapel/tests/existing_template.rs"]
+size = 90
+check = "cargo test -p kapel --test existing_template"
+what = """Extend crates/kapel/tests/existing_template.rs: after View confirmation, with a recorded base version event, Stack (with the owner's word), Structure, Skeleton (a test command that names one failing test: the step passes and the known red is recorded) and Plan pass for the added repository. Fix in crates/kapel/src only what the test shows is broken, without changing the texts of stepnotes.rs."""
