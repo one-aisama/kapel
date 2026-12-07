@@ -5,7 +5,7 @@ use crate::{
     answer, attemptpage, card, connect, connectionactions, conversationpage, create, declared, deviceactions, envpage,
     helpaction, jobs, journalpage, lifecycle, limits, mergepage, metrics, networked, newdefaults, notices, ownerword,
     planoutcome, projects, remarkaction, runpage, sessionactions, stepword, structure, systemactions, systempage, tree,
-    tuisettings, untested, usageaction, versions, viewaction, withdrawunit,
+    tuisettings, untested, usageaction, versions, viewaction, violationaction, withdrawunit,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -557,6 +557,12 @@ impl<L: Live> Pages for Backend<L> {
                 let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
                 remarkaction::remark(core, &plan, project, version.as_deref(), text)
             }
+            Action::ReportViolation {
+                project,
+                rule,
+                place,
+                text,
+            } => violationaction::report(core, live, project, rule, place, text),
             Action::ChangeView { project, text } => viewaction::change(core, project, text),
             Action::PlanItemOutcome {
                 project,
