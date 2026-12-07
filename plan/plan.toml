@@ -32059,3 +32059,195 @@ files = ["crates/kapel-tui/src/data/sessions.rs", "crates/kapel-tui/src/live/ses
 size = 100
 check = "cargo test -p kapel-tui"
 what = """SessionsSource gets all_sessions() (default: sessions()). Live::sessions() asks Query::Sessions only; Live::all_sessions() adds the rows from Query::OutsideSessions. Only the pages that show outside sessions call all_sessions: pages/sessions.rs and pages/switch.rs (opening a row chosen there must still work in app.rs open_session; cur_session may use all_sessions only for an id that starts with 'outside/'). Test that drawing other pages sends no OutsideSessions query and that the Sessions page does."""
+
+# ---------- units added by a sub-center for item P-089: SC-146: owner window actions of the re-audit scope D (gap G7)
+
+[[unit]]
+id = "U-2894"
+item = "P-089"
+title = "A plan part with the owner's view carries a badge (R-045)"
+deps = ["U-2889"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/pages/card/structure.rs", "crates/kapel-tui/src/sample/card.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """The link gives Part.view but the window drops it. Keep it: data/card.rs Section gets a view flag, live/card.rs section() fills it, pages/card/structure.rs draws a short badge after the title of such a part (text in locales card en and ru). Test with a stub that the badge shows only on view parts."""
+
+[[unit]]
+id = "U-2895"
+item = "P-089"
+title = "The owner starts a view change from the Structure tab (R-046)"
+deps = ["U-2894"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/live/card/ownerwork.rs", "crates/kapel-tui/src/pages/card/structure.rs", "crates/kapel-tui/src/sample/card.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """The core handles Action::ChangeView{project,text} but nothing sends it. On the Structure tab of a project card a key (v, with a key hint) asks for the new view as a text entry (as the owner's word entry on the work page does) and sends it through a new CardSource method change_view (default refuses; Live sends the action; the sample accepts). Say the result; a blank text sends nothing. Test the keys send the action."""
+
+[[unit]]
+id = "U-2896"
+item = "P-089"
+title = "A journal line of a check trigger names its check"
+deps = ["U-2895"]
+files = ["crates/kapel-link/src/journal.rs", "crates/kapel-pages/src/journalpage.rs", "crates/kapel-tui/src/live/card/journal.rs"]
+size = 50
+check = "cargo test -p kapel-pages"
+what = """To mark a check 'did not help' the window must know which check a check_triggered event belongs to. Add `check: Option<String>` (serde default) to kapel-link JournalLine and fill it in kapel-pages journalpage.rs from data.check of check_triggered events only. Update the places that build JournalLine. Test."""
+
+[[unit]]
+id = "U-2897"
+item = "P-089"
+title = "The window can send a did not help mark for a check (R-089, R-097)"
+deps = ["U-2896"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/data/journal.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/live/card/ownerwork.rs", "crates/kapel-tui/src/live/card/journal.rs", "crates/kapel-tui/src/sample/card.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """Source side only: data/journal.rs ProjectEvent gets check: Option<String> filled in live/card/journal.rs from JournalLine.check; new CardSource method mark_not_helped(project, check, reason) (default refuses; Live sends Action::MarkNotHelped; sample accepts). Tests."""
+
+[[unit]]
+id = "U-2898"
+item = "P-089"
+title = "The owner marks a check trigger as did not help on the Journal tab (R-089, R-097)"
+deps = ["U-2897"]
+files = ["crates/kapel-tui/src/pages/card/journal.rs", "crates/kapel-tui/src/sample/card.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """On the project card Journal tab an event with a check shows its name and its row is selectable; Enter asks for a reason (text entry) and calls mark_not_helped; other rows do nothing on Enter; a blank reason sends nothing; the key hint says a reason is asked. Locales card en and ru. Tests."""
+
+[[unit]]
+id = "U-2899"
+item = "P-089"
+title = "The merge page names the full run that took a merged unit (R-050)"
+deps = ["U-2898"]
+files = ["crates/kapel-link/src/sections.rs", "crates/kapel-pages/src/mergepage.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-050: the unit page shows the merge and the full run of the snapshot of the main branch that took the unit. In the data of the merge page (kapel-pages mergepage.rs, its type in kapel-link) give each merged unit the result of the first full run whose snapshot contains its merge (state and run id), None while there is none. Find how full runs are journaled in kapel fullrunner.rs. Tests."""
+
+[[unit]]
+id = "U-2900"
+item = "P-089"
+title = "The page of a finished work shows its full run (R-050)"
+deps = ["U-2899"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card/merge.rs", "crates/kapel-tui/src/pages/work/finished.rs", "crates/kapel-tui/src/sample/card.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """Carry the full run of a merged unit from the link into data/card.rs MergedWork (live/card/merge.rs) and show it on pages/work/finished.rs as a row (result and run id, or 'not run yet'). Locales card en and ru. Tests."""
+
+[[unit]]
+id = "U-2901"
+item = "P-089"
+title = "The system page shows element ids, storage locations and the package history (R-084)"
+deps = ["U-2900"]
+files = ["crates/kapel-tui/src/data/systems.rs", "crates/kapel-tui/src/live/other.rs", "crates/kapel-tui/src/pages/system.rs", "crates/kapel-tui/src/sample/systems.rs", "locales/tui/systems.en.toml", "locales/tui/systems.ru.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """The system page of the link carries for each element its id, description and storage location, and the package history; live/other.rs keeps only descriptions. Show every element as id, description and location, and add a 'package history' section (version, session, location, description; newest first). Files data/systems.rs, live/other.rs, pages/system.rs, sample; locales systems en and ru. Tests."""
+
+[[unit]]
+id = "U-2902"
+item = "P-089"
+title = "The session list answers an open request without opening the session (R-139)"
+deps = ["U-2893"]
+files = ["crates/kapel-tui/src/live/sessions.rs", "crates/kapel-tui/src/live/work.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """Live does not implement SessionsSource::peek, so the Space panel of the Sessions page shows no last answer, question or answer keys. Implement it in live/sessions.rs from the conversation page of the session (the last answer text and the open ask with its options: permission asks give allow and deny; a several-question ask gives the first unanswered question), consistent with how live/work.rs answer() reads option numbers. Test that an answer key on the peek panel sends Action::Answer."""
+
+[[unit]]
+id = "U-2903"
+item = "P-089"
+title = "A session shows its role and permissions (R-004)"
+deps = ["U-2902"]
+files = ["crates/kapel-tui/src/data/sessions.rs", "crates/kapel-tui/src/live/sessions.rs", "crates/kapel-tui/src/sample/sessions.rs", "crates/kapel-tui/src/screen/inputbox.rs", "crates/kapel-tui/src/pages/sessions.rs", "crates/kapel-tui/src/tree.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-004: the session shows the given parameters. The link's SessionDetails already carries role and permissions; data/sessions.rs SessionInfo drops them. Add both, fill them in live/sessions.rs and the sample, and show them next to device, folder, model and effort: in the work area (screen/inputbox.rs or screen/top.rs where model and effort are shown) and in the peek panel. Unknown values show nothing. Tests."""
+
+[[unit]]
+id = "U-2904"
+item = "P-089"
+title = "The owner gives a word from the work area (R-125)"
+deps = ["U-2903"]
+files = ["crates/kapel-tui/src/screen/slash.rs", "crates/kapel-tui/src/data/work.rs", "crates/kapel-tui/src/live/work.rs", "crates/kapel-tui/src/sample/work.rs", "locales/tui/shell.en.toml", "locales/tui/shell.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """The core handles Action::GiveWord{project,kind,target,reply} (kinds device_admission, security_ban, security_class_change, project_weight) but the window never sends it. Add a slash command /word <kind> <yes|no> <target> [text] in screen/slash.rs for the project of the current session, sent through a new source method (default refuses; Live sends; 'no' uses the text as the reason). A refusal keeps the input line and says why; a missing part says the usage. Command list text in locales shell en and ru. Tests."""
+
+[[unit]]
+id = "U-2905"
+item = "P-089"
+title = "Owner actions to interrupt and close a session in the link and the core pages (R-125)"
+deps = ["U-2904"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/sessionactions.rs", "crates/kapel-pages/src/live.rs"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """Add Action::InterruptSession{session} and Action::CloseSession{session} to kapel-link. kapel-pages: backend.rs dispatches them to sessionactions.rs, which refuses an unknown or already closed session and otherwise calls Live::interrupt(session) (new, default unavailable) or Live::close_sessions. Tests with a stand-in Live."""
+
+[[unit]]
+id = "U-2906"
+item = "P-089"
+title = "The core interrupts the turn of a running session (R-125)"
+deps = ["U-2905"]
+files = ["crates/kapel/src/host.rs", "crates/kapel/src/sessiontask.rs", "crates/kapel/src/pageslive.rs"]
+size = 100
+check = "cargo test -p kapel host"
+what = """Implement Live::interrupt in kapel pageslive.rs: the Host gets an interrupt order for a session number (host.rs, and the session task that owns the kapel-claude Session calls its interrupt()). A session this host does not run is refused. Remote (ssh) holders as Host::say reaches them. Test with the stand-in harness, under a time limit."""
+
+[[unit]]
+id = "U-2907"
+item = "P-089"
+title = "The work area interrupts or closes the current session (R-125)"
+deps = ["U-2906"]
+files = ["crates/kapel-tui/src/screen/slash.rs", "crates/kapel-tui/src/data/work.rs", "crates/kapel-tui/src/live/work.rs", "crates/kapel-tui/src/sample/work.rs", "locales/tui/shell.en.toml", "locales/tui/shell.ru.toml"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """Slash commands /interrupt and /close in screen/slash.rs act on the current session through new source methods (default refuses; Live sends Action::InterruptSession / CloseSession; sample accepts). Say the result; with no session say so. Locales shell en and ru. Tests."""
+
+[[unit]]
+id = "U-2908"
+item = "P-089"
+title = "Link and core pages for checking a device (R-061)"
+deps = ["U-2907"]
+files = ["crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs", "crates/kapel-link/src/other.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/connect.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """The window's new device form (name, address, user, key file path, work folder) does nothing. Add to kapel-link a DeviceDraft type (key path only, never a key), Query::CheckDevice{draft} answered by Page::DeviceCheck (os, memory, processor, programs found). kapel-pages: new Live method check_device with a job form (the probe is slow), default unavailable; blank fields are refused. Tests with a stand-in Live."""
+
+[[unit]]
+id = "U-2909"
+item = "P-089"
+title = "Link and core pages for connecting a device (R-061)"
+deps = ["U-2908"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/connect.rs"]
+size = 60
+check = "cargo test -p kapel-pages"
+what = """Add Action::ConnectDevice{draft} (the DeviceDraft of Query::CheckDevice) to kapel-link; kapel-pages dispatches it to a new Live method connect_device (default unavailable) after the same blank-field checks. Tests with a stand-in Live."""
+
+[[unit]]
+id = "U-2910"
+item = "P-089"
+title = "A device from the window form is written into the local machine config (R-061)"
+deps = ["U-2909"]
+files = ["crates/kapel/src/windowdevice.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel windowdevice"
+what = """New module crates/kapel/src/windowdevice.rs: from the draft fields build an [[ssh_device]] table (id = name, user, address, key path with a leading ~ as the home folder, root = work folder, projects = [] so no project is admitted, env_version as other devices of the config have it or the one Kapel gives devices), validate with kapel-device parse_ssh_devices, refuse an id that exists, and append it to the config text keeping the rest unchanged; a function writes the file (create it if absent). Errors never hold the user, address or key path. Tests with a temp file."""
+
+[[unit]]
+id = "U-2911"
+item = "P-089"
+title = "The core checks and connects a device from the window (R-061)"
+deps = ["U-2910"]
+files = ["crates/kapel/src/windowdevice.rs", "crates/kapel/src/pageslive.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/remoteconnect.rs"]
+size = 100
+check = "cargo test -p kapel windowdevice"
+what = """Implement Live::check_device and connect_device in kapel (pageslive.rs, with code in windowdevice.rs): check builds the ssh target of the draft and probes it (probe_over_ssh); connect writes the device into the local config (windowdevice.rs), then probes and records device_added and device_confirmed or device_rejected as remoteconnect.rs does (no project is needed). Neither journal nor errors hold the user, address or key path. Tests with the stand-in ssh program of the remoteconnect tests, under a time limit."""
+
+[[unit]]
+id = "U-2912"
+item = "P-089"
+title = "The connect form of a device really connects (R-061)"
+deps = ["U-2911"]
+files = ["crates/kapel-tui/src/live/devices.rs", "crates/kapel-tui/src/data/devices.rs", "crates/kapel-tui/src/pages/device_new.rs", "locales/tui/connect.en.toml", "locales/tui/connect.ru.toml"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """Live in kapel-tui live/devices.rs implements check_device (Query::CheckDevice) and connect_device (Action::ConnectDevice); a refusal's words are shown by the form (pages/device_new.rs) instead of only 'refused'. Tests with the stand-in link."""
