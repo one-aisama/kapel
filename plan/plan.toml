@@ -31980,3 +31980,82 @@ files = ["crates/kapel/src/wire_steps.rs"]
 size = 4
 check = "cargo test -p kapel"
 what = """R-058. In crates/kapel/src/wire_steps.rs, test a_unit_check_in_prose_refuses_the_plan_step: the passing case writes the check `true`, which is a shell builtin and not a program on Windows, where kapel_wire::checkcmd looks the first word up on the PATH, so the step is refused there. Use `cargo test` for the passing case, as the tests of checkcmd.rs do for a command accepted on every system. Test-only change; do not change checkcmd.rs, do not switch the test off on any system."""
+
+# Item added by a sub-center for the center: SC-146: the window after the live check from the window (center decisions 9 and 10, stuck units, reason hint)
+[[item]]
+id = "P-089"
+title = "The window after the live check: local time, real unit states, outside sessions, owner actions"
+parent = ["R-125", "R-127", "R-139", "R-004"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-089: SC-146: the window after the live check from the window (center decisions 9 and 10, stuck units, reason hint)
+
+[[unit]]
+id = "U-2887"
+item = "P-089"
+title = "Window times are local time"
+deps = []
+files = ["Cargo.lock", "crates/kapel-tui/Cargo.toml", "crates/kapel-tui/src/live/devices.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/live/card/merge.rs", "crates/kapel-tui/src/live/norms.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """The window shows UTC today (22:41 at 03:41 local). Center decision: the window shows local time. `clock` in kapel-tui live/devices.rs and `date` in live/card.rs convert with the local offset of the device that runs the window (use chrono, default-features = false, feature clock; the workspace forbids unsafe code). Keep the conversion in one pure helper that takes the offset in seconds, test it with positive and negative offsets across a day boundary; tests must not depend on the TZ of the machine (fix the callers' tests too). Update the doc comments that say UTC."""
+
+[[unit]]
+id = "U-2888"
+item = "P-089"
+title = "Structure and unit pages show the real state of a work"
+deps = ["U-2887"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/pages/card/structure.rs", "crates/kapel-tui/src/pages/work.rs", "crates/kapel-tui/src/pages/card/state.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """The Structure tab and the work page say 'in progress' for every status except in_list. Add WorkState variants Stuck, WaitsAnswer and WaitsRun: live/card.rs maps the link statuses 'stuck', 'waits_answer', 'waits_slot' and 'waits_run' to them ('in_list' stays waiting, others stay in progress). Labels in locales card en and ru: 'stuck', 'waits for an answer', 'waits for a run'; widen the state column so they fit. A section with only such works is 'waiting', and the State tab counts them as waiting. Show them on pages/card/structure.rs and pages/work.rs."""
+
+[[unit]]
+id = "U-2889"
+item = "P-089"
+title = "The norms key hint says that a reason is asked"
+deps = ["U-2888"]
+files = ["locales/tui/card.en.toml", "locales/tui/card.ru.toml", "crates/kapel-tui/src/pages/norms.rs"]
+size = 20
+check = "cargo test -p kapel-tui"
+what = """Changing a setting on the Norms page (switching it off included) asks for a reason, but the Enter key hint does not say so. Change the text of card.norms_hint_open in locales card en and ru so that it says a reason is asked; keep it short enough for the hint line and test that the hint shows it."""
+
+[[unit]]
+id = "U-2890"
+item = "P-089"
+title = "The structure page data tells a work that waits for an answer or for a run"
+deps = []
+files = ["crates/kapel-pages/src/structure.rs"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """In kapel-pages structure.rs the status of a work is the unit status from the journal, so a unit whose executor asked a question or whose run is still queued reads as running. Derive the shown status: 'waits_answer' when the unit has an executor_question without a later executor_question_answered and is not finished, dropped or stuck; 'waits_run' when the unit's latest run is queued (run_queued) and has not started, finished or been cancelled (see how jobs.rs reads run events). Stuck stays 'stuck'. Tests for each."""
+
+[[unit]]
+id = "U-2891"
+item = "P-089"
+title = "Sessions started outside Kapel are listed at most every 30 s"
+deps = []
+files = ["crates/kapel/src/pagesoutside.rs"]
+size = 50
+check = "cargo test -p kapel pagesoutside"
+what = """kapel pagesoutside.rs: KEEP is 5 s; make it 30 s (center decision: listed at most every 30 s). Keep the time of a listing testable and test that a listing younger than 30 s is reused and an older one is read again, without sleeping 30 s."""
+
+[[unit]]
+id = "U-2892"
+item = "P-089"
+title = "A separate query for the sessions outside Kapel"
+deps = []
+files = ["crates/kapel-link/src/query.rs", "crates/kapel-pages/src/backend.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """Center decision: outside sessions are listed only while a page that shows them is open. The window asks Query::Sessions on every page, and the core runs the harness listing for it. Add Query::OutsideSessions to kapel-link; the core (kapel-pages backend.rs, both the direct and the job path) answers it with Page::Sessions holding, per project, only the outside lines; Query::Sessions and Query::ProjectSessions no longer run the listing (their outside list stays empty). Update the existing tests; any exhaustive match over Query elsewhere too."""
+
+[[unit]]
+id = "U-2893"
+item = "P-089"
+title = "The window asks for outside sessions only on the pages that show them"
+deps = ["U-2892"]
+files = ["crates/kapel-tui/src/data/sessions.rs", "crates/kapel-tui/src/live/sessions.rs", "crates/kapel-tui/src/pages/sessions.rs", "crates/kapel-tui/src/pages/switch.rs", "crates/kapel-tui/src/app.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """SessionsSource gets all_sessions() (default: sessions()). Live::sessions() asks Query::Sessions only; Live::all_sessions() adds the rows from Query::OutsideSessions. Only the pages that show outside sessions call all_sessions: pages/sessions.rs and pages/switch.rs (opening a row chosen there must still work in app.rs open_session; cur_session may use all_sessions only for an id that starts with 'outside/'). Test that drawing other pages sends no OutsideSessions query and that the Sessions page does."""
