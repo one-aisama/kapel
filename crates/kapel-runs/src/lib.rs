@@ -9,6 +9,7 @@ pub mod list;
 pub mod listcollect;
 pub mod listdeps;
 pub mod listfetch;
+pub mod listkeep;
 pub mod listosv;
 pub mod listreg;
 pub mod local;
