@@ -41,6 +41,7 @@ fn work(work: kapel_link::Work, word: &dyn Fn(&str) -> Option<String>) -> Work {
 
 fn section(part: Part, word: &dyn Fn(&str) -> Option<String>) -> Section {
     Section {
+        view: part.view,
         title: part.name,
         sections: part.parts.into_iter().map(|part| section(part, word)).collect(),
         works: part.works.into_iter().map(|w| work(w, word)).collect(),

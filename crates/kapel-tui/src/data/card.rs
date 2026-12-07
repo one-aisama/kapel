@@ -38,6 +38,8 @@ pub enum PartState {
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Section {
     pub title: String,
+    /// The item of this part carries the owner's view (R-045).
+    pub view: bool,
     pub sections: Vec<Section>,
     pub works: Vec<Work>,
 }
