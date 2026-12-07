@@ -2,6 +2,7 @@
 
 use crate::buildloop::SubcenterAsk;
 use crate::centerapply::rework_note;
+use crate::codegate::system_marks;
 use crate::linestart::{Executor, ExecutorStart, Rejected};
 use crate::rolemodel::system_role_models;
 use crate::rulegate;
@@ -25,11 +26,12 @@ use kapel_project::projectsystem::current_system;
 use kapel_project::systemuse::system_of_unit;
 use kapel_runs::run::{RequirementError, Requirements, RunKind};
 use kapel_sessions::rolemodel::ModelRole;
+use kapel_sessions::start::start_executor_marked;
 pub use kapel_sessions::startreview::Additions;
 use kapel_sessions::startreview::{BatchReview, start_batch_reviewer, start_reviewer_with};
 use kapel_sessions::{
     NewEvent, Refused, RunCap, Scope, SessionGift, SessionRecord, Started, WorkerRequest, created_event,
-    start_executor, start_subcenter,
+    start_subcenter,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -454,13 +456,15 @@ impl<H: Harness> Executor for SessionExecutor<H> {
         self.hand_gift(&mut request, Some(unit), events)?;
         let status = State::from_events(events).status_in(&self.project, unit);
         let statuses: HashMap<_, _> = status.map(|s| (unit.to_string(), s)).into_iter().collect();
-        let mut started = start_executor(
+        // A system that cannot be read leaves the usual mark; the gate reports it.
+        let marks = system_marks(&self.project, unit, events).unwrap_or_default();
+        let mut started = start_executor_marked(
             request,
             &self.project,
             unit,
             &self.plan,
             &statuses,
-            &self.rules,
+            (&self.rules, &marks),
             self.line_cap.as_mut(),
         )
         .map_err(|refused| Rejected {
@@ -1626,6 +1630,80 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         assert_eq!(event.data["reason"], refused.reason.as_str());
         assert!(event.data.get("unit").is_none());
         assert_eq!((executor.harness.launched.len(), executor.harness.gifts.len()), (4, 4));
+        Ok(())
+    }
+
+    // covers: R-149
+    #[test]
+    fn the_executor_task_names_the_test_mark_of_the_system_of_the_unit() -> R {
+        let dir = TestDir::new("sessionexec", "mark")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let mark = Element {
+            id: "mark".into(),
+            kind: ElementKind::Data,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: "kind = 'test_mark'\nlanguage = 'rust'\nextensions = ['rs']\nmarker = 'checks:'".into(),
+        };
+        let system = System {
+            name: "sys".into(),
+            logic: "steps".into(),
+            steps: Vec::new(),
+            rules: Vec::new(),
+            utilities: Vec::new(),
+            hooks: Vec::new(),
+            watchers: Vec::new(),
+            counters: Vec::new(),
+            plan_template: "template".into(),
+            package: Package {
+                version: Version(1),
+                elements: vec![mark],
+                docs: Vec::new(),
+            },
+        };
+        let who = Who {
+            role: Role::Center,
+            session: Some("S-0".into()),
+            env: None,
+            model: None,
+        };
+        let made = SystemStore::default().create(system, &Author::new(who).map_err(|e| format!("{e:?}"))?);
+        let seq = core.next_seq()?;
+        core.append(made.map_err(|e| format!("{e:?}"))?.into_event(seq, "kapel"))?;
+        let data = json!({"system": "sys"});
+        core.record(crate::base::draft_in(
+            "p",
+            "unit_given_out",
+            Role::Program,
+            Some("U-001"),
+            data,
+        ))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+            gifts: Vec::new(),
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        let admitted = executor.admit("U-001", core.events_after(0));
+        admitted.map_err(|refused| refused.reason)?;
+        executor.start("U-001")?;
+        let prompts = &executor.harness.launched;
+        assert!(
+            prompts.iter().any(|p| p.contains("`checks: R-1` in rust")),
+            "{prompts:?}"
+        );
         Ok(())
     }
 

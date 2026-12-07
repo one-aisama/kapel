@@ -244,15 +244,18 @@ impl StepKeeper {
         let (number, step, words) = (run.number.clone(), run.step, run.words);
         let (tip, outcome) = run.join()?;
         let outcome = match outcome {
+            Some(Attempt::Missing(tools, inner)) => {
+                record_missing_tools(core, project, &tools);
+                Some(*inner)
+            }
+            other => other,
+        };
+        let outcome = match outcome {
             Some(Attempt::Reviewed(journal, inner)) => {
                 for event in journal {
                     let seq = core.next_seq().map_err(|e| format!("{e:?}"))?;
                     core.append(event.into_event(seq)).map_err(|e| format!("{e:?}"))?;
                 }
-                Some(*inner)
-            }
-            Some(Attempt::Missing(tools, inner)) => {
-                record_missing_tools(core, project, &tools);
                 Some(*inner)
             }
             other => other,

@@ -124,8 +124,8 @@ fn record_names(core: &mut Core, name: &str, wave: &Value, tip: &str, names: &[S
 /// The key of the Skeleton step event that holds what [`record_step_event`] records as known red.
 pub(crate) const STEP_RED: &str = "known_red";
 
-/// For an existing project whose only skeleton problem is red tests that name what fails: counts the tests part as
-/// passed and gives the known red for the step event (R-112).
+/// For an existing project with no skeleton problem but red tests: when the tests name what fails, under a red or a
+/// green exit, counts the tests part as passed and gives the known red for the step event (R-112).
 pub(crate) fn excuse_tests(
     files: &ProjectFiles,
     limiter: &Limiter,
@@ -135,7 +135,8 @@ pub(crate) fn excuse_tests(
     let existing = registry(events)
         .iter()
         .any(|found| found.card.name == files.file.name && found.card.kind == ProjectKind::Existing);
-    if !existing || skeleton.problems() != [SkeletonProblem::Red(Part::Tests)] {
+    let other = |problem: &SkeletonProblem| *problem != SkeletonProblem::Red(Part::Tests);
+    if !existing || skeleton.problems().iter().any(other) {
         return Ok(None);
     }
     let Some(tests) = &mut skeleton.tests else {
@@ -217,10 +218,22 @@ mod tests {
     }
 
     #[test]
-    fn red_tests_pass_the_skeleton_step_of_an_existing_project_only() -> Result<(), Box<dyn std::error::Error>> {
-        for (tag, kind) in [("existing", ProjectKind::Existing), ("new", ProjectKind::New)] {
+    fn failing_tests_are_known_red_at_the_skeleton_step_of_an_existing_project_only()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let red = "echo 'test-outcome: a | fail'; exit 1";
+        // A filter hides the exit code of the failing command.
+        let piped = "(echo 'test-outcome: a | fail'; exit 1) | cat";
+        let clean = "echo 'test-outcome: a | pass'";
+        // The tag, the kind, the test command, whether the step passes and whether `a` is then known red.
+        for (tag, kind, tests, passes, recorded) in [
+            ("red", ProjectKind::Existing, red, true, true),
+            ("red-new", ProjectKind::New, red, false, false),
+            ("piped", ProjectKind::Existing, piped, true, true),
+            ("piped-new", ProjectKind::New, piped, true, false),
+            ("clean", ProjectKind::Existing, clean, true, false),
+        ] {
             let dir = Dir::new(&format!("known-red-step-{tag}"))?;
-            commit_skeleton(&dir.0, ["true", "true", "echo 'test-outcome: a | fail'; exit 1"])?;
+            commit_skeleton(&dir.0, ["true", "true", tests])?;
             let mut core = Core::open(&dir.0.join("j.jsonl"))?;
             register_in(&mut core, &dir.0, kind)?;
             let created = json!({"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}});
@@ -240,11 +253,13 @@ mod tests {
                 review_timeout: Duration::from_secs(1),
             };
             let result = record_step(&dir.0, core.events_after(0), who, Template::Skeleton, &env);
-            assert_eq!(result.is_ok(), kind == ProjectKind::Existing, "{result:?}");
+            assert_eq!(result.is_ok(), passes, "{tag}: {result:?}");
             if let Ok(event) = result {
                 record_step_event(&mut core, event)?;
-                let red = known_red(core.events_after(0), "demo");
-                assert!(red.new_failures(&["a".to_owned()]).is_empty());
+                let known = known_red(core.events_after(0), "demo");
+                assert_eq!(known.new_failures(&["a".to_owned()]).is_empty(), recorded, "{tag}");
+                let drafts = core.events_after(0).iter().filter(|r| r.event().kind == "plan_change");
+                assert_eq!(drafts.count(), usize::from(recorded), "{tag}");
             }
         }
         Ok(())

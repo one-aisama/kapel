@@ -76,9 +76,9 @@ pub(crate) enum Attempt {
     /// The Base version review did not pass; the reasons.
     ReviewFailed(String),
     Refused(String),
-    /// A review session ran: its journal events for the keeper to record, and what the attempt gave.
+    /// A review session ran or known red was found: the journal events for the keeper to record, and what the attempt gave.
     Reviewed(Vec<NewEvent>, Box<Attempt>),
-    /// The runs missed tools: their names for the keeper to record, and what the attempt gave.
+    /// The runs missed tools: their names for the keeper to record, and what the attempt gave (maybe `Reviewed`).
     Missing(Vec<String>, Box<Attempt>),
 }
 
@@ -118,13 +118,16 @@ pub(crate) fn attempt(project_dir: &Path, events: &[Recorded], step: Step, env: 
         Err(error) if error.lines().any(|line| line.ends_with(LIMITER_BUSY)) => Attempt::Retry(error),
         Err(error) => Attempt::Refused(error),
     };
-    // Only the Skeleton step runs gates, and it runs no review.
-    if !missing.is_empty() {
-        Attempt::Missing(missing, Box::new(given))
-    } else if journal.is_empty() {
+    let given = if journal.is_empty() {
         given
     } else {
         Attempt::Reviewed(journal, Box::new(given))
+    };
+    // A Skeleton step may miss a tool and still pass with events for the journal.
+    if missing.is_empty() {
+        given
+    } else {
+        Attempt::Missing(missing, Box::new(given))
     }
 }
 

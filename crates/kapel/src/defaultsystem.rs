@@ -589,11 +589,9 @@ mod tests {
         let (code, out) = audit("unset", "Cargo.lock", lock, None, "high")?;
         let note = "note: dependency audit not run: no advisory list prepared";
         assert_eq!((code, out), (69, format!("{note}\nmissing-tool: advisory-list\n")));
-        let bare_folder = audit("no-deps", "notes.txt", "x\n", None, "high")?;
-        assert_eq!(bare_folder, (0, String::new()));
         let own = "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n";
         let local_only = audit("local-only", "Cargo.lock", own, None, "high")?;
-        assert_eq!(local_only, (0, String::new()));
+        assert_eq!(local_only, (0, "note: 0 packages checked\n".to_string()));
         let (code, out) = audit("unreadable", "Cargo.lock", lock, Some("<missing>"), "high")?;
         assert_eq!((code, out.trim()), (1, "finding: - | advisory list unreadable"));
         let (code, out) = audit(
@@ -659,6 +657,14 @@ mod tests {
         if list == Some("<none>") {
             std::fs::write(dir.join("Cargo.lock"), "[[package]]\nname = \"mine\"\n").map_err(|x| x.to_string())?;
         }
+        if list == Some("<bare>") {
+            std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
+        }
+        if list == Some("<manifest>") {
+            std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
+            let manifest = "[dependency-groups]\ndev = [\"pytest\"]\n";
+            std::fs::write(dir.join("pyproject.toml"), manifest).map_err(|x| x.to_string())?;
+        }
         if list == Some("<uv>") {
             std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
             std::fs::write(dir.join("uv.lock"), UV_LOCK).map_err(|x| x.to_string())?;
@@ -713,7 +719,8 @@ mod tests {
         let (code, out) = age("nolist", None, None)?;
         let note = "note: dependency age not checked: no registry list prepared";
         assert_eq!((code, out), (69, format!("{note}\nmissing-tool: registry-list\n")));
-        assert_eq!(age("no-deps", Some("<none>"), None)?, (0, String::new()));
+        let no_deps = age("no-deps", Some("<none>"), None)?;
+        assert_eq!(no_deps, (0, "note: 0 packages checked\n".to_string()));
         let (code, out) = age("kept", Some("<kept>"), Some("2"))?;
         assert_eq!(code, 69);
         assert!(
@@ -741,6 +748,62 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn a_dependency_check_with_nothing_to_read_gives_no_result_and_says_why() -> Result<(), String> {
+        let note = "note: nothing to analyse: no Cargo.lock, uv.lock, package-lock.json or requirements*.txt";
+        let nothing = (69, format!("{note}\nmissing-tool: nothing-to-analyse\n"));
+        assert_eq!(audit("empty", "notes.txt", "x\n", None, "high")?, nothing);
+        assert_eq!(audit("empty-list", "notes.txt", "x\n", Some(""), "high")?, nothing);
+        assert_eq!(age("bare", Some("<bare>"), None)?, nothing);
+        for (name, file, text) in [
+            ("cargo", "Cargo.toml", "[dependencies]\nown = { path = \"../own\" }\n"),
+            ("py", "pyproject.toml", "[project]\ndependencies = []\n"),
+            ("npm-bare", "package.json", "{\"name\": \"x\", \"dependencies\": {}}\n"),
+        ] {
+            let (code, out) = audit(name, file, text, None, "high")?;
+            assert!(
+                code == 0 && out.starts_with("note: 0 packages checked"),
+                "{name}: {out}"
+            );
+        }
+        for (name, file, text, names) in [
+            ("cargo-dep", "Cargo.toml", "[dependencies]\nserde = \"1\"\n", "serde"),
+            (
+                "cargo-table",
+                "Cargo.toml",
+                "[dependencies.serde]\nversion = \"1\"\n",
+                "serde",
+            ),
+            (
+                "py-dep",
+                "pyproject.toml",
+                "[project]\ndependencies = [\n  \"uvicorn[standard]>=1\",\n  \"flask\",\n]\n",
+                "flask uvicorn",
+            ),
+            (
+                "py-group",
+                "pyproject.toml",
+                "[dependency-groups]\ndev = [\"pytest>=8\"]\n",
+                "pytest",
+            ),
+            (
+                "npm-dep",
+                "package.json",
+                "{\"devDependencies\": {\"a\": \"^1\", \"own\": \"file:../own\"}}\n",
+                "a",
+            ),
+        ] {
+            let want = format!("note: 0 packages checked: no lock file, unchecked: {names}\n");
+            assert_eq!(audit(name, file, text, None, "high")?, (0, want), "{name}");
+        }
+        let want = "note: 0 packages checked: no lock file, unchecked: pytest\n";
+        assert_eq!(age("manifest", Some("<manifest>"), None)?, (0, want.to_string()));
+        let (code, out) = audit("counted", "requirements.txt", "flask==2.0.1\n", Some(""), "high")?;
+        assert_eq!((code, out.as_str()), (0, "note: 1 packages checked\n"));
+        Ok(())
+    }
+
+    #[cfg(unix)]
     fn analyse(
         name: &str,
         file: &str,
@@ -755,16 +818,20 @@ mod tests {
         let script = dir.join("check.sh");
         std::fs::write(&script, CHECKS[6].3).map_err(|x| x.to_string())?;
         for name in file.split(',') {
-            std::fs::write(dir.join(name), "").map_err(|x| x.to_string())?;
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().ok_or("no parent")?).map_err(|x| x.to_string())?;
+            std::fs::write(path, "").map_err(|x| x.to_string())?;
         }
         if !program.is_empty() {
             let tool = dir.join(program);
             std::fs::create_dir_all(tool.parent().ok_or("no parent")?).map_err(|x| x.to_string())?;
-            crate::testdir::write_exec(
-                &tool,
-                &format!("#!/bin/sh\n[ -z '{args}' ] || [ \"$*\" = '{args}' ] || exit 2\necho '{line}'\nexit {exit}\n"),
-            )
-            .map_err(|x| x.to_string())?;
+            // With "log" the tool reports its arguments and fails only a run that holds `line`.
+            let body = if args == "log" {
+                format!("echo \"run: $*\" >>\"$KAPEL_TOOL_REPORT\"\ncase \"$*\" in *'{line}'*) exit {exit};; esac\n")
+            } else {
+                format!("[ -z '{args}' ] || [ \"$*\" = '{args}' ] || exit 2\necho '{line}'\nexit {exit}\n")
+            };
+            crate::testdir::write_exec(&tool, &format!("#!/bin/sh\n{body}")).map_err(|x| x.to_string())?;
         }
         std::os::unix::fs::symlink("/usr/bin/sed", dir.join("bin/sed")).map_err(|x| x.to_string())?;
         let out = Command::new("/bin/bash")
@@ -832,7 +899,9 @@ mod tests {
         assert_eq!(analyse("locked", "Cargo.toml,Cargo.lock", cargo, &locked, "", 0)?.0, 0);
         let (code, out) = analyse("no-cargo", "Cargo.toml", "", "", "", 0)?;
         assert_eq!((code, out.contains("missing-tool: cargo-clippy")), (69, true));
-        assert_eq!(analyse("none", "notes.txt", cargo, "", wrong, 101)?, (0, String::new()));
+        let none = analyse("none", "notes.txt", cargo, "", wrong, 101)?;
+        let want = "note: nothing to analyse: no Cargo.toml, pyproject.toml, requirements.txt or package.json\n";
+        assert_eq!(none, (69, format!("{want}missing-tool: nothing-to-analyse\n")));
         let (code, out) = analyse("python", "pyproject.toml", "", "", "", 0)?;
         assert_eq!(code, 69);
         assert!(
@@ -879,6 +948,29 @@ mod tests {
         ] {
             assert_eq!(analyse(name, files, prepared, own, "", 0)?.0, 0, "{name}");
         }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bandit_skips_only_the_assert_rule_and_only_in_test_files() -> Result<(), String> {
+        let files = "pyproject.toml,app.py,test_util/code.py,test_a.py,pkg/b_test.py,conftest.py,tests/helper.py";
+        let report = "-f custom --msg-template finding: {relpath}:{line} | {test_id} {msg}";
+        let default = ".svn,CVS,.bzr,.hg,.git,__pycache__,.tox,.eggs,*.egg";
+        let code_run = format!("run: -q -r . -x {default},./test_a.py,*/tests/*,*/conftest.py,*_test.py {report}\n");
+        let test_run =
+            format!("run: -q --skip B101 {report} ./conftest.py ./pkg/b_test.py ./test_a.py ./tests/helper.py\n");
+        // Either run alone makes the check red, and both always run.
+        for (name, red, code) in [
+            ("split-code", "-r .", 1),
+            ("split-tests", "--skip", 1),
+            ("split-green", "none", 0),
+        ] {
+            let got = analyse(name, files, "bin/bandit", "log", red, 1)?;
+            assert_eq!(got, (code, format!("{code_run}{test_run}")), "{name}");
+        }
+        let got = analyse("split-none", "pyproject.toml,app.py", "bin/bandit", "log", "none", 1)?;
+        assert_eq!(got, (0, format!("run: -q -r . {report}\n")));
         Ok(())
     }
 

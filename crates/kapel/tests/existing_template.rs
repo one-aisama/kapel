@@ -59,7 +59,7 @@ const LATER: [(&str, &str); 4] = [
     ),
     (
         ".kapel/template/skeleton.toml",
-        "build = \"true\"\nlinter = \"true\"\ntests = \"echo 'test-outcome: a | fail'; exit 1\"\ntimeout = 60",
+        "build = \"true\"\nlinter = \"echo old; exit 1\"\ntests = \"echo 'test-outcome: a | fail'; exit 1\"\ntimeout = 60",
     ),
     (
         "plan/plan.toml",
@@ -75,6 +75,10 @@ while read -r line; do
     printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"VERDICT: pass\nfine"}'
 done
 "#;
+
+/// A stack with nothing to find, so the analysis of the default system has something to read.
+const STACK: &str = r#"mkdir -p node_modules/.bin && echo '{}' > package.json &&
+    echo '#!/bin/sh' > node_modules/.bin/eslint && chmod +x node_modules/.bin/eslint"#;
 
 /// A temp folder that is removed when dropped, also when an assert fails.
 struct Dir(PathBuf);
@@ -97,7 +101,10 @@ fn an_added_repository_with_one_failing_test_passes_the_template_through_the_pla
     let repo = dir.0.join("ordinary");
     write(&repo, "src/main.rs", "fn main() {}\n")?;
     let start = "git init -q -b main && git add -A && git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start";
-    let made = Command::new("sh").args(["-c", start]).current_dir(&repo).output()?;
+    let made = Command::new("sh")
+        .args(["-c", &format!("{STACK} && {start}")])
+        .current_dir(&repo)
+        .output()?;
     assert!(made.status.success(), "{made:?}");
 
     let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
@@ -176,5 +183,8 @@ fn an_added_repository_with_one_failing_test_passes_the_template_through_the_pla
     let core = Core::open(&journal)?;
     let red = known_red(core.events_after(0), "ordinary");
     assert!(red.new_failures(&["a".to_owned()]).is_empty());
+    let journaled = core.events_after(0).iter().filter_map(|r| r.event().data.as_ref());
+    let mut titles = journaled.filter_map(|data| data["title"].as_str());
+    assert!(titles.any(|title| title == "Fix known red: linter"));
     Ok(())
 }

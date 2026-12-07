@@ -1,6 +1,7 @@
 //! The owner's yes on a retelling: its impact goes into the journal and the affected running units are parked (R-046).
 
 use crate::base::draft_in;
+use crate::buildloop::LoopError;
 use crate::centerapply::ApplyError;
 use crate::gated::end_run;
 use crate::linestart::open_run;
@@ -11,7 +12,7 @@ use crate::word::words_from_events;
 use kapel_core::core::Core;
 use kapel_model::{Role, RunOutcome, UnitStatus};
 use kapel_plan::{MoveProof, PlanFile};
-use kapel_reqs::redirect::confirmed_impact;
+use kapel_reqs::redirect::{Unconfirmed, confirmed_impact};
 use serde_json::json;
 
 const IMPACT: &str = "view_impact";
@@ -31,8 +32,14 @@ pub fn apply_view(core: &mut Core, project: &str, plan: &PlanFile, id: &str) -> 
     let record = view_record(events, project, id);
     let record = record.ok_or_else(|| ApplyError::Refused(format!("no recorded view {id}")))?;
     let statuses = statuses(core, project);
-    let view = confirmed_impact(&record, project, &words_from_events(events), plan, &statuses)
-        .map_err(|e| ApplyError::Refused(format!("{e:?}")))?;
+    let view = confirmed_impact(&record, project, &words_from_events(events), plan, &statuses).map_err(|e| {
+        let why = match e {
+            Unconfirmed::NoWord => "the owner has not answered this retelling",
+            Unconfirmed::VerdictNo => "the owner said no to this retelling",
+            Unconfirmed::NoVerdict => "the owner's answer to this retelling is neither yes nor no",
+        };
+        ApplyError::Refused(why.to_string())
+    })?;
     let impact = view.impact;
     let data = json!({"id": id, "requirements": impact.requirements, "items": impact.items,
         "in_flight": impact.in_flight, "finished_code": impact.finished_code,
@@ -46,12 +53,17 @@ pub fn apply_view(core: &mut Core, project: &str, plan: &PlanFile, id: &str) -> 
             if statuses.get(&unit) == Some(&UnitStatus::Running) {
                 // A unit is running from the moment it is given out, so it may have no run to end yet.
                 if open_run(core.events_after(0), project, &unit).is_some() {
-                    end_run(core, project, &unit, RunOutcome::NoResult, UnitStatus::WaitsAnswer)
-                        .map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
+                    end_run(core, project, &unit, RunOutcome::NoResult, UnitStatus::WaitsAnswer).map_err(|e| {
+                        ApplyError::Failed(match e {
+                            LoopError::Move(e) => e.to_string(),
+                            LoopError::Core(e) => e.to_string(),
+                            _ => format!("the run of unit {unit} could not be ended"),
+                        })
+                    })?;
                 } else {
                     let to = UnitStatus::WaitsAnswer;
                     record_move_in(core, project, &unit, to, Role::Program, &NO_PROOF)
-                        .map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
+                        .map_err(|e| ApplyError::Failed(e.to_string()))?;
                 }
                 parked.push(unit);
             }
@@ -108,10 +120,15 @@ mod tests {
             reason: None,
             plan_change: None,
         };
+        let told = |core: &mut Core| apply_view(core, "web", &plan, &id).map_err(|e| e.to_string());
+        let unanswered = Err("the owner has not answered this retelling".to_string());
+        assert_eq!(told(&mut core), unanswered);
         record_word(&mut core, &word)?;
         let before = core.events_after(0).len();
         let refused = apply_view(&mut core, "web", &plan, &id);
         assert!(matches!(refused, Err(ApplyError::Refused(_))));
+        let said_no = Err("the owner said no to this retelling".to_string());
+        assert_eq!(told(&mut core), said_no);
         assert_eq!(core.events_after(0).len(), before);
         word.verdict = Some(Verdict::Yes);
         record_word(&mut core, &word)?;
