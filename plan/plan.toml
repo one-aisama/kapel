@@ -35743,3 +35743,15 @@ files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfac
 size = 60
 check = "cargo test -p kapel-wire"
 what = """R-031. In dead_deps (centercase) a dependency that is no unit of the plan and has no status, or a dependency in a cycle of waiting units, counts as dead and opens the dependency_dropped case with the fact 'unknown dependency' or 'dependency cycle' (the center removes the dependency, cuts or defers). Follow cut units to their parts as before, so a cut is not unknown. Write a test that fails before the change."""
+
+# ---------- units added by a sub-center for item P-094: SC-153: center added, planning pass 6 (a plan file that does not parse)
+
+[[unit]]
+id = "U-3234"
+item = "P-094"
+title = "A plan file edit that does not parse reaches the owner"
+deps = ["U-3189"]
+files = ["crates/kapel/src/planwatch.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/gatenotice.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """When an edit of the plan file does not parse, PlanWatch::poll tells only stderr. Raise one owner notification 'the plan file does not parse: <error>; the last read plan stays in force', once per file content (an id that carries a stable fingerprint of the content, so a restart does not repeat it; the fingerprint code of the gate notification can be reused). The poll gives the error to the driver, which records the item; secrets rules of the journal apply. Tests: a broken edit raises one item, the same content raises no second one, another broken content raises a new one, and the old plan stays in force."""
