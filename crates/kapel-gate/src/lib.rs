@@ -6,6 +6,7 @@ pub mod counter;
 pub mod fixsize;
 pub mod fmtoff;
 pub mod fork;
+pub mod knownfindings;
 pub mod knownred;
 pub mod mark;
 pub mod path;

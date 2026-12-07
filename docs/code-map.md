@@ -88,6 +88,7 @@
 | `crates/kapel-gate/src/fixsize.rs` | Size verdict with the tolerance for the fix round after a failed review (R-035). |
 | `crates/kapel-gate/src/fmtoff.rs` | Refuses an edit that turns formatting off (R-035). |
 | `crates/kapel-gate/src/fork.rs` | Small and obvious edit fork: decided by numbers, not by the mark alone (R-051). |
+| `crates/kapel-gate/src/knownfindings.rs` | Known findings of checks, counted by check, path and rule without line numbers (R-112). |
 | `crates/kapel-gate/src/knownred.rs` | Known red list: judge a failing run only by its new failures (R-112). |
 | `crates/kapel-gate/src/lib.rs` | Kapel gates: the fixed path of a unit, the same for every unit (R-050). |
 | `crates/kapel-gate/src/mark.rs` | Gate mark: the outcome of a gate run stored with the fingerprint of the tip (R-055, R-058). |
