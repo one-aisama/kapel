@@ -280,6 +280,10 @@ pub(crate) fn record_step_journaled(
         Step::Stack => {
             let stack = evidence_file(&files.repo, "stack.toml", toml::from_str::<StackRecord>)?;
             let words = words_from_events(events);
+            // The record contradicts the owner's word: the session is told what to write (R-029).
+            if let Some(sentence) = stack.disagreement(project, &words) {
+                return Err(format!("step {} refused: {sentence}", step.label()));
+            }
             record(Evidence::Stack {
                 project,
                 record: &stack,
@@ -456,11 +460,21 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
                 record: &stack,
                 words,
             };
-            if passes(evidence(&said)) || !passes(evidence(&would)) {
+            // On a disagreement the owner has already answered: nothing more is asked.
+            let answered = stack.disagreement(project, &said).is_some();
+            if answered || passes(evidence(&said)) || !passes(evidence(&would)) {
                 return None;
             }
-            let recommended = &stack.options.get(stack.recommended)?.name;
-            Some((target.into(), format!("{}: {recommended}", stack.context)))
+            let mut title = stack.context.clone();
+            for (index, option) in stack.options.iter().enumerate() {
+                let mark = if index == stack.recommended {
+                    " (recommended)"
+                } else {
+                    ""
+                };
+                title.push_str(&format!("\n{}: {}{mark}", option.name, option.comparison));
+            }
+            Some((target.into(), title))
         }
         Step::BaseVersion => {
             // A record the owner said no to is for the session to change, so then nothing is waited for.
@@ -893,6 +907,44 @@ decision = { owner = { option = 0 } }"#,
                 assert!(error.is_none_or(|error| error.contains("CheckFailed")));
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_stack_item_offers_the_options_and_a_disagreeing_record_asks_nothing() -> Outcome {
+        let mut dir = Dir::new("stack-item")?;
+        walk(&mut dir, Step::Stack)?;
+        // A core of its own: its start comes first, so the registration is among the events after 0.
+        let mut core = Core::open(&dir.0.join("core.jsonl"))?;
+        for recorded in dir.events()? {
+            core.record(recorded.event().clone())
+                .map_err(|error| format!("{error:?}"))?;
+        }
+        crate::wire_projectcli::raise_item(&mut core, &dir.0, Step::Stack)?;
+        let events = core.events_after(0);
+        let added = events
+            .iter()
+            .map(Recorded::event)
+            .find(|e| e.kind == "inbox_item_added");
+        let data = added.and_then(|e| e.data.clone()).ok_or("no item")?;
+        assert_eq!(data["kind"], "stack_choice");
+        assert_eq!(data["options"], serde_json::json!(["Rust", "Go", "Pick it yourself"]));
+        assert_eq!(data["recommended"], 0);
+        assert_eq!(data["title"], "a tool\nRust: fast (recommended)\nGo: simple");
+        let subject = Subject {
+            project: "demo".into(),
+            target: StackRecord::target().into(),
+        };
+        let word = OwnerWord::new(WordKind::Stack, "Go".into(), subject, 1, None, None, None);
+        core.record(word_event(&word.map_err(|error| format!("{error:?}"))?))
+            .map_err(|error| format!("{error:?}"))?;
+        let before = core.events_after(0).len();
+        let error = record_step(&dir.0, core.events_after(0), who(), Step::Stack, &env("claude")).err();
+        let told = "step Stack refused: the owner chose Go: write decision = { owner = { option = 1 } }";
+        assert_eq!(error.as_deref(), Some(told));
+        assert!(waits_for_word(&dir.0, core.events_after(0), Step::Stack).is_none());
+        crate::wire_projectcli::raise_item(&mut core, &dir.0, Step::Stack)?;
+        assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }
 
