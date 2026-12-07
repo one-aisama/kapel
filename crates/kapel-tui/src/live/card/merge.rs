@@ -1,9 +1,9 @@
 //! The mapping of the merge section of the link to the project card (R-107).
 
-use kapel_link::{MergeSection, MergedUnit, QueuedUnit};
+use kapel_link::{FullRunState, MergeSection, MergedUnit, QueuedUnit, TakenBy};
 
 use super::super::card::date;
-use crate::data::card::{MergeState, MergedWork, WaitingUnit};
+use crate::data::card::{FullRun, MergeState, MergedWork, WaitingUnit};
 
 fn waiting(queued: QueuedUnit) -> WaitingUnit {
     WaitingUnit {
@@ -12,11 +12,19 @@ fn waiting(queued: QueuedUnit) -> WaitingUnit {
     }
 }
 
+fn full_run(taken: TakenBy) -> FullRun {
+    FullRun {
+        green: taken.state == FullRunState::Green,
+        run: taken.run,
+    }
+}
+
 fn merged(unit: MergedUnit) -> MergedWork {
     MergedWork {
         unit: unit.unit,
         commit: unit.commit,
         at: date(unit.at_ms),
+        full_run: unit.full_run.map(full_run),
     }
 }
 
@@ -50,7 +58,10 @@ mod tests {
             unit: unit.to_owned(),
             at_ms,
             commit: commit.map(str::to_owned),
-            full_run: None,
+            full_run: commit.map(|_| TakenBy {
+                state: FullRunState::Green,
+                run: Some(7),
+            }),
         };
         let page = Page::ProjectMerge(MergeSection {
             queue: vec![queued("a", None), queued("b", Some("conflict"))],
@@ -70,11 +81,16 @@ mod tests {
                     unit: "U-2".to_owned(),
                     commit: Some("abc".to_owned()),
                     at: date(86_400_000),
+                    full_run: Some(FullRun {
+                        green: true,
+                        run: Some(7),
+                    }),
                 },
                 MergedWork {
                     unit: "U-1".to_owned(),
                     commit: None,
                     at: date(0),
+                    full_run: None,
                 },
             ],
         };
