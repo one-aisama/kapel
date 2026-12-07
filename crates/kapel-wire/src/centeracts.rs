@@ -39,6 +39,9 @@ pub struct NotHelped {
     pub reason: String,
 }
 
+/// The event with the ids of the rules from the project's own `code_rules` files, in `ids`.
+pub const PROJECT_CODE_RULES: &str = "project_code_rules";
+
 /// A violation of a text rule that the center found.
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -155,12 +158,19 @@ fn violated_once(core: &mut Core, project: &str, plan: &PlanFile, found: &Violat
     let events = core.events_after(0);
     let store = systems_from_journal(events).map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
     let entry = current_system(project, events).and_then(|name| store.get(&name));
-    let known: Vec<&str> = entry.map_or_else(Vec::new, |entry| {
+    let mut known: Vec<&str> = entry.map_or_else(Vec::new, |entry| {
         let system = entry.system();
         let elements = system.package.elements.iter().filter(|e| e.kind == ElementKind::Rule);
         let parts = system.rules.iter().map(|part| part.id.as_str());
         parts.chain(elements.map(|e| e.id.as_str())).collect()
     });
+    let own = events
+        .iter()
+        .rev()
+        .map(|r| r.event())
+        .find(|e| e.project == project && e.kind == PROJECT_CODE_RULES);
+    let ids = own.and_then(|e| e.data.as_ref()?["ids"].as_array());
+    known.extend(ids.into_iter().flatten().filter_map(|id| id.as_str()));
     if !known.contains(&rule.as_str()) {
         let why = format!("unknown rule `{rule}`; the known ids are: {}", known.join(", "));
         return Err(ApplyError::Refused(why));
@@ -405,6 +415,25 @@ mod tests {
             "{got:?}"
         );
         assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_violation_of_an_own_code_rule_is_accepted_and_an_unknown_id_still_refused() -> R {
+        let (_dir, mut core) = project("own-rule")?;
+        let data = serde_json::json!({"ids": ["own-rule"]});
+        core.record(draft_in("p", PROJECT_CODE_RULES, Role::Program, None, data))?;
+        let line = "VIOLATION: {\"rule\":\"own-rule\",\"place\":\"a.rs\",\"who\":\"executor\"}";
+        apply(&mut core, "p", "s-1", &plan()?, 1, &split_lines(line)?.3).map_err(|e| format!("{e:?}"))?;
+        let items = rule_items(core.events_after(0), "p");
+        let parents: Vec<_> = items.iter().map(|i| i.parent.clone()).collect();
+        assert_eq!(parents, [["own-rule"]]);
+        let line = line.replace("own-rule", "nope");
+        let got = apply(&mut core, "p", "s-1", &plan()?, 1, &split_lines(&line)?.3);
+        assert!(
+            matches!(&got, Err(ApplyError::Refused(r)) if r.contains("no-unwrap") && r.contains("own-rule")),
+            "{got:?}"
+        );
         Ok(())
     }
 
