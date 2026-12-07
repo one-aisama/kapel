@@ -309,6 +309,7 @@
 | `crates/kapel-runs/src/pyuv.rs` | Gate dependencies of a Python project: `uv sync` of prebuilt packages into the project store (R-077, R-110). |
 | `crates/kapel-runs/src/run.rs` | Run kinds and strict requirements (R-065, R-069). |
 | `crates/kapel-runs/src/sandbox.rs` | Gate sandbox: the bubblewrap command with only the step's folders writable (R-077, R-053). |
+| `crates/kapel-runs/src/sessiondeps.rs` | Prepared dependencies of a session folder: installed into the project store as the gate does (R-077, R-057). |
 | `crates/kapel-runs/src/slotwait.rs` | A wait for a run slot is a list entry with a threshold (R-072). |
 | `crates/kapel-runs/src/stacktools.rs` | Stack tools: what of the device's Python tools and node a sandbox shows (R-077, R-053, R-158). |
 | `crates/kapel-runs/src/store.rs` | Per-project store: the folders of one project on this device (R-077). |
