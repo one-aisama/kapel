@@ -66,8 +66,13 @@ fn record(core: &mut Core, commit: &str, mut event: Event) -> Result<(), CoreErr
         .into_iter()
         .find(|r| r.card.name == project);
     if !registered.is_some_and(|r| r.card.kind == ProjectKind::Existing) {
+        let refused = if event.kind == FINDINGS_KIND {
+            "known findings"
+        } else {
+            "known red"
+        };
         return Err(CoreError::JournalFault(format!(
-            "project {project} is not registered as an existing project: it has no known red"
+            "project {project} is not registered as an existing project: its {refused} cannot be recorded"
         )));
     }
     event.commit = Some(commit.to_string());
@@ -151,7 +156,7 @@ mod tests {
     fn a_new_project_is_refused() -> Result<(), Box<dyn std::error::Error>> {
         let mut core = open("refused", &[("fresh", ProjectKind::New)])?;
         let refused = record_known_red(&mut core, "fresh", "c1", &names(&["a"]));
-        assert!(refused.is_err_and(|e| e.to_string().contains("fresh")));
+        assert!(refused.is_err_and(|e| e.to_string().contains("fresh") && e.to_string().contains("its known red")));
         let unknown = record_known_red(&mut core, "nobody", "c1", &[]);
         assert!(unknown.is_err());
         assert_eq!(known_red(core.events_after(0), "fresh"), KnownRed::default());
@@ -190,7 +195,9 @@ mod tests {
     fn findings_of_a_new_project_are_refused() -> Result<(), Box<dyn std::error::Error>> {
         let mut core = open("findings-refused", &[("fresh", ProjectKind::New)])?;
         let refused = record_known_findings(&mut core, "fresh", "c1", &found("a.py"));
-        assert!(refused.is_err_and(|e| e.to_string().contains("fresh")));
+        assert!(
+            refused.is_err_and(|e| e.to_string().contains("fresh") && e.to_string().contains("its known findings"))
+        );
         assert_eq!(known_findings(core.events_after(0), "fresh"), KnownFindings::default());
         Ok(())
     }
