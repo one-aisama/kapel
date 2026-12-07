@@ -2,6 +2,8 @@
 
 use crate::wire_steps::security_level_note;
 use kapel_journal::Recorded;
+use kapel_project::card::ProjectKind;
+use kapel_project::registry::registry;
 use kapel_project::steplog;
 use kapel_project::template::Step;
 use kapel_wire::centerfacts::programs_note;
@@ -78,6 +80,15 @@ never the exit code or output of a run without arguments or any other behaviour.
 `skeleton` (for example tests/test_skeleton.py). The unit that builds the real behaviour deletes the \
 placeholder test file and adds real tests.";
 
+/// The Skeleton text of an existing project the program added: its own commands, no new files (R-111).
+const EXISTING_SKELETON_EVIDENCE: &str = "
+The repository already exists. Name its real build, linter and test commands in the evidence file \
+.kapel/template/skeleton.toml with the keys build, linter, tests (a command each) and timeout (seconds). \
+The commands run in a sandbox on a fresh clone of the main branch. \
+Write the key `languages` into .kapel/project.toml: the languages of the repository in lower case \
+(rust, python, typescript). Write no manifest, no stand-in test and no other project file. \
+A requirements file, setup.py or setup.cfg counts as the Python manifest.";
+
 const PLAN_EVIDENCE: &str = r#"
 Write its evidence to the file plan/plan.toml with items and units. Every item names at least one existing requirement as parent. Every unit has a non-empty files list and a check command, and its size (estimated lines of code and tests) is at most 100, the largest the plan allows. Every requirement whose Check is a test has a plan item. When the scenarios name commands the product is run with, one unit wires them into the project's entry point (replacing the skeleton's placeholder entry point) and lists in deps every unit whose code it calls. A check is a command the core runs, never a sentence. Units without a dependency between them are built at the same time, each in its own branch that does not hold the others' code; a unit that imports, calls, runs or tests what another unit writes, a check of the whole test suite included, names that unit in deps. Each unit has kind (fix, feature or breaking) and, when users see the change, change (its line in the list of changes) and change_group (added, changed, deprecated, removed, fixed or security). An example of the format, not of the content:
 ```toml
@@ -133,6 +144,15 @@ fn evidence(step: Step) -> &'static str {
     }
 }
 
+/// Whether the project is an existing one that the program added.
+fn added_existing(project: &str, events: &[Recorded]) -> bool {
+    let existing = registry(events)
+        .iter()
+        .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
+    let mut all = events.iter().map(|r| r.event());
+    existing && all.any(|e| e.kind == "project_created" && e.project == project)
+}
+
 /// The quality topics the requirements check demands and how to skip one; empty with none or on an error.
 fn topics_note(project: &str, events: &[Recorded]) -> String {
     match uncovered_topics(events, project, "") {
@@ -166,13 +186,18 @@ pub(crate) fn step_note(project: &str, events: &[Recorded]) -> String {
     } else {
         String::new()
     };
+    let text = if step == Step::Skeleton && added_existing(project, events) {
+        EXISTING_SKELETON_EVIDENCE
+    } else {
+        evidence(step)
+    };
     format!(
         "\nThe current template step is \"{}\". Its check: {}{}{programs}{security}{topics}{NO_SHELL}\n\
          Mark unclear points and ask the owner about them, never guess. The program checks the files, \
          and only the owner's word confirms the retelling: you record neither.",
         step.label(),
         step.check_text(),
-        evidence(step),
+        text,
     )
 }
 
@@ -388,6 +413,34 @@ mod tests {
             let named = matches!(step, Step::Plan | Step::Skeleton);
             assert_eq!(note.contains(&want), named, "{step:?}");
             core.record(steplog::step_event("demo", step, owner()))?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_skeleton_note_of_a_new_project_asks_for_a_manifest_and_a_placeholder()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for (name, kind) in [("new", ProjectKind::New), ("existing", ProjectKind::Existing)] {
+            let (_dir, mut core) = demo(name)?;
+            if kind == ProjectKind::Existing {
+                let created = serde_json::json!({"seq": 0, "kind": "project_created", "project": "old", "who": {"role": "owner"}});
+                core.record(serde_json::from_value(created)?)?;
+                let (_, event) = crate::wire_register::register_event(core.events_after(0), "old", kind, owner())?
+                    .ok_or("registered twice")?;
+                core.record(event)?;
+            }
+            let project = if kind == ProjectKind::New { "demo" } else { "old" };
+            for step in Step::all().into_iter().take_while(|step| *step != Step::Skeleton) {
+                core.record(steplog::step_event(project, step, owner()))?;
+            }
+            let note = step_note(project, core.events_after(0));
+            assert!(note.contains("skeleton.toml"), "{note}");
+            let new = kind == ProjectKind::New;
+            assert_eq!(
+                note.contains("manifest pyproject.toml (the step refuses without it)"),
+                new
+            );
+            assert_eq!(note.contains("placeholder"), new, "{note}");
         }
         Ok(())
     }
