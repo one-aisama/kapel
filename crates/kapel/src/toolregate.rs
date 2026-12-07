@@ -1,6 +1,70 @@
-//! Tells whether the owner answered a missing tool of a unit's gate, so the gate can run again (R-125).
+//! After the owner's answer on a missing tool of a unit's gate, the gate runs again on the same commit (R-125).
 
-use kapel_journal::Recorded;
+use std::path::Path;
+
+use kapel_core::core::Core;
+use kapel_journal::{Recorded, State};
+use kapel_model::{Role, UnitStatus};
+use kapel_plan::{MoveProof, PlanFile};
+use kapel_wire::active::{ActiveKind, record_active_started};
+use kapel_wire::buildloop::LoopError;
+use kapel_wire::runevents::{next_run_id, record_run_queued, record_run_started};
+use kapel_wire::status::record_move_in;
+
+use crate::recover::program_event;
+use crate::retryplace::LOCAL_DEVICE;
+use crate::reviewanswers;
+use crate::reviews::Reviews;
+use crate::unitdirs::base_of;
+
+/// Gives the reviews each unit at the gate whose missing tool the owner has answered since, once per answer.
+/// The unit runs again under a new line, so its gate result settles it as any other.
+pub(crate) fn queue_answered(core: &mut Core, project: &str, plan: &PlanFile, units: &Path, reviews: &mut Reviews) {
+    let state = State::from_events(core.events_after(0));
+    for unit in plan.units.iter().map(|u| u.id.as_str()) {
+        let events = core.events_after(0);
+        if state.status_in(project, unit) != Some(UnitStatus::AtGate) || !answered(events, project, unit) {
+            continue;
+        }
+        let commit = (events.iter().rev().map(Recorded::event))
+            .filter(|e| e.project == project && e.kind == "result_handed_in")
+            .filter_map(|e| e.data.as_ref().filter(|d| d["unit"] == unit))
+            .find_map(|d| d["commit"].as_str().map(str::to_owned));
+        let (Some(commit), Some(base)) = (commit, base_of(units, unit)) else {
+            continue;
+        };
+        let answers = reviewanswers::read(events, project, unit, &commit);
+        // A unit settled at the gate has its answer; without one nothing here would ask a reviewer.
+        if answers.0.is_none() {
+            continue;
+        }
+        match open_line(core, project, unit) {
+            Ok(()) => {
+                reviews.handed_in(unit, &commit, &base);
+                reviews.restore(unit, answers);
+            }
+            Err(error) => eprintln!("kapel: the gate of unit {unit} is not queued again: {error:?}"),
+        }
+    }
+}
+
+/// Notes why, makes the unit running and starts the line its gate result ends.
+fn open_line(core: &mut Core, project: &str, unit: &str) -> Result<(), LoopError> {
+    core.batch(|core| {
+        core.record(program_event(project, "gate_queued_again", Some(unit)))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        record_move_in(core, project, unit, UnitStatus::Running, Role::Program, &proof)?;
+        let run = next_run_id(core.events_after(0));
+        record_run_queued(core, project, run, unit)?;
+        record_run_started(core, project, run, unit, LOCAL_DEVICE)?;
+        let number = run.0.to_string();
+        record_active_started(core, project, ActiveKind::Line, &number, Some(unit), "program")?;
+        Ok(())
+    })
+}
 
 /// Whether the owner answered a tool the unit's gate missed, and no gate was queued again since that answer.
 /// Only the latest miss of each tool counts: a tool missed again after its answer waits for the next one.
@@ -31,11 +95,15 @@ pub fn answered(events: &[Recorded], project: &str, unit: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::recover::program_event;
+    use crate::reviews::ReviewCtx;
     use crate::testdir::TestDir;
-    use kapel_core::core::Core;
+    use kapel_device::card::Os;
+    use kapel_gate::steps::Gate;
     use kapel_journal::KAPEL_WIDE;
-    use serde_json::json;
+    use kapel_journal::state::STATUS_KIND;
+    use kapel_runs::local::GateRun;
+    use kapel_wire::linestart::open_run;
+    use serde_json::{Value, json};
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -88,6 +156,58 @@ mod tests {
         core.record(program_event("p", "gate_queued_again", Some("U-2")))?;
         core.record(program_event("q", "gate_queued_again", Some("U-1")))?;
         assert!(answered(core.events_after(0), "p", "U-1"));
+        Ok(())
+    }
+
+    fn write(core: &mut Core, kind: &str, data: Value) -> Outcome {
+        let mut event = program_event("p", kind, Some("U-1"));
+        event.data = Some(data);
+        core.record(event)?;
+        Ok(())
+    }
+
+    #[test]
+    fn after_the_answer_the_unit_gets_a_new_gate_run() -> Outcome {
+        let dir = TestDir::new("kapel-toolregate", "again")?;
+        std::fs::write(dir.join("U-1.base"), "b0")?;
+        let unit = "[[unit]]\nid='U-1'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
+        let plan = kapel_plan::parse_plan(&format!("wave = 1\n{unit}")).map_err(|e| format!("{e:?}"))?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        write(&mut core, "result_handed_in", json!({"unit": "U-1", "commit": "c1"}))?;
+        reviewanswers::record(&mut core, "p", "U-1", "c1", "2", false, true, "fine");
+        write(&mut core, "gate_tool_missing", json!({"tool": "zip"}))?;
+        write(&mut core, STATUS_KIND, json!({"status": "at_gate"}))?;
+        let mut reviews = Reviews::default();
+        queue_answered(&mut core, "p", &plan, &dir.join(""), &mut reviews);
+        assert!(open_run(core.events_after(0), "p", "U-1").is_none());
+        answer(&mut core, "tool/p/zip")?;
+        queue_answered(&mut core, "p", &plan, &dir.join(""), &mut reviews);
+        assert!(open_run(core.events_after(0), "p", "U-1").is_some());
+        assert!(!reviews.waits_for_review("U-1"));
+        let ctx = ReviewCtx {
+            repo: &dir.join(""),
+            project: "p",
+            env_version: "1",
+            system: Os::Linux,
+        };
+        let mut spawned = Vec::new();
+        reviews.advance(&mut core, &ctx, &mut |_, unit, commit, _| {
+            spawned.push(format!("{unit} {commit}"));
+            std::thread::spawn(|| GateRun {
+                gate: Gate { steps: Vec::new() },
+                prepare_output: None,
+                crashed: Vec::new(),
+                limiter_busy: false,
+                unstarted: Vec::new(),
+                missing_tools: Vec::new(),
+            })
+        });
+        assert_eq!(spawned, ["U-1 c1"]);
+        // The same answer queues nothing more, also when the unit is at the gate again.
+        write(&mut core, STATUS_KIND, json!({"status": "at_gate"}))?;
+        let before = core.events_after(0).len();
+        queue_answered(&mut core, "p", &plan, &dir.join(""), &mut reviews);
+        assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }
 }
