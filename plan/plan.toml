@@ -36023,3 +36023,25 @@ files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfac
 size = 80
 check = "cargo test -p kapel-wire"
 what = """R-035. The give_out_refused case is opened from the latest record even after the plan was fixed and the unit only waits for a slot. Open it only while the recorded fixed conditions still hold for the unit in the current plan view (or no later plan change touched the unit), and show the reasons of the latest refusal in the facts. Write a test that fails before the change."""
+
+# ---------- units added by a sub-center for item P-097: SC-155: with a running core a refused register command told the owner nothing
+
+[[unit]]
+id = "U-3260"
+item = "P-097"
+title = "kapel register --kind existing checks the folder before it is sent to a running core (R-111)"
+deps = []
+files = ["crates/kapel/src/adoptfolder.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 55
+check = "cargo test -p kapel adoptfolder"
+what = """In adoptfolder.rs a read-only function with the checks adopt makes before it writes (a folder; an existing .kapel/project.toml that loads; the folder name; the repository checks); adopt uses it. In wire_projectcli.rs register(), for kind Existing, refuse with its text before ask_core. Test that fails before: a folder with an uncommitted .gitignore is refused in words and nothing is sent to the core or written."""
+
+[[unit]]
+id = "U-3261"
+item = "P-097"
+title = "A register command that the running core refuses reaches the owner (R-111)"
+deps = []
+files = ["crates/kapel/src/wire_register.rs"]
+size = 50
+check = "cargo test -p kapel wire_register"
+what = """In wire_register.rs apply_requests a failed register_project only goes to stderr. Raise one owner notification `cannot add <folder name>: <reason>` per command (the way gatenotice raises an item; the id holds the sequence number of the command; the folder's last name as the project, no full path in the text). Keep the print. Test that fails before: the refused command leaves one open item, also after a second apply."""
