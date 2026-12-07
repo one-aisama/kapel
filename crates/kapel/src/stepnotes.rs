@@ -170,7 +170,7 @@ mod tests {
         let stack: StackRecord = toml::from_str(example(Step::Stack)?)?;
         assert_eq!(stack.problems(), []);
         let plan = kapel_plan::parse_plan(example(Step::Plan)?).map_err(|error| format!("{error:?}"))?;
-        assert_eq!((plan.items.len(), plan.units.len()), (1, 1));
+        assert_eq!((plan.items.len(), plan.units.len()), (1, 2));
         for unit in &plan.units {
             kapel_wire::checkcmd::startable(&unit.check)?;
         }
