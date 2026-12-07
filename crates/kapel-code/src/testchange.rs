@@ -9,6 +9,7 @@ use kapel_gate::weaken::{TestSigns, Weakening, detect_weakening};
 /// Every weakening between the touched files before (`old`) and after (`new`) a change;
 /// a deleted file is absent from `new`; each file is judged by the signs of its extension and a
 /// file of an extension without signs is ignored. Sorted by test name then kind.
+/// A deleted skeleton placeholder is left out when the change adds a new test with a check.
 pub fn weakened_tests(old: &[SourceFile], new: &[SourceFile], signs: &[LanguageSigns]) -> Vec<Weakening> {
     let (before, after) = (signs_of(old, signs), signs_of(new, signs));
     let mut found = detect_weakening(&before, &after);
@@ -20,8 +21,17 @@ pub fn weakened_tests(old: &[SourceFile], new: &[SourceFile], signs: &[LanguageS
             found.push(Weakening::LowerThreshold { test, from, to: 0 });
         }
     }
+    let added = |(test, &checks): (&String, &u32)| checks > 0 && !before.checks.contains_key(test);
+    if after.checks.iter().any(added) {
+        found.retain(|weakening| !matches!(weakening, Weakening::Deleted(test) if placeholder(test)));
+    }
     found.sort_by_cached_key(|weakening| (name(weakening).to_string(), weakening.clone()));
     found
+}
+
+/// Whether the key `path::name` has `skeleton` in the file name or the test name.
+fn placeholder(key: &str) -> bool {
+    key.rsplit('/').next().is_some_and(|tail| tail.contains("skeleton"))
 }
 
 fn signs_of(files: &[SourceFile], languages: &[LanguageSigns]) -> TestSigns {
@@ -115,6 +125,46 @@ mod tests {
         let deleted = Weakening::Deleted("t.py::a".into());
         assert_eq!(found, [deleted, Weakening::Skipped("t.py::b".into())]);
         assert!(weakened_tests(&at("t.go", old), &at("t.go", new), &signs).is_empty());
+        Ok(())
+    }
+
+    const PLACEHOLDER: &str = "def test_starts():\n    assert run()\n";
+    const REAL: &str = "def test_adds():\n    assert add(1, 2) == 3\n";
+
+    fn python_change(old: &[SourceFile], new: &[SourceFile]) -> Result<Vec<Weakening>, SignsError> {
+        Ok(weakened_tests(old, new, &[parse_signs(PYTHON)?]))
+    }
+
+    #[test]
+    fn placeholder_replaced_by_a_real_test_is_not_weakening() -> Result<(), SignsError> {
+        let old = at("tests/test_skeleton.py", PLACEHOLDER);
+        assert!(python_change(&old, &at("tests/test_add.py", REAL))?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn deleted_ordinary_test_is_reported_despite_a_new_test() -> Result<(), SignsError> {
+        let old = at("tests/test_run.py", PLACEHOLDER);
+        let found = python_change(&old, &at("tests/test_add.py", REAL))?;
+        assert_eq!(found, [Weakening::Deleted("tests/test_run.py::starts".into())]);
+        Ok(())
+    }
+
+    #[test]
+    fn deleted_placeholder_without_a_new_checked_test_is_reported() -> Result<(), SignsError> {
+        let old = at("tests/test_skeleton.py", PLACEHOLDER);
+        let deleted = Weakening::Deleted("tests/test_skeleton.py::starts".into());
+        let unchecked = at("tests/test_add.py", "def test_adds():\n    add(1, 2)\n");
+        assert_eq!(python_change(&old, &unchecked)?, [deleted]);
+        Ok(())
+    }
+
+    #[test]
+    fn skipped_placeholder_is_reported() -> Result<(), SignsError> {
+        let old = at("t.py", "def test_skeleton():\n    assert run()\n");
+        let new = format!("@skip\ndef test_skeleton():\n    assert run()\n\n{REAL}");
+        let found = python_change(&old, &at("t.py", &new))?;
+        assert_eq!(found, [Weakening::Skipped("t.py::skeleton".into())]);
         Ok(())
     }
 }
