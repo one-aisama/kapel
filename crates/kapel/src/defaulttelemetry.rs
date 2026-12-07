@@ -33,6 +33,7 @@ pub fn elements() -> Vec<Element> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use super::*;
     use crate::testdir::TestDir;
     use crate::wire_register::register_event;
