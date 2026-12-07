@@ -13,6 +13,7 @@ mod versions;
 use kapel_link::{Action, ConnectionRow, DeviceFolder, ModelTokens, Page, Part, Query};
 
 use super::Live;
+use super::devices::local;
 use crate::data::Refusal;
 use crate::data::card::{
     CardInfo, CardSource, Coverage, DoneWork, Environment, Folder, Limit, Link, LinkState, MergeState, Metric, Section,
@@ -43,10 +44,10 @@ fn section(part: Part, word: &dyn Fn(&str) -> Option<String>) -> Section {
     }
 }
 
-/// Day and month of a time since the Unix epoch, in UTC.
+/// Day and month of a time since the Unix epoch, in local time.
 pub(super) fn date(at_ms: u64) -> String {
     // Days of the 400-year cycle that starts on the first of March.
-    let day = (at_ms / 86_400_000 + 719_468) % 146_097;
+    let day = (local(at_ms) / 86_400_000 + 719_468) % 146_097;
     let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
     let of_year = day - (365 * year + year / 4 - year / 100);
     let month = (5 * of_year + 2) / 153;

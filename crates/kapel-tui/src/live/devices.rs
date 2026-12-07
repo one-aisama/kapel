@@ -6,6 +6,7 @@ mod run;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use chrono::{DateTime, Local};
 use kapel_link::{Action, DeviceRow, FinishedJob, JobKind, JobOutcome, Page, Query};
 
 use super::Live;
@@ -80,9 +81,26 @@ fn elapsed(since_ms: u64, now_ms: u64) -> Option<String> {
     Some(fill(key, &[("count", &count.to_string())]))
 }
 
-/// Hours and minutes of a time since the Unix epoch, in UTC.
+/// A time since the Unix epoch moved by an offset from UTC in seconds.
+fn shifted(at_ms: u64, offset_s: i32) -> u64 {
+    at_ms.saturating_add_signed(i64::from(offset_s) * 1000)
+}
+
+/// A time since the Unix epoch as the local time of the device that runs the window.
+/// Tests take no offset, so they do not depend on the time zone of the machine.
+pub(super) fn local(at_ms: u64) -> u64 {
+    if cfg!(test) {
+        return at_ms;
+    }
+    // The offset is that of the moment itself, so summer time is counted.
+    let at = i64::try_from(at_ms).ok().and_then(DateTime::from_timestamp_millis);
+    let offset = at.map(|at| at.with_timezone(&Local).offset().local_minus_utc());
+    shifted(at_ms, offset.unwrap_or(0))
+}
+
+/// Hours and minutes of a time since the Unix epoch, in local time.
 pub(super) fn clock(at_ms: u64) -> String {
-    let minutes = at_ms / 60_000 % 1440;
+    let minutes = local(at_ms) / 60_000 % 1440;
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
@@ -209,6 +227,7 @@ impl DeviceSource for Live {
 mod tests {
     use kapel_link::{Done, LinkError, Processes};
 
+    use super::super::card::date;
     use super::super::tests::live;
     use super::*;
 
@@ -271,6 +290,19 @@ mod tests {
             ages,
             keys.map(|(unit, n)| Some(fill(&format!("sessions.age_{unit}"), &[("count", n)])))
         );
+    }
+
+    #[test]
+    fn an_offset_moves_the_time_and_the_date_across_a_day_boundary() {
+        let shown = |at_ms, offset_s| {
+            let at_ms = shifted(at_ms, offset_s);
+            (date(at_ms), clock(at_ms))
+        };
+        let pair = |day: &str, time: &str| (day.to_owned(), time.to_owned());
+        // 22:41 of the first of January, five hours ahead of UTC.
+        assert_eq!(shown(81_660_000, 18_000), pair("02.01", "03:41"));
+        // 03:41 of the second of January, five hours behind UTC.
+        assert_eq!(shown(99_660_000, -18_000), pair("01.01", "22:41"));
     }
 
     #[test]
