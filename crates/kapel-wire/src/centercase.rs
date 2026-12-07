@@ -236,6 +236,15 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
     if let Some(seq) = redirected.filter(undecided) {
         return case(CaseKind::Redirected, seq);
     }
+    // The owner's answer on a held unit is for the center to read (R-048).
+    if let Some(held) = last_seq(events, |e| ours(e, "unit_held")) {
+        let answer = last_seq(events, |e| {
+            e.seq > held && e.kind == "inbox_item_answered" && says(e, "unit_to_release", unit)
+        });
+        if let Some(answer) = answer.filter(undecided).filter(|_| !closed) {
+            return case(CaseKind::Answered, answer);
+        }
+    }
     // An asked question comes first: the unit waits for the answer, then for the center to read it.
     let asked = last_seq(events, |e| ours(e, "center_decision") && says(e, "outcome", "ask"));
     if let Some(asked) = asked {
@@ -603,6 +612,32 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
         assert_eq!(cases(&core, "kapel")?, stuck);
         note(&mut core, "center_decision", "kapel", "U-1", ask)?;
         note(&mut core, "inbox_item_answered", "kapel", "U-1", release("U-1"))?;
+        moves(&mut core, "U-1", &[InList, Running, AtGate, InMergeQueue, Merged])?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_held_unit_is_stuck_until_the_answer_and_then_answered_until_decided() -> R {
+        let (_dir, mut core) = journal("held")?;
+        let stuck = moves(&mut core, "U-1", &[InList, Running, Stuck])?;
+        let stuck = [format!("U-1 stuck {stuck}")];
+        let release = json!({"unit_to_release": "U-1"});
+        note(&mut core, "inbox_item_answered", "kapel", "", release.clone())?;
+        note(&mut core, "unit_held", "kapel", "U-1", json!({}))?;
+        assert_eq!(cases(&core, "kapel")?, stuck);
+        let answer = note(&mut core, "inbox_item_answered", "kapel", "", release.clone())?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 answered {answer}")]);
+        note(
+            &mut core,
+            "center_decision",
+            "kapel",
+            "U-1",
+            json!({"outcome": "rework"}),
+        )?;
+        assert_eq!(cases(&core, "kapel")?, stuck);
+        note(&mut core, "unit_held", "kapel", "U-1", json!({}))?;
+        note(&mut core, "inbox_item_answered", "kapel", "", release)?;
         moves(&mut core, "U-1", &[InList, Running, AtGate, InMergeQueue, Merged])?;
         assert!(cases(&core, "kapel")?.is_empty());
         Ok(())

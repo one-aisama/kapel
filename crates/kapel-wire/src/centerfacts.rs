@@ -30,7 +30,7 @@ set withdraw_item true to ask to withdraw the item of this unit.
 ";
 
 /// The kinds of events about a unit that the center reads.
-const KINDS: [&str; 20] = [
+const KINDS: [&str; 21] = [
     "executor_question",
     "executor_question_answered",
     "gate_result",
@@ -51,6 +51,7 @@ const KINDS: [&str; 20] = [
     "unit_stuck",
     "view_redirected",
     "gate_step_output",
+    "unit_held",
 ];
 /// The kinds journaled under a fixed project name: the project of such an event is not compared.
 const FIXED_PROJECT: [&str; 4] = [
@@ -549,6 +550,17 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
             .ok_or("no line")?;
         assert!(line.ends_with(r#"the last words","step":"clippy"}"#), "{line}");
         assert!((1900..=LINE_CHARS).contains(&line.chars().count()), "{line}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_hold_of_a_unit_is_among_the_facts() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "held")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"failures": 3});
+        core.record(draft_in("mine", "unit_held", Role::Program, Some("U-1"), data))?;
+        let got = journal_lines(core.events_after(0), "mine", "U-1");
+        assert_eq!(got, "unit_held {\"failures\":3}\n");
         Ok(())
     }
 
