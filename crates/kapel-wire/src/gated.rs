@@ -107,6 +107,7 @@ mod tests {
     use crate::centerfacts::case_prompt;
     use crate::gatepath::GatePathError;
     use crate::giveout::GiveOutInputs;
+    use crate::inbox::record_item;
     use crate::linestart::open_run;
     use crate::pick::LoopContext;
     use crate::settingslog::change_setting;
@@ -124,6 +125,7 @@ mod tests {
     use kapel_model::{Role, RunOutcome, UnitStatus};
     use kapel_plan::{MoveProof, PlanFile, UsageReading, parse_plan};
     use kapel_runs::run::RunId;
+    use kapel_word::{InboxItem, InboxKind};
     use serde_json::json;
     use std::error::Error;
     use std::path::Path;
@@ -230,6 +232,15 @@ mod tests {
         for reason in ["no_hand_in", "unclear"] {
             let mut run = GatedLoop::new(&format!("held-{reason}"), Settings::default())?;
             run.send(Signal::Next).map_err(|e| format!("{e:?}"))?;
+            // A waiting hold of a unit with a longer id does not stand for the hold of U-1.
+            let longer = reason == "unclear";
+            if longer {
+                let kind = InboxKind::CenterQuestion;
+                let mut item = InboxItem::new("held-demo-U-1-F1-0", "demo", kind, "Held", "U-1-F1")
+                    .map_err(|e| format!("{e:?}"))?;
+                item.waits_unit = Some("U-1-F1".into());
+                record_item(&mut run.core, &item)?;
+            }
             for n in 0..10 {
                 if open_run(run.core.events_after(0), "demo", "U-1").is_some() {
                     let unit = "U-1".to_string();
@@ -258,7 +269,11 @@ mod tests {
             }
             assert_eq!(data_of(&run, "run_queued").len(), 3, "{reason}");
             assert_eq!(data_of(&run, "unit_held"), [json!({"reason": reason, "failures": 3})]);
-            assert_eq!(data_of(&run, "inbox_item_added").len(), 1, "{reason}");
+            assert_eq!(
+                data_of(&run, "inbox_item_added").len(),
+                1 + usize::from(longer),
+                "{reason}"
+            );
             assert_eq!(data_of(&run, "cut_finer_due").len(), 1, "{reason}");
             let status = State::from_events(run.core.events_after(0)).status_in("demo", "U-1");
             assert_eq!(status, Some(UnitStatus::Stuck), "{reason}");

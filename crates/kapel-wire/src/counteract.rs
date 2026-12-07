@@ -73,11 +73,14 @@ pub(crate) fn hold_at_limit(core: &mut Core, project: &str, unit: &str, reason: 
     let data = json!({"reason": reason, "failures": failures});
     core.record(draft_in(project, "unit_held", Role::Program, Some(unit), data))?;
     let events = core.events_after(0);
-    let prefix = format!("held-{project}-{unit}-");
-    if waiting_from_events(events).iter().any(|i| i.id.starts_with(&prefix)) {
+    // The id alone does not tell the unit: one unit's id may extend another's.
+    let waits = waiting_from_events(events)
+        .iter()
+        .any(|i| i.id.starts_with("held-") && i.project == project && i.waits_unit.as_deref() == Some(unit));
+    if waits {
         return Ok(());
     }
-    let id = format!("{prefix}{}", events.len());
+    let id = format!("held-{project}-{unit}-{}", events.len());
     let title = format!("Unit {unit} is held after {failures} runs without a result");
     let mut item = InboxItem::new(&id, project, InboxKind::CenterQuestion, &title, unit)
         .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
