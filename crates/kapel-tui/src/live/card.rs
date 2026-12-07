@@ -163,6 +163,14 @@ impl CardSource for Live {
         })
     }
 
+    fn hot_spots(&self, project: &str) -> Vec<(String, u32)> {
+        let project = project.to_owned();
+        match self.page(&Query::ProjectInfo { project }) {
+            Some(Page::ProjectInfo(info)) => info.hot_spots.into_iter().map(|s| (s.path, s.changes)).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     fn merge_state(&self, project: &str) -> Option<MergeState> {
         let project = project.to_owned();
         match self.page(&Query::ProjectMerge { project })? {
@@ -352,6 +360,7 @@ mod tests {
                     center_models: Vec::new(),
                     tokens: vec![used("a", Some(3000)), used("b", Some(999)), used("c", None)],
                     limit: None,
+                    hot_spots: Vec::new(),
                 })),
                 Query::ProjectSettings { project } if project == "p" => Ok(Page::ProjectSettings(ProjectSettings {
                     archived: false,

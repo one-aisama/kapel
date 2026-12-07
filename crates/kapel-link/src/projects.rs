@@ -125,6 +125,14 @@ pub struct Limit {
     pub resets_at: Option<u64>,
 }
 
+/// A file of a project and the number of commits that changed it (R-111).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HotSpot {
+    pub path: String,
+    pub changes: u32,
+}
+
 /// The Information tab of a project card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,6 +142,9 @@ pub struct ProjectInfo {
     pub center_models: Vec<String>,
     pub tokens: Vec<ModelTokens>,
     pub limit: Option<Limit>,
+    /// The latest hot spots; empty when none were found.
+    #[serde(default)]
+    pub hot_spots: Vec<HotSpot>,
 }
 
 #[cfg(test)]
