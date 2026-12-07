@@ -241,13 +241,14 @@ pub fn unversioned_green(events: &[Recorded], project: &str) -> Option<String> {
 }
 
 /// Applies the owner's recorded word on `version` of the served `project` with its loaded `plan`; gives one
-/// sentence for the owner.
+/// sentence for the owner. A yes runs the release checks through `limiter`; when it is busy nothing is released.
 pub fn answer_version(
     core: &mut Core,
     project: &LocalProject,
     repo: &Path,
     plan: &PlanFile,
     version: &str,
+    limiter: &Limiter,
 ) -> Result<String, String> {
     let version: Version = version
         .parse()
@@ -255,7 +256,7 @@ pub fn answer_version(
     let said_yes = latest_version_word(core.events_after(0), &project.name, version)
         .is_some_and(|w| w.verdict == Some(Verdict::Yes));
     let kept = if said_yes {
-        let kept = kept_release(core, &project.name, repo, version, "stable", &Limiter::default());
+        let kept = kept_release(core, &project.name, repo, version, "stable", limiter);
         kept.map_err(|not| match not {
             NotKept::Busy => {
                 format!("The limiter is busy, so version {version} is not released yet; answer again later.")
@@ -306,6 +307,11 @@ pub(crate) mod tests {
         kapel_system::system::System,
         kapel_wire::projectlife::switch_project_system,
         kapel_wire::systemword::{Asked, create_system},
+    };
+    #[cfg(target_os = "linux")]
+    use {
+        kapel_wire::word::record_word,
+        kapel_word::{OwnerWord, Subject, WordKind},
     };
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -408,6 +414,47 @@ pub(crate) mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_busy_limiter_releases_nothing_and_says_to_answer_again() -> R {
+        let dir = TestDir::new("kapel-wire-versions", "busy-stable")?;
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        let git = "git init -q -b main && git -c user.name=t -c user.email=t@localhost \
+            -c commit.gpgsign=false commit -qm work --allow-empty && git rev-parse HEAD";
+        let made = std::process::Command::new("sh")
+            .current_dir(&repo)
+            .args(["-c", git])
+            .output()?;
+        assert!(made.status.success(), "{made:?}");
+        let commit = String::from_utf8(made.stdout)?.trim().to_owned();
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        with_system(&mut core, "p", "stable", "#kapel step: release\ntrue")?;
+        let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
+        let version = publish_version_noted(&mut core, "p", &commit, &[], &[])?;
+        let subject = Subject {
+            project: "p".into(),
+            target: version.to_string(),
+        };
+        let yes = Some(Verdict::Yes);
+        let word = OwnerWord::new(WordKind::Version, "yes".into(), subject, 1, yes, None, None);
+        record_word(&mut core, &word.map_err(|e| format!("{e:?}"))?)?;
+        let file = "name = 'p'\nmain_branch = 'main'\nplan = 'plan.toml'\nrequirements = 'r.md'\n\
+            env_version = '1'\nunits_folder = 'u'\nrequired_systems = ['linux']\n[roles.executor]\nmodel = 'm'\neffort = 'low'\n\
+            [roles.reviewer]\nmodel = 'm'\neffort = 'low'\n";
+        let project = kapel_project::localproject::parse_project(file)?;
+        let busy = Limiter {
+            prefix: ["sh", "-c", "exit 78"].map(str::to_owned).to_vec(),
+            ..Limiter::default()
+        };
+        let before = core.events_after(0).len();
+        let answered = answer_version(&mut core, &project, &repo, &plan, &version.to_string(), &busy);
+        let sentence = format!("The limiter is busy, so version {version} is not released yet; answer again later.");
+        assert_eq!(answered, Err(sentence));
+        assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }
 

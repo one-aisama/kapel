@@ -193,7 +193,7 @@ fn a_unit_goes_from_give_out_to_done() -> R {
     let served = parse_project(PROJECT)?;
     let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
     let released = |core: &Core| of_kind_count(core, "version_released");
-    assert!(answer_version(&mut core, &served, &repo, &plan, "0.1.0").is_err());
+    assert!(answer_version(&mut core, &served, &repo, &plan, "0.1.0", &Default::default()).is_err());
     assert_eq!(released(&core), 0);
     let subject = Subject {
         project: "sample".into(),
@@ -210,7 +210,7 @@ fn a_unit_goes_from_give_out_to_done() -> R {
     )
     .map_err(|e| format!("{e:?}"))?;
     record_word(&mut core, &word)?;
-    let sentence = answer_version(&mut core, &served, &repo, &plan, "0.1.0")?;
+    let sentence = answer_version(&mut core, &served, &repo, &plan, "0.1.0", &Default::default())?;
     assert!(sentence.contains("released"), "{sentence}");
     assert_eq!(released(&core), 1);
     let channels = channels_from_journal(core.events_after(0), "sample")?;
