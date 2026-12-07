@@ -33275,7 +33275,7 @@ what = """Review note: the slash test of /word runs against the sample, which ig
 id = "U-3008"
 item = "P-092"
 title = "With weakening_check off, no weakened-tests review is asked and the journal says it was off (R-157)"
-deps = ["U-2995"]
+deps = ["U-3040"]
 files = ["crates/kapel/src/wire_weakening.rs"]
 size = 60
 check = "cargo test -p kapel"
@@ -33614,3 +33614,15 @@ files = ["crates/kapel-project/src/projectseed.rs", "templates/default-system/pr
 size = 50
 check = "cargo test -p kapel-project -p kapel"
 what = """seed_files gives two more files: docs/decisions/0000-template.md and docs/samples/performance-requirement.md, texts under templates/default-system/project/ read with include_str!; the sample is not put into docs/requirements.md. Also update the expected file list of the test a_repository_keeps_its_branch_files_and_uncommitted_work in seedfolder.rs. Draft: the dropped unit's code is on branch unit/U-2987 (`git show unit/U-2987:<path>`); it is complete except that test."""
+
+# ---------- cut of U-2995 by the center: gate red: six tests in reviews.rs rely on the old silent pass and the file was not in the unit. U-2995 dropped; its draft is on unit/U-2995.
+
+[[unit]]
+id = "U-3040"
+item = "P-092"
+title = "An unreadable diff leaves the weakened-tests check without a result (R-054)"
+deps = []
+files = ["crates/kapel/src/wire_weakening.rs", "crates/kapel/src/reviews.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """weakening_lines returns Result and next() returns an error 'the weakened-tests check has no result: <reason>' when the unit's diff cannot be read, so the unit does not pass. Six tests in reviews.rs use a nonexistent repository with made-up commits and expect Gated: give their context a real small test repository (a shared helper), without weakening what they assert and without changing product code of reviews.rs. Draft: the dropped unit's code is on branch unit/U-2995 (`git show unit/U-2995:<path>`)."""
