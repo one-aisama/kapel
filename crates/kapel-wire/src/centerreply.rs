@@ -68,7 +68,7 @@ pub fn handle_answer(
         .and_then(|(gaps, asked, end, acts, decision)| {
             record_gaps(core, project, session, &gaps)?;
             record_asked(core, project, session, plan, &asked)?;
-            centeracts::apply(core, project, &acts)?;
+            centeracts::apply(core, project, case.seq, &acts)?;
             if let Some(reason) = end {
                 waveend::ask(core, project, session, &reason)?;
             }
