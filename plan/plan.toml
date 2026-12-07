@@ -36295,3 +36295,15 @@ files = ["crates/kapel/src/retryplace.rs", "crates/kapel/src/mergejob.rs", "crat
 size = 80
 check = "cargo test -p kapel"
 what = """R-112. run_split_gate (merge gate and full run placed on another device) passes no judgment. Pass the same judgment as the local run of that gate uses. Write the test first so that it fails without the change."""
+
+# ---------- units added by a sub-center for item P-098: SC-162: eslint findings keep their rule id (R-112)
+
+[[unit]]
+id = "U-3286"
+item = "P-098"
+title = "An eslint finding keeps its rule id and is known by it"
+deps = []
+files = ["templates/default-system/checks/static_analysis.sh", "crates/kapel/src/defaultsystem.rs", "crates/kapel-gate/src/knownfindings.rs"]
+size = 50
+check = "cargo test -p kapel-gate -p kapel"
+what = """R-112, R-145. static_analysis.sh strips the rule id of an eslint row, so the known finding is keyed by the whole message. Print it as 'finding: <file>:<line> | [<rule id>] <message>' (a row without a rule id, such as a parsing error, as today), and let knownfindings take a first word in square brackets as the rule, beside the existing form of uppercase letters and digits. Write the test first so that it fails without the change."""
