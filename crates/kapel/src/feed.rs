@@ -46,6 +46,7 @@ use crate::remotefeed::{read_unit, source};
 use crate::researchdesk::ResearchDesk;
 use crate::resume::Resume;
 use crate::reviews::{ReviewCtx, Reviews};
+use crate::runneeds::needs_of;
 use crate::stepkeeper::StepKeeper;
 use crate::subdesk::SubDesk;
 use crate::suite::Suites;
@@ -570,6 +571,9 @@ impl Feed for LocalFeed {
                 store: PathBuf::new(),
                 pick: pick.clone(),
             }));
+        let planned = parts.plan.units.iter();
+        let needs = planned.map(|u| (u.id.clone(), needs_of(&parts.plan, &u.id)));
+        self.reviews.set_needs(needs.collect());
         let changed = self.reviews.changed(&parts.repo);
         let handed_steps = |events: &[Recorded], unit: &str| {
             let changed = changed.get(unit).map(Vec::as_slice);
