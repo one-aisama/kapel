@@ -119,7 +119,7 @@ pub fn record(core: &mut Core, new: &NewProject) -> Result<u64, Refusal> {
         others: new.extra_devices.iter().map(|d| on(&d.device, &d.folder)).collect(),
     };
     let folders = folders_event(&new.name, who.clone(), &folders).map_err(|e| Refusal::Refused(format!("{e:?}")))?;
-    let store = systems_from_journal(events).map_err(|e| Refusal::Refused(format!("{e:?}")))?;
+    let store = systems_from_journal(events).map_err(|e| Refusal::Refused(e.to_string()))?;
     let Some(entry) = store.get(&new.system).filter(|entry| !entry.is_archived()) else {
         return Err(refused("no such system"));
     };

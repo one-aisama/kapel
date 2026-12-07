@@ -344,7 +344,7 @@ fn start_system(
     instruction: &str,
 ) -> Result<Done, Refusal> {
     if let Some(name) = system {
-        let store = systems_from_journal(core.events_after(0)).map_err(|e| Refusal::Refused(format!("{e:?}")))?;
+        let store = systems_from_journal(core.events_after(0)).map_err(|e| Refusal::Refused(e.to_string()))?;
         let entry = store.get(name);
         let entry = entry.ok_or_else(|| Refusal::Refused(format!("no system {name}")))?;
         if entry.is_archived() {
