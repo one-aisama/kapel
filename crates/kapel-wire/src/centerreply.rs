@@ -13,6 +13,7 @@ use crate::centercompose::apply_compose;
 use crate::centercutapply::apply_cut;
 use crate::centergap::{record_gaps, split_lines};
 use crate::centersafety::apply_safety_net;
+use crate::centerwait::apply_wait;
 use crate::centerwithdraw::apply_center_withdraw;
 use crate::counteract::hold_refused_cut;
 use crate::duplicate::{DuplicateError, mark};
@@ -134,6 +135,7 @@ pub fn handle_answer(
             | Decision::Withdraw { .. }
             | Decision::Duplicate { .. }
             | Decision::Compose { .. }
+            | Decision::Wait { .. }
                 if case.kind == CaseKind::Question =>
             {
                 let reason = "a question case accepts only answer or ask";
@@ -143,7 +145,11 @@ pub fn handle_answer(
                 let reason = "only a question case accepts answer";
                 Err(ApplyError::Refused(reason.to_string()))
             }
-            Decision::Rework { .. } | Decision::Cut { .. } | Decision::Withdraw { .. } | Decision::Duplicate { .. }
+            Decision::Rework { .. }
+            | Decision::Cut { .. }
+            | Decision::Withdraw { .. }
+            | Decision::Duplicate { .. }
+            | Decision::Wait { .. }
                 if case.kind == CaseKind::Uncomposed =>
             {
                 let reason = "an uncomposed case accepts only compose or ask";
@@ -156,6 +162,7 @@ pub fn handle_answer(
                     apply_rework(core, project, session, case, &note)
                 })
             }
+            Decision::Wait { after, reason } => none(apply_wait(core, project, session, plan, case, &after, &reason)),
             Decision::Withdraw { reason } => {
                 let outcome = (ItemOutcome::Withdraw, reason.as_str());
                 with_outcome(core, project, session, plan, case, outcome, |core| {
@@ -487,6 +494,28 @@ mod tests {
                 .any(|e| e.kind == "plan_item_duplicate" && e.data.as_ref() == Some(&mark))
         );
         assert_eq!(State::from_events(events).status_in("web", "U-1"), Some(Dropped));
+        Ok(())
+    }
+
+    #[test]
+    fn a_wait_is_applied_and_a_question_case_refuses_it() -> R {
+        let (_dir, mut core, _, mut case) = stuck("wait", &[InList, Running, Stuck])?;
+        let second = "[[unit]]\nid='U-2'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
+        let plan = parse_plan(&format!("{PLAN}{second}")).map_err(|e| format!("{e:?}"))?;
+        let text = "DECISION: wait\n{\"after\":[\"U-2\"],\"reason\":\"later\"}";
+        let kind = case.kind;
+        case.kind = CaseKind::Question;
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, text);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("only answer or ask")));
+        case.kind = kind;
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, text);
+        assert_eq!(got, Reply::Done(Vec::new()));
+        let view = with_fixes(&plan, core.events_after(0), "web");
+        assert!(view.units.iter().any(|u| u.id == "U-1" && u.deps == ["U-2"]));
+        assert_eq!(
+            State::from_events(core.events_after(0)).status_in("web", "U-1"),
+            Some(InList)
+        );
         Ok(())
     }
 

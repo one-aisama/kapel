@@ -28,6 +28,7 @@ You only read and decide, the program carries the decision out.
 Decide one of:
 - rework: the executor works again with your note.
 - cut: split the unit into 2 or more smaller parts; the old unit is dropped.
+- wait: the unit waits for other units of the plan, where a rework is accepted.
 - withdraw: the unit is not needed; for an item that carries the owner's view only after the owner's word.
 - duplicate: the item of this unit duplicates another item of the plan; the unit is dropped.
 - ask: the owner, only about how the product is built, money, risk to data or security, or release of a version; \
@@ -402,7 +403,7 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
         });
         let text = case_prompt(&[], "mine", &plan, &case, &parents, "/code");
         let mut rest = text.as_str();
-        let parts = "You are the center|waits for you|only read and decide|rework:|cut:|withdraw:|owner's word|duplicate:|\
+        let parts = "You are the center|waits for you|only read and decide|rework:|cut:|wait:|withdraw:|owner's word|duplicate:|\
             ask:|set withdraw_item true|Case: rolled_back|Unit U-1: the title|What: the what|Files: a.rs, b.rs|\
             Size: 55|Check: the check|Cut target: 77|Plan item P-1: the item|Owner's view: yes|Other plan items:\nP-2: the other\n|\
             Parent R-1: first|Parent R-2: second|Code: /code|## Answer";
