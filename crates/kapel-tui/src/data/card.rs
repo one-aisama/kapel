@@ -352,6 +352,11 @@ pub trait CardSource {
         Err(Refusal::Unavailable)
     }
 
+    /// Reports that the text rule was broken at the place; the text says what happened (R-087).
+    fn report_violation(&mut self, _project: &str, _rule: &str, _place: &str, _text: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
     /// Starts a change of the project's view with the owner's text (R-046).
     fn change_view(&mut self, _project: &str, _text: &str) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)
