@@ -202,7 +202,16 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
     if let Reply::Choice { index: 1, text } = &reply
         && crate::notices::missing_tool(id, kind.machine_name())
     {
-        crate::declared::set(core, &item.project, "static_analysis", "off", text, now_ms)?;
+        // Another item or an earlier try may have left it off; a blank reason still goes to be refused.
+        let settings = kapel_wire::declaredvalue::effective_settings(core.events_after(0), &item.project);
+        let off = kapel_env::declared::Value::Text("off".into());
+        let stands = settings.is_ok_and(|all| {
+            let mut all = all.iter().map(|e| &e.setting);
+            all.any(|s| s.declaration.name == "static_analysis" && s.current == off)
+        });
+        if !stands || text.trim().is_empty() {
+            crate::declared::set(core, &item.project, "static_analysis", "off", text, now_ms)?;
+        }
         reply = Reply::Text { text: text.clone() };
     }
     let seen = item.options.is_empty() && crate::notices::acknowledged(kind.machine_name());
@@ -837,7 +846,7 @@ mod tests {
         let switched = json!({"seq": 0, "kind": "project_system_switched", "project": "p",
             "who": {"role": "owner"}, "data": {"system": "web"}});
         core.record(serde_json::from_value(switched)?)?;
-        for tool in ["zip", "bandit"] {
+        for tool in ["zip", "bandit", "ruff"] {
             let id = format!("tool/p/{tool}");
             let item = InboxItem::new(&id, "p", InboxKind::DeviceNeeded, "t", tool);
             kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
@@ -858,9 +867,11 @@ mod tests {
         assert_eq!(core.events_after(0).len(), before);
         let off = choice(1, "no analyser here");
         answer(&mut core, &mut host, "inbox/tool/p/bandit", &off, 3).map_err(|e| format!("{e:?}"))?;
-        let mut events = core.events_after(0).iter().map(Recorded::event);
-        let changed = events.rfind(|e| e.kind == "declared_setting_changed");
-        let data = changed.and_then(|e| e.data.clone()).ok_or("no change")?;
+        answer(&mut core, &mut host, "inbox/tool/p/ruff", &off, 4).map_err(|e| format!("{e:?}"))?;
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let changes: Vec<_> = events.filter(|e| e.kind == "declared_setting_changed").collect();
+        assert_eq!(changes.len(), 1);
+        let data = changes[0].data.clone().ok_or("no change")?;
         assert_eq!(
             (&data["name"], &data["became"], &data["why"]),
             (&json!("static_analysis"), &json!("off"), &json!("no analyser here"))
