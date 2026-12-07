@@ -425,7 +425,7 @@ fn exit_of(
         return None;
     }
     if cfg!(windows) {
-        return winstep::exit_of(folder, step, limiter, sandbox, cancel);
+        return winstep::exit_of(folder, step, limiter, sandbox, cancel, unstarted);
     }
     let wrap = usable_wrap(folder, sandbox)?;
     let prefix: &[String] = if step.heavy { &limiter.prefix } else { &[] };
