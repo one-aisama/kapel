@@ -34585,3 +34585,15 @@ files = ["templates/default-system/checks/static_analysis.sh", "templates/defaul
 size = 90
 check = "cargo test -p kapel"
 what = """static_analysis.sh, dependency_audit.sh and dependency_age.sh exit 0 with no word when they find nothing to read; the decision says such a check gives no result with the reason, never a silent green. With no file to judge at all they print 'note: nothing to analyse: no <files looked for>', write 'missing-tool: nothing-to-analyse' to $KAPEL_TOOL_REPORT when set (so the owner is told), and exit 69. A dependency file that was read and lists no third-party package stays green with a note of how many packages were checked; for the dependency checks a manifest that declares no third-party dependency (Cargo.toml, pyproject.toml, package.json) without a lock file also stays green with a note. Tests that fail before the change."""
+
+# ---------- units added by a sub-center for item P-092: main red on Windows: the creation session command line is too long for a local Windows start
+
+[[unit]]
+id = "U-3130"
+item = "P-092"
+title = "A local Windows session passes long texts as files"
+deps = []
+files = ["crates/kapel/src/winfiles.rs", "crates/kapel/src/sessiontask.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-133. Main is red on Windows: two tests that start a local creation session fail with os error 206 (command line too long), because the system prompt carries the text of every check script of the system and the dependency check scripts grew. A remote Windows session already passes these texts as files with winfiles::file_args. Add to winfiles.rs a function that returns the arguments unchanged when their total length is at most 16000 bytes (Windows allows 32767 characters and quoting can double the text); otherwise it creates the given folder, applies file_args and writes the files, answering the new arguments. In sessiontask::start, only on Windows (cfg!(windows)) and only when the program is not ssh, pass the arguments through it, with a folder under the system temp folder and a tag made of the process id and the session number of the launch record; a failure is the start error. Do not change the arguments on other systems (tests read the inline prompt). Test the function on every system: short arguments are untouched and write nothing, long ones are replaced and the files hold the texts. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel creation` ; never connect to the Windows machine yourself."""
