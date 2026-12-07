@@ -35287,3 +35287,15 @@ files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/judgechecks.rs"]
 size = 70
 check = "cargo test -p kapel gate"
 what = """R-112. judge_known in gatejob.rs looks only at steps that do not exit 0. When the gate is judged (existing project with known red, or quarantine on), a step that exits 0 whose output has `test-outcome: <name> | fail` for a test that is neither known red nor quarantined becomes red, with those names in the note, and the steps after it do not count. Only known or quarantined failures stay green with the note judge_known already gives. Put the logic in judgechecks.rs if it keeps gatejob.rs small. Write a test that fails before the change."""
+
+# ---------- units added by a sub-center for item P-101: SC-159: review note of U-3167 (R-051)
+
+[[unit]]
+id = "U-3193"
+item = "P-101"
+title = "The dirty checkout check reads only paths and only the named files"
+deps = ["U-3167"]
+files = ["crates/kapel-wire/src/mergerun.rs"]
+size = 50
+check = "cargo test -p kapel-wire mergerun"
+what = """Two small points of the dirty checkout code in mergerun.rs. (1) With the git setting status.showStash on and a stash present, porcelain v2 status prints a header line starting with '#', which is read as a file path: skip such lines; test it with that setting in the test repository. (2) The check for untracked files lists every untracked and ignored file of the checkout on each ask, which is slow with a large build folder: pass the asked paths to git as literal pathspecs. Also test that the error text names the first 10 files and then how many more."""
