@@ -3,15 +3,19 @@
 use crate::centeranswer::ANSWER_FORMAT;
 use crate::centercase::{Case, CaseKind};
 use crate::centerplan::with_cuts;
+use crate::declaredvalue::effective_settings;
 use crate::fixplan::with_fixes;
 use crate::outlinecheck;
 use crate::settingslog::settings_from_events;
 use crate::subcentercase::escalation;
+use kapel_env::class::Class;
+use kapel_env::declared::{Domain, Value as Declared};
 use kapel_gate::fork::SmallEditLimits;
 use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Event, Recorded};
 use kapel_plan::PlanFile;
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 const PREAMBLE: &str = "You are the center of this project's build; one unit waits for you. \
 You only read and decide, the program carries the decision out.
@@ -178,6 +182,40 @@ fn counter_part(events: &[Recorded], project: &str) -> String {
     format!("Counter signals since your last call:\n{lines}")
 }
 
+/// The quality settings the center may change and the checks it may mark; empty when there are none (R-144, R-089).
+fn quality_part(events: &[Recorded], project: &str) -> String {
+    let mut text = String::new();
+    // Settings that cannot be told are not offered for a change.
+    let all = effective_settings(events, project).unwrap_or_default();
+    let quality = all.into_iter().map(|e| e.setting).filter(|s| s.class == Class::Quality);
+    let lines: String = quality
+        .map(|s| {
+            let value = match s.current {
+                Declared::Number(number) => number.to_string(),
+                Declared::Text(word) => word,
+                Declared::Words(words) => words.join(" "),
+            };
+            let allowed = match s.declaration.domain {
+                Domain::Values(list) => list.join(", "),
+                Domain::Number => "a number".to_string(),
+                Domain::Words => "a list of words".to_string(),
+            };
+            format!("{}: {value} (allowed: {allowed})\n", s.declaration.name)
+        })
+        .collect();
+    if !lines.is_empty() {
+        text += &format!("Quality settings you may change:\n{lines}");
+    }
+    let own = events.iter().filter(|r| r.event().project == project);
+    let own: Vec<Recorded> = own.cloned().collect();
+    let checks: BTreeSet<String> = kapel_metrics::check_counts(&own).triggers.into_iter().collect();
+    if !checks.is_empty() {
+        let ids: Vec<String> = checks.into_iter().collect();
+        text += &format!("Checks you may mark as did not help: {}\n", ids.join(", "));
+    }
+    text
+}
+
 /// The whole task of a fresh center session about one case.
 pub fn case_prompt(
     events: &[Recorded],
@@ -220,6 +258,7 @@ pub fn case_prompt(
     text += &edit_part(events, project, plan, case);
     text += &refused_part(events, case);
     text += &counter_part(events, project);
+    text += &quality_part(events, project);
     if let Some(said) = escalation(events, project, case) {
         text += &format!("A sub-center could not decide this case and escalated it:\n{said}\n");
     }
@@ -231,9 +270,19 @@ pub fn case_prompt(
 mod tests {
     use super::*;
     use crate::base::draft_in;
+    use crate::helpwire::record_trigger;
+    use crate::newprojectrecord::fixtures::{package, system};
+    use crate::projectlife::switch_project_system;
+    use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
+    use kapel_env::change::Actor;
+    use kapel_env::class::{Element, ElementKind};
+    use kapel_journal::Who;
     use kapel_model::Role;
+    use kapel_project::card::{ProjectKind, register};
+    use kapel_project::registry::registration_event;
+    use kapel_system::record::Author;
     use serde_json::json;
 
     const PLAN: &str = "wave=1
@@ -477,6 +526,56 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
         )?;
         let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
         assert!(text.contains(&format!("{heading}counter c3: 1 of 1, action a\n")));
+        Ok(())
+    }
+
+    #[test]
+    fn only_quality_settings_and_triggered_checks_are_listed() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "quality")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let who = |role| Who {
+            role,
+            session: Some("s1".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "mine",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let mut web = system();
+        for (name, class) in [("tls", Class::Security), ("log", Class::Quality)] {
+            let text = format!(
+                "name = '{name}'\ngroup = 'net'\ndomain = {{ values = ['off', 'on'] }}\ndefault = 'off'\nreason = 'r'"
+            );
+            web.package.elements.push(Element {
+                id: name.into(),
+                kind: ElementKind::Setting,
+                class,
+                text,
+                ..package().elements.remove(0)
+            });
+        }
+        create_system(&mut core, asked, web).map_err(|e| format!("{e:?}"))?;
+        let card = register(1, "mine", ProjectKind::New, &package()).map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&card, who(Role::Owner))?)?;
+        assert_eq!(quality_part(core.events_after(0), "mine"), "");
+        switch_project_system(&mut core, "mine", who(Role::Owner), "web")?;
+        for (project, check) in [("mine", "style"), ("mine", "style"), ("other", "leaks")] {
+            record_trigger(&mut core, project, check)?;
+        }
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 1,
+        };
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        let want = "Quality settings you may change:\nlog: off (allowed: off, on)\n\
+            Checks you may mark as did not help: style\nCode: /code\n";
+        assert!(text.contains(want), "{text}");
         Ok(())
     }
 }
