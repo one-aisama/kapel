@@ -630,6 +630,7 @@
 | `crates/kapel-wire/src/run.rs` | Wiring of run records to the journal. |
 | `crates/kapel-wire/src/runestimate.rs` | Estimates the kind of a unit run from the past runs of the project (R-049). |
 | `crates/kapel-wire/src/runevents.rs` | Run, merge and code map events that the metrics read (R-091). |
+| `crates/kapel-wire/src/safetyheld.rs` | The spots a safety-net hold names in the journal, and the spots a done safety net covers (R-111). |
 | `crates/kapel-wire/src/safetynet.rs` | Hot spots a unit touches that no safety-net test covers yet (R-111). |
 | `crates/kapel-wire/src/scopequeue.rs` | The queue of sub-center scopes: which plan item the next sub-center gets (R-016). |
 | `crates/kapel-wire/src/scripting.rs` | A repeated answer of the center becomes a plan item to script it (R-091, R-090). |

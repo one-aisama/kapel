@@ -2,6 +2,7 @@
 
 use crate::pick::statuses;
 use crate::refusals::record_hold;
+use crate::safetyheld::{covered_spots, record_spots_held};
 use crate::safetynet::{SAFETY_NET, spots_without_net};
 use crate::status::{MoveRecordError, record_move_in};
 use crate::usageguard::{check_usage, give_out};
@@ -45,14 +46,14 @@ impl From<MoveRecordError> for GiveOutError {
 }
 
 /// Refuses a unit of an existing project while its hot spots are not read from a local folder, or when it
-/// touches a hot spot without a done safety-net unit (R-111).
+/// touches a hot spot without a done safety net (R-111). The paths are the open spots, if those hold it.
 fn safety_net_hold(
     events: &[Recorded],
     project: &str,
     plan: &PlanFile,
     unit_id: &str,
     statuses: &HashMap<String, UnitStatus>,
-) -> Option<Refusal> {
+) -> Option<(Refusal, Vec<String>)> {
     let unit = plan.units.iter().find(|u| u.id == unit_id)?;
     let existing = registry(events)
         .iter()
@@ -67,30 +68,34 @@ fn safety_net_hold(
         .find(|e| e.project == project && e.kind == HOT_SPOTS_FOUND);
     let Some(latest) = latest else {
         let local = project_folders(project, events).is_some_and(|f| f.primary.device == "local");
-        return local.then(|| Refusal {
+        let unread = || Refusal {
             kind: RefusalKind::Condition(Condition::OwnBase),
             reason: format!("Unit {unit_id} waits: hot spots not read yet."),
-        });
+        };
+        return local.then(|| (unread(), Vec::new()));
     };
-    if unit.title.starts_with(SAFETY_NET) {
+    let net_item = plan
+        .items
+        .iter()
+        .any(|i| i.id == unit.item && i.title.starts_with(SAFETY_NET));
+    if net_item || unit.title.starts_with(SAFETY_NET) {
         return None;
     }
     let found: HotSpotsFound = serde_json::from_value(latest.data.clone()?).ok()?;
     let spots: Vec<String> = found.spots.into_iter().map(|s| s.path).collect();
-    let covered: Vec<String> = plan
-        .units
-        .iter()
-        .filter(|u| statuses.get(&u.id) == Some(&UnitStatus::Done))
-        .filter_map(|u| Some(u.title.strip_prefix(SAFETY_NET)?.trim().to_string()))
-        .collect();
+    let covered = covered_spots(plan, statuses);
     let open = spots_without_net(&unit.files, &spots, &covered);
-    (!open.is_empty()).then(|| Refusal {
+    if open.is_empty() {
+        return None;
+    }
+    let hold = Refusal {
         kind: RefusalKind::Condition(Condition::OwnBase),
         reason: format!(
             "Unit {unit_id} waits for a safety-net test at the hot spot {}.",
             open.join(", ")
         ),
-    })
+    };
+    Some((hold, open))
 }
 
 /// Checks usage, then the give-out conditions; on success records the unit as running (R-091, R-039).
@@ -113,8 +118,9 @@ pub fn give_out_next(
         known_requirements: inputs.known_requirements.clone(),
     };
     give_out(plan, unit_id, &facts, &stop).map_err(GiveOutError::Refused)?;
-    if let Some(hold) = safety_net_hold(core.events_after(0), project, plan, unit_id, &facts.statuses) {
+    if let Some((hold, open)) = safety_net_hold(core.events_after(0), project, plan, unit_id, &facts.statuses) {
         record_hold(core, project, unit_id, &hold)?;
+        record_spots_held(core, project, unit_id, &open)?;
         return Err(GiveOutError::Refused(vec![hold]));
     }
     let proof = MoveProof {
@@ -131,6 +137,7 @@ mod tests {
     use crate::base::draft_in;
     use crate::pick::enlist;
     use crate::refusals::record_refusal;
+    use crate::safetyheld::SAFETY_NET_HELD;
     use crate::testdir::TestDir;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
@@ -322,6 +329,15 @@ mod tests {
         assert!(give(&mut core, "U-2").is_ok());
         assert!(held(give(&mut core, "U-1")));
         assert_eq!(reasons(&core).len(), 2);
+        let named: Vec<_> = core
+            .events_after(0)
+            .iter()
+            .map(|r| r.event())
+            .filter(|e| e.kind == SAFETY_NET_HELD)
+            .map(|e| (e.who.role, e.unit.clone(), e.data.clone()))
+            .collect();
+        let spot = serde_json::json!({"spot": "hot.rs"});
+        assert_eq!(named, [(Role::Program, Some("U-1".to_string()), Some(spot))]);
         let proof = MoveProof {
             merged: true,
             full_run_green: true,
@@ -330,6 +346,48 @@ mod tests {
         for to in [AtGate, InMergeQueue, Merged, Done] {
             record_move_in(&mut core, "demo", "U-2", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
+        assert!(give(&mut core, "U-1").is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn a_safety_net_item_covers_its_spot_when_all_its_units_are_finished() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("giveout", "netitem")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let unit = |id: &str, item: &str| {
+            format!(
+                "[[unit]]\nid = \"{id}\"\nitem = \"{item}\"\ntitle = \"t\"\nfiles = [\"hot.rs\"]\n\
+                 size = 50\ncheck = \"cargo test\"\nwhat = \"w\"\n"
+            )
+        };
+        let text = [
+            "wave = 1\nitem = [{ id = \"P-1\", title = \"t\", parent = [\"R-1\"], wave = 1 }, \
+             { id = \"P-2\", title = \"Safety net: hot.rs\", parent = [\"R-1\"], wave = 1 }]\n"
+                .to_string(),
+            unit("U-1", "P-1"),
+            unit("U-2", "P-2"),
+            unit("U-3", "P-2"),
+        ];
+        let plan = parse_plan(&text.concat()).map_err(|e| format!("{e:?}"))?;
+        register_existing(&mut core, Role::Program)?;
+        let spots = serde_json::json!({"spots": [{"path": "hot.rs", "changes": 9}], "commit": "abc"});
+        core.record(draft_in("demo", HOT_SPOTS_FOUND, Role::Program, None, spots))?;
+        enlist(&mut core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
+        let give = |core: &mut Core, id: &str| {
+            let reading = UsageReading { percent: 10 };
+            give_out_next(core, "demo", &plan, id, &inputs(), reading, &Settings::default(), &[])
+        };
+        assert!(give(&mut core, "U-2").is_ok());
+        let proof = MoveProof {
+            merged: true,
+            full_run_green: true,
+        };
+        use UnitStatus::{AtGate, Done, Dropped, InMergeQueue, Merged};
+        for to in [AtGate, InMergeQueue, Merged, Done] {
+            record_move_in(&mut core, "demo", "U-2", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        assert!(matches!(give(&mut core, "U-1"), Err(GiveOutError::Refused(_))));
+        record_move_in(&mut core, "demo", "U-3", Dropped, Role::Center, &proof).map_err(|e| format!("{e:?}"))?;
         assert!(give(&mut core, "U-1").is_ok());
         Ok(())
     }
