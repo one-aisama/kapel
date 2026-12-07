@@ -1054,6 +1054,9 @@ decision = { owner = { option = 0 } }"#,
         ];
         for (index, (elements, passes)) in cases.into_iter().enumerate() {
             let (dir, events) = skeleton_dir(&format!("step-signs-{index}"), elements)?;
+            // A Python tip needs its manifest to pass the step.
+            std::fs::write(dir.0.join("pyproject.toml"), "")?;
+            crate::wire_skeleton::tests::commit_skeleton(&dir.0, ["true", "true", "true"])?;
             let file = dir.0.join(".kapel/project.toml");
             let text = std::fs::read_to_string(&file)?;
             std::fs::write(&file, format!("languages = [\"python\", \"go\"]\n{text}"))?;
