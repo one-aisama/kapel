@@ -917,6 +917,6 @@
 | `crates/kapel/src/wire_settings.rs` | Rebuilds the settings from the journal, so that a recorded change reaches the running loop (R-106). |
 | `crates/kapel/src/wire_skeleton.rs` | The Skeleton step: build, linter and tests each run in the gate sandbox on a fresh clone of the main tip (R-110). |
 | `crates/kapel/src/wire_steps.rs` | Template step evidence read from the project folder and checked for the journal (R-109, R-023). |
-| `crates/kapel/src/wire_toolmiss.rs` | A tool a gate run reported as missing is journaled and told to the owner once per project. |
+| `crates/kapel/src/wire_toolmiss.rs` | A tool a gate run reported as missing is journaled and told to the owner once per owner answer. |
 | `crates/kapel/src/wire_versions.rs` | The head of a green snapshot gets its version number, and the owner's answer on a version is applied (R-080, R-081, R-082). |
 | `crates/kapel/src/wire_weakening.rs` | The separate review of weakened tests between the ordinary verdict and the Gated signal (R-054). |
