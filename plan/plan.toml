@@ -31773,3 +31773,82 @@ files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/skeletonrun.rs", "crat
 size = 80
 check = "cargo test -p kapel wire_toolmiss"
 what = """crates/kapel/src/wire_toolmiss.rs record_missing_tools is called for the full run and the merge gate only. Call it also where the GateRun of a unit gate is read (crates/kapel/src/gatejob.rs and the place that takes its result, and crates/kapel/src/skeletonrun.rs), and make sure gatejob keeps missing_tools when it joins two runs. A live Python project without bandit had its unit gates stopped with no notification. Test that fails before, on the real unit gate path: a unit gate whose system check script exits 69 and writes the report line gives no red and one tool_missing event with one owner notification."""
+
+# Item added by a sub-center for the center: SC-145: gate and executor task for a new project, from the live check from the window
+[[item]]
+id = "P-088"
+title = "The gate and the executor's task fit a new project"
+parent = ["R-110", "R-005", "R-057", "R-149"]
+wave = 1
+
+# ---------- units added by a sub-center for item P-088: SC-145: gate and executor task for a new project, from the live check from the window
+
+[[unit]]
+id = "U-2868"
+item = "P-088"
+title = "A project without a committed lock file is built unlocked"
+deps = []
+files = ["templates/default-system/checks/locked-build.sh", "templates/default-system/rules/locked-build.txt", "crates/kapel/src/defaultrel.rs"]
+size = 70
+check = "cargo test -p kapel defaultrel"
+what = """R-110, R-058. Live check of a new Python project: the default locked-build check demands uv.lock, so no unit can pass. Decision (docs/requirements-decisions.md, live check from the window, item 6): without a committed lock file the project is built unlocked in the checked folder and the lock is not committed; with a committed lock the build is locked. In templates/default-system/checks/locked-build.sh, for all three stacks (Cargo.lock, package-lock.json, uv.lock): a lock that is not committed is no finding; a committed one is checked strictly as today. Committed means `git ls-files --error-unmatch <name>` succeeds; where the folder is not a git work tree, a lock file that exists counts as committed (a build step may create an untracked lock in the checked folder before this check runs: it must not be judged). A committed lock that is deleted from the folder stays a finding. Update the comment of the script and the rule text templates/default-system/rules/locked-build.txt (a committed lock file is followed strictly; a project without one is built without a lock and does not commit the one a build writes). In crates/kapel/src/defaultrel.rs replace the test that wants a Cargo project without lock to be red: without a committed lock it is green, for a pyproject folder too; a committed lock that the strict mode refuses or that was removed is red. The green-without-lock test must fail before the change."""
+
+[[unit]]
+id = "U-2869"
+item = "P-088"
+title = "The executor's task names the requirement ids of its plan item"
+deps = []
+files = ["crates/kapel-sessions/src/start.rs"]
+size = 50
+check = "cargo test -p kapel-sessions"
+what = """R-005, R-149. The traceability gate wants a test that names each parent requirement whose check is a test, but the executor's starting prompt names none (decision item 7). In crates/kapel-sessions/src/start.rs the prompt gets, after the Check line, the parents of the unit's plan item (plan.items, by unit.item) that are requirement ids, for example `Requirements: R-001, R-002 (docs of the project). The gate wants, for each of them whose Check is a test, a test of this unit with a comment line naming it: covers: R-001`. Use the first listed id in the example; do not write the words `docs of the project` unless you name no path. An item with no parents adds no line. The marker `covers:` is the one of the default system's test marks. Tests: a plan item with parents puts the ids and the marker line in the prompt; one without parents leaves the prompt as today. The first must fail before the change."""
+
+[[unit]]
+id = "U-2870"
+item = "P-088"
+title = "The derived gate does not repeat a step the project's own gate has"
+deps = []
+files = ["crates/kapel-project/src/skeletongate.rs"]
+size = 60
+check = "cargo test -p kapel-project skeletongate"
+what = """R-110. The gate derived from skeleton.toml (build, lint, test) runs next to the project's own steps (build, linter, tests): every step twice (decision item 8). In crates/kapel-project/src/skeletongate.rs merge_owner: an owner step is the same step as a derived one when the names are equal, or are `lint` and `linter`, or `test` and `tests`, or the run command is the same after trimming. The owner step then takes the place of the derived one and is not appended again; one owner step replaces at most one derived step, and no other owner step is lost. Tests: owner steps build, linter, tests against a derived build, lint, test give exactly the three owner steps; an owner step of another name with the same command replaces the derived one. The first must fail before the change."""
+
+[[unit]]
+id = "U-2871"
+item = "P-088"
+title = "A new unit folder hides the placeholder files of the session sandbox from git"
+deps = []
+files = ["crates/kapel-wire/src/unitclone.rs"]
+size = 80
+check = "cargo test -p kapel-wire unitclone"
+what = """R-015, R-077. The Bash sandbox of the harness puts placeholders into the working folder of a session: .bash_profile, .bashrc, .claude, .gitconfig, .gitmodules, .idea, .mcp.json, .profile, .ripgreprc, .vscode, .zprofile, .zshrc. Inside the sandbox git lists them as untracked, outside the tree is clean, and executors stopped to ask about them. In crates/kapel-wire/src/unitclone.rs add a public function that gives the text of an exclude file for a repository and a base commit: one anchored line (`/.bashrc`) for each of these names that the base commit does NOT hold at its top (read with `git ls-tree --name-only <base>` in the repository); create_unit_folder writes it to .git/info/exclude of the new clone (create the info folder if missing). Nothing else is excluded. Tests: in a new unit folder an untracked .bashrc and .claude/x do not show in `git status --porcelain` while another new file does; a name the base holds is not in the text. The first must fail before the change."""
+
+[[unit]]
+id = "U-2872"
+item = "P-088"
+title = "A unit folder on an ssh device hides the sandbox placeholders too"
+deps = ["U-2871"]
+files = ["crates/kapel/src/remoteclone.rs"]
+size = 40
+check = "cargo test -p kapel remoteclone"
+what = """R-015, R-077. In crates/kapel/src/remoteclone.rs create, after the clone, put the same exclude text (the public function of kapel-wire unitclone, made from the core repository and base) into <folder>/.git/info/exclude on the device with remotefile::put (make the info folder first only if the clone does not already have it). Test with the existing local stand-in: after create the exclude file holds `/.bashrc`; fails before the change."""
+
+[[unit]]
+id = "U-2873"
+item = "P-088"
+title = "The answer of a reviewer is kept in the journal"
+deps = []
+files = ["crates/kapel/src/reviewanswers.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel review"
+what = """R-057, R-099. A reviewer's answer lives only in memory until the gate of the same commit ends, so a core restart loses it and the review is run again. New module crates/kapel/src/reviewanswers.rs (mod line in lib.rs): record(core, project, unit, commit, reviewer, second, passed, reasons) writes a program event `review_answered` with unit, commit and data {session, second, passed, reasons}; read(events, project, unit, commit) gives the last first answer and the last second answer (the second reviewer of weakened tests) of that unit and commit, ignoring answers older than the last result_handed_in of the unit. Call record in Reviews::answer (crates/kapel/src/reviews.rs) exactly where a readable answer is stored (first and second). If the journal keeps a list or a contract of event kinds, add the kind there. Tests: an answered review leaves the event and read gives it back; another commit gives nothing. The first must fail before the change."""
+
+[[unit]]
+id = "U-2874"
+item = "P-088"
+title = "A finished review is applied after a restart, not run again"
+deps = ["U-2873"]
+files = ["crates/kapel/src/recover.rs", "crates/kapel/src/resume.rs", "crates/kapel/src/reviews.rs"]
+size = 80
+check = "cargo test -p kapel -- recover resume"
+what = """R-057, R-099. After a restart recover() records review_waits_batch for every handed-in unit, so a new reviewer is started even when the review had already answered (decision: apply it). Use reviewanswers::read (crates/kapel/src/reviewanswers.rs): in crates/kapel/src/recover.rs a handed-in unit whose commit has a first answer gets no review_waits_batch (it keeps its run as today, it is not orphaned); in crates/kapel/src/resume.rs reopen, after reviews.handed_in, gives the stored first answer (and the second one, marked as asked) back to the pending review through a new method of Reviews in reviews.rs. A unit without a stored answer behaves as today. Test: a journal with a hand-in and its review_answered, restarted: no review_waits_batch, and the pending review no longer waits for a reviewer (waits_for_review is false); without the event both stay as today. The first must fail before the change."""
