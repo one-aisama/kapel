@@ -1,4 +1,4 @@
-//! A tool a gate run reported as missing is journaled and told to the owner once per project.
+//! A tool a gate run reported as missing is journaled and told to the owner once per owner answer.
 
 use kapel_core::core::{Core, CoreError};
 use kapel_env::toolneed::{install_note, tool_setting};
@@ -6,18 +6,25 @@ use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_wire::inbox::record_item;
 use kapel_word::{InboxItem, InboxKind};
-use serde_json::json;
+use serde_json::{Value, json};
 
 const TOOL_MISSING: &str = "tool_missing";
 
-/// Records each of `tools` not yet told for `project`: one event and one owner notification.
+/// Notes for `unit` each tool its gate missed, then tells the owner as [`record_missing_tools`] does.
+pub fn record_unit_missing_tools(core: &mut Core, project: &str, unit: &str, tools: &[String]) {
+    for tool in tools {
+        let mut event = program_event(project, "gate_tool_missing", json!({"tool": tool}));
+        event.unit = Some(unit.to_owned());
+        crate::reviews::record(core, event);
+    }
+    record_missing_tools(core, project, tools);
+}
+
+/// Records each of `tools` the owner is to be told of for `project`: one event and one owner notification.
+/// A tool told before is told again only after the owner has answered its latest item.
 pub fn record_missing_tools(core: &mut Core, project: &str, tools: &[String]) {
     for tool in tools {
-        let told = core.events_after(0).iter().map(Recorded::event).any(|event| {
-            let named = event.data.as_ref().is_some_and(|data| data["tool"] == tool.as_str());
-            event.kind == TOOL_MISSING && event.project == project && named
-        });
-        if told {
+        if waits_for_answer(core.events_after(0), project, tool) {
             continue;
         }
         if let Err(error) = tell(core, project, tool) {
@@ -26,25 +33,29 @@ pub fn record_missing_tools(core: &mut Core, project: &str, tools: &[String]) {
     }
 }
 
-/// The event and the item are written together, so a told tool always has its item.
-fn tell(core: &mut Core, project: &str, tool: &String) -> Result<(), CoreError> {
-    let note = install_note(std::slice::from_ref(tool)).unwrap_or_default();
-    let id = format!("tool/{project}/{tool}");
-    let setting = tool_setting(tool);
-    let answer = match setting {
-        Some(setting) => format!(
-            "Either {note} (the device card names the tool), \
-             or switch this check off for the project: set {setting} to off with your reason"
-        ),
-        None => format!("To go on, {note} (the device card names the tool)"),
-    };
-    let title = format!("The gate could not install {tool}. {answer}");
-    // The closed list of kinds (R-017) has the device as the nearest one for a missing tool.
-    let item = InboxItem::new(&id, project, InboxKind::DeviceNeeded, &title, tool)
-        .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
-    let event = Event {
+fn item_id(project: &str, tool: &str) -> String {
+    format!("tool/{project}/{tool}")
+}
+
+/// Whether the tool was told and the owner has not answered since.
+fn waits_for_answer(events: &[Recorded], project: &str, tool: &str) -> bool {
+    let id = item_id(project, tool);
+    let mut waits = false;
+    for event in events.iter().map(Recorded::event) {
+        let Some(data) = &event.data else { continue };
+        if event.kind == TOOL_MISSING && event.project == project && data["tool"] == tool {
+            waits = true;
+        } else if event.kind == "inbox_item_answered" && data["item_id"] == id.as_str() {
+            waits = false;
+        }
+    }
+    waits
+}
+
+fn program_event(project: &str, kind: &str, data: Value) -> Event {
+    Event {
         seq: 0,
-        kind: TOOL_MISSING.to_owned(),
+        kind: kind.to_owned(),
         project: project.to_owned(),
         who: Who {
             role: Role::Program,
@@ -60,8 +71,28 @@ fn tell(core: &mut Core, project: &str, tool: &String) -> Result<(), CoreError> 
         package_version: None,
         outcome: None,
         cause: None,
-        data: Some(json!({"tool": tool, "note": note, "setting": setting})),
+        data: Some(data),
+    }
+}
+
+/// The event and the item are written together, so a told tool always has its item.
+fn tell(core: &mut Core, project: &str, tool: &String) -> Result<(), CoreError> {
+    let note = install_note(std::slice::from_ref(tool)).unwrap_or_default();
+    let id = item_id(project, tool);
+    let setting = tool_setting(tool);
+    let answer = match setting {
+        Some(setting) => format!(
+            "Either {note} (the device card names the tool), \
+             or switch this check off for the project: set {setting} to off with your reason"
+        ),
+        None => format!("To go on, {note} (the device card names the tool)"),
     };
+    let title = format!("The gate could not install {tool}. {answer}");
+    // The closed list of kinds (R-017) has the device as the nearest one for a missing tool.
+    let item = InboxItem::new(&id, project, InboxKind::DeviceNeeded, &title, tool)
+        .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
+    let data = json!({"tool": tool, "note": note, "setting": setting});
+    let event = program_event(project, TOOL_MISSING, data);
     core.batch(|core| {
         core.record(event)?;
         record_item(core, &item)
@@ -107,6 +138,26 @@ mod tests {
         let waiting = waiting_from_events(core.events_after(0));
         assert_eq!(waiting.len(), 1);
         assert!(!waiting[0].title.contains("switch"), "{}", waiting[0].title);
+        Ok(())
+    }
+
+    #[test]
+    fn an_answered_tool_is_told_again_once() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-toolmiss", "again")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let tools = ["zip".to_owned()];
+        record_missing_tools(&mut core, "p", &tools);
+        let answered = json!({"seq": 0, "kind": "inbox_item_answered", "project": "p", "who": {"role": "owner"},
+            "data": {"item_id": "tool/p/zip"}});
+        core.record(serde_json::from_value(answered)?)?;
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
+        record_missing_tools(&mut core, "p", &tools);
+        record_missing_tools(&mut core, "p", &tools);
+        let events = core.events_after(0).iter().map(Recorded::event);
+        assert_eq!(events.filter(|e| e.kind == TOOL_MISSING).count(), 2);
+        let waiting = waiting_from_events(core.events_after(0));
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].id, "tool/p/zip");
         Ok(())
     }
 
@@ -217,6 +268,10 @@ mod tests {
         let events = core.events_after(0).iter().map(Recorded::event);
         assert_eq!(events.filter(|e| e.kind == TOOL_MISSING).count(), 1);
         assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let noted = events.find(|e| e.kind == "gate_tool_missing").ok_or("not noted")?;
+        assert_eq!(noted.unit.as_deref(), Some("U-1"));
+        assert_eq!(noted.data, Some(json!({"tool": "bandit"})));
         Ok(())
     }
 }
