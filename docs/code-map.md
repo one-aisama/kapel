@@ -480,7 +480,7 @@
 | `crates/kapel-tui/src/pages/system.rs` | The system page: parts, history and sessions of a system; its change, copy and archive (R-120, R-122). |
 | `crates/kapel-tui/src/pages/system_picker.rs` | The system picker of a project: the systems with their descriptions, the chosen one marked (R-127). |
 | `crates/kapel-tui/src/pages/systems.rs` | The systems page: the list of systems with the projects using each, search and a new one (R-120, R-122). |
-| `crates/kapel-tui/src/pages/work.rs` | The page of one work: title, state, section path, owner's word, attempt and journal; removal, postponing, the word and remarks (R-127). |
+| `crates/kapel-tui/src/pages/work.rs` | The page of one work: title, state, section path, owner's word, attempt and journal; removal, postponing, the word, remarks and violation reports (R-127, R-087). |
 | `crates/kapel-tui/src/pages/work/attempt.rs` | The lines under the fields of a work: its current attempt with steps, runs and tests (R-104, R-127). |
 | `crates/kapel-tui/src/pages/work/finished.rs` | The page of a finished work: title, state, finish date, merge commit, full run, attempt and journal (R-050, R-127). |
 | `crates/kapel-tui/src/pages/work/journal.rs` | The lines under the attempt of a work: the journal of its unit, newest first (R-098, R-104, R-122). |
