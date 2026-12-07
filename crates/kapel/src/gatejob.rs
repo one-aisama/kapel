@@ -169,7 +169,8 @@ pub(crate) fn quarantined(events: &[Recorded], project: &str) -> FromJournal {
 /// Judges the red steps of `run` that name failing tests by the quarantined tests (R-150) and the
 /// known red (R-112), its red system checks by the known findings, and with `lint`, the tracked and
 /// the changed files, its red step `lint` by the files the unit changes. A step with only such
-/// failures turns green and the steps after it run; each judgment is told as a note.
+/// failures turns green and the steps after it run; each judgment is told as a note. A step that
+/// exits 0 and names a new failing test turns red, and the steps after it do not count.
 fn judge_known(
     run: &mut GateRun,
     (quarantined, known, findings): (&[String], Option<&KnownRed>, Option<&KnownFindings>),
@@ -178,8 +179,8 @@ fn judge_known(
     told: Option<(&Sender<Told>, &str, &str)>,
     lint: Option<(&[String], Option<&[String]>)>,
 ) {
-    while let Some(at) = run.gate.steps.iter().position(|step| step.exit != Some(0)) {
-        let step = &mut run.gate.steps[at];
+    let mut at = 0;
+    while let Some(step) = run.gate.steps.get_mut(at) {
         // The whole output: a new failure must not be cut off.
         let output = folder.join(".git").join(format!("kapel-step-output-{at}"));
         let text = tail(&output, u64::MAX).unwrap_or_default();
@@ -187,32 +188,23 @@ fn judge_known(
             .into_iter()
             .filter_map(|(name, pass)| (!pass).then_some(name))
             .collect();
+        let passed = step.exit == Some(0);
+        if passed && failing.is_empty() {
+            at += 1;
+            continue;
+        }
         let system = findings.zip(step.name.strip_prefix(SYSTEM_CHECK));
         let lint = lint.filter(|_| step.name == "lint");
         let unjudged = failing.is_empty() && system.is_none() && lint.is_none();
-        if outcome_of(step.exit) != RunOutcome::Red || unjudged {
+        if !passed && (outcome_of(step.exit) != RunOutcome::Red || unjudged) {
             return;
         }
-        let mut new = known.map_or_else(|| failing.clone(), |list| list.new_failures(&failing));
-        new.retain(|name| !quarantined.contains(name));
-        let (what, names) = if new.is_empty() {
-            ("only quarantined or known failures", &failing)
-        } else {
-            ("new failures", &new)
-        };
-        let excused = new.is_empty() && failing.iter().any(|name| quarantined.contains(name));
-        // Without a known red list the judgment is the quarantine's alone.
-        let check = if excused || known.is_none() {
-            "quarantine"
-        } else {
-            "known red"
-        };
-        let note = format!("step {}: {what}: {}", step.name, names.join(", "));
-        // A system check is judged by its findings, whatever tests it names.
+        let tests = || judgechecks::judge_tests((quarantined, known), &step.name, &failing);
+        // A red system check is judged by its findings, whatever tests it names.
         let judged = match (system, lint) {
-            (Some((list, id)), _) => judgechecks::judge(list, &step.name, id, &text),
-            (None, Some((tracked, changed))) => judgechecks::judge_lint(&text, tracked, changed),
-            (None, None) => Some((new.is_empty(), check, note)),
+            (Some((list, id)), _) if !passed => judgechecks::judge(list, &step.name, id, &text),
+            (_, Some((tracked, changed))) if !passed => judgechecks::judge_lint(&text, tracked, changed),
+            _ => Some(tests()),
         };
         let Some((green, check, note)) = judged else {
             return;
@@ -230,11 +222,18 @@ fn judge_known(
             })));
         }
         if !green {
+            if passed {
+                judgechecks::fail_at(run, at);
+            }
             return;
         }
+        at += 1;
+        if passed {
+            continue;
+        }
         step.exit = Some(0);
-        let rest = run_gate_telling(folder, &steps[at + 1..], limiter, sandbox, stop, started);
-        run.gate.steps.truncate(at + 1);
+        let rest = run_gate_telling(folder, &steps[at..], limiter, sandbox, stop, started);
+        run.gate.steps.truncate(at);
         run.gate.steps.extend(rest.gate.steps);
         run.crashed.extend(rest.crashed);
         run.unstarted.extend(rest.unstarted);
@@ -263,7 +262,7 @@ const NO_TABLE: &str = "mutants: wanted by the setting, but the project file has
 /// `pick` says the unit gets none; the reason is then a note of the check `mutants` (R-154).
 /// Without `mutants`, a unit that a declared setting gives mutants gets a note that none ran.
 /// With quarantined tests, each step gets in `KAPEL_QUARANTINED` the file of their names (R-150).
-/// With quarantined tests or a known red, the red steps are judged by [`judge_known`].
+/// With quarantined tests or a known red, the steps are judged by [`judge_known`].
 #[allow(clippy::too_many_arguments, reason = "each is one input of the gate thread")]
 pub(crate) fn spawn_gate_telling(
     repo: PathBuf,
@@ -1165,7 +1164,7 @@ mod tests {
         let red = [Some(1), None];
         let only = "step test: only quarantined or known failures:";
         let (listed, out) = ("known red", "quarantine");
-        for (quarantined, known, failing, exits, check, note) in [
+        for (code, (quarantined, known, failing, exits, check, note)) in [
             (
                 None,
                 known.clone(),
@@ -1192,8 +1191,11 @@ mod tests {
                 "step test: new failures: f".to_owned(),
             ),
             (one, known, "q a", green, out, format!("{only} q, a")),
-        ] {
-            let script = format!("for n in {failing}; do echo \"test-outcome: $n | fail\"; done; exit 1");
+        ]
+        .into_iter()
+        .flat_map(|case| [(1, case.clone()), (0, case)])
+        {
+            let script = format!("for n in {failing}; do echo \"test-outcome: $n | fail\"; done; exit {code}");
             let (to, from) = std::sync::mpsc::channel();
             let thread = spawn_gate_telling(
                 temp.0.join("repo"),
@@ -1217,7 +1219,7 @@ mod tests {
             );
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
             let got: Vec<_> = gate.steps.iter().map(|one| one.exit).collect();
-            assert_eq!(got, exits);
+            assert_eq!(got, exits, "{failing}, exit {code}");
             let notes: Vec<_> = from
                 .try_iter()
                 .filter_map(|told| match told {

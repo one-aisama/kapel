@@ -1,8 +1,10 @@
-//! Judges a red system check or linter of a unit gate by what the project already had (R-112).
+//! Judges the steps of a unit gate by what the project already had (R-112).
 
 use kapel_gate::knownfindings::{Judgement, KnownFindings};
+use kapel_gate::knownred::KnownRed;
 use kapel_gate::lintscope::only_old_files;
 use kapel_gate::place::{Finding, Place};
+use kapel_runs::local::GateRun;
 
 /// Whether the red step `step` of the check `id` is green by its `output`, and the note that says
 /// so or names the new findings, with the check the note is told under; `None` when the output cannot be judged, so the step stays red.
@@ -27,6 +29,41 @@ pub(crate) fn judge_lint(
 ) -> Option<(bool, &'static str, String)> {
     let note = "step lint: only files the unit does not change";
     only_old_files(output, tracked, changed?).then(|| (true, "known red", note.to_owned()))
+}
+
+/// Whether the step `step` that names the `failing` tests is green: all of them are quarantined or
+/// known red. With it the check the note is told under, and the note.
+pub(crate) fn judge_tests(
+    (quarantined, known): (&[String], Option<&KnownRed>),
+    step: &str,
+    failing: &[String],
+) -> (bool, &'static str, String) {
+    let mut new = known.map_or_else(|| failing.to_vec(), |list| list.new_failures(failing));
+    new.retain(|name| !quarantined.contains(name));
+    let (what, names) = if new.is_empty() {
+        ("only quarantined or known failures", failing)
+    } else {
+        ("new failures", new.as_slice())
+    };
+    let excused = new.is_empty() && failing.iter().any(|name| quarantined.contains(name));
+    // Without a known red list the judgment is the quarantine's alone.
+    let check = if excused || known.is_none() {
+        "quarantine"
+    } else {
+        "known red"
+    };
+    let note = format!("step {step}: {what}: {}", names.join(", "));
+    (new.is_empty(), check, note)
+}
+
+/// Makes the step `at` of `run` red. The steps after it do not count, nor does what went wrong in them.
+pub(crate) fn fail_at(run: &mut GateRun, at: usize) {
+    for (index, step) in run.gate.steps.iter_mut().enumerate().skip(at) {
+        step.exit = (index == at).then_some(1);
+    }
+    run.crashed.clear();
+    run.unstarted.clear();
+    run.limiter_busy = false;
 }
 
 fn line_of(finding: &Finding) -> String {
