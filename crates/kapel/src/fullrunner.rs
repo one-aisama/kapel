@@ -601,7 +601,8 @@ fn green(
 
 /// Publishes the version of `commit`; a refusal that leaves no journal fault is kept in `unpublished`.
 fn publish(core: &mut Core, parts: &FeedParts, commit: &str, unpublished: &mut Option<String>) {
-    if !published(core, &parts.plan, &parts.project.name, &parts.repo, commit) && core.journal_fault().is_none() {
+    let name = &parts.project.name;
+    if !published(core, &parts.plan, name, &parts.repo, commit, &parts.limiter) && core.journal_fault().is_none() {
         *unpublished = Some(commit.to_owned());
     }
 }
