@@ -33,7 +33,9 @@ the numbers growing; an example of the format, not of the content:
 - Check: test: add a task and list it
 - Source: the description
 - Origin: derived
-```";
+```
+What the owner told about how the product works or looks gets `Origin: owner's view`, and you ask the owner \
+to confirm each such record; everything else is `Origin: derived`.";
 
 /// How the evidence of the View confirmation step is written.
 const RETELLING_EVIDENCE: &str = "
@@ -56,17 +58,20 @@ decision = { owner = { option = 0 } }
 
 const STRUCTURE_EVIDENCE: &str = "
 Write its evidence to the file .kapel/template/structure.toml with the tables system_in_environment and major_parts, \
-each with text (the diagram) and baseline (the baseline number of the requirements; the template's first one is 1).";
+each with text (the diagram) and baseline (the baseline number of the requirements; the template's first one is 1).
+Before the structure file, write the key `sensitive_paths` into .kapel/project.toml: the relative files, or folders \
+ending in a slash, whose change needs the closest checks; an empty list when there are none.";
 
 const SKELETON_EVIDENCE: &str = "
 Write the project skeleton and its evidence, the file .kapel/template/skeleton.toml with the keys build, linter, \
 tests (a command each) and timeout (seconds). The commands run in a sandbox on a fresh clone of the main branch. \
-Put the same commands as [[gate]] steps (name, run, heavy, timeout) in .kapel/project.toml. \
+Write the key `languages` into .kapel/project.toml: the languages of the chosen stack in lower case \
+(rust, python, typescript). \
 Placeholder tests only check that the program starts, never behaviour the requirements define, and their file \
 is named with `skeleton` (for example tests/test_skeleton.py).";
 
 const PLAN_EVIDENCE: &str = r#"
-Write its evidence to the file plan/plan.toml with items and units; every item has a parent requirement. A check is a command the core runs, never a sentence. Units without a dependency between them are built at the same time, each in its own branch that does not hold the others' code; a unit that imports, calls, runs or tests what another unit writes, a check of the whole test suite included, names that unit in deps. An example of the format, not of the content:
+Write its evidence to the file plan/plan.toml with items and units; every item has a parent requirement. A check is a command the core runs, never a sentence. Units without a dependency between them are built at the same time, each in its own branch that does not hold the others' code; a unit that imports, calls, runs or tests what another unit writes, a check of the whole test suite included, names that unit in deps. Each unit has kind (fix, feature or breaking) and, when users see the change, change (its line in the list of changes) and change_group (added, changed, deprecated, removed, fixed or security). An example of the format, not of the content:
 ```toml
 wave = 1
 [[item]]
@@ -82,6 +87,9 @@ what = "a task is added to the list"
 files = ["src/tasks.rs"]
 size = 60
 check = "cargo test"
+kind = "feature"
+change = "Tasks can be added"
+change_group = "added"
 [[unit]]
 id = "U-002"
 item = "P-001"
@@ -91,6 +99,9 @@ deps = ["U-001"]
 files = ["src/list.rs"]
 size = 40
 check = "cargo test"
+kind = "feature"
+change = "Tasks can be listed"
+change_group = "added"
 ```"#;
 
 /// The common text: how the session works without a shell.
@@ -173,6 +184,9 @@ mod tests {
         assert_eq!((plan.items.len(), plan.units.len()), (1, 2));
         for unit in &plan.units {
             kapel_wire::checkcmd::startable(&unit.check)?;
+            assert_eq!(unit.kind, Some(kapel_plan::ChangeKind::Feature));
+            assert!(unit.change.is_some());
+            assert_eq!(unit.change_group, Some(kapel_plan::ChangeGroup::Added));
         }
         Ok(())
     }
@@ -193,6 +207,50 @@ mod tests {
             "only after the owner's word is in the journal",
         ] {
             assert!(note.contains(word), "{word}");
+        }
+    }
+
+    #[test]
+    fn the_requirements_note_tells_the_two_origins_and_asks_to_confirm_the_view() {
+        let note = evidence(Step::Requirements);
+        for words in [
+            "`Origin: owner's view`",
+            "confirm each such record",
+            "else is `Origin: derived`",
+        ] {
+            assert!(note.contains(words), "{words}");
+        }
+    }
+
+    #[test]
+    fn the_structure_note_asks_for_the_sensitive_paths_first() {
+        let note = evidence(Step::Structure);
+        for words in [
+            "Before the structure file",
+            "`sensitive_paths`",
+            ".kapel/project.toml",
+            "empty list",
+        ] {
+            assert!(note.contains(words), "{words}");
+        }
+    }
+
+    #[test]
+    fn the_skeleton_note_asks_for_the_languages_and_no_gate_steps() {
+        let note = evidence(Step::Skeleton);
+        assert!(note.contains("`languages`") && note.contains("(rust, python, typescript)"));
+        assert!(!note.contains("[[gate]]"));
+    }
+
+    #[test]
+    fn the_plan_note_names_the_change_fields() {
+        let note = evidence(Step::Plan);
+        for words in [
+            "fix, feature or breaking",
+            "when users see the change",
+            "deprecated, removed, fixed or security",
+        ] {
+            assert!(note.contains(words), "{words}");
         }
     }
 
