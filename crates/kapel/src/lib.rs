@@ -123,6 +123,7 @@ pub mod researchdesk;
 pub mod resume;
 pub mod retryfit;
 pub mod retryplace;
+pub mod reviewanswers;
 pub mod reviewevents;
 mod reviewjournal;
 pub mod reviews;
