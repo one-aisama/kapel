@@ -35365,3 +35365,25 @@ files = ["crates/kapel-wire/src/centerwait.rs"]
 size = 60
 check = "cargo test -p kapel-wire"
 what = """R-031. apply_wait puts the unit back in the list when it is stuck, at gate, waiting for an answer, or running with no open run (the move rules have no direct move from the last three: go through Stuck, a waiting unit through Running then Stuck, as Program moves). A running unit with an open run stays running. Tests for the four statuses and for the open run."""
+
+# ---------- cut of U-3145 by the center: over the size limit. U-3145 dropped; its draft is on unit/U-3145.
+
+[[unit]]
+id = "U-3200"
+item = "P-098"
+title = "A draft event for known findings and a Skeleton test folder of a chosen project kind (R-112)"
+deps = ["U-3144", "U-3141"]
+files = ["crates/kapel-wire/src/knownredlog.rs", "crates/kapel/src/wire_steps.rs"]
+size = 50
+check = "cargo test -p kapel-wire knownredlog"
+what = """R-112 preparation. In kapel-wire knownredlog.rs add findings_draft, a helper that gives the draft event known_findings_recorded, used by record_known_findings. In the tests of kapel wire_steps.rs let the skeleton test folder helper take the project kind (Dir::of and skeleton_dir). Test findings_draft; no change of behaviour."""
+
+[[unit]]
+id = "U-3201"
+item = "P-098"
+title = "The Skeleton step of an existing project records the findings of checks as known and passes (R-112)"
+deps = ["U-3200"]
+files = ["crates/kapel/src/skeletonknown.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel skeletonknown"
+what = """R-112, only for a project of kind Existing, with the outputs handed back by run_skeleton. A red system check whose output has at least one finding and only findings with a key (kapel-gate knownfindings) is recorded as known and no longer refuses the step; a red linter part is counted as passed (a unit gate judges it on the changed files); a check without findings, or with one that has no key, still refuses. When the step passes, push on the journal events: known_findings_recorded (findings_draft of kapel-wire knownredlog) and one plan item with parent R-112 for each (check, path), titled 'Fix known red: <check> in <path>', plus one for a red linter, in the way record_run of knownredstart.rs drafts items. A new project is unchanged. Keep the change in wire_steps.rs to a small call, the logic in a new module skeletonknown.rs. Tests that fail before: an existing project with a red check on old code and a red linter passes and the journal has the findings and items; a new project is refused."""
