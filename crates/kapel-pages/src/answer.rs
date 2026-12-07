@@ -179,10 +179,23 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
     // The Base version item at the review round limit reuses View: raise_item makes it a ViewQuestion,
     // which records a View word on its target, so no new WordKind is needed.
     let confirms = id.starts_with("step/") || system_waits || view.is_some();
-    if confirms {
+    // A choice among the offered stacks names one of them. A choice on a bare Yes and No is still a verdict.
+    let picked = match &reply {
+        Reply::Choice { index, .. } if kind == InboxKind::StackChoice && item.options != ["Yes", "No"] => {
+            let name = usize::try_from(*index).ok().and_then(|n| item.options.get(n));
+            name.cloned().map(|name| (*index, name))
+        }
+        _ => None,
+    };
+    if let Some((index, text)) = &picked {
+        reply = Reply::Choice {
+            index: *index,
+            text: text.clone(),
+        };
+    } else if confirms {
         item.options.clear();
     }
-    if confirms || kind == InboxKind::PlanItemChange {
+    if (confirms && picked.is_none()) || kind == InboxKind::PlanItemChange {
         reply = verdict_reply(reply)?;
     }
     let seen = item.options.is_empty() && crate::notices::acknowledged(kind.machine_name());
@@ -557,6 +570,43 @@ mod tests {
             assert_eq!(confirmed("p", &told, &words), yes);
             assert!(crate::notices::notifications(core.events_after(0), 0).is_empty());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_stack_question_records_the_chosen_option_or_a_no() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-stack-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut host = Host::default();
+        let options = ["Rust", "Go", "Pick it yourself"].map(String::from).to_vec();
+        for id in ["step/1", "step/2"] {
+            let mut item =
+                InboxItem::new(id, "p", InboxKind::StackChoice, "Stack?", "stack").map_err(|e| format!("{e:?}"))?;
+            item.options = options.clone();
+            kapel_wire::inbox::record_item(&mut core, &item)?;
+        }
+        let choice = |index| Reply::Choice {
+            index,
+            text: "any".into(),
+        };
+        let before = core.events_after(0).len();
+        assert!(answer(&mut core, &mut host, "inbox/step/1", &choice(3), 4).is_err());
+        assert_eq!(core.events_after(0).len(), before);
+        let no = Reply::No {
+            reason: "neither".into(),
+        };
+        for (id, reply, said, verdict) in [
+            ("inbox/step/1", choice(1), "Go", None),
+            ("inbox/step/2", no, "neither", Some(Verdict::No)),
+        ] {
+            answer(&mut core, &mut host, id, &reply, 5).map_err(|e| format!("{e:?}"))?;
+            let words = kapel_wire::word::words_from_events(core.events_after(0));
+            let word = words.last().ok_or("no owner word")?;
+            assert_eq!((word.kind, word.subject.target.as_str()), (WordKind::Stack, "stack"));
+            assert_eq!((word.text.as_str(), word.verdict), (said, verdict));
+        }
+        assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
         Ok(())
     }
 
