@@ -1,6 +1,7 @@
-//! Judges a red system check of a unit gate by the known findings of the project (R-112).
+//! Judges a red system check or linter of a unit gate by what the project already had (R-112).
 
 use kapel_gate::knownfindings::{Judgement, KnownFindings};
+use kapel_gate::lintscope::only_old_files;
 use kapel_gate::place::{Finding, Place};
 
 /// Whether the red step `step` of the check `id` is green by its `output`, and the note that says
@@ -15,6 +16,17 @@ pub(crate) fn judge(known: &KnownFindings, step: &str, id: &str, output: &str) -
     let new: Vec<String> = new.iter().map(line_of).collect();
     let note = format!("step {step}: new findings: {}", new.join(", "));
     Some((false, "known red", note))
+}
+
+/// Green with a note when the red linter `output` names only tracked files the unit does not change;
+/// `None`, so the step stays red, otherwise and when the changed files cannot be told.
+pub(crate) fn judge_lint(
+    output: &str,
+    tracked: &[String],
+    changed: Option<&[String]>,
+) -> Option<(bool, &'static str, String)> {
+    let note = "step lint: only files the unit does not change";
+    only_old_files(output, tracked, changed?).then(|| (true, "known red", note.to_owned()))
 }
 
 fn line_of(finding: &Finding) -> String {
@@ -39,7 +51,7 @@ mod tests {
     use crate::gatejob::{SYSTEM_CHECK, quarantined, spawn_gate_telling};
 
     #[test]
-    fn a_recorded_finding_at_another_line_is_green_and_a_new_one_is_red() -> Result<(), Box<dyn std::error::Error>> {
+    fn only_new_findings_and_lint_of_changed_files_are_red() -> Result<(), Box<dyn std::error::Error>> {
         let dir = crate::testdir::TestDir::new("judgechecks", "gate")?;
         let repo = dir.join("repo");
         std::fs::create_dir_all(&repo)?;
@@ -51,7 +63,14 @@ mod tests {
             command.args(args).output()
         };
         git(&["init", "-q"])?;
-        git(&["commit", "-q", "--allow-empty", "-m", "a"])?;
+        std::fs::write(repo.join("a.py"), "a\n")?;
+        git(&["add", "-A"])?;
+        git(&["commit", "-q", "-m", "a"])?;
+        let base = String::from_utf8(git(&["rev-parse", "HEAD"])?.stdout)?;
+        std::fs::write(repo.join("b.py"), "b\n")?;
+        git(&["add", "-A"])?;
+        git(&["commit", "-q", "-m", "b"])?;
+        std::fs::create_dir_all(dir.join("units"))?;
         let commit = String::from_utf8(git(&["rev-parse", "HEAD"])?.stdout)?
             .trim()
             .to_owned();
@@ -70,21 +89,30 @@ mod tests {
         let known = KnownFindings::from_outputs(old);
         kapel_wire::knownredlog::record_known_findings(&mut core, "demo", &commit, &known)?;
         let name = format!("{SYSTEM_CHECK}lint");
-        for (found, exits, note) in [
-            ("a.py:40 | B101 moved", [Some(0), Some(0)], "only known findings"),
-            (
-                "b.py:1 | B102 other",
-                [Some(1), None],
-                "new findings: b.py:1 B102 other",
-            ),
+        let (green, red) = ([Some(0), Some(0)], [Some(1), None]);
+        let known_note = format!("step {name}: only known findings");
+        let new_note = format!("step {name}: new findings: b.py:1 B102 other");
+        let lint_note = "step lint: only files the unit does not change".to_owned();
+        for (check, found, based, exits, note) in [
+            (&*name, "finding: a.py:40 | B101 moved", true, green, Some(known_note)),
+            (&*name, "finding: b.py:1 | B102 other", true, red, Some(new_note)),
+            ("lint", "a.py:1: unused", true, green, Some(lint_note)),
+            ("lint", "b.py:1: unused", true, red, None),
+            ("lint", "a.py:1: unused", false, red, None),
         ] {
+            let file = dir.join("units").join("U-1.base");
+            if based {
+                std::fs::write(file, &base)?;
+            } else {
+                std::fs::remove_file(file)?;
+            }
             let step = |name: &str, run: String| Step {
                 name: name.to_owned(),
                 run,
                 heavy: false,
                 timeout_secs: 30,
             };
-            let check = step(&name, format!("echo 'finding: {found}'; exit 1"));
+            let check = step(check, format!("echo '{found}'; exit 1"));
             let (to, from) = std::sync::mpsc::channel();
             let thread = spawn_gate_telling(
                 repo.clone(),
@@ -113,7 +141,7 @@ mod tests {
                 })
                 .map(|one| one.text)
                 .collect();
-            assert_eq!(notes, [format!("step {name}: {note}")]);
+            assert_eq!(notes, Vec::from_iter(note), "{found}");
         }
         Ok(())
     }
