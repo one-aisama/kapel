@@ -23,12 +23,11 @@ pub fn needs_from(text: Option<&str>) -> Requirements {
         .unwrap_or_default()
 }
 
-/// What a run that covers `units` needs: the programs of all of them and the largest memory; the first
-/// named operating system and device stay (R-067).
+/// What a try of a run that covers `units` needs: the programs of all of them and the largest memory, on
+/// the operating system of this device; the first named device stays (R-067).
 pub fn needs_of_all<'a>(plan: &PlanFile, units: impl IntoIterator<Item = &'a String>) -> Requirements {
     let each = units.into_iter().map(|unit| needs_of(plan, unit));
     let mut all = each.fold(Requirements::default(), |mut all, needs| {
-        all.os = all.os.or(needs.os);
         all.programs.extend(needs.programs);
         all.min_memory_mb = all.min_memory_mb.max(needs.min_memory_mb);
         all.device = all.device.or(needs.device);
@@ -36,10 +35,10 @@ pub fn needs_of_all<'a>(plan: &PlanFile, units: impl IntoIterator<Item = &'a Str
     });
     all.programs.sort();
     all.programs.dedup();
-    all
+    on_local_os(all)
 }
 
-/// What a further try of a merge gate needs: `needs`, on the operating system of this device (R-067).
+/// What a further try of a gate needs: `needs`, on the operating system of this device (R-067).
 pub fn on_local_os(needs: Requirements) -> Requirements {
     let os = match local_os() {
         Os::Linux => RunOs::Linux,
@@ -116,7 +115,7 @@ title = "t"
 files = []
 size = 1
 what = "w"
-needs = '{"programs":["cc"],"min_memory_mb":2048}'
+needs = '{"os":"windows","programs":["cc"],"min_memory_mb":2048}'
 [[unit]]
 id = "U-2"
 item = "P-1"
@@ -124,13 +123,15 @@ title = "t"
 files = []
 size = 1
 what = "w"
-needs = '{"programs":["node","cc"],"min_memory_mb":512}'
+needs = '{"os":"macos","programs":["node","cc"],"min_memory_mb":512}'
 "#,
         )?;
         let all = needs_of_all(&plan, &["U-1".to_owned(), "U-2".to_owned()]);
         assert_eq!(all.programs, ["cc", "node"]);
         assert_eq!(all.min_memory_mb, 2048);
-        assert_eq!(needs_of_all(&plan, &["U-3".to_owned()]), Requirements::default());
+        assert_eq!(all.os, on_local_os(Requirements::default()).os);
+        let none = needs_of_all(&plan, &["U-3".to_owned()]);
+        assert_eq!(none, on_local_os(Requirements::default()));
         Ok(())
     }
 }
