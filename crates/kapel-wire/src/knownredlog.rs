@@ -4,12 +4,12 @@ use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
 use kapel_gate::knownfindings::{Entry, KnownFindings};
 use kapel_gate::knownred::KnownRed;
-use kapel_journal::Recorded;
+use kapel_journal::{Event, Recorded};
 use kapel_model::Role;
 use kapel_project::card::ProjectKind;
 use kapel_project::registry::registry;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 const KIND: &str = "known_red_recorded";
 const FINDINGS_KIND: &str = "known_findings_recorded";
@@ -39,7 +39,8 @@ pub fn known_findings(events: &[Recorded], project: &str) -> KnownFindings {
 /// Journals the failing names of an existing project at a commit; a project that is not registered
 /// as existing is refused.
 pub fn record_known_red(core: &mut Core, project: &str, commit: &str, names: &[String]) -> Result<(), CoreError> {
-    record(core, project, commit, KIND, json!({"names": names}))
+    let data = json!({"names": names});
+    record(core, commit, draft_in(project, KIND, Role::Program, None, data))
 }
 
 /// Journals the known findings of an existing project at a commit; a project that is not
@@ -50,11 +51,17 @@ pub fn record_known_findings(
     commit: &str,
     known: &KnownFindings,
 ) -> Result<(), CoreError> {
-    let data = json!({"entries": known.entries()});
-    record(core, project, commit, FINDINGS_KIND, data)
+    record(core, commit, findings_draft(project, known))
 }
 
-fn record(core: &mut Core, project: &str, commit: &str, kind: &str, data: Value) -> Result<(), CoreError> {
+/// The event of the known findings, not yet recorded.
+pub fn findings_draft(project: &str, known: &KnownFindings) -> Event {
+    let data = json!({"entries": known.entries()});
+    draft_in(project, FINDINGS_KIND, Role::Program, None, data)
+}
+
+fn record(core: &mut Core, commit: &str, mut event: Event) -> Result<(), CoreError> {
+    let project = event.project.as_str();
     let registered = registry(core.events_after(0))
         .into_iter()
         .find(|r| r.card.name == project);
@@ -63,7 +70,6 @@ fn record(core: &mut Core, project: &str, commit: &str, kind: &str, data: Value)
             "project {project} is not registered as an existing project: it has no known red"
         )));
     }
-    let mut event = draft_in(project, kind, Role::Program, None, data);
     event.commit = Some(commit.to_string());
     core.record(event)?;
     Ok(())
@@ -186,6 +192,17 @@ mod tests {
         let refused = record_known_findings(&mut core, "fresh", "c1", &found("a.py"));
         assert!(refused.is_err_and(|e| e.to_string().contains("fresh")));
         assert_eq!(known_findings(core.events_after(0), "fresh"), KnownFindings::default());
+        Ok(())
+    }
+
+    #[test]
+    fn the_draft_of_findings_is_the_recorded_event() -> Result<(), Box<dyn std::error::Error>> {
+        let draft = findings_draft("p", &found("a.py"));
+        assert_eq!((draft.kind.as_str(), draft.project.as_str()), (FINDINGS_KIND, "p"));
+        assert_eq!(draft.commit, None);
+        let mut core = open("findings-draft", &[("p", ProjectKind::Existing)])?;
+        core.record(draft)?;
+        assert_eq!(known_findings(core.events_after(0), "p"), found("a.py"));
         Ok(())
     }
 }
