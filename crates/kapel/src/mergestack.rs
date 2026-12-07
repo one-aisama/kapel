@@ -18,6 +18,7 @@ use kapel_runs::run::RunId;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::declaredvalue::effective_settings;
 use kapel_wire::fullrun::fold;
+use kapel_wire::mergerun::still_stops_move;
 use kapel_wire::mergewindow::window_size;
 use kapel_wire::settingslog::settings_from_events;
 use serde_json::{Value, json};
@@ -71,6 +72,9 @@ pub(crate) struct MergeStack {
     pub(crate) capacity: Option<Placer>,
     /// Whether the merge gate runs left open by the previous process are ended.
     swept: bool,
+    /// The units held for the checkout of main, each with the files that stopped its move; no
+    /// merge starts while there is one (R-041).
+    dirty: BTreeMap<String, Vec<String>>,
 }
 
 impl MergeStack {
@@ -81,6 +85,7 @@ impl MergeStack {
         if !self.swept {
             self.swept = noted(gaterun::end_left_merges(core, &parts.project.name)).is_some();
         }
+        self.release(parts, held);
         // Asked before the flags are read: a finished thread has set its flag, if it ever does.
         let finished = self.running.front().is_some_and(|run| run.thread.is_finished());
         for run in &mut self.running {
@@ -118,17 +123,40 @@ impl MergeStack {
                 note(core, parts, "merge_blocked", &first.unit, json!({"reason": why}));
                 held.insert(first.unit);
             }
+            Settled::Dirty(why, files) => {
+                let data = json!({"reason": why, "files": &files});
+                note(core, parts, "merge_blocked", &first.unit, data);
+                held.insert(first.unit.clone());
+                self.dirty.insert(first.unit, files);
+            }
             // The picker leaves it out until it enters the queue again (R-134).
             Settled::Left => {}
         }
         Vec::new()
     }
 
+    /// Lets the units held for the checkout of main merge again once it stops no move.
+    fn release(&mut self, parts: &FeedParts, held: &mut HashSet<String>) {
+        if self.dirty.is_empty() {
+            return;
+        }
+        let files: Vec<String> = self.dirty.values().flatten().cloned().collect();
+        match still_stops_move(&parts.repo, &parts.project.main_branch, &files) {
+            Ok(true) => {}
+            Ok(false) => {
+                for unit in std::mem::take(&mut self.dirty).into_keys() {
+                    held.remove(&unit);
+                }
+            }
+            Err(error) => eprintln!("kapel: the checkout of main cannot be asked: {error}"),
+        }
+    }
+
     /// Starts queued units while the check window has room, each on top of the prepared commit of
     /// the one before it; none while a red is open (R-074).
     fn fill(&mut self, core: &mut Core, parts: &FeedParts, held: &HashSet<String>) {
         let name = &parts.project.name;
-        if fold(core, name).open_red.is_some() {
+        if !self.dirty.is_empty() || fold(core, name).open_red.is_some() {
             return;
         }
         let events = core.events_after(0);
@@ -272,6 +300,62 @@ mod tests {
     use std::collections::HashMap;
     use std::error::Error;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn an_edit_in_the_checkout_of_main_holds_merges_until_it_is_undone() -> Result<(), Box<dyn Error>> {
+        let temp = Temp::forked("stack-dirty", "unit.rs")?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            gate = [{ name = "a", run = "true", timeout = 60 }]
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let plan =
+            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        };
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let handed = json!({"commit": temp.git(&["rev-parse", "unit/U-1"])?});
+        write(&mut core, program_event(&parts, "result_handed_in", "U-1", handed));
+        let entered = json!({"status": UnitStatus::InMergeQueue});
+        write(&mut core, program_event(&parts, STATUS_KIND, "U-1", entered));
+        std::fs::write(parts.repo.join("shared"), "owner edit")?;
+        let (mut stack, mut held) = (MergeStack::default(), HashSet::new());
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while held.is_empty() && Instant::now() < deadline {
+            assert!(stack.step(&mut core, &parts, &mut held).is_empty());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let blocked = events.find(|e| e.kind == "merge_blocked").and_then(|e| e.data.clone());
+        let blocked = blocked.ok_or("no merge_blocked")?;
+        assert_eq!(blocked["files"], json!(["shared"]));
+        assert!(blocked["reason"].as_str().is_some_and(|why| why.contains("not clean")));
+        // Even a unit that is not held does not start.
+        stack.step(&mut core, &parts, &mut HashSet::new());
+        assert!(stack.running.is_empty() && held.contains("U-1"));
+        temp.git(&["checkout", "-q", "shared"])?;
+        let mut signals = Vec::new();
+        while signals.is_empty() && Instant::now() < deadline {
+            signals = stack.step(&mut core, &parts, &mut held);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(signals[..], [Signal::Merged { .. }]) && held.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn a_red_second_of_three_stacked_merges_fails_alone_and_the_others_merge() -> Result<(), Box<dyn Error>> {
