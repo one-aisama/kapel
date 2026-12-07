@@ -101,7 +101,8 @@ pub fn read_log(repo: &Path) -> Result<String, String> {
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
-    String::from_utf8(output.stdout).map_err(|error| error.to_string())
+    // A name that is not UTF-8 must not lose the whole history.
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 #[cfg(test)]
@@ -212,5 +213,43 @@ mod tests {
         );
         assert_eq!(from_log_of(&log, 5, &["rs".to_string()]).len(), 1);
         assert!(read_log(Path::new("-x")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_log_keeps_history_with_a_non_utf8_name() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = std::env::temp_dir().join(format!("kapel-hotspots-raw-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&OsStr]| {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        git(&["init", "-q"].map(OsStr::new));
+        std::fs::write(dir.join("f.rs"), "").unwrap();
+        git(&["add", "."].map(OsStr::new));
+        // Added to the index only: some file systems refuse such a name. The blob is the empty one.
+        git(&[
+            OsStr::new("update-index"),
+            OsStr::new("--add"),
+            OsStr::new("--cacheinfo"),
+            OsStr::new("100644"),
+            OsStr::new("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"),
+            OsStr::from_bytes(b"\xe9.rs"),
+        ]);
+        git(&["commit", "-q", "-m", "one"].map(OsStr::new));
+        let log = read_log(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let spots = from_log_of(&log.unwrap(), 5, &["rs".to_string()]);
+        let paths: Vec<&str> = spots.iter().map(|s| s.path.as_str()).collect();
+        assert_eq!(paths, ["f.rs", "\u{fffd}.rs"]);
     }
 }
