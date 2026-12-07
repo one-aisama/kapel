@@ -5,6 +5,7 @@ use kapel_core::core::Core;
 use kapel_core::failures::core_started;
 use kapel_journal::{Event, Recorded};
 use kapel_sessions::SessionRecord;
+use kapel_wire::centerfacts::NO_SHELL;
 use kapel_wire::viewchange::{ViewRequest, pending, record_retelling};
 use serde::Deserialize;
 use serde_json::json;
@@ -52,7 +53,7 @@ pub fn launch(
     hand_over: Option<&str>,
 ) -> Result<SessionRecord, String> {
     let mut prompt = format!(
-        "The owner of project {} changed a view. Retell the new view and name the requirements it changes.\n\n\
+        "The owner of project {} changed a view. Retell the new view and name the requirements it changes. {NO_SHELL}\n\n\
          The new view, in the owner's words:\n{}\n\nThe requirements document of the project:\n{}\n\n{FORMAT}",
         parts.project.name, request.text, parts.requirements
     );
@@ -164,7 +165,12 @@ mod tests {
             std::path::Path::new(&record.folder),
             dir.join("units").join("center-view")
         );
-        let wanted = [request.text.as_str(), parts.requirements.as_str(), "DECISION: view"];
+        let wanted = [
+            request.text.as_str(),
+            parts.requirements.as_str(),
+            "DECISION: view",
+            NO_SHELL,
+        ];
         let seen = || std::fs::read_to_string(dir.join("claude.in")).unwrap_or_default();
         let deadline = Instant::now() + Duration::from_secs(120);
         while !wanted.iter().all(|part| seen().contains(part)) && Instant::now() < deadline {
