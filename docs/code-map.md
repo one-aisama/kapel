@@ -304,6 +304,7 @@
 | `crates/kapel-runs/src/parts.rs` | Splits a long suite into parts that each fit a time limit (R-071). |
 | `crates/kapel-runs/src/prepare.rs` | Gate prepare step: dependencies are downloaded outside the sandbox without project code (R-077). |
 | `crates/kapel-runs/src/pydeps.rs` | What a Python project declares as third-party dependencies, read as data (R-077, R-110). |
+| `crates/kapel-runs/src/pylist.rs` | Gate dependencies of a Python project without `uv` or `pyproject.toml`: a venv and an install of prebuilt packages (R-077, R-110). |
 | `crates/kapel-runs/src/pyreqs.rs` | The pip requirement list of a Python project, written from its declared lists (R-077, R-110). |
 | `crates/kapel-runs/src/pyuv.rs` | Gate dependencies of a Python project: `uv sync` of prebuilt packages into the project store (R-077, R-110). |
 | `crates/kapel-runs/src/run.rs` | Run kinds and strict requirements (R-065, R-069). |
