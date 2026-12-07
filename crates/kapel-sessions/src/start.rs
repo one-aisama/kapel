@@ -11,6 +11,7 @@ use crate::stream::{NewEvent, new_event};
 use crate::workerinput::{InputError, WorkerInput, check_worker_input};
 use kapel_env::codeprompt::prompt_section_for;
 use kapel_env::coderules::CodeRules;
+use kapel_env::datadecl::TestMarkSpec;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{PlanFile, Unit};
 use serde_json::json;
@@ -130,6 +131,19 @@ pub fn start_executor(
     rules: &CodeRules,
     line_cap: Option<&mut RunCap>,
 ) -> Result<Started, Box<Refused>> {
+    start_executor_marked(req, project, unit_id, plan, statuses, (rules, &[]), line_cap)
+}
+
+/// [`start_executor`] whose task names the test marks the project's system declares (R-149).
+pub fn start_executor_marked(
+    req: WorkerRequest,
+    project: &str,
+    unit_id: &str,
+    plan: &PlanFile,
+    statuses: &HashMap<String, UnitStatus>,
+    (rules, marks): (&CodeRules, &[TestMarkSpec]),
+    line_cap: Option<&mut RunCap>,
+) -> Result<Started, Box<Refused>> {
     let record = admit(req, Role::Executor, project, unit_id)?;
     let checked = given_out(plan, statuses, unit_id)
         .map_err(StartError::Task)
@@ -141,7 +155,7 @@ pub fn start_executor(
         });
     match checked {
         Ok(unit) => Ok(Started {
-            prompt: prompt(plan, unit, rules),
+            prompt: prompt(plan, unit, rules, marks),
             write_roots: vec![PathBuf::from(&record.folder)],
             record,
         }),
@@ -161,7 +175,7 @@ end the turn with a final text whose first line is UNCLEAR: followed by the ques
 
 /// The line naming the requirement ids among the parents of the unit's plan item, with the test mark the gate
 /// reads (R-149); nothing when there are none.
-fn requirements_line(plan: &PlanFile, unit: &Unit) -> String {
+fn requirements_line(plan: &PlanFile, unit: &Unit, marks: &[TestMarkSpec]) -> String {
     let is_requirement = |id: &&String| {
         let number = id.strip_prefix("R-").unwrap_or("");
         !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
@@ -176,16 +190,35 @@ fn requirements_line(plan: &PlanFile, unit: &Unit) -> String {
         return String::new();
     }
     let ids = ids.join(", ");
+    let forms = mark_forms(unit, marks, &ids);
     format!(
         "\nRequirements: {ids} (docs of the project). For each of them whose Check is a test, the commit of this \
 unit must add, in a test file, a comment line of exactly this form next to the test the unit adds or changes: \
-`# covers: {ids}` in Python, `// covers: {ids}` in Rust and TypeScript. \
+{forms}. \
 A mark that is already in the file does not count, so add the line again."
     )
 }
 
+/// The mark lines of the languages of the unit's files, of every declared mark when none of them fits;
+/// the usual `covers:` lines when the system declares no mark.
+fn mark_forms(unit: &Unit, marks: &[TestMarkSpec], ids: &str) -> String {
+    if marks.is_empty() {
+        return format!("`# covers: {ids}` in Python, `// covers: {ids}` in Rust and TypeScript");
+    }
+    let fits = |mark: &&TestMarkSpec| {
+        let mut extensions = unit.files.iter().filter_map(|f| f.rsplit_once('.'));
+        extensions.any(|(_, ext)| mark.extensions.iter().any(|x| x == ext))
+    };
+    let mut chosen: Vec<&TestMarkSpec> = marks.iter().filter(fits).collect();
+    if chosen.is_empty() {
+        chosen = marks.iter().collect();
+    }
+    let form = |mark: &&TestMarkSpec| format!("`{} {ids}` in {} (after its comment sign)", mark.marker, mark.language);
+    chosen.iter().map(form).collect::<Vec<_>>().join(", ")
+}
+
 /// The starting prompt of an executor: its unit, how to hand in, then the code rules of the project, if any.
-fn prompt(plan: &PlanFile, unit: &Unit, rules: &CodeRules) -> String {
+fn prompt(plan: &PlanFile, unit: &Unit, rules: &CodeRules, marks: &[TestMarkSpec]) -> String {
     let mut text = format!(
         "Unit {}: {}\n{}\nFiles: {}\nCheck: {}{}\n\n{HAND_IN}",
         unit.id,
@@ -193,7 +226,7 @@ fn prompt(plan: &PlanFile, unit: &Unit, rules: &CodeRules) -> String {
         unit.what,
         unit.files.join(", "),
         unit.check,
-        requirements_line(plan, unit)
+        requirements_line(plan, unit, marks)
     );
     if let Some(section) = prompt_section_for(rules, unit.size) {
         text.push_str("\n\n");
@@ -347,6 +380,30 @@ changes: `# covers: R-001, R-002` in Python, `// covers: R-001, R-002` in Rust a
 already in the file does not count, so add the line again.";
         let want = TASK.replace("Check: run it", &format!("Check: run it\n{line}"));
         assert_eq!(got.prompt, want);
+    }
+
+    // covers: R-149
+    #[test]
+    fn prompt_names_the_marker_the_system_declares_for_the_languages_of_the_files() {
+        let item = r#"item = [{ id = "P-001", title = "t", parent = ["R-001"], wave = 1 }]"#;
+        let plan = parse_plan(&format!("{PLAN}{item}")).expect("plan");
+        let statuses = HashMap::from([("U-001".to_string(), UnitStatus::Running)]);
+        let mark = |language: &str, ext: &str, marker: &str| TestMarkSpec {
+            language: language.into(),
+            extensions: vec![ext.into()],
+            marker: marker.into(),
+        };
+        let (rust, go) = (mark("rust", "rs", "checks:"), mark("go", "go", "proves:"));
+        let rules = rules(&[]);
+        let named = |marks: &[TestMarkSpec]| {
+            let data = (&rules, marks);
+            let got = start_executor_marked(request(), "p", "U-001", &plan, &statuses, data, None);
+            got.expect("started").prompt
+        };
+        let prompt = named(&[rust, go.clone()]);
+        assert!(prompt.contains("changes: `checks: R-001` in rust (after its comment sign). A mark"));
+        assert!(!prompt.contains("covers:") && !prompt.contains("proves:"));
+        assert!(named(&[go]).contains("`proves: R-001` in go"));
     }
 
     #[test]
