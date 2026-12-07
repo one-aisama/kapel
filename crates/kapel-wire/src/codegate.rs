@@ -26,7 +26,8 @@ use serde_json::json;
 use std::path::Path;
 use std::process::Command;
 
-const TESTS_STEP: &str = "weakened tests";
+/// The name of the weakened-tests step, the one a review of weakened tests opens.
+pub const TESTS_STEP: &str = "weakened tests";
 const TYPES_STEP: &str = "weakened types";
 /// The journal kind of the separate review of weakened tests.
 const REVIEW_KIND: &str = "weakening_review";
