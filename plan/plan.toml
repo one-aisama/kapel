@@ -32578,3 +32578,15 @@ files = ["crates/kapel-system/src/system.rs", "crates/kapel-system/src/edit.rs",
 size = 98
 check = "cargo test -p kapel-system"
 what = """R-090. The body of a counter part is TOML with threshold and action, checked with kapel_env::counter::Counter::new, in edit::apply, in the creation of a system and in a copy of a system; replay of stored systems does not run the check, an old journal still opens. Tests: an edit adding a counter without an action is refused with the counter's id and reason; one with threshold and action passes; a stored system with an old counter body still replays."""
+
+# ---------- units added by a sub-center for item P-088: SC-145: review note of U-2868, static analysis still demands a lock file
+
+[[unit]]
+id = "U-2943"
+item = "P-088"
+title = "Static analysis of a Rust project without a lock file runs unlocked"
+deps = []
+files = ["templates/default-system/checks/static_analysis.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 50
+check = "cargo test -p kapel static_analysis"
+what = """R-110, R-058. Decision (docs/requirements-decisions.md, live check from the window, item 6): a project without a committed lock file is built unlocked. templates/default-system/checks/static_analysis.sh still runs `cargo clippy --locked`, which refuses a Rust folder without Cargo.lock, so such a unit is red. Pass --locked only when a Cargo.lock file is in the folder (a committed one that was removed is already red in locked-build.sh). Update the existing test of the static analysis in crates/kapel/src/defaultsystem.rs or add one next to it: with a stand-in cargo, a Rust folder without Cargo.lock runs clippy without --locked, with Cargo.lock it runs with it. The first case must fail before the change."""
