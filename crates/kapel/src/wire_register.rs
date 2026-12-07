@@ -2,6 +2,7 @@
 
 use crate::adoptfolder::adopt_unregistered;
 use crate::defaultsystem::elements;
+use crate::gatenotice::raise;
 use crate::knownredstart::{Started, record_ended, start};
 use crate::localconfig::local_config_text;
 use crate::localdevices::connect_device;
@@ -187,7 +188,23 @@ fn config_text(config: Option<&str>) -> Result<String, String> {
     )
 }
 
-/// Does the `register_project` and `connect_device` commands recorded after `handled`; a failure is printed.
+/// Tells the owner that the register command `seq` was refused, with the folder named by its last name only.
+fn tell_refused(core: &mut Core, seq: u64, folder: &str, error: &str) {
+    let path = Path::new(folder);
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned());
+    let name = name.unwrap_or_else(|| "the folder".to_owned());
+    // The reason may hold the path as given or as resolved.
+    let resolved = std::fs::canonicalize(path).map(|own| own.display().to_string());
+    let reason = [resolved.unwrap_or_default(), folder.to_owned()]
+        .iter()
+        .filter(|full| !full.is_empty())
+        .fold(error.to_owned(), |reason, full| reason.replace(full, &name));
+    let title = format!("cannot add {name}: {reason}");
+    raise(core, &name, &format!("register/{seq}"), &title, &name);
+}
+
+/// Does the `register_project` and `connect_device` commands recorded after `handled`; a failure is printed,
+/// and a refused registration is told to the owner.
 /// Without `config` a connection reads the local config of this machine. The test run of an existing project
 /// stays in `running` and is recorded by the first call after it ended: the caller holds the core.
 pub(crate) fn apply_requests(core: &mut Core, handled: &mut u64, config: Option<&str>, running: &mut Vec<Started>) {
@@ -223,6 +240,9 @@ pub(crate) fn apply_requests(core: &mut Core, handled: &mut u64, config: Option<
         };
         if let Err(error) = done {
             eprintln!("kapel serve: {command} {folder}: {error}");
+            if command == "register_project" {
+                tell_refused(core, seq, folder, &error);
+            }
         }
     }
 }
@@ -461,6 +481,28 @@ mod tests {
         apply_requests(&mut core, &mut handled, None, &mut running);
         apply_requests(&mut core, &mut handled, None, &mut running);
         assert_eq!(kinds(&core, "project_registered"), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_register_command_leaves_one_open_item() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-wire-register", "refused")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let args = json!({"folder": dir.join("absent"), "kind": ProjectKind::New});
+        let seq = core.record_owner_command("register_project", &args)?.event().seq;
+        let mut running = Vec::new();
+        for _ in 0..2 {
+            apply_requests(&mut core, &mut 0, None, &mut running);
+        }
+        let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].id, format!("register/{seq}"));
+        assert_eq!(waiting[0].project, "absent");
+        let title = &waiting[0].title;
+        assert!(
+            title.starts_with("cannot add absent: project folder absent: "),
+            "{title}"
+        );
         Ok(())
     }
 
