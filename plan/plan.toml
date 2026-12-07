@@ -34159,3 +34159,25 @@ files = ["crates/kapel/src/addedrefusal.rs"]
 size = 70
 check = "cargo test -p kapel"
 what = """Review note of U-2959. In crates/kapel/src/addedrefusal.rs the known rule ids include disabled rules. Count only enabled rules that are not questions. Test it against a real system with an enabled rule, a disabled rule and a `question-` element: only the enabled rule is known."""
+
+# ---------- units added by a sub-center for item P-066: SC-148 review notes of U-3038 (R-051)
+
+[[unit]]
+id = "U-3090"
+item = "P-066"
+title = "Release files still to keep are retried at spaced times and found again after a restart"
+deps = ["U-3068"]
+files = ["crates/kapel/src/fullrunner.rs", "crates/kapel/src/wire_versions.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-152, R-072. Review note. A busy limiter is not tried again on every feed pass: wait at least 30 seconds between tries of the same version. A restart does not forget: when release_files asks for fast-channel files, a published version whose keeping was put off (journal one event `release_files_deferred` with the version when the limiter is first busy) and that has neither `release_files_kept` nor a red outcome journaled (`release_files_failed`, record it when the check is red) is put back in the list at start. Tests: two passes close together try once; a new runner on the same journal tries the deferred version."""
+
+[[unit]]
+id = "U-3091"
+item = "P-066"
+title = "The stable release runs its checks through the configured limiter"
+deps = ["U-3090"]
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/pageslive.rs", "crates/kapel/src/wire_rollback.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-152, R-072. Review note. `answer_version` takes the limiter of the served project (the one the full runner uses) instead of a default one, so the busy-limiter sentence can be shown and heavy release checks obey the limiter. A busy limiter releases nothing and says to answer again. Update the callers. Test with a busy limiter: not released, sentence names the busy limiter."""
