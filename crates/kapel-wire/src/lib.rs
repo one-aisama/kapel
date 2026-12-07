@@ -17,6 +17,8 @@ pub mod centerfacts;
 pub mod centergap;
 pub mod centerhandover;
 pub mod centerplan;
+#[cfg(test)]
+mod centerreach_tests;
 pub mod centerreply;
 pub mod centerreports;
 #[cfg(test)]
