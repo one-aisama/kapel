@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::asvsgaps::{gaps, level_of, links};
 use crate::basereviewrounds::failed_rounds;
 use crate::projectfiles::load_project_or;
-use crate::wire_basereview::review_journaled;
+use crate::wire_basereview::{requirements_ask, review_journaled, structure_ask};
 use crate::wire_rebaseline::view_waiting;
 use crate::wire_skeleton::{run_skeleton, signed_languages};
 use kapel_env::class::{Class, ElementKind};
@@ -206,7 +206,7 @@ fn unordered_overlaps(units: &[Unit]) -> Vec<String> {
     refused
 }
 
-/// The Base version step reviews the requirements, and only when it is the next step.
+/// The Base version and Structure steps start a review, and only when the step is the next one.
 pub fn record_step(
     project_dir: &Path,
     events: &[Recorded],
@@ -329,7 +329,7 @@ pub(crate) fn record_step_journaled(
                     project,
                     (&role.model, role.effort),
                     events,
-                    requirements,
+                    &requirements_ask(requirements),
                     env.review_timeout,
                     journal,
                 )?
@@ -357,6 +357,24 @@ pub(crate) fn record_step_journaled(
                 structure: &structure,
                 baseline,
             })?;
+            // The file is complete and the step is next: now a fresh reviewer judges the diagrams (R-027).
+            let text = std::fs::read_to_string(files.repo.join(".kapel/template/structure.toml"))
+                .map_err(|error| error.to_string())?;
+            let role = &files.file.roles.reviewer;
+            let (passed, review) = review_journaled(
+                &env.claude,
+                &files.repo,
+                &crate::sessionnumbers::next_name("review", events),
+                project,
+                (&role.model, role.effort),
+                events,
+                &structure_ask(&files.requirements, &text),
+                env.review_timeout,
+                journal,
+            )?;
+            if !passed {
+                return Err(format!("step {} refused: {REVIEW_FAILED}{review}", step.label()));
+            }
             // The sensitive paths are optional; the notes show the recorded list.
             if let Some(data) = event.data.as_mut().and_then(serde_json::Value::as_object_mut) {
                 data.insert("sensitive_paths".into(), files.file.sensitive_paths.clone().into());
@@ -948,6 +966,27 @@ decision = { owner = { option = 0 } }"#,
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_structure_review_refuses_with_its_reasons_or_records_the_step_and_its_session() -> Outcome {
+        for verdict in ["fail", "pass"] {
+            let mut dir = Dir::new(&format!("structure-review-{verdict}"))?;
+            walk(&mut dir, Step::Structure)?;
+            let env = stand_in(&dir, verdict)?;
+            let mut journal = Vec::new();
+            let to = (&mut journal, &mut Vec::new());
+            let result = record_step_journaled(&dir.0, &dir.events()?, who(), Step::Structure, &env, to);
+            match result {
+                Ok(event) => assert_eq!((verdict, event.kind.as_str()), ("pass", "project_step_done")),
+                Err(error) => assert!(verdict == "fail" && error.ends_with("model-b high"), "{error}"),
+            }
+            let kinds: Vec<_> = journal.iter().map(|event| event.kind.as_str()).collect();
+            assert_eq!(kinds, ["session_created", "session_init", "session_result"]);
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn structure_needs_the_journal_baseline_in_both_diagrams() -> Outcome {
         // The new baseline line of structure.toml, whether the journal has a baseline, and what the error holds.
@@ -963,13 +1002,15 @@ decision = { owner = { option = 0 } }"#,
                 walk(&mut dir, Step::Structure)?;
             }
             std::fs::write(dir.0.join(FILES[7].0), FILES[7].1.replace("baseline = 1", line))?;
-            let error = record_step(&dir.0, &dir.events()?, who(), Step::Structure, &env("claude")).err();
+            let env = stand_in(&dir, "pass")?;
+            let error = record_step(&dir.0, &dir.events()?, who(), Step::Structure, &env).err();
             assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
             assert!(error.is_none_or(|error| error.contains(expected)));
         }
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn structure_records_the_optional_sensitive_paths() -> Outcome {
         // The line added to the project file, and the list the event must carry.
@@ -978,7 +1019,8 @@ decision = { owner = { option = 0 } }"#,
             let mut dir = Dir::new(&format!("sensitive-{index}"))?;
             walk(&mut dir, Step::Structure)?;
             std::fs::write(dir.0.join(FILES[0].0), format!("{}\n{line}", FILES[0].1))?;
-            let event = record_step(&dir.0, &dir.events()?, who(), Step::Structure, &env("claude"))?;
+            let env = stand_in(&dir, "pass")?;
+            let event = record_step(&dir.0, &dir.events()?, who(), Step::Structure, &env)?;
             let list = event.data.as_ref().and_then(|data| data.get("sensitive_paths"));
             assert_eq!(list.map(ToString::to_string).as_deref(), Some(expected), "{event:?}");
         }
