@@ -35511,3 +35511,15 @@ files = ["crates/kapel/src/commandcreation.rs", "crates/kapel/src/serve.rs", "cr
 size = 90
 check = "cargo test -p kapel"
 what = """New module commandcreation.rs, called from build_hosted in serve.rs for a local driver: when the project's `project_created` event has `from` = `command`, its template still has a step to pass and the journal has no creation session of the project (session_created whose number starts with `creation-`), launch it with pagescreation::launch_creation and the driver's CreationParts; the NewProject comes from the event data, an empty connection being replaced by the first connection recorded in the journal. A launch that fails is journaled as `creation_session_failed` and printed, and the driver is still built. The window path (no `from`) never launches here. Test: the launch happens once, and not for a window project."""
+
+# ---------- units added by a sub-center for item P-093: SC-149: the Plan step of an existing project asks no item for recovered requirements
+
+[[unit]]
+id = "U-3213"
+item = "P-093"
+title = "The Plan step of an existing project asks no item for a recovered requirement"
+deps = ["U-3131", "U-3203"]
+files = ["crates/kapel/src/wire_steps.rs"]
+size = 55
+check = "cargo test -p kapel -- plan_"
+what = """R-111, R-113: the plan coverage refusal asks a plan item for every tested requirement, also for behaviour an existing project's code already has. For a project whose registry card is of kind Existing (the lookup wire_basereview.rs uses), skip the requirement ids listed in .kapel/recovered.toml (kapel_reqs::recovered::parse). A requirement beyond the recovered ones still needs an item; a New project is unchanged. Tests: an Existing project with recovered R-001 and no item passes the Plan step; the same documents in a New project are refused; an Existing project's requirement not in recovered.toml without an item is refused."""
