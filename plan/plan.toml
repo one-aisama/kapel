@@ -34008,3 +34008,92 @@ files = ["crates/kapel-project/src/skeletongate.rs"]
 size = 40
 check = "cargo test -p kapel-project"
 what = """In a live build the project's own gate steps ran outside the run limiter: the session writes [[gate]] steps with heavy = false, and merge_owner replaces each derived step (heavy = true) by the owner's. merge_owner keeps every step that took a derived step's place heavy (the owner's run and timeout stay); the other owner steps keep their own mark. Test: an owner step test with heavy = false comes out heavy, an extra owner step stays as written."""
+
+# Item added by a sub-center for the center: SC-155: adding an existing project and archiving (second live check, G5 and G9)
+[[item]]
+id = "P-097"
+title = "An ordinary repository is added as an existing project; an archive stops the project at once"
+parent = ["R-111", "R-109", "R-134"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-097: SC-155: adding an existing project and archiving (second live check, G5 and G9)
+
+[[unit]]
+id = "U-3076"
+item = "P-097"
+title = "The program prepares an ordinary repository to be added as an existing project (R-111)"
+deps = []
+files = ["crates/kapel/src/adoptfolder.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """New module adoptfolder.rs: `adopt(folder) -> Result<bool, String>`. A folder that has .kapel/project.toml is left as it is (Ok(false)), but must load with load_project; its error is given without the folder path. A folder without it must be the top of a git repository with at least one commit on a branch; then seedfolder::seed writes the missing project files and commits them, the name being the folder name, and the answer is Ok(true). Refuses, before anything is written, with a short whole sentence (under 90 characters, no path): not a folder; not a git repository; the repository has no commit yet; the folder is inside another git repository; detached HEAD; .gitignore, plan/plan.toml or docs/requirements.md has uncommitted changes; an existing plan/plan.toml that is not a Kapel plan. Tests on temp repositories: an ordinary one gets the files and one commit and the code is untouched; each refusal writes nothing."""
+
+[[unit]]
+id = "U-3077"
+item = "P-097"
+title = "kapel register of kind existing accepts an ordinary repository (R-111)"
+deps = ["U-3076"]
+files = ["crates/kapel/src/wire_register.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """In wire_register.rs register_in: for ProjectKind::Existing call adoptfolder::adopt(folder) before the project is loaded, so both the stopped-core path and the running core accept an ordinary git repository; a refusal of adopt is the error. Test: register_in of an ordinary repository records the registration and the folder has .kapel/project.toml."""
+
+[[unit]]
+id = "U-3078"
+item = "P-097"
+title = "The creation session of an added existing project is told to recover it from the code (R-111)"
+deps = ["U-3077"]
+files = ["crates/kapel/src/existingprompt.rs", "crates/kapel/src/pagescreation.rs", "crates/kapel/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """New module existingprompt.rs: the first prompt text for a project whose registration is ProjectKind::Existing: it is an existing project, change no code; read the code and its history; recover the description and the requirements from the code; besides docs/requirements.md write .kapel/recovered.toml, an array of tables `req` with id, text, mark (confirmed, assumed or gap) and code (a list of relative file paths, not needed for a gap), with a short example; the retelling is the recovered view the owner confirms; for stack, structure, skeleton and plan record what the repository already uses (skeleton: its real build, linter and test commands). pagescreation.rs prompt() uses that text instead of 'Create the new project' for such a project and keeps the rest (system, connections, devices, step_note). The prompt of a new project does not change. In register_existing of pagescreation.rs the refusal reads `cannot add: <why>` without the folder path. Tests for both prompts."""
+
+[[unit]]
+id = "U-3079"
+item = "P-097"
+title = "The owner's yes on the retelling confirms the recovered view for the first baseline (R-111)"
+deps = ["U-3078"]
+files = ["crates/kapel/src/wire_basereview.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """In wire_basereview.rs recovered_view_word: the recovered file .kapel/recovered.toml is still required and checked. While the project has no baseline yet (kapel_project::steplog::baseline is None), a view word of the owner, not No, on the target of the current .kapel/template/retelling.toml (kapel_project::retelling::Retelling::target) also passes, besides the word on recovered@<hash>. After a baseline only the recovered@ word counts, as now. Nothing asks the owner for the recovered@ word, so without this the Base version step of an existing project can never pass. Tests: passes with the retelling word before a baseline; refused with no word, with a No, and after a baseline with only the retelling word."""
+
+[[unit]]
+id = "U-3080"
+item = "P-097"
+title = "A driver of an added existing project reads the project anew after its template (R-111, R-109)"
+deps = ["U-3079"]
+files = ["crates/kapel/src/serve.rs"]
+size = 45
+check = "cargo test -p kapel"
+what = """In serve.rs awaits_template: also true for a project of kind Existing that has a `project_created` event in the journal (an ordinary repository added by the program, which runs the template) and still has a step to pass. An existing project without that event stays as now. Test for the three cases."""
+
+[[unit]]
+id = "U-3081"
+item = "P-097"
+title = "Adding an ordinary repository from the window starts the existing-project template (R-111)"
+deps = ["U-3080"]
+files = ["crates/kapel/src/pageslive.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """In pageslive.rs add_project, for the device local: call adoptfolder::adopt on the folder first (a refusal is Refusal::Refused with its text as is). Register as now. When adopt answered true: record the event `project_created` of the project with the NewProject as data and the owner as who (the shape of kapel-pages create.rs, which center_start needs), then start the creation session with start_creation_session (it also takes the newcomer hook; do not call the hook twice); a session that does not start is journaled and told as `added, but its session did not start: <why>`. A folder that already was a Kapel project behaves as now. Remote devices do not change. Test: add_project of an ordinary repository records the registration and project_created and launches a creation session."""
+
+[[unit]]
+id = "U-3082"
+item = "P-097"
+title = "An archived project's sessions are closed and its feed starts nothing (R-134)"
+deps = []
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/archivequiet.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Observed live: after the archive the running core still nudged an executor, started center sessions, published a version and added an inbox item until it was restarted. In drive.rs turn: after the feed's signals, when kapel_project::archiveeffects::gives_out is false for the project, return no results and do nothing more (no env check, plan records, give-outs, runs or sub-center handling). In feed.rs signals of LocalFeed, when the project is archived: close on the host every session the journal's registry lists for this project, whatever its state, and remember them as stopped; drain the host and journal the stream lines, but handle no result and no end of those sessions (no nudge, no next step, no center case); then return no signals before the template keeper, reviews, gates, merges, full runs and releases, rollbacks, center, research and sub-center desks. Sessions of other projects or of systems on the same host are handled as now. Put the logic in a new module archivequiet.rs if it keeps feed.rs small. Test: a feed of an archived project with a running session closes it and records no further program or center event."""
+
+[[unit]]
+id = "U-3083"
+item = "P-097"
+title = "The notifications of an archived project leave the list (R-134)"
+deps = []
+files = ["crates/kapel-pages/src/notices.rs"]
+size = 45
+check = "cargo test -p kapel-pages"
+what = """In kapel-pages notices.rs notifications(): items (inbox items and session rows) whose project is archived (kapel_project::archive::archived) are not listed. Nothing is erased: after the project is returned they are listed again. Test for both."""
