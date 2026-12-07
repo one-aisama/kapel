@@ -634,7 +634,7 @@ decision = { owner = { option = 0 } }"#,
                 .is_some_and(|e| e.starts_with("step Plan refused: unit U-001: ") && e.contains("`Make`")),
             "{error:?}"
         );
-        plan("true")?;
+        plan("cargo test")?;
         record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
         Ok(())
     }
