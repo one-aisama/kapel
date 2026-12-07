@@ -720,6 +720,7 @@
 | `crates/kapel/src/defaultrel.rs` | Default system content of the release group that is not a setting or a norm (R-159). |
 | `crates/kapel/src/defaultreq.rs` | Default system content of the requirements group: the nine characteristics as topics (R-156). |
 | `crates/kapel/src/defaultsystem.rs` | The content of the default system (R-155): its settings, norms and rules, read from templates/default-system. |
+| `crates/kapel/src/defaulttelemetry.rs` | The telemetry skeleton of the default system (R-160): a check of the sample run and its two rules. |
 | `crates/kapel/src/detach.rs` | Starts a process that does not belong to its caller, so a client never owns the core (R-010). |
 | `crates/kapel/src/devbeat.rs` | Sign of life of the devices: probes them and feeds the pool heartbeats (R-062, R-063, R-137). |
 | `crates/kapel/src/devcard.rs` | Device cards rebuilt from the `device_added` events of the journal (R-060, R-061, R-073). |

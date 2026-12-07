@@ -357,6 +357,7 @@ pub fn elements() -> Vec<Element> {
         .chain(crate::defaultrel::elements())
         .chain(crate::defaultdata::elements())
         .chain(crate::defaultlicence::elements())
+        .chain(crate::defaulttelemetry::elements())
         .collect()
 }
 

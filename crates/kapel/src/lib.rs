@@ -24,6 +24,7 @@ mod defaultlicence;
 mod defaultrel;
 mod defaultreq;
 pub mod defaultsystem;
+mod defaulttelemetry;
 pub mod detach;
 pub mod devbeat;
 pub mod devcard;
