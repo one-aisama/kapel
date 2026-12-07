@@ -45,30 +45,36 @@ pub fn sync(
         Ok::<_, String>(command)
     };
     let python = venv.join("bin/python");
-    let (mut make, mut install) = if uv {
+    // Each command is built just before it runs: its `timeout` takes the time left then.
+    let mut make = if uv {
         let mut make = command("uv")?;
         make.args(["--no-config", "venv", "--no-python-downloads"]);
         if let Some(system) = system_python() {
             make.args(["--python", system]);
         }
+        make
+    } else {
+        let mut make = command(system_python().unwrap_or("python3"))?;
+        make.args(["-I", "-m", "venv"]);
+        make
+    };
+    make.arg(&venv);
+    step("making the venv", &mut make, deadline, &venv, &mut run)?;
+    let mut install = if uv {
         let mut install = command("uv")?;
         install
             .args(["--no-config", "pip", "install", "--only-binary", ":all:"])
             .args(["--link-mode", "copy", "--python"])
             .arg(&python);
-        (make, install)
+        install
     } else {
-        let mut make = command(system_python().unwrap_or("python3"))?;
-        make.args(["-I", "-m", "venv"]);
         let mut install = command(python.to_str().ok_or("the venv path is not UTF-8")?)?;
         install
             .args(["-I", "-m", "pip", "--isolated", "install"])
             .args(["--only-binary=:all:", "--no-cache-dir"]);
-        (make, install)
+        install
     };
-    make.arg(&venv);
     install.arg("-r").arg(&requirements);
-    step("making the venv", &mut make, deadline, &venv, &mut run)?;
     step("the install", &mut install, deadline, &venv, &mut run)?;
     done(&venv)?;
     Ok(Some(venv))
@@ -98,6 +104,7 @@ mod tests {
             let run = |command: &mut Command, _| {
                 let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy()).collect();
                 seen.push(args.join(" "));
+                std::thread::sleep(Duration::from_millis(1100));
                 Some(Output {
                     status: ExitStatus::from_raw(0),
                     stdout: Vec::new(),
@@ -119,6 +126,9 @@ mod tests {
             };
             assert!(seen[0].contains(make) && seen[0].ends_with(&format!(" {}", venv.display())));
             assert!(seen[1].contains(install), "{}", seen[1]);
+            // The third argument of `timeout`: the install gets only the time still left.
+            let secs = |run: usize| seen[run].split(' ').nth(2).and_then(|secs| secs.parse::<u64>().ok());
+            assert!(secs(1) < secs(0));
             assert!(seen[1].ends_with(&format!("-r {}", list.display())));
             fs::remove_dir_all(root)?;
         }
