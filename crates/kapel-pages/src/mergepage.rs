@@ -2,22 +2,50 @@
 
 use kapel_core::core::Core;
 use kapel_journal::state::STATUS_KIND;
-use kapel_link::{MergeSection, MergedUnit, QueuedUnit};
+use kapel_link::{FullRunState, MergeSection, MergedUnit, QueuedUnit, TakenBy};
+use kapel_metrics::kind;
 use kapel_model::UnitStatus;
 use kapel_wire::fullrun::fold;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// The queue is in the order of entering it, each unit with the latest block written since; merged is
-/// newest first and leaves out a unit rolled back since its merge; the red head is that of the project's open red snapshot.
+/// newest first, each with the first green or red full run that took it, and leaves out a unit rolled back since its merge; the red head is that of the project's open red snapshot.
 pub fn section(core: &Core, project: &str) -> MergeSection {
     let mut queue: Vec<QueuedUnit> = Vec::new();
     let mut merged: Vec<MergedUnit> = Vec::new();
+    // The latest run of each snapshot: a further try replaces the one that gave no result.
+    let mut runs: BTreeMap<u64, u64> = BTreeMap::new();
     for rec in core.events_after(0) {
         let event = rec.event();
-        let Some(unit) = event.unit.as_deref().filter(|_| event.project == project) else {
+        if event.project != project {
+            continue;
+        }
+        let field = |key: &str| event.data.as_ref().and_then(|data| data.get(key));
+        let Some(unit) = event.unit.as_deref() else {
+            let state = match event.kind.as_str() {
+                "snapshot_green" => FullRunState::Green,
+                "snapshot_red" => FullRunState::Red,
+                kind::RUN_QUEUED => {
+                    let run = event.run.as_deref().and_then(|run| run.parse().ok());
+                    if let (Some(number), Some(run)) = (field("snapshot").and_then(Value::as_u64), run) {
+                        runs.insert(number, run);
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            let run = field("number")
+                .and_then(Value::as_u64)
+                .and_then(|n| runs.get(&n).copied());
+            let units = field("units").and_then(Value::as_array);
+            for done in merged.iter_mut().filter(|done| done.full_run.is_none()) {
+                if units.is_some_and(|units| units.iter().any(|u| u.as_str() == Some(&done.unit))) {
+                    done.full_run = Some(TakenBy { state, run });
+                }
+            }
             continue;
         };
-        let field = |key: &str| event.data.as_ref().and_then(|data| data.get(key));
         match event.kind.as_str() {
             STATUS_KIND => {
                 let status = field("status").and_then(|raw| serde_json::from_value::<UnitStatus>(raw.clone()).ok());
@@ -45,6 +73,7 @@ pub fn section(core: &Core, project: &str) -> MergeSection {
                 unit: unit.to_string(),
                 at_ms: rec.at_ms(),
                 commit: event.commit.clone(),
+                full_run: None,
             }),
             _ => {}
         }
@@ -145,6 +174,33 @@ mod tests {
         assert_eq!(other, [("U-1", None)]);
         assert_eq!(q.merged.iter().map(|m| m.unit.as_str()).collect::<Vec<_>>(), ["U-6"]);
         assert_eq!(q.red_head, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_merged_unit_names_the_first_full_run_that_took_it() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-fullrun-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let queued = |run: &str, number: u64| json!({"run": run, "data": {"snapshot": number}});
+        let ended = |number: u64, units: &[&str]| json!({"data": {"number": number, "units": units}});
+        let taken = |core: &Core| -> Vec<Option<TakenBy>> {
+            section(core, "p").merged.into_iter().map(|m| m.full_run).collect()
+        };
+        let by = |state, run| Some(TakenBy { state, run });
+        put(&mut core, "p", "merged", Some("U-1"), json!({}))?;
+        put(&mut core, "p", kind::RUN_QUEUED, None, queued("4", 1))?;
+        put(&mut core, "p", "full_run_no_result", None, ended(1, &["U-1"]))?;
+        put(&mut core, "q", "snapshot_green", None, ended(1, &["U-1"]))?;
+        assert_eq!(taken(&core), [None]);
+        put(&mut core, "p", kind::RUN_QUEUED, None, queued("5", 1))?;
+        put(&mut core, "p", "snapshot_red", None, ended(1, &["U-1"]))?;
+        put(&mut core, "p", "merged", Some("U-2"), json!({}))?;
+        assert_eq!(taken(&core), [None, by(FullRunState::Red, Some(5))]);
+        // A reused green result has no run of its own; U-1 keeps its first result.
+        put(&mut core, "p", "snapshot_green", None, ended(2, &["U-1", "U-2"]))?;
+        let expected = [by(FullRunState::Green, None), by(FullRunState::Red, Some(5))];
+        assert_eq!(taken(&core), expected);
         Ok(())
     }
 
