@@ -161,15 +161,8 @@ impl CardSource for Live {
             // The link does not carry the totals of all time.
             sessions_total: None,
             jobs_total: None,
+            hot_spots: info.hot_spots.into_iter().map(|s| (s.path, s.changes)).collect(),
         })
-    }
-
-    fn hot_spots(&self, project: &str) -> Vec<(String, u32)> {
-        let project = project.to_owned();
-        match self.page(&Query::ProjectInfo { project }) {
-            Some(Page::ProjectInfo(info)) => info.hot_spots.into_iter().map(|s| (s.path, s.changes)).collect(),
-            _ => Vec::new(),
-        }
     }
 
     fn merge_state(&self, project: &str) -> Option<MergeState> {
@@ -275,7 +268,7 @@ impl CardSource for Live {
 
 #[cfg(test)]
 mod tests {
-    use kapel_link::{Done, FinishedWork, LinkError, PartState, ProjectInfo, ProjectSettings, SystemRow};
+    use kapel_link::{Done, FinishedWork, HotSpot, LinkError, PartState, ProjectInfo, ProjectSettings, SystemRow};
 
     use super::super::tests::live;
     use super::*;
@@ -361,7 +354,10 @@ mod tests {
                     center_models: Vec::new(),
                     tokens: vec![used("a", Some(3000)), used("b", Some(999)), used("c", None)],
                     limit: None,
-                    hot_spots: Vec::new(),
+                    hot_spots: vec![HotSpot {
+                        path: "src/a.rs".to_owned(),
+                        changes: 7,
+                    }],
                 })),
                 Query::ProjectSettings { project } if project == "p" => Ok(Page::ProjectSettings(ProjectSettings {
                     archived: false,
@@ -400,6 +396,7 @@ mod tests {
                 .collect();
             assert_eq!(links, [("own".to_owned(), LinkState::Connected, String::new(), None)]);
             assert_eq!((card.sessions_total, card.jobs_total), (None, None));
+            assert_eq!(card.hot_spots, [("src/a.rs".to_owned(), 7)]);
             (card.repository, card.system)
         });
         assert_eq!(shown, Some((String::new(), "s".to_owned())));

@@ -154,6 +154,8 @@ pub struct CardInfo {
     pub sessions_total: Option<u32>,
     /// Jobs of all time, when the source knows it.
     pub jobs_total: Option<u32>,
+    /// Each hot spot: its path with its number of changes (R-111).
+    pub hot_spots: Vec<(String, u32)>,
 }
 
 /// A unit waiting in the merge queue.
@@ -334,11 +336,6 @@ pub trait CardSource {
     /// The information of the project with this name.
     fn card_info(&self, _project: &str) -> Option<CardInfo> {
         None
-    }
-
-    /// The hot spots of the project: each path with its number of changes.
-    fn hot_spots(&self, _project: &str) -> Vec<(String, u32)> {
-        Vec::new()
     }
 
     /// The merge section of the project with this name.
