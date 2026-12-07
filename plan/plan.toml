@@ -34277,3 +34277,15 @@ files = ["crates/kapel-wire/src/systemword.rs", "crates/kapel-wire/src/systemaut
 size = 100
 check = "cargo test -p kapel-wire"
 what = """Give Display with plain words to LiveError of the kapel-wire systemword module and to the nested errors it holds that have no words yet. Tests assert the texts."""
+
+# ---------- units added by a sub-center for item P-091: SC-151: review note of U-3087
+
+[[unit]]
+id = "U-3101"
+item = "P-091"
+title = "A refused quarantine of one unstable test does not stop the others (R-150)"
+deps = []
+files = ["crates/kapel/src/quarantineact.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """Review note of U-3087. In crates/kapel/src/quarantineact.rs the function quarantine_unstable returns on the first refused test, so one refused name (for example a blank one, which sorts first) blocks the quarantine of every other unstable test on every call. Go on with the remaining tests and return the first error after the loop. Each test keeps its own batch. Test: with a blank-named and a normal unstable test, the normal one is quarantined and has its plan item, and the call still reports the error."""
