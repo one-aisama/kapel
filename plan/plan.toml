@@ -33280,3 +33280,35 @@ files = ["crates/kapel/src/wire_weakening.rs"]
 size = 60
 check = "cargo test -p kapel"
 what = """kapel wire_weakening::next judges weakened tests whatever the setting weakening_check says. When codegate::weakening_check_on is false it must make no judgement (no diff read, no second reviewer asked) and answer Gated, and the journal must say the check was switched off for this commit: see codegate::record_switched_off and where gatepath::settle_unit_gate already records it, and do not record it twice if the gate path follows. Write a test that fails before the fix."""
+
+# ---------- units added by a sub-center for item P-089: SC-146: the owner reports a rule violation from the window (center)
+
+[[unit]]
+id = "U-3009"
+item = "P-089"
+title = "A rule violation reported by the owner is recorded like the center's (R-087)"
+deps = []
+files = ["crates/kapel-wire/src/ownerviolation.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/centeracts.rs"]
+size = 90
+check = "cargo test -p kapel-wire ownerviolation"
+what = """New module kapel-wire ownerviolation.rs: report(core, project, plan, code_rule_ids, rule, place, text) refuses a blank rule or text and a rule id that is neither among the rules of the project's system (known the same way centeracts.rs knows them for the center's VIOLATION line) nor among code_rule_ids, naming the known ids; otherwise records the violation with FoundBy::Owner and its follow-up with rulereport record_one (Checkability::Mechanical), all or nothing, once for the same rule and place. Tests."""
+
+[[unit]]
+id = "U-3010"
+item = "P-089"
+title = "Owner action report a violation in the link and the core pages (R-087)"
+deps = ["U-3009", "U-2910"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/violationaction.rs", "crates/kapel-pages/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-pages violation"
+what = """Add Action::ReportViolation{project, rule, place, text} to kapel-link. kapel-pages (new module violationaction.rs, dispatched in backend.rs): refuses an unregistered project or a missing plan (the plan as Action::Remark gets it) and calls kapel-wire ownerviolation::report with Live::rules(project) as the code rule ids. Test: the action leaves the violation record found by the owner."""
+
+[[unit]]
+id = "U-3011"
+item = "P-089"
+title = "The owner reports a rule violation from the unit page (R-087)"
+deps = ["U-3010", "U-2925", "U-3006"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/live/card/ownerwork.rs", "crates/kapel-tui/src/pages/work.rs", "crates/kapel-tui/src/pages/work/finished.rs", "crates/kapel-tui/src/sample/card.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """On the page of a work (pages/work.rs) and of a finished work (pages/work/finished.rs) a key (x, with a key hint) asks for one text entry '<rule id> <what happened>' and calls a new CardSource method report_violation(project, rule, place = the unit id, text) (default refuses; Live sends Action::ReportViolation and shows the words of a refusal, which name the known ids; sample accepts). A missing part says the usage and sends nothing. Locales card en and ru. Test that fails before: the keys on a unit page send the action."""
