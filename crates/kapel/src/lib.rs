@@ -3,6 +3,7 @@
 #[macro_use]
 mod logline;
 
+mod addedrefusal;
 pub mod asvsgaps;
 pub mod basereviewrounds;
 mod batchanswer;
