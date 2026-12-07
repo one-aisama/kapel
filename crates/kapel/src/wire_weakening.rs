@@ -5,18 +5,23 @@ use kapel_gate::mark::Fingerprint;
 use kapel_journal::Recorded;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::codegate::{find_weakenings, record_weakening_review, weakening_reviewed};
+use kapel_wire::gatepath::{judging_signs, unit_judged_change};
 use kapel_wire::reviewfacts::unit_verdict;
-use kapel_wire::unitdiff::read_unit_change;
 use std::path::Path;
 
 use crate::reviews::ReviewCtx;
 
 /// One text line per weakened test of the unit's change; empty when none or when the diff cannot be read.
-pub fn weakening_lines(repo: &Path, base: &str, commit: &str) -> Vec<String> {
-    let Ok(change) = read_unit_change(repo, base, commit) else {
+pub fn weakening_lines(
+    events: &[Recorded],
+    (project, unit): (&str, &str),
+    repo: &Path,
+    (base, commit): (&str, &str),
+) -> Vec<String> {
+    let Ok((languages, change)) = unit_judged_change(events, project, unit, repo, (base, commit)) else {
         return Vec::new();
     };
-    find_weakenings(&change, &[], &[kapel_code::signsdata::builtin_rust()])
+    find_weakenings(&change, &[], &judging_signs(languages))
         .tests
         .iter()
         .map(|weakening| format!("{weakening:?}"))
@@ -79,10 +84,9 @@ pub(crate) fn next(
     if already_reviewed(core.events_after(0), ctx.project, unit, commit, ctx.env_version) {
         return Ok(Next::Gated);
     }
-    if let Some(session) = second_reviewer(core.events_after(0), ctx.project, unit, commit) {
-        let Some((passed, reasons)) = answer else {
-            return Ok(Next::Wait);
-        };
+    if let Some((passed, reasons)) = answer
+        && let Some(session) = second_reviewer(core.events_after(0), ctx.project, unit, commit)
+    {
         let key = (unit, commit, ctx.env_version);
         record_answer(core, ctx.project, key, &session, (*passed, reasons))?;
         return Ok(Next::Gated);
@@ -90,7 +94,7 @@ pub(crate) fn next(
     if asked {
         return Ok(Next::Wait);
     }
-    let findings = weakening_lines(ctx.repo, base, commit);
+    let findings = weakening_lines(core.events_after(0), (ctx.project, unit), ctx.repo, (base, commit));
     if findings.is_empty() {
         return Ok(Next::Gated);
     }
@@ -184,10 +188,31 @@ mod tests {
     }
 
     #[test]
+    fn a_second_reviewer_lost_in_a_restart_is_asked_for_again() -> R {
+        let (dir, base, commit) = repo("lost")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let started = json!({"session": "3", "commit": commit});
+        write(&mut core, "weakening_review_started", Some(&commit), started)?;
+        let ctx = ReviewCtx {
+            repo: &dir,
+            project: "p",
+            env_version: "e",
+            system: kapel_device::card::Os::Linux,
+        };
+        let key = ("U-1", commit.as_str(), base.as_str());
+        let first = next(&mut core, &ctx, key, false, None)?;
+        assert!(matches!(first, Next::Ask(signal) if matches!(*signal, Signal::WeakeningReview { .. })));
+        assert!(matches!(next(&mut core, &ctx, key, true, None)?, Next::Wait));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
     fn a_deleted_test_gives_one_line_and_a_bad_diff_gives_none() -> R {
         let (dir, base, commit) = repo("lines")?;
-        assert_eq!(weakening_lines(&dir, &base, &commit).len(), 1);
-        assert!(weakening_lines(&dir, "nope", &commit).is_empty());
+        let unit = ("p", "U-1");
+        assert_eq!(weakening_lines(&[], unit, &dir, (&base, &commit)).len(), 1);
+        assert!(weakening_lines(&[], unit, &dir, ("nope", &commit)).is_empty());
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
@@ -230,6 +255,83 @@ mod tests {
         assert!(record_answer(&mut core, "p", key, "3", (true, "fine"))?);
         assert!(already_reviewed(core.events_after(0), "p", "U-1", &commit, "e"));
         assert!(record_answer(&mut core, "p", key, "9", (true, "fine")).is_err());
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_deleted_python_test_asks_for_the_review_under_python_signs() -> R {
+        use kapel_env::change::Actor;
+        use kapel_env::class::{Class, Element, ElementKind, Topic};
+        use kapel_env::package::{Package, Version};
+        use kapel_journal::Who;
+        use kapel_project::card::{ProjectKind, register};
+        use kapel_system::record::Author;
+        use kapel_system::system::System;
+        use kapel_wire::systemword::{Asked, create_system};
+        let (dir, ..) = repo("python")?;
+        std::fs::write(dir.join("t.py"), "def test_a():\n    assert 1\n")?;
+        git(&dir, &["add", "t.py"])?;
+        git(&dir, &["commit", "-qm", "python test"])?;
+        let base = git(&dir, &["rev-parse", "HEAD"])?;
+        git(&dir, &["rm", "-q", "t.py"])?;
+        git(&dir, &["commit", "-qm", "unit"])?;
+        let commit = git(&dir, &["rev-parse", "HEAD"])?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let who = |role| Who {
+            role,
+            session: Some("s1".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who(kapel_model::Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "p",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let signs = Element {
+            id: "py".into(),
+            kind: ElementKind::Signs,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: "language = 'python'\nextensions = ['py']\ntest_start = ['def test_']\n\
+                skip = ['@pytest.mark.skip']\nchecks = ['assert ']\n"
+                .into(),
+        };
+        let package = Package {
+            version: Version(1),
+            elements: vec![signs],
+            docs: vec![],
+        };
+        let system = System {
+            name: "py".into(),
+            logic: "build".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package: package.clone(),
+        };
+        create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+        let card = register(1, "p", ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
+        let owner = who(kapel_model::Role::Owner);
+        core.record(kapel_project::registry::registration_event(&card, owner.clone())?)?;
+        kapel_wire::projectlife::switch_project_system(&mut core, "p", owner, "py")?;
+        let given = kapel_project::systemuse::given_out_event("p", "U-1", core.events_after(0));
+        core.record(given.ok_or("no system")?)?;
+        let ctx = ReviewCtx {
+            repo: &dir,
+            project: "p",
+            env_version: "e",
+            system: kapel_device::card::Os::Linux,
+        };
+        let asked = next(&mut core, &ctx, ("U-1", &commit, &base), false, None)?;
+        assert!(matches!(asked, Next::Ask(_)));
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }

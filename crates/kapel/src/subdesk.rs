@@ -145,7 +145,7 @@ pub fn stop_ended(
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use crate::drive::Driver;
     use crate::serve::{ServeOptions, build_driver, tests::Dir, tests::sample};
@@ -178,11 +178,7 @@ mod tests {
             plan += "files = [\"a.rs\"]\nsize = 5\ncheck = \"c\"\nwhat = \"w\"\n";
         }
         std::fs::write(repo.join("plan.toml"), plan)?;
-        let claude = dir.0.join("claude");
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = std::process::Command::new("sh");
-        assert!(sh.args(["-c", write, "sh", script]).arg(&claude).status()?.success());
+        let claude = crate::standin::install(&dir.0, "claude", script)?;
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
         let options = ServeOptions {
             project: repo,
@@ -200,7 +196,7 @@ mod tests {
 
     #[test]
     fn of_a_plan_of_three_items_two_subcenters_are_started() -> R {
-        let (_dir, mut core, mut driver) = desk("subdesk", "#!/bin/sh\ncat > /dev/null\n")?;
+        let (_dir, mut core, mut driver) = desk("subdesk", "drain\n")?;
         for started in [1, 2, 2, 2] {
             let results = format!("{:?}", driver.turn(&mut core));
             assert_eq!(count(&core, "subcenter_scope"), started, "{results}");
@@ -209,11 +205,12 @@ mod tests {
     }
 
     /// A stand-in claude that notes its process, shows its init line and reads until its input ends.
-    const STARTED: &str = r#"#!/bin/sh
-echo $$ >> "$0.pids"
-echo '{"type":"system","subtype":"init","session_id":"s","model":"model-c"}'
-exec cat > /dev/null
-"#;
+    const STARTED: &str = concat!(
+        "note-pid\n",
+        "print\t",
+        r#"{"type":"system","subtype":"init","session_id":"s","model":"model-c"}"#,
+        "\ndrain\n",
+    );
 
     fn turn_until(core: &mut Core, driver: &mut Driver, done: impl Fn(&Core) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -244,16 +241,21 @@ exec cat > /dev/null
     }
 
     #[test]
+    #[cfg_attr(
+        not(unix),
+        allow(unused_variables, reason = "only the Unix process check reads the folder")
+    )]
     fn an_ended_subcenter_is_stopped_and_at_the_threshold_all_are() -> R {
         let (dir, mut core, mut driver) = desk("subdesk-stop", STARTED)?;
-        turn_until(&mut core, &mut driver, |core| count(core, "session_init") == 2);
+        turn_until(&mut core, &mut driver, |core| count(core, "session_init") >= 2);
         let proof = MoveProof {
             merged: false,
             full_run_green: false,
         };
         let (to, who) = (UnitStatus::Dropped, Role::Center);
         kapel_wire::status::record_move_in(&mut core, "demo", "U-1", to, who, &proof).map_err(|e| format!("{e:?}"))?;
-        turn_until(&mut core, &mut driver, |core| count(core, "session_init") == 3);
+        // Three sub-centers and the center session that the first report wakes: both may start in one turn.
+        turn_until(&mut core, &mut driver, |core| count(core, "session_init") >= 4);
         let first = reports(&core);
         assert!(
             matches!(first.as_slice(), [(_, reason)] if reason == "scope_done"),
@@ -275,21 +277,25 @@ exec cat > /dev/null
             assert_eq!(state, Some(SessionState::Finished), "{number}");
         }
         assert!(registry.anomalies().is_empty());
-        let pids = std::fs::read_to_string(dir.0.join("claude.pids"))?;
-        // The three sub-centers and the center session that the first report woke; only that one may still run.
-        assert_eq!(pids.lines().count(), 4);
-        let alive = format!(
-            "n=0; for p in {}; do kill -0 $p 2>/dev/null && n=$((n+1)); done; [ $n -gt 1 ]",
-            pids.replace('\n', " ")
-        );
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while std::process::Command::new("sh")
-            .args(["-c", &alive])
-            .status()?
-            .success()
+        // Unix only: whether a process still runs is asked with `kill -0`.
+        #[cfg(unix)]
         {
-            assert!(Instant::now() < deadline, "a closed sub-center still runs");
-            std::thread::sleep(Duration::from_millis(20));
+            let pids = std::fs::read_to_string(dir.0.join("claude.pids"))?;
+            // The three sub-centers and the center session that the first report woke; only that one may still run.
+            assert_eq!(pids.lines().count(), 4);
+            let alive = format!(
+                "n=0; for p in {}; do kill -0 $p 2>/dev/null && n=$((n+1)); done; [ $n -gt 1 ]",
+                pids.replace('\n', " ")
+            );
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while std::process::Command::new("sh")
+                .args(["-c", &alive])
+                .status()?
+                .success()
+            {
+                assert!(Instant::now() < deadline, "a closed sub-center still runs");
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
         Ok(())
     }
@@ -315,25 +321,24 @@ exec cat > /dev/null
     }
 
     /// A stand-in claude that ends its first turn and answers a stuck case with a rework.
-    const ANSWERING: &str = r#"#!/bin/sh
-echo '{"type":"system","subtype":"init","session_id":"s","model":"model-c"}'
-while read -r line; do
-    case "$line" in
-        *'Case: stuck'*) text='DECISION: rework\n{\"note\":\"again\"}' ;;
-        *'You are a sub-center'*) text=ready ;;
-        *) continue ;;
-    esac
-    printf '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"%s"}\n' "$text"
-done
-"#;
+    const ANSWERING: &str = concat!(
+        "print\t",
+        r#"{"type":"system","subtype":"init","session_id":"s","model":"model-c"}"#,
+        "\nserve\non\tCase: stuck\tprint\t",
+        r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"DECISION: rework\n{\"note\":\"again\"}"}"#,
+        "\non\tYou are a sub-center\tprint\t",
+        r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"ready"}"#,
+        "\n",
+    );
 
     /// A stand-in claude whose turn reads again more context than the whole turn cost.
-    const COSTLY: &str = r#"#!/bin/sh
-echo '{"type":"system","subtype":"init","session_id":"s","model":"model-c"}'
-read -r line
-echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"ready","usage":{"input_tokens":100,"iterations":[{"input_tokens":400}]},"modelUsage":{"model-c":{"contextWindow":1000}}}'
-exec cat > /dev/null
-"#;
+    const COSTLY: &str = concat!(
+        "print\t",
+        r#"{"type":"system","subtype":"init","session_id":"s","model":"model-c"}"#,
+        "\nread\nprint\t",
+        r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"ready","usage":{"input_tokens":100,"iterations":[{"input_tokens":400}]},"modelUsage":{"model-c":{"contextWindow":1000}}}"#,
+        "\ndrain\n",
+    );
 
     #[test]
     fn a_subcenter_dearer_to_wake_than_to_start_is_ended_and_a_fresh_one_started() -> R {
@@ -353,7 +358,7 @@ exec cat > /dev/null
     #[test]
     fn a_stuck_unit_of_a_subcenters_item_is_reworked_by_the_subcenter() -> R {
         let (_dir, mut core, mut driver) = desk("subdesk-case", ANSWERING)?;
-        turn_until(&mut core, &mut driver, |core| count(core, "subcenter_turn") == 2);
+        turn_until(&mut core, &mut driver, |core| count(core, "subcenter_turn") >= 2);
         let proof = MoveProof {
             merged: false,
             full_run_green: false,
@@ -362,7 +367,7 @@ exec cat > /dev/null
             kapel_wire::status::record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof)
                 .map_err(|e| format!("{e:?}"))?;
         }
-        turn_until(&mut core, &mut driver, |core| count(core, "center_decision") == 1);
+        turn_until(&mut core, &mut driver, |core| count(core, "center_decision") >= 1);
         let mut events = core.events_after(0).iter().map(Recorded::event);
         let decision = events.find(|e| e.kind == "center_decision").ok_or("no decision")?;
         let by = decision.who.session.clone().ok_or("no session")?;

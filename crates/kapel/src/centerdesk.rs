@@ -532,7 +532,7 @@ fn record_end(core: &mut Core, project: &str, number: &str, reason: &str) {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::drive::Feed;
@@ -567,15 +567,9 @@ mod tests {
     fn stuck_unit(tag: &str) -> Result<(std::path::PathBuf, Core, CenterParts), Box<dyn std::error::Error>> {
         let dir = std::env::temp_dir().join(format!("kapel-centerdesk-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("units/U-1"))?;
-        let claude = dir.join("claude");
-        let write = r#"printf '#!/bin/sh\ncat >> "$0.in"\n' > "$1" && chmod +x "$1""#;
-        assert!(
-            std::process::Command::new("sh")
-                .args(["-c", write, "sh"])
-                .arg(&claude)
-                .status()?
-                .success()
-        );
+        // The stand-in keeps every line it is sent in `claude.in`.
+        let script = format!("serve\non\t\tsave-line\t{}\n", dir.join("claude.in").display());
+        let claude = crate::standin::install(&dir, "claude", &script)?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let proof = MoveProof {
             merged: false,
@@ -597,18 +591,21 @@ mod tests {
         Ok((dir, core, parts))
     }
 
-    /// An executor that asks a question, keeps the answer it gets in the file named by `$0` and ends its turn.
-    const ASKING: &str = r#"while read -r line; do case "$line" in
-        *'"type":"user"'*) echo '{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"which colour?","options":[]}]}}}' ;;
-        *'"type":"control_response"'*) printf '%s\n' "$line" > "$0"
-            echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}' ;;
-    esac; done"#;
+    /// An executor that asks a question, keeps the answer it gets in the file `got` and ends its turn.
+    fn asking(got: &std::path::Path) -> String {
+        let question = r#"{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"which colour?","options":[]}]}}}"#;
+        let result = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}"#;
+        format!(
+            "serve\non\t\"type\":\"user\"\tprint\t{question}\non\t\"type\":\"control_response\"\tsave-line\t{}\nthen\tprint\t{result}\n",
+            got.display()
+        )
+    }
 
-    const ANSWERING: &str = r#"#!/bin/sh
-while read -r line; do
-    printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"DECISION: answer\n{\"text\": \"take blue\"}"}'
-done
-"#;
+    const ANSWERING: &str = concat!(
+        "serve\non\t\tprint\t",
+        r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"DECISION: answer\n{\"text\": \"take blue\"}"}"#,
+        "\n"
+    );
 
     /// Runs the asking executor in a feed, with a center that is the script `center` or with no center role, until
     /// its answer is journaled; the answer must say `want` and nothing may reach the owner.
@@ -617,11 +614,9 @@ done
         if center.is_none() {
             parts.project.roles.center = None;
         }
-        let write = r#"printf '%s' "$1" > "$2""#;
-        let mut sh = std::process::Command::new("sh");
-        sh.args(["-c", write, "sh", center.unwrap_or_default()])
-            .arg(&parts.claude);
-        assert!(sh.status()?.success());
+        if let Some(script) = center {
+            crate::standin::install(&dir, "claude", script)?;
+        }
         let host = parts.host.clone();
         let mut feed = LocalFeed::new(FeedParts {
             repo: parts.repo.clone(),
@@ -638,8 +633,7 @@ done
         // The first call recovers a restart: it comes before any session of this run exists.
         feed.signals(&mut core);
         let got = dir.join("got");
-        let mut launching = crate::sessiontask::tests::launching("sh")?;
-        launching.args = vec!["-c".into(), ASKING.into(), got.to_string_lossy().into_owned()];
+        let mut launching = crate::sessiontask::tests::launching_script(&asking(&got))?;
         launching.tag.unit = "U-1".into();
         let extras = SessionExtras::default();
         launching.notes = extras.notes.clone();
@@ -647,7 +641,8 @@ done
         kapel_wire::session::record_created(&mut core, &launching.tag.record, "demo")?;
         host.launch(launching)?;
         let deadline = Instant::now() + Duration::from_secs(10);
-        while (called(&core, "permission_answered") == 0 || !got.exists()) && Instant::now() < deadline {
+        let kept = || std::fs::read_to_string(&got).is_ok_and(|said| said.ends_with('\n'));
+        while (called(&core, "permission_answered") == 0 || !kept()) && Instant::now() < deadline {
             feed.reading(&mut core);
             feed.signals(&mut core);
             std::thread::sleep(Duration::from_millis(10));
@@ -672,7 +667,7 @@ done
     fn a_dropped_center_leaves_no_executor_waiting() -> Result<(), Box<dyn std::error::Error>> {
         asked(
             "silent",
-            Some("#!/bin/sh\nread -r line\n"),
+            Some("read\n"),
             "The center answers: the center gave no answer",
         )
     }

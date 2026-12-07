@@ -50,6 +50,8 @@ pub struct SessionInfo {
     pub state: SessionState,
     pub model: String,
     pub effort: String,
+    pub role: String,
+    pub permissions: String,
     pub connection: String,
     /// Context used and available, thousands of tokens.
     pub context: Option<(u32, u32)>,
@@ -57,7 +59,22 @@ pub struct SessionInfo {
     pub ended: Option<String>,
 }
 
+/// The known ones of the texts on one line; an empty text is not known.
+pub fn known(parts: &[&str]) -> String {
+    let known: Vec<&str> = parts.iter().copied().filter(|p| !p.is_empty()).collect();
+    known.join("  ·  ")
+}
+
 impl SessionInfo {
+    /// The model with its effort, as far as they are known.
+    pub fn model_label(&self) -> String {
+        match (self.model.as_str(), self.effort.as_str()) {
+            (model, "") => model.to_owned(),
+            ("", effort) => effort.to_owned(),
+            (model, effort) => format!("{model} ({effort})"),
+        }
+    }
+
     /// The context used out of the available one, or a dash when it is not known.
     pub fn context_label(&self) -> String {
         match self.context {
@@ -116,6 +133,8 @@ pub(crate) mod tests {
             state: SessionState::Active,
             model: String::new(),
             effort: String::new(),
+            role: String::new(),
+            permissions: String::new(),
             connection: String::new(),
             context: None,
             ended: None,
@@ -128,6 +147,20 @@ pub(crate) mod tests {
         assert_eq!(info.context_label(), "—");
         info.context = Some((42, 200));
         assert_eq!(info.context_label(), "42k / 200k");
+    }
+
+    #[test]
+    fn unknown_values_show_nothing() {
+        let mut info = session("c", Place::Central, None);
+        assert_eq!(info.model_label(), "");
+        info.effort = "high".to_owned();
+        assert_eq!(info.model_label(), "high");
+        info.model = "opus".to_owned();
+        assert_eq!(info.model_label(), "opus (high)");
+        info.effort = String::new();
+        assert_eq!(info.model_label(), "opus");
+        assert_eq!(known(&["", "a", "", "b"]), "a  ·  b");
+        assert_eq!(known(&["", ""]), "");
     }
 
     #[test]

@@ -124,6 +124,10 @@ pub trait Live: Send {
     fn say(&mut self, _session: &str, _text: &str) -> Result<(), Refusal> {
         Err(Refusal::Unavailable("no live session host".to_string()))
     }
+    /// Interrupts the running turn of the session (R-125).
+    fn interrupt(&mut self, _session: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable("no live session host".to_string()))
+    }
     fn device_cards(&mut self, _events: &[Recorded]) -> Vec<kapel_device::DeviceCard> {
         Vec::new()
     }
@@ -167,7 +171,7 @@ pub trait Live: Send {
     fn runs(&mut self, _events: &[Recorded]) -> Option<RunList> {
         None
     }
-    /// Stops the processes of the sessions an archive closed.
+    /// Stops the processes of the sessions an archive or the owner closed.
     fn close_sessions(&mut self, _numbers: &[String]) {}
     /// Units the archive took out of the merge queue unmerged; the driver must drop them from its queue.
     fn left_queue(&mut self, _project: &str, _units: &[String]) {}

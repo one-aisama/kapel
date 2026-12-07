@@ -238,7 +238,14 @@ impl<L: Live> Backend<L> {
             }
             (Query::ProjectMetrics { .. }, Some(p)) => {
                 let rules = self.live.rules(p);
-                Page::ProjectMetrics(metrics::lines(events, p, now_ms, &rules)?)
+                let mut lines = metrics::lines(events, p, now_ms, &rules)?;
+                if let Some((requirements, files)) = self.live.main_texts(p) {
+                    let table = table_of(events, p, &requirements, &files);
+                    if let Some(table) = table.map_err(|e| Refusal::Unavailable(e.to_string()))? {
+                        metrics::fill_untested(&mut lines, &table);
+                    }
+                }
+                Page::ProjectMetrics(lines)
             }
             (Query::ProjectVersions { .. }, Some(p)) => {
                 let page = versions::page(events, p).map_err(|e| Refusal::Refused(e.to_string()))?;
@@ -506,6 +513,8 @@ impl<L: Live> Pages for Backend<L> {
             Action::SessionCommand { session, command, args } => {
                 sessionactions::command(core, live, session, command, args)
             }
+            Action::InterruptSession { session } => sessionactions::interrupt(core, live, session),
+            Action::CloseSession { session } => sessionactions::close(core, live, session),
             Action::GiveWord {
                 project,
                 kind,
@@ -695,6 +704,20 @@ mod tests {
         );
         let unknown = Backend::new(NoLive).page_at(&core, &query, 0);
         assert!(matches!(unknown, Err(Refusal::Unavailable(_))), "{unknown:?}");
+        let query = Query::ProjectMetrics { project: "p".into() };
+        let filled = Backend::new(MainBranch).page_at(&core, &query, 0);
+        let bare = Backend::new(NoLive).page_at(&core, &query, 0);
+        let (Ok(Page::ProjectMetrics(filled)), Ok(Page::ProjectMetrics(mut bare))) = (filled, bare) else {
+            return Err("no metrics page".into());
+        };
+        let name = MetricId::UntestedRequirementShare.name();
+        let line = bare.iter_mut().find(|l| l.name == name).ok_or("no line")?;
+        let figures: Vec<_> = line.entries.iter().map(|e| e.figure.clone()).collect();
+        assert_eq!(figures, [MetricFigure::NotChecked]);
+        for entry in &mut line.entries {
+            entry.figure = MetricFigure::Share { part: 1, whole: 3 };
+        }
+        assert_eq!(filled, bare);
         Ok(())
     }
 

@@ -30,6 +30,10 @@ fn line(record: &Recorded) -> JournalLine {
         commit: event.commit.clone(),
         package_version: event.package_version.clone(),
         cause: event.cause,
+        check: (event.kind == "check_triggered")
+            .then(|| event.data.as_ref().and_then(|d| d["check"].as_str()))
+            .flatten()
+            .map(str::to_string),
     }
 }
 
@@ -125,7 +129,7 @@ mod tests {
         let expected = json!({"seq": second, "at_ms": core.events_after(0)[2].at_ms(), "kind": "run_finished",
             "project": "q", "unit": "U-1", "attempt": 2, "run": "3", "device": "d", "role": "executor",
             "session": "7", "harness": "h 1", "model": "no data", "outcome": "no result", "commit": "c",
-            "package_version": "1", "cause": first});
+            "package_version": "1", "cause": first, "check": null});
         assert_eq!(full, expected);
         assert_eq!((&all.lines[1].harness, &all.lines[1].model), (&None, &None));
         let own = shown(&core, Some("p"), None, None).ok_or("no page")?;
@@ -180,6 +184,23 @@ mod tests {
         }
         let full = super::page(core.events_after(0), Some("p"), None, None);
         assert_eq!((full.notes.len(), full.note_count), (200, 202));
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_check_trigger_line_names_its_check() -> R {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-check-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for kind in ["check_triggered", "k"] {
+            let event = json!({"seq": 0, "kind": kind, "project": "p", "who": {"role": "program"},
+                "data": {"check": "c"}});
+            core.record(serde_json::from_value(event)?)?;
+        }
+        let page = super::page(core.events_after(0), Some("p"), None, None);
+        let checks: Vec<_> = page.lines.iter().map(|l| l.check.as_deref()).collect();
+        assert_eq!(checks, [Some("c"), None]);
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }

@@ -1,4 +1,4 @@
-//! Metrics computed from the journal: the catalogue of 21 metrics and the value type (R-105).
+//! Metrics computed from the journal: the catalogue of 24 metrics and the value type (R-105, R-153).
 
 pub mod branch;
 pub mod catalogue;
@@ -10,6 +10,7 @@ pub mod helpshare;
 pub mod load;
 pub mod plan;
 pub mod projshare;
+pub mod release;
 pub mod rules;
 pub mod settings;
 pub mod shortrun;
@@ -34,6 +35,8 @@ pub mod kind {
     pub const SNAPSHOT_RED: &str = "snapshot_red";
     /// A merge moves the main branch; merges with no state at all mean the branch was not checked.
     pub const MAIN_MOVE_STARTED: &str = "main_move_started";
+    /// A version released to the fast channel; data `version` and `commit`.
+    pub const VERSION_PUBLISHED: &str = "version_published";
     pub const VERSION_RELEASED: &str = "version_released";
     /// A release judged bad and rolled back.
     pub const VERSION_RESTORED: &str = "version_restored";
@@ -79,6 +82,7 @@ pub use plan::{
     PlanChange, Window, count_kind, guard_triggers, items_without_parent, owner_appeals, plan_growth, plan_volatility,
 };
 pub use projshare::{finished_runs, project_share};
+pub use release::{ReleaseMetrics, release_metrics};
 pub use rules::{
     LoadedRules, RulesLoaded, loaded_rules, never_loaded, rule_violations, rules_loaded, total_violations,
     violated_rules,

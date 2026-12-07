@@ -41,6 +41,23 @@ impl Live {
         Ok(())
     }
 
+    /// Sends the owner's "did not help" mark on a check.
+    pub(super) fn mark_not_helped(&mut self, project: &str, check: &str, reason: &str) -> Result<(), Refusal> {
+        self.act(&Action::MarkNotHelped {
+            project: project.to_owned(),
+            check: check.to_owned(),
+            reason: reason.to_owned(),
+        })
+    }
+
+    /// Sends the new view the owner asks for.
+    pub(super) fn change_view(&mut self, project: &str, text: &str) -> Result<(), Refusal> {
+        self.act(&Action::ChangeView {
+            project: project.to_owned(),
+            text: text.to_owned(),
+        })
+    }
+
     /// Sends the owner's remark about the product; the work only places it in the page.
     pub(super) fn add_remark(&mut self, project: &str, _work: &str, text: &str) -> Result<(), Refusal> {
         self.act(&Action::Remark {
@@ -55,8 +72,37 @@ impl Live {
 mod tests {
     use kapel_link::{Done, LinkError};
 
+    use ratatui::crossterm::event::KeyCode;
+
     use super::*;
+    use crate::app::App;
     use crate::live::tests::live;
+    use crate::pages::Page;
+    use crate::shot::press;
+
+    #[test]
+    fn the_keys_of_the_structure_tab_send_the_view_change_and_a_blank_text_does_not() {
+        let (source, sent) = live(
+            Err(LinkError::Transport { reason: String::new() }),
+            Ok(Done { seq: None }),
+        );
+        let mut app = App::new(Box::new(source));
+        app.open(Page::Project("p".to_owned()));
+        if let Some(win) = app.win_mut() {
+            win.tab = 2;
+        }
+        let enter = [KeyCode::Char('v'), KeyCode::Char(' '), KeyCode::Enter];
+        press(&mut app, &enter);
+        assert!(sent.borrow().is_empty() && app.toast.is_none());
+        let typed = [KeyCode::Char('v'), KeyCode::Char('x'), KeyCode::Enter];
+        press(&mut app, &typed);
+        let change = Action::ChangeView {
+            project: "p".to_owned(),
+            text: "x".to_owned(),
+        };
+        assert_eq!(*sent.borrow(), [change]);
+        assert_eq!(app.toast, Some(t("card.view_sent")));
+    }
 
     #[test]
     fn a_removed_work_is_withdrawn_and_a_remark_is_sent() {
@@ -105,6 +151,21 @@ mod tests {
         let down = LinkError::Transport { reason: String::new() };
         let (mut source, _) = live(Err(down.clone()), Err(down));
         assert_eq!(source.add_remark("p", "w", "x"), Err(Refusal::Unavailable));
+    }
+
+    #[test]
+    fn a_did_not_help_mark_is_sent_with_its_check_and_reason() {
+        let (mut source, sent) = live(
+            Err(LinkError::Transport { reason: String::new() }),
+            Ok(Done { seq: None }),
+        );
+        assert_eq!(source.mark_not_helped("p", "fmt", "noise"), Ok(()));
+        let mark = Action::MarkNotHelped {
+            project: "p".to_owned(),
+            check: "fmt".to_owned(),
+            reason: "noise".to_owned(),
+        };
+        assert_eq!(*sent.borrow(), [mark]);
     }
 
     #[test]

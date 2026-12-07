@@ -1,16 +1,23 @@
-//! The leading lines of a center answer by which the center acts on the project (R-089, R-144, R-155).
+//! The leading lines of a center answer by which the center acts on the project (R-087, R-089, R-144, R-155).
 
 use crate::centerapply::ApplyError;
 use crate::centergap::object;
 use crate::declaredlog::{DeclaredLogError, override_setting};
 use crate::declaredvalue::effective_settings;
 use crate::helpwire::{HelpError, mark_not_helped};
+use crate::rulereport::record_one;
+use crate::systemword::systems_from_journal;
 use kapel_core::core::Core;
 use kapel_env::change::Actor;
+use kapel_env::class::ElementKind;
 use kapel_env::declared::Value;
 use kapel_env::declaredchange::Refusal;
+use kapel_env::rulefollowup::Checkability;
+use kapel_env::violation::{FoundBy, RULE_VIOLATED, Violation};
 use kapel_metrics::kind::CHECK_MARKED;
 use kapel_model::Role;
+use kapel_plan::PlanFile;
+use kapel_project::projectsystem::current_system;
 use serde::Deserialize;
 
 /// A change of a setting of the project, with the center's reason.
@@ -30,11 +37,24 @@ pub struct NotHelped {
     pub reason: String,
 }
 
+/// A violation of a text rule that the center found.
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Violated {
+    pub rule: String,
+    pub place: String,
+    pub who: String,
+    /// The new text of a rule that cannot be checked mechanically; given with `reason` or not at all.
+    pub clarified: Option<String>,
+    pub reason: Option<String>,
+}
+
 /// What the center does besides its decision.
 #[derive(Debug, PartialEq)]
 pub enum Act {
     Setting(SettingChange),
     NotHelped(NotHelped),
+    Violation(Violated),
 }
 
 /// Reads the JSON object of a `SETTING:` line.
@@ -47,13 +67,25 @@ pub(crate) fn not_helped(body: &str) -> Result<Act, String> {
     object("NOT_HELPED", body).map(Act::NotHelped)
 }
 
+/// Reads the JSON object of a `VIOLATION:` line.
+pub(crate) fn violation(body: &str) -> Result<Act, String> {
+    let found: Violated = object("VIOLATION", body)?;
+    let filled = |text: &String| !text.trim().is_empty();
+    match (&found.clarified, &found.reason) {
+        (None, None) => Ok(Act::Violation(found)),
+        (Some(text), Some(why)) if filled(text) && filled(why) => Ok(Act::Violation(found)),
+        _ => Err("a VIOLATION line takes clarified and reason together, none blank, or neither".to_string()),
+    }
+}
+
 /// Applies the acts of the case `cause` in order; a value already in force and a mark already recorded for the
-/// case are skipped, so a repeated answer records nothing twice.
-pub fn apply(core: &mut Core, project: &str, cause: u64, acts: &[Act]) -> Result<(), ApplyError> {
+/// case, and a rule and place the center already recorded, are skipped, so a repeated answer records nothing twice.
+pub fn apply(core: &mut Core, project: &str, plan: &PlanFile, cause: u64, acts: &[Act]) -> Result<(), ApplyError> {
     for act in acts {
         match act {
             Act::Setting(change) => set(core, project, change)?,
             Act::NotHelped(mark) => mark_once(core, project, cause, mark)?,
+            Act::Violation(found) => violated_once(core, project, plan, found)?,
         }
     }
     Ok(())
@@ -88,6 +120,53 @@ fn mark_once(core: &mut Core, project: &str, cause: u64, mark: &NotHelped) -> Re
     })
 }
 
+fn violated_once(core: &mut Core, project: &str, plan: &PlanFile, found: &Violated) -> Result<(), ApplyError> {
+    let Violated {
+        rule,
+        place,
+        who,
+        clarified,
+        reason,
+    } = found;
+    let events = core.events_after(0);
+    let store = systems_from_journal(events).map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
+    let entry = current_system(project, events).and_then(|name| store.get(&name));
+    let known: Vec<&str> = entry.map_or_else(Vec::new, |entry| {
+        let system = entry.system();
+        let elements = system.package.elements.iter().filter(|e| e.kind == ElementKind::Rule);
+        let parts = system.rules.iter().map(|part| part.id.as_str());
+        parts.chain(elements.map(|e| e.id.as_str())).collect()
+    });
+    if !known.contains(&rule.as_str()) {
+        let why = format!("unknown rule `{rule}`; the known ids are: {}", known.join(", "));
+        return Err(ApplyError::Refused(why));
+    }
+    let violation = Violation::new(rule, place, who, FoundBy::CenterAnalysis)
+        .map_err(|e| ApplyError::Refused(format!("the violation of `{rule}`: {e:?}")))?;
+    let recorded = events.iter().map(|r| r.event()).any(|e| {
+        e.kind == RULE_VIOLATED
+            && e.project == project
+            && e.data.as_ref().is_some_and(|d| {
+                d["rule"] == rule.as_str()
+                    && d["place"] == place.as_str()
+                    && d["found_by"] == FoundBy::CenterAnalysis.name()
+            })
+    });
+    if recorded {
+        return Ok(());
+    }
+    let how = match (clarified, reason) {
+        (Some(text), Some(why)) => Checkability::NotMechanical {
+            clarified_text: text.clone(),
+            reason: why.clone(),
+        },
+        _ => Checkability::Mechanical,
+    };
+    core.batch(|core| {
+        record_one(core, project, plan, plan.wave, &violation, &how).map_err(|e| ApplyError::Failed(e.to_string()))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,10 +176,12 @@ mod tests {
     use crate::helpwire::record_trigger;
     use crate::newprojectrecord::fixtures::{package, system};
     use crate::projectlife::switch_project_system;
+    use crate::rulereport::rule_items;
     use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
-    use kapel_env::class::{Class, Element, ElementKind};
+    use kapel_env::class::{Class, Element};
     use kapel_journal::Who;
+    use kapel_plan::parse_plan;
     use kapel_project::card::{ProjectKind, register};
     use kapel_project::registry::registration_event;
     use kapel_system::record::Author;
@@ -144,11 +225,21 @@ mod tests {
             class: Class::Quality,
             ..package().elements.remove(0)
         });
+        web.package.elements.push(Element {
+            id: "no-unwrap".into(),
+            kind: ElementKind::Rule,
+            class: Class::Quality,
+            ..package().elements.remove(0)
+        });
         create_system(&mut core, asked, web).map_err(|e| format!("{e:?}"))?;
         let card = register(1, "p", ProjectKind::New, &package()).map_err(|e| format!("{e:?}"))?;
         core.record(registration_event(&card, who(Role::Owner))?)?;
         switch_project_system(&mut core, "p", who(Role::Owner), "web")?;
         Ok((dir, core))
+    }
+
+    fn plan() -> R<PlanFile> {
+        Ok(parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?)
     }
 
     fn example(tag: &str) -> R<Vec<Act>> {
@@ -160,8 +251,8 @@ mod tests {
     fn a_quality_setting_is_changed_once_by_the_center_with_the_reason() -> R {
         let (_dir, mut core) = project("quality")?;
         let acts = example("SETTING:")?;
-        apply(&mut core, "p", 1, &acts).map_err(|e| format!("{e:?}"))?;
-        apply(&mut core, "p", 1, &acts).map_err(|e| format!("{e:?}"))?;
+        apply(&mut core, "p", &plan()?, 1, &acts).map_err(|e| format!("{e:?}"))?;
+        apply(&mut core, "p", &plan()?, 1, &acts).map_err(|e| format!("{e:?}"))?;
         let history = replay_overrides(core.events_after(0), "p")?.history;
         let got: Vec<_> = history.iter().map(|c| &c.accepted).collect();
         let [change] = got.as_slice() else {
@@ -180,7 +271,7 @@ mod tests {
         let cases = [("tls", "slow", "OwnerWordRequired"), ("mutants", " ", "ReasonRequired")];
         for (name, reason, why) in cases {
             let line = format!("SETTING: {{\"name\":\"{name}\",\"value\":\"off\",\"reason\":\"{reason}\"}}");
-            let got = apply(&mut core, "p", 1, &split_lines(&line)?.3);
+            let got = apply(&mut core, "p", &plan()?, 1, &split_lines(&line)?.3);
             assert!(
                 matches!(&got, Err(ApplyError::Refused(r)) if r.contains(why)),
                 "{got:?}"
@@ -196,8 +287,8 @@ mod tests {
         record_trigger(&mut core, "p", "style")?;
         record_trigger(&mut core, "p", "style")?;
         let acts = example("NOT_HELPED:")?;
-        apply(&mut core, "p", 1, &acts).map_err(|e| format!("{e:?}"))?;
-        apply(&mut core, "p", 1, &acts).map_err(|e| format!("{e:?}"))?;
+        apply(&mut core, "p", &plan()?, 1, &acts).map_err(|e| format!("{e:?}"))?;
+        apply(&mut core, "p", &plan()?, 1, &acts).map_err(|e| format!("{e:?}"))?;
         let events = core.events_after(0).iter().map(|r| r.event());
         let marks: Vec<_> = events.clone().filter(|e| e.kind == CHECK_MARKED).collect();
         let [mark] = marks.as_slice() else {
@@ -212,12 +303,59 @@ mod tests {
     fn a_mark_of_a_check_without_a_trigger_is_refused_and_records_nothing() -> R {
         let (_dir, mut core) = project("untriggered")?;
         let before = core.events_after(0).len();
-        let got = apply(&mut core, "p", 1, &example("NOT_HELPED:")?);
+        let got = apply(&mut core, "p", &plan()?, 1, &example("NOT_HELPED:")?);
         assert!(
             matches!(&got, Err(ApplyError::Refused(r)) if r.contains("MoreMarksThanTriggers")),
             "{got:?}"
         );
         assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_violation_is_recorded_once_with_its_item_and_an_unknown_rule_is_refused() -> R {
+        let (_dir, mut core) = project("violation")?;
+        let acts = example("VIOLATION:")?;
+        apply(&mut core, "p", &plan()?, 1, &acts).map_err(|e| format!("{e:?}"))?;
+        apply(&mut core, "p", &plan()?, 2, &acts).map_err(|e| format!("{e:?}"))?;
+        let events = core.events_after(0).iter().map(|r| r.event());
+        let found: Vec<_> = events.filter(|e| e.kind == RULE_VIOLATED).collect();
+        let [event] = found.as_slice() else {
+            return Err(format!("one violation expected: {found:?}").into());
+        };
+        assert_eq!(event.who.role, Role::Center);
+        let want = serde_json::json!({"rule": "no-unwrap", "place": "src/parse.rs", "who": "executor", "found_by": "center_analysis"});
+        assert_eq!(event.data, Some(want));
+        let items = rule_items(core.events_after(0), "p");
+        let parents: Vec<_> = items.iter().map(|i| i.parent.clone()).collect();
+        assert_eq!(parents, [["no-unwrap"]]);
+        let before = core.events_after(0).len();
+        let line = "VIOLATION: {\"rule\":\"nope\",\"place\":\"a.rs\",\"who\":\"executor\"}";
+        let got = apply(&mut core, "p", &plan()?, 1, &split_lines(line)?.3);
+        assert!(
+            matches!(&got, Err(ApplyError::Refused(r)) if r.contains("no-unwrap")),
+            "{got:?}"
+        );
+        assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_clarified_violation_adds_no_item_and_half_a_pair_is_refused() -> R {
+        let (_dir, mut core) = project("clarified")?;
+        let line = ANSWER_FORMAT
+            .lines()
+            .find(|l| l.starts_with("VIOLATION:") && l.contains("clarified"));
+        let acts = split_lines(line.ok_or("no example")?)?.3;
+        apply(&mut core, "p", &plan()?, 1, &acts).map_err(|e| format!("{e:?}"))?;
+        let events = core.events_after(0).iter().map(|r| r.event());
+        assert_eq!(events.filter(|e| e.kind == "rule_clarified").count(), 1);
+        assert!(rule_items(core.events_after(0), "p").is_empty());
+        for half in ["\"clarified\":\"new text\"", "\"reason\":\"judgement\""] {
+            let line = format!("VIOLATION: {{\"rule\":\"no-unwrap\",\"place\":\"a.rs\",\"who\":\"executor\",{half}}}");
+            let got = split_lines(&line).err();
+            assert!(got.as_ref().is_some_and(|e| e.contains("together")), "{got:?}");
+        }
         Ok(())
     }
 }

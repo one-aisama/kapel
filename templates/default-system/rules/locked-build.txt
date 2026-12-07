@@ -1,1 +1,1 @@
-Dependencies are pinned by a committed lock file, and the build runs in the strict mode that refuses to change it: a build that would change the lock file fails instead of rewriting it.
+A committed lock file pins the dependencies and is followed strictly: a build that would change it fails instead of rewriting it. A project without a committed lock file is built without a lock and does not commit the one a build writes.

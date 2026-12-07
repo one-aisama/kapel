@@ -2,11 +2,13 @@
 
 use std::path::Path;
 
+use kapel_code::signsdata::LanguageSigns;
 use kapel_core::core::{Core, CoreError};
 use kapel_gate::mark::Fingerprint;
 use kapel_gate::review::Verdict;
 use kapel_gate::steps::StepResult;
 use kapel_gate::systemstore::OsResultStore;
+use kapel_journal::Recorded;
 use kapel_metrics::settings::Settings;
 
 use crate::codegate;
@@ -14,7 +16,7 @@ use crate::declaredvalue::DeclaredValueError;
 use crate::sizegate;
 use crate::status::MoveRecordError;
 use crate::systemgate::{CommitSettled, RequiredSettingError, required_systems, settle_commit};
-use crate::unitdiff::{UnitDiffError, read_unit_change_of, read_unit_raw_diff};
+use crate::unitdiff::{UnitChange, UnitDiffError, read_unit_change_of, read_unit_raw_diff};
 
 /// The commit of a unit at the gate and where its change is read from.
 pub struct GateInput<'a> {
@@ -45,6 +47,31 @@ pub enum GatePathError {
     Move(MoveRecordError),
 }
 
+/// The signs of the unit's system and its change in the files of their languages (Rust without signs).
+pub fn unit_judged_change(
+    events: &[Recorded],
+    project: &str,
+    unit: &str,
+    repo: &Path,
+    (base, commit): (&str, &str),
+) -> Result<(Vec<LanguageSigns>, UnitChange), GatePathError> {
+    let languages = codegate::system_languages(project, unit, events)?;
+    let extensions: Vec<String> = match languages.is_empty() {
+        true => vec!["rs".to_string()],
+        false => languages.iter().flat_map(|l| l.extensions.clone()).collect(),
+    };
+    let change = read_unit_change_of(repo, base, commit, &extensions)?;
+    Ok((languages, change))
+}
+
+/// The signs the tests are judged by: those of the system, or the built-in Rust ones when it has none.
+pub fn judging_signs(languages: Vec<LanguageSigns>) -> Vec<LanguageSigns> {
+    match languages.is_empty() {
+        true => vec![kapel_code::signsdata::builtin_rust()],
+        false => languages,
+    }
+}
+
 /// Settles the unit by the mark of its commit over the required systems, made worse by the code
 /// checks of its real diff, size and formatting included; a diff or type signs that cannot be read
 /// settle nothing.
@@ -58,18 +85,17 @@ pub fn settle_unit_gate(
 ) -> Result<CommitSettled, GatePathError> {
     let tip = Fingerprint::of(input.commit, input.env_version);
     let required = required_systems(settings)?;
-    let mut languages = codegate::system_languages(input.project, input.unit, core.events_after(0))?;
-    let extensions: Vec<String> = match languages.is_empty() {
-        true => vec!["rs".to_string()],
-        false => languages.iter().flat_map(|l| l.extensions.clone()).collect(),
-    };
-    let change = read_unit_change_of(input.repo, input.base, input.commit, &extensions)?;
+    let events = core.events_after(0);
+    let (languages, change) = unit_judged_change(
+        events,
+        input.project,
+        input.unit,
+        input.repo,
+        (input.base, input.commit),
+    )?;
     let raw = read_unit_raw_diff(input.repo, input.base, input.commit)?;
     let signs = codegate::project_signs(input.repo, input.base, &languages)?;
-    if languages.is_empty() {
-        languages.push(kapel_code::signsdata::builtin_rust());
-    }
-    let mut findings = codegate::find_weakenings(&change, &signs, &languages);
+    let mut findings = codegate::find_weakenings(&change, &signs, &judging_signs(languages));
     let reviewed = codegate::weakening_reviewed(core.events_after(0), input.project, input.unit, &tip);
     let on = codegate::weakening_check_on(core.events_after(0), input.project)?;
     let mut steps = if on {

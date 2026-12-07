@@ -1,6 +1,7 @@
 //! The head of a green snapshot gets its version number, and the owner's answer on a version is applied (R-080, R-081, R-082).
 
 use kapel_core::core::Core;
+use kapel_env::checkscope::Step as ReleaseStep;
 use kapel_journal::Recorded;
 use kapel_merge::changelog::{Entry, Group};
 use kapel_merge::growth::Kind;
@@ -14,6 +15,7 @@ use kapel_runs::local::{Limiter, Step};
 use kapel_runs::sandbox::Sandbox;
 use kapel_wire::releasekeepwire::{record, wanted};
 use kapel_wire::releaserun::run_release;
+use kapel_wire::skeletonchecks::step_checks;
 use kapel_wire::systemchecks::SystemCheck;
 use kapel_wire::unitclone::create_unit_folder;
 use kapel_wire::versionanswer::{Answered, answer_version as apply_answer};
@@ -24,16 +26,26 @@ use std::path::Path;
 use crate::stepoutput::run_step;
 
 /// What the release of `version` keeps: the release checks run in a clone of the repository at the commit of the
-/// version, and the files they name are read from it. The clone is removed again.
-fn kept_release(events: &[Recorded], project: &str, repo: &Path, version: Version) -> Result<Option<Kept>, String> {
+/// version, and the files they name are read from it and stored beside the journal. The clone is removed again.
+fn kept_release(
+    core: &Core,
+    project: &str,
+    repo: &Path,
+    version: Version,
+    channel: &str,
+) -> Result<Option<Kept>, String> {
+    let events = core.events_after(0);
     let named = |e: &&kapel_journal::Event| {
         let versioned = matches!(e.kind.as_str(), "version_published" | "version_restored");
         versioned && e.data.as_ref().and_then(|d| d["version"].as_str()) == Some(version.to_string().as_str())
     };
     let own = events.iter().map(Recorded::event).filter(|e| e.project == project);
     let commit = own.filter(named).find_map(|e| e.data.as_ref()?["commit"].as_str());
-    let commit = commit.filter(|_| wanted(events, project, "stable"));
     let Some(commit) = commit else { return Ok(None) };
+    let checks = step_checks(project, events, ReleaseStep::Release).map_err(|e| e.to_string())?;
+    if checks.is_empty() && !wanted(events, project, channel) {
+        return Ok(None);
+    }
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |t| t.as_nanos());
@@ -59,7 +71,9 @@ fn kept_release(events: &[Recorded], project: &str, repo: &Path, version: Versio
             .is_file()
             .then(|| std::fs::read(file).ok())?
     };
-    let kept = run_release(events, project, version, &mut run, &read);
+    let beside = core.path().parent().unwrap_or(Path::new(""));
+    let released = beside.join("released").join(project).join(version.to_string());
+    let kept = run_release(events, project, version, channel, &released, &mut run, &read);
     drop(std::fs::remove_dir_all(&folder));
     kept
 }
@@ -98,16 +112,32 @@ fn snapshot_kinds(core: &Core, plan: &PlanFile, commit: &str) -> (Vec<Kind>, Vec
 
 /// Publishes the version of the green snapshot head `commit` of the `plan`; a commit that has one keeps it. A
 /// failure is printed, as the snapshot is already green (a journal fault stays set in the core). True when the
-/// commit now has a version.
-pub fn published(core: &mut Core, plan: &PlanFile, project: &str, commit: &str) -> bool {
+/// commit now has a version. A new version is a release to the fast channel: when release_files asks for files there,
+/// they are kept from `repo`; a failure of that is printed and the version stays published.
+pub fn published(core: &mut Core, plan: &PlanFile, project: &str, repo: &Path, commit: &str) -> bool {
     let (kinds, entries) = snapshot_kinds(core, plan, commit);
     match publish_version_noted(core, project, commit, &kinds, &entries) {
-        Ok(_) | Err(VersionsError::CommitPublished { .. }) => true,
+        Ok(version) => {
+            if wanted(core.events_after(0), project, "fast")
+                && let Err(why) = keep_fast(core, project, repo, version)
+            {
+                eprintln!("kapel: files of version {version} not kept: {why}");
+            }
+            true
+        }
+        Err(VersionsError::CommitPublished { .. }) => true,
         Err(error) => {
             eprintln!("kapel: version of {commit} not published: {error}");
             false
         }
     }
+}
+
+fn keep_fast(core: &mut Core, project: &str, repo: &Path, version: Version) -> Result<(), String> {
+    if let Some(kept) = kept_release(core, project, repo, version, "fast")? {
+        record(core, project, &version.to_string(), &kept).map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(())
 }
 
 /// The commit of the newest green snapshot of `project`, when no published or restored version holds it.
@@ -136,7 +166,7 @@ pub fn answer_version(
     let said_yes = latest_version_word(core.events_after(0), &project.name, version)
         .is_some_and(|w| w.verdict == Some(Verdict::Yes));
     let kept = if said_yes {
-        kept_release(core.events_after(0), &project.name, repo, version)?
+        kept_release(core, &project.name, repo, version, "stable")?
     } else {
         None
     };
@@ -169,6 +199,20 @@ mod tests {
     use crate::testdir::TestDir;
     use kapel_wire::fullrun::snapshot_green;
     use serde_json::json;
+    #[cfg(target_os = "linux")]
+    use {
+        kapel_env::change::Actor,
+        kapel_env::class::{Class, Element, ElementKind, Topic},
+        kapel_env::package::{Package, Version as PackageVersion},
+        kapel_journal::Who,
+        kapel_model::Role,
+        kapel_project::card::{ProjectKind, register},
+        kapel_project::registry::registration_event,
+        kapel_system::record::Author,
+        kapel_system::system::System,
+        kapel_wire::projectlife::switch_project_system,
+        kapel_wire::systemword::{Asked, create_system},
+    };
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -210,6 +254,88 @@ mod tests {
         ];
         assert_eq!(entries, expected);
         assert_eq!(kinds, vec![Kind::Fix, Kind::Feature, Kind::Feature, Kind::Feature]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn publishing_keeps_the_files_only_with_the_value_all_and_a_green_check() -> R {
+        let pack = "mkdir -p dist && echo app > dist/app.tar && echo 'file: dist/app.tar'";
+        for (value, script, count) in [("stable", pack, 0), ("all", pack, 1), ("all", "false", 0)] {
+            let dir = TestDir::new("kapel-wire-versions", &format!("fast-{value}-{count}"))?;
+            let repo = dir.join("repo");
+            std::fs::create_dir_all(&repo)?;
+            let git = "git init -q -b main && git -c user.name=t -c user.email=t@localhost \
+                -c commit.gpgsign=false commit -qm work --allow-empty && git rev-parse HEAD";
+            let made = std::process::Command::new("sh")
+                .current_dir(&repo)
+                .args(["-c", git])
+                .output()?;
+            assert!(made.status.success(), "{made:?}");
+            let commit = String::from_utf8(made.stdout)?.trim().to_owned();
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            with_system(&mut core, value, &format!("#kapel step: release\n{script}"))?;
+            let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
+            assert!(published(&mut core, &plan, "p", &repo, &commit));
+            let events = core.events_after(0).iter().map(Recorded::event);
+            let kinds: Vec<&str> = events.map(|e| e.kind.as_str()).collect();
+            let of = |kind: &str| kinds.iter().filter(|k| **k == kind).count();
+            assert_eq!((of("version_published"), of("release_files_kept")), (1, count));
+        }
+        Ok(())
+    }
+
+    /// Gives project `p` a system with the release check `check` and release_files defaulting to `value`.
+    #[cfg(target_os = "linux")]
+    fn with_system(core: &mut Core, value: &str, check: &str) -> R {
+        let setting = format!(
+            "name = 'release_files'\ngroup = 'release'\ndomain = {{ values = ['off', 'stable', 'all'] }}\n\
+             default = '{value}'\nreason = 'norm'"
+        );
+        let element = |id: &str, kind, text: &str| Element {
+            id: id.into(),
+            kind,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: text.into(),
+        };
+        let package = Package {
+            version: PackageVersion(1),
+            elements: vec![
+                element("release_files", ElementKind::Setting, &setting),
+                element("pack", ElementKind::Check, check),
+            ],
+            docs: vec![],
+        };
+        let web = System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package: package.clone(),
+        };
+        let who = |role| Who {
+            role,
+            session: Some("s1".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "p",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        create_system(core, asked, web).map_err(|e| format!("{e:?}"))?;
+        let card = register(1, "p", ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&card, who(Role::Owner))?)?;
+        switch_project_system(core, "p", who(Role::Owner), "web")?;
         Ok(())
     }
 }

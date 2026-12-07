@@ -49,18 +49,36 @@ pub fn derive_gate(text: &str) -> Result<Vec<GateStep>, DeriveError> {
     Ok(steps)
 }
 
-/// The derived steps first, an owner step of the same name replacing the derived one, the rest kept.
-pub fn merge_owner(derived: Vec<GateStep>, owner: Vec<GateStep>) -> Vec<GateStep> {
-    let mut merged: Vec<GateStep> = derived
-        .into_iter()
-        .map(|d| owner.iter().find(|o| o.name == d.name).cloned().unwrap_or(d))
+/// The derived steps first, each replaced by at most one owner step that is the same step; the other
+/// owner steps follow, none lost. Matches by name are taken before matches by command (R-110).
+pub fn merge_owner(derived: Vec<GateStep>, mut owner: Vec<GateStep>) -> Vec<GateStep> {
+    let mut taken: Vec<Option<GateStep>> = derived
+        .iter()
+        .map(|d| take(&mut owner, |o| same_name(&d.name, &o.name)))
         .collect();
-    for step in owner {
-        if !merged.iter().any(|m| m.name == step.name) {
-            merged.push(step);
+    for (d, slot) in derived.iter().zip(&mut taken) {
+        if slot.is_none() {
+            *slot = take(&mut owner, |o| o.run.trim() == d.run.trim());
         }
     }
+    let mut merged: Vec<GateStep> = derived
+        .into_iter()
+        .zip(taken)
+        .map(|(d, slot)| slot.unwrap_or(d))
+        .collect();
+    merged.append(&mut owner);
     merged
+}
+
+/// Equal names, or the derived `lint` and `test` against the owner's `linter` and `tests`.
+fn same_name(derived: &str, owner: &str) -> bool {
+    derived == owner || matches!((derived, owner), ("lint", "linter") | ("test", "tests"))
+}
+
+/// Removes and returns the first step that fits.
+fn take(steps: &mut Vec<GateStep>, fits: impl Fn(&GateStep) -> bool) -> Option<GateStep> {
+    let at = steps.iter().position(fits)?;
+    Some(steps.remove(at))
 }
 
 #[cfg(test)]
@@ -128,6 +146,46 @@ mod tests {
             ("lint", "cargo clippy"),
             ("test", "my test"),
             ("deploy", "d"),
+        ];
+        assert_eq!(pairs(&merged), want);
+    }
+
+    #[test]
+    fn owner_build_linter_tests_replace_the_derived_steps() {
+        let derived = derive_gate(RUST).unwrap_or_default();
+        let steps = vec![
+            owner("build", "make"),
+            owner("linter", "make lint"),
+            owner("tests", "make check"),
+        ];
+        let merged = merge_owner(derived, steps.clone());
+        assert_eq!(merged, steps);
+    }
+
+    #[test]
+    fn owner_step_with_the_same_command_replaces_only_one() {
+        let derived = derive_gate(RUST).unwrap_or_default();
+        let steps = vec![owner("unit", " cargo test "), owner("again", "cargo test")];
+        let merged = merge_owner(derived, steps);
+        let want = [
+            ("build", "cargo build"),
+            ("lint", "cargo clippy"),
+            ("unit", " cargo test "),
+            ("again", "cargo test"),
+        ];
+        assert_eq!(pairs(&merged), want);
+    }
+
+    #[test]
+    fn a_name_match_comes_before_a_command_match() {
+        let derived = derive_gate(RUST).unwrap_or_default();
+        let steps = vec![owner("other", "cargo build"), owner("build", "make")];
+        let merged = merge_owner(derived, steps);
+        let want = [
+            ("build", "make"),
+            ("lint", "cargo clippy"),
+            ("test", "cargo test"),
+            ("other", "cargo build"),
         ];
         assert_eq!(pairs(&merged), want);
     }

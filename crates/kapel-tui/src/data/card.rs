@@ -38,6 +38,8 @@ pub enum PartState {
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Section {
     pub title: String,
+    /// The item of this part carries the owner's view (R-045).
+    pub view: bool,
     pub sections: Vec<Section>,
     pub works: Vec<Work>,
 }
@@ -152,6 +154,8 @@ pub struct CardInfo {
     pub sessions_total: Option<u32>,
     /// Jobs of all time, when the source knows it.
     pub jobs_total: Option<u32>,
+    /// Each hot spot: its path with its number of changes (R-111).
+    pub hot_spots: Vec<(String, u32)>,
 }
 
 /// A unit waiting in the merge queue.
@@ -329,14 +333,19 @@ pub trait CardSource {
         Err(Refusal::Unavailable)
     }
 
+    /// Marks a trigger of the check as "did not help" with the owner's reason (R-089, R-097).
+    fn mark_not_helped(&mut self, _project: &str, _check: &str, _reason: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
+    /// Starts a change of the project's view with the owner's text (R-046).
+    fn change_view(&mut self, _project: &str, _text: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
     /// The information of the project with this name.
     fn card_info(&self, _project: &str) -> Option<CardInfo> {
         None
-    }
-
-    /// The hot spots of the project: each path with its number of changes.
-    fn hot_spots(&self, _project: &str) -> Vec<(String, u32)> {
-        Vec::new()
     }
 
     /// The merge section of the project with this name.
@@ -465,6 +474,7 @@ mod tests {
         assert_eq!(Bare.metrics("p"), None);
         assert_eq!(Bare.limits("p"), Vec::new());
         assert_eq!(Bare.set_limit("p", "n", 1, "y"), Err(Refusal::Unavailable));
+        assert_eq!(Bare.mark_not_helped("p", "c", "y"), Err(Refusal::Unavailable));
         assert!(Bare.connections_to_choose().is_empty());
         assert_eq!(Bare.set_project_links("p", &[], "c"), Err(Refusal::Unavailable));
     }

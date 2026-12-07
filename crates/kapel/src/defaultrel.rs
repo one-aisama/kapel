@@ -124,21 +124,31 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_cargo_project_without_a_lock_file_is_red_and_without_a_stack_green() -> Result<(), String> {
+    fn only_a_committed_lock_file_is_checked() -> Result<(), String> {
         let dir = std::env::temp_dir().join(format!("kapel-locked-{}", std::process::id()));
         std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
-        let run = || {
-            let out = std::process::Command::new("bash")
-                .arg("-c")
-                .arg(LOCKED_BUILD)
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).map_err(|x| x.to_string());
+        let run = |program: &str, args: &[&str]| {
+            let out = std::process::Command::new(program)
+                .args(args)
                 .current_dir(&dir)
                 .output()
                 .map_err(|x| x.to_string())?;
             Ok::<_, String>((out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned()))
         };
-        assert_eq!(run()?.0, Some(0));
-        std::fs::write(dir.join("Cargo.toml"), "[package]\n").map_err(|x| x.to_string())?;
-        let (code, out) = run()?;
+        let check = || run("bash", &["-c", LOCKED_BUILD]);
+        write("Cargo.toml", "[package]\n")?;
+        write("pyproject.toml", "[project]\n")?;
+        assert_eq!(check()?, (Some(0), String::new()));
+        assert_eq!(run("git", &["init", "-q"])?.0, Some(0));
+        write("Cargo.lock", "not a lock\n")?;
+        assert_eq!(check()?, (Some(0), String::new()));
+        assert_eq!(run("git", &["add", "Cargo.lock"])?.0, Some(0));
+        let (code, out) = check()?;
+        assert_eq!(code, Some(1));
+        assert!(out.contains("refuses the lock file"), "{out}");
+        std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
+        let (code, out) = check()?;
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(code, Some(1));
         assert!(out.contains("Cargo.lock is missing"), "{out}");

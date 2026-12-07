@@ -30,7 +30,10 @@ pub fn record_missing_tools(core: &mut Core, project: &str, tools: &[String]) {
 fn tell(core: &mut Core, project: &str, tool: &String) -> Result<(), CoreError> {
     let note = install_note(std::slice::from_ref(tool)).unwrap_or_default();
     let id = format!("tool/{project}/{tool}");
-    let title = format!("A gate misses a tool, {note}");
+    let title = format!(
+        "The gate could not install {tool}. Either {note} (the device card names the tool), \
+         or switch this check off for the project: set static_analysis to off with your reason"
+    );
     // The closed list of kinds (R-017) has the device as the nearest one for a missing tool.
     let item = InboxItem::new(&id, project, InboxKind::DeviceNeeded, &title, tool)
         .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
@@ -64,7 +67,14 @@ fn tell(core: &mut Core, project: &str, tool: &String) -> Result<(), CoreError> 
 mod tests {
     use super::*;
     use crate::testdir::TestDir;
+    use crate::wire_register::register_event;
+    use kapel_pages::declared;
+    use kapel_project::card::ProjectKind;
+    use kapel_project::systemuse::given_out_event;
+    use kapel_system::shipped::DEFAULT_SYSTEM;
     use kapel_wire::inbox::waiting_from_events;
+    use kapel_wire::projectlife::switch_project_system;
+    use kapel_wire::systemchecks::{SystemChecksError, system_checks};
     #[cfg(target_os = "linux")]
     use {
         crate::gatejob::{spawn_gate, with_system_checks},
@@ -89,6 +99,42 @@ mod tests {
         assert_eq!(told.len(), 1);
         assert_eq!(told[0].data, Some(json!({"tool": "zip", "note": "install: zip"})));
         assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn the_notification_names_both_answers_and_the_off_answer_removes_the_check()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-toolmiss", "off")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        let owner: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "p", ProjectKind::New, owner.clone())?;
+        core.record(registered.ok_or("registered twice")?.1)?;
+        switch_project_system(&mut core, "p", owner, DEFAULT_SYSTEM)?;
+        let given = given_out_event("p", "U-1", core.events_after(0)).ok_or("no system")?;
+        core.record(given)?;
+        let analysed = |core: &Core| {
+            let checks = system_checks("p", "U-1", core.events_after(0))?;
+            Ok::<_, SystemChecksError>(checks.iter().any(|check| check.id == "static-analysis-gate"))
+        };
+        assert!(analysed(&core)?);
+        record_missing_tools(&mut core, "p", &["bandit".to_owned()]);
+        let waiting = waiting_from_events(core.events_after(0));
+        let title = &waiting.first().ok_or("no notification")?.title;
+        for answer in ["install: bandit", "device card", "set static_analysis to off", "reason"] {
+            assert!(title.contains(answer), "{title}");
+        }
+        let why = "no analyser on this device";
+        declared::set(&mut core, "p", "static_analysis", "off", why, 1).map_err(|e| format!("{e:?}"))?;
+        assert!(!analysed(&core)?);
+        let last = core.events_after(0).last().ok_or("empty journal")?.event();
+        let data = last.data.as_ref().ok_or("no data")?;
+        assert_eq!(last.kind, "declared_setting_changed");
+        assert_eq!(
+            (&data["became"], &data["why"], &data["who"]),
+            (&json!("off"), &json!(why), &json!("owner"))
+        );
         Ok(())
     }
 

@@ -295,13 +295,16 @@ pub(crate) fn record_step_journaled(
             let refused = |error: String| format!("step {} refused: {error}", step.label());
             let checks = skeleton_checks(project, events).map_err(|error| refused(error.to_string()))?;
             let signed = signed_languages(project, events);
-            let (skeleton, failed) = run_skeleton(&files, &env.limiter, &checks, &signed, missing)?;
+            let (skeleton, failed, notes) = run_skeleton(&files, &env.limiter, &checks, &signed, missing)?;
+            let notes: String = notes.iter().map(|note| format!("\n{note}")).collect();
             if !failed.is_empty() {
                 let (ids, problems) = (failed.join(", "), skeleton.problems());
-                return Err(refused(format!("skeleton checks not green: {ids}; {problems:?}")));
+                return Err(refused(format!(
+                    "skeleton checks not green: {ids}; {problems:?}{notes}"
+                )));
             }
-            let mut event =
-                record(Evidence::Skeleton(&skeleton)).map_err(|error| format!("{error}: {:?}", skeleton.problems()))?;
+            let mut event = record(Evidence::Skeleton(&skeleton))
+                .map_err(|error| format!("{error}: {:?}{notes}", skeleton.problems()))?;
             let text = std::fs::read_to_string(files.repo.join(".kapel/template/skeleton.toml"))
                 .map_err(|error| error.to_string())?;
             let derived = derive_gate(&text).map_err(|error| refused(format!("{error:?}")))?;
@@ -796,6 +799,20 @@ decision = { owner = { option = 0 } }"#,
                 Err(error) => assert!(error.contains(expected)),
             }
         }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_refused_skeleton_step_holds_the_output_of_the_failing_part() -> Outcome {
+        use crate::wire_skeleton::tests::commit_skeleton;
+        let mut dir = Dir::new("step-skeleton-output")?;
+        walk(&mut dir, Step::Skeleton)?;
+        // The word is not in the command text, so only the output can hold it.
+        commit_skeleton(&dir.0, ["printf '%s%s\\n' bro ken; exit 1", "true", "true"])?;
+        let error = record_step(&dir.0, &dir.events()?, who(), Step::Skeleton, &env("claude")).err();
+        let error = error.unwrap_or_default();
+        assert!(error.contains("build: red\nbroken"), "{error}");
         Ok(())
     }
 

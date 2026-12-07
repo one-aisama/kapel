@@ -1,7 +1,8 @@
-//! The input box: the typed text, with model, effort and connection on its lower border (R-125).
+//! The input box: the typed text, with model, effort, connection, role and permissions on its lower border (R-125).
 
 use super::Lay;
 use crate::app::App;
+use crate::data::sessions::known;
 use crate::draw::widgets::{put, width};
 use crate::text::t;
 use crate::theme;
@@ -14,7 +15,9 @@ pub fn draw(buf: &mut Buffer, l: &Lay, app: &App) {
     let block = Block::bordered().border_type(BorderType::Rounded);
     block.border_style(theme::faint()).render(r, buf);
     if let Some(s) = app.cur_session() {
-        let label = format!(" {} ({}) · {} ", s.model, s.effort, s.connection);
+        let model = s.model_label();
+        let line = known(&[&model, &s.connection, &s.role, &s.permissions]);
+        let label = if line.is_empty() { line } else { format!(" {line} ") };
         let x = r.right().saturating_sub(width(&label).saturating_add(2));
         if x > r.x + 2 {
             put(buf, x, r.y + 2, &label, theme::dim(), width(&label));
@@ -55,7 +58,9 @@ mod tests {
         let row = |y| -> String { (0..160).map(|x| buf[(x, y)].symbol()).collect() };
         assert!(row(l.input.y + 1).contains("❯ run the tests▏"));
         let s = app.cur_session().expect("session");
-        let label = format!(" {} ({}) · {} ", s.model, s.effort, s.connection);
+        let model = format!("{} ({})", s.model, s.effort);
+        let label = known(&[&model, &s.connection, &s.role, &s.permissions]);
+        assert!(!s.role.is_empty() && !s.permissions.is_empty());
         assert!(!s.model.is_empty() && row(l.input.y + 2).contains(&label));
     }
 }

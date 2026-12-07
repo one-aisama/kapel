@@ -14,6 +14,7 @@ use kapel_runs::local::Limiter;
 use kapel_sessions::Registry;
 use sha2::{Digest, Sha256};
 
+use crate::gatenotice;
 use crate::host::Host;
 use crate::remoteclone::RemoteRepo;
 use crate::stepattempt::Attempt;
@@ -267,11 +268,23 @@ impl StepKeeper {
                 session.refused(step, tip, words, text, project, core.events_after(0));
             }
             Some(Attempt::Refused(text)) => {
+                if step == Step::Skeleton {
+                    tell_skeleton(core, project, &text);
+                }
                 session.refused(step, tip, words, text, project, core.events_after(0));
             }
         }
         Ok(())
     }
+}
+
+/// Tells the owner once that the Skeleton step was refused; the end of `text` holds the failing output.
+fn tell_skeleton(core: &mut Core, project: &str, text: &str) {
+    // The notes with the outputs start on the second line, so only the first one names the problems.
+    let head = text.lines().next().unwrap_or_default();
+    let no_result = head.contains("NoOutcome(") && !head.contains("Red(");
+    let exit = (!no_result).then_some(1);
+    gatenotice::tell(core, project, "skeleton", "Skeleton", exit, text);
 }
 
 #[cfg(test)]
@@ -635,6 +648,40 @@ mod tests {
             .filter(|r| r.event().kind == "structure_updated");
         assert_eq!(updated.count(), 1);
         assert_eq!(keeper.sessions["creation-1"].outbox.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_red_skeleton_is_told_to_the_owner_once() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::wire_skeleton::tests::commit_skeleton;
+        use kapel_project::steplog::step_event;
+        let dir = Dir::new("keeper-skeleton")?;
+        // The word is not in the command text, so only the output can hold it.
+        commit_skeleton(&dir.0, ["printf '%s%s\\n' bro ken; exit 1", "true", "true"])?;
+        let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
+        let mut seeded = kapel_journal::read_all(&dir.0.join("journal.jsonl"))?.events;
+        core.record(seeded.remove(0).event().clone())?;
+        let who = Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        };
+        for step in Step::all().into_iter().take_while(|step| *step != Step::Skeleton) {
+            core.record(step_event("demo", step, who.clone()))?;
+        }
+        let host = Host::new()?;
+        let mut keeper = StepKeeper::new(dir.0.clone(), "claude".into(), Limiter::default());
+        for _ in 0..2 {
+            assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::Skeleton));
+            let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
+            assert_eq!(waiting.len(), 1);
+            assert_eq!(waiting[0].id, "gate/demo/skeleton/Skeleton");
+            let title = &waiting[0].title;
+            assert!(title.starts_with("Gate red: skeleton, step Skeleton\n"), "{title}");
+            assert!(title.contains("broken"), "{title}");
+        }
         Ok(())
     }
 }

@@ -33,7 +33,7 @@ fn message(entry: ConversationEntry) -> Message {
 }
 
 /// The open ask as a question box: its first unanswered question, or the permission request.
-fn question(ask: OpenAsk, given: Option<&Answers>) -> Message {
+pub(super) fn question(ask: OpenAsk, given: Option<&Answers>) -> Message {
     let (text, options) = match unanswered(&ask.questions, given) {
         Some(open) => (open.question.clone(), open.options.clone()),
         None => (
@@ -71,7 +71,7 @@ impl Live {
     }
 
     /// The end of the conversation of the session; `None` when the query fails.
-    fn conversation_page(&self, id: &str) -> Option<Conversation> {
+    pub(super) fn conversation_page(&self, id: &str) -> Option<Conversation> {
         let query = Query::Conversation {
             session: id.to_owned(),
             before: None,
@@ -128,6 +128,22 @@ impl WorkSource for Live {
             Err(Refusal::Said(_)) if !open => Err(Refusal::Finished),
             done => done,
         }
+    }
+
+    fn give_word(&mut self, project: &str, kind: &str, target: &str, yes: bool, text: &str) -> Result<(), Refusal> {
+        // The core takes no empty word: without a text the word is the verdict itself.
+        let said = |verdict: &str| if text.is_empty() { verdict } else { text }.to_owned();
+        let reply = if yes {
+            Reply::Yes { text: said("yes") }
+        } else {
+            Reply::No { reason: said("no") }
+        };
+        self.act_saying(&Action::GiveWord {
+            project: project.to_owned(),
+            kind: kind.to_owned(),
+            target: target.to_owned(),
+            reply,
+        })
     }
 
     fn session_command(&mut self, id: &str, command: &str, args: &str) -> Result<(), Refusal> {
@@ -584,6 +600,31 @@ mod tests {
         assert_eq!(source.answer("1", 0), Err(Refusal::Said(reason)));
         let shown = source.conversation("1").pop();
         assert!(matches!(shown, Some(Message::Question { text, .. }) if text == "one?"));
+    }
+
+    #[test]
+    fn a_word_is_sent_and_a_refusal_gives_the_reason() {
+        let (mut source, sent) = live(Ok(page(0)), Ok(Done { seq: None }));
+        assert_eq!(source.give_word("p", "security_ban", "net", true, ""), Ok(()));
+        assert_eq!(source.give_word("p", "security_ban", "net", false, "wide"), Ok(()));
+        let replies = [
+            Reply::Yes { text: "yes".to_owned() },
+            Reply::No {
+                reason: "wide".to_owned(),
+            },
+        ];
+        let expected = replies.map(|reply| Action::GiveWord {
+            project: "p".to_owned(),
+            kind: "security_ban".to_owned(),
+            target: "net".to_owned(),
+            reply,
+        });
+        assert_eq!(*sent.borrow(), expected);
+        let reason = "no project p".to_owned();
+        let refused = Err(LinkError::Refused { reason: reason.clone() });
+        let (mut source, _) = live(Ok(page(0)), refused);
+        let done = source.give_word("p", "security_ban", "net", true, "");
+        assert_eq!(done, Err(Refusal::Said(reason)));
     }
 
     #[test]
