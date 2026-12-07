@@ -67,6 +67,7 @@ pub mod hostprep;
 mod hotspotsstart;
 pub mod journaled;
 pub mod journalgate;
+mod judgechecks;
 pub mod keyplace;
 mod knownredstart;
 pub mod limiterwait;
