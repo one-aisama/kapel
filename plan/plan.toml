@@ -35467,3 +35467,25 @@ files = ["templates/default-system/checks/release-sbom.sh", "crates/kapel/src/de
 size = 90
 check = "cargo test -p kapel defaultrel"
 what = """release-sbom.sh exits 1 for a project without a lock file, so the owner's yes is refused. Without Cargo.lock, package-lock.json, uv.lock or requirements.txt it must write sbom.json and succeed, with the CycloneDX metadata property kapel:lock = unlocked and a note line. Components: if the folder holds a prepared environment (.venv dist-info folders, node_modules packages), their names and exact versions; else the third-party dependencies the manifest declares (pyproject.toml, package.json, Cargo.toml), names without a version; none declared gives an empty component list. Tests in defaultrel.rs; the existing refusal test changes accordingly."""
+
+# ---------- units added by a sub-center for item P-092: SC-150: a Python project with setup.py or requirements-*.txt is not seen as Python (planner's finding)
+
+[[unit]]
+id = "U-3209"
+item = "P-092"
+title = "Static analysis finds a Python project by every Python manifest (R-158)"
+deps = ["U-3207"]
+files = ["templates/default-system/checks/static_analysis.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 40
+check = "cargo test -p kapel defaultsystem"
+what = """In static_analysis.sh the python stack runs when the root holds pyproject.toml, setup.py, setup.cfg or any requirements*.txt; the nothing-to-analyse note lists them. Tests with the stub bandit for a setup.py-only folder and a requirements-dev.txt-only folder."""
+
+[[unit]]
+id = "U-3210"
+item = "P-092"
+title = "Prepare installs bandit for every Python manifest (R-158)"
+deps = ["U-3209", "U-3153"]
+files = ["crates/kapel-runs/src/local.rs"]
+size = 40
+check = "cargo test -p kapel-runs"
+what = """is_python in kapel-runs local.rs uses the same list as static_analysis.sh (pyproject.toml, setup.py, setup.cfg, any requirements*.txt, regular files only), so bandit is installed for those folders. Test: a setup.py-only folder gets the install with the injected installer, as the existing tests do."""
