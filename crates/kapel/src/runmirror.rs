@@ -65,6 +65,16 @@ impl RunMirror {
                 }
                 return Ok(());
             }
+            // R-134: the run is named in the data only; the envelope has none.
+            "run_cancelled" => {
+                let run = e.data.as_ref().and_then(|data| data.get("run")?.as_u64());
+                if let Some(run) = run
+                    && self.project.as_ref().is_none_or(|own| *own == e.project)
+                {
+                    self.list.cancel(RunId(run));
+                }
+                return Ok(());
+            }
             "device_confirmed" => {
                 self.list.device_back(device);
                 return Ok(());
@@ -91,7 +101,7 @@ impl RunMirror {
                     self.list.enqueue(Run {
                         id,
                         project: ProjectId(e.project.clone()),
-                        kind: named.unwrap_or(RunKind::Short),
+                        kind: named.unwrap_or(RunKind::Long),
                         requirements,
                         enqueued_at: rec.at_ms() / 1000,
                     });
@@ -248,10 +258,47 @@ mod tests {
             let expected = [
                 (RunId(1), RunKind::HoldsOtherWork, windows.clone()),
                 (RunId(2), RunKind::Long, heavy.clone()),
-                (RunId(3), RunKind::Short, Requirements::default()),
+                (RunId(3), RunKind::Long, Requirements::default()),
             ];
             assert_eq!(kept, expected);
         }
+        Ok(())
+    }
+
+    fn cancel(core: &mut Core, project: &str, data: serde_json::Value) -> R {
+        let mut event = crate::recover::program_event(project, "run_cancelled", None);
+        event.data = Some(data);
+        core.record(event)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_cancelled_waiting_run_leaves_the_list_also_after_a_replay() -> R {
+        let mut core = journal("cancelled")?;
+        let pool = kapel_device::Pool::new();
+        record_run_queued(&mut core, "p", RunId(1), "U-1")?;
+        record_run_queued(&mut core, "p", RunId(2), "U-2")?;
+        let mut live = RunMirror::from_events(core.events_after(0), "p");
+        cancel(&mut core, "p", serde_json::json!({}))?;
+        live.follow(&mut core, &pool)?;
+        assert_eq!(live.list.runs().len(), 2);
+        cancel(&mut core, "p", serde_json::json!({"run": 1}))?;
+        live.follow(&mut core, &pool)?;
+        let again = RunMirror::from_events(core.events_after(0), "p");
+        for mirror in [&live, &again] {
+            let waiting: Vec<_> = mirror.list.runs().iter().map(|r| r.id).collect();
+            assert_eq!(waiting, [RunId(2)]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_cancel_of_another_project_does_not_touch_the_list_of_one_project() -> R {
+        let mut core = journal("foreign-cancel")?;
+        record_run_queued(&mut core, "p", RunId(1), "U-1")?;
+        cancel(&mut core, "other", serde_json::json!({"run": 1}))?;
+        let own = RunMirror::from_events(core.events_after(0), "p");
+        assert_eq!(own.list.runs().len(), 1);
         Ok(())
     }
 
