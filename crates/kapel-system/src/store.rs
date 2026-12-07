@@ -83,8 +83,7 @@ impl SystemStore {
     /// Saves a new system and returns its journal record; on error the store is unchanged.
     /// A security guard, check or hook may start switched off only by the owner's word (R-088).
     pub fn create_with(&mut self, system: System, actor: &Actor, author: &Author) -> Result<SystemEvent, StoreError> {
-        let mut counters = system.counters.iter();
-        counters.try_for_each(check_counter).map_err(StoreError::Invalid)?;
+        check_counters(&system).map_err(StoreError::Invalid)?;
         self.save_new(system, actor, author.who())
     }
 
@@ -131,6 +130,11 @@ impl SystemStore {
     pub fn names(&self) -> Vec<&str> {
         self.entries.keys().map(String::as_str).collect()
     }
+}
+
+/// Checks every counter of content that is about to become current (R-090). Replay does not call it.
+pub(crate) fn check_counters(system: &System) -> Result<(), SystemError> {
+    system.counters.iter().try_for_each(check_counter)
 }
 
 /// The id of the first switched off security element or hook.
