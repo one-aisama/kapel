@@ -1,13 +1,10 @@
 //! The center's composition of the units of a plan item, carried out in the journal (R-014, R-031).
 
 use crate::centeranswer::{Part, check_cut};
-use crate::centerapply::{ApplyError, record_decision};
+use crate::centerapply::{ApplyError, record_composed};
 use crate::centercase::{Case, CaseKind};
 use crate::centerplan::with_cuts;
-use crate::plan::record_plan_change;
 use kapel_core::core::Core;
-use kapel_journal::State;
-use kapel_model::Role;
 use kapel_plan::PlanFile;
 use serde_json::json;
 
@@ -34,19 +31,8 @@ pub fn apply_compose(
         return Err(ApplyError::Refused(format!("item {item} is not in the plan")));
     }
     core.batch(|core| {
-        let state = State::from_events(core.events_after(0));
-        let free = |id: &String| !plan.units.iter().any(|u| u.id == *id) && state.status_in(project, id).is_none();
-        let numbered = (1..).map(|n: u32| format!("{item}-{n}"));
-        let ids: Vec<String> = numbered.filter(free).take(units.len()).collect();
-        let data = json!({"outcome": "compose", "ids": ids, "parts": units});
-        record_decision(core, project, session, case, data)?;
-        let parent = [item.to_string()];
-        let why = format!("compose the units of item {item}");
-        for id in &ids {
-            let changed = record_plan_change(core, project, "added", id, &parent, Role::Center, &why, &parent);
-            changed.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
-        }
-        Ok(())
+        let data = json!({"outcome": "compose"});
+        record_composed(core, project, session, plan, case, item, units, data)
     })
 }
 
@@ -57,6 +43,7 @@ mod tests {
     use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_journal::Recorded;
+    use kapel_model::Role;
     use kapel_model::UnitStatus::InList;
     use kapel_plan::{MoveProof, parse_plan};
 

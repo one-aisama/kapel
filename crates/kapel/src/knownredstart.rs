@@ -9,12 +9,18 @@ use crate::skeletonrun::run_logged;
 use crate::unitdirs::main_tip;
 use kapel_core::core::Core;
 use kapel_gate::testoutcome::parse_outcomes;
+use kapel_journal::{Event, Recorded};
 use kapel_model::Role;
 use kapel_model::outcome::RunOutcome;
+use kapel_project::card::ProjectKind;
+use kapel_project::registry::registry;
+use kapel_project::skeleton::{Part, Skeleton, SkeletonProblem};
+use kapel_project::skeletongate::derive_gate;
 use kapel_runs::local::{Limiter, Step};
-use kapel_wire::knownredlog::record_known_red;
+use kapel_wire::knownredlog::{known_red, record_known_red};
 use kapel_wire::plan::plan_change_event;
-use serde_json::json;
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 /// [`record_start`] as the text told after a registration; the project stays registered when its test run fails.
 pub(crate) fn tell_start(core: &mut Core, folder: &Path, limiter: Result<Limiter, String>) -> String {
@@ -94,19 +100,81 @@ fn record_run(core: &mut Core, run: FirstRun) -> Result<String, String> {
         return Err(format!("the test run is {outcome:?} and names no known red"));
     }
     let names: Vec<String> = names.into_iter().collect();
-    record_known_red(core, name, &tip, &names).map_err(|e| format!("{e:?}"))?;
-    for failing in &names {
+    record_names(core, name, &json!(files.plan.wave), &tip, &names)
+}
+
+/// Records `names` as the known red at `tip`, with a plan item for each name that was not known red before.
+fn record_names(core: &mut Core, name: &str, wave: &Value, tip: &str, names: &[String]) -> Result<String, String> {
+    let before = known_red(core.events_after(0), name);
+    record_known_red(core, name, tip, names).map_err(|e| format!("{e:?}"))?;
+    for failing in &before.new_failures(names) {
         let id = format!("known-red-{}", core.next_seq().map_err(|e| format!("{e:?}"))?);
         let parent = ["R-112".to_owned()];
         let mut event = plan_change_event(name, "added", &id, &parent, Role::Program);
         if let Some(data) = &mut event.data {
             data["title"] = json!(format!("Fix known red: {failing}"));
-            data["wave"] = json!(files.plan.wave);
+            data["wave"] = wave.clone();
             data["view"] = json!(false);
         }
         core.record(event).map_err(|e| format!("{e:?}"))?;
     }
     Ok(format!("known red: {}", names.len()))
+}
+
+/// The key of the Skeleton step event that holds what [`record_step_event`] records as known red.
+pub(crate) const STEP_RED: &str = "known_red";
+
+/// For an existing project with no skeleton problem but red tests: when the tests name what fails, under a red or a
+/// green exit, counts the tests part as passed and gives the known red for the step event (R-112).
+pub(crate) fn excuse_tests(
+    files: &ProjectFiles,
+    limiter: &Limiter,
+    events: &[Recorded],
+    skeleton: &mut Skeleton,
+) -> Result<Option<Value>, String> {
+    let existing = registry(events)
+        .iter()
+        .any(|found| found.card.name == files.file.name && found.card.kind == ProjectKind::Existing);
+    let other = |problem: &SkeletonProblem| *problem != SkeletonProblem::Red(Part::Tests);
+    if !existing || skeleton.problems().iter().any(other) {
+        return Ok(None);
+    }
+    let Some(tests) = &mut skeleton.tests else {
+        return Ok(None);
+    };
+    let text = std::fs::read_to_string(files.repo.join(".kapel/template/skeleton.toml")).map_err(|e| e.to_string())?;
+    let derived = derive_gate(&text).map_err(|e| format!("{e:?}"))?;
+    let test = derived.iter().find(|step| step.name == "test").ok_or("no test step")?;
+    let step = Step {
+        name: test.name.clone(),
+        run: test.run.clone(),
+        heavy: test.heavy,
+        timeout_secs: test.timeout,
+    };
+    let branch = &files.file.main_branch;
+    let tip = main_tip(&files.repo, branch).ok_or_else(|| format!("no tip of branch {branch}"))?;
+    // The step keeps only the end of an output, so the tests run again for all their names.
+    let (outcome, log) = run_logged(files, limiter, &tip, "known-red", step)?;
+    let failed = parse_outcomes(&log).into_iter().filter(|(_, pass)| !pass);
+    let names: BTreeSet<String> = failed.map(|(failing, _)| failing).collect();
+    if outcome == RunOutcome::NoResult || names.is_empty() {
+        return Ok(None);
+    }
+    tests.outcome = Some(RunOutcome::Green);
+    Ok(Some(json!({"tip": tip, "names": names, "wave": files.plan.wave})))
+}
+
+/// Records the event of a passed template step, then the known red it holds.
+pub(crate) fn record_step_event(core: &mut Core, event: Event) -> Result<(), String> {
+    let name = event.project.clone();
+    let red = event.data.as_ref().and_then(|data| data.get(STEP_RED).cloned());
+    core.record(event).map_err(|e| format!("{e:?}"))?;
+    let Some(red) = red else {
+        return Ok(());
+    };
+    let tip = red["tip"].as_str().ok_or("the known red has no tip")?;
+    let names = Vec::<String>::deserialize(&red["names"]).map_err(|e| e.to_string())?;
+    record_names(core, &name, &red["wave"], tip, &names).map(drop)
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -115,7 +183,11 @@ mod tests {
     use crate::wire_register::register_in;
     use crate::wire_skeleton::tests::commit_skeleton;
     use crate::wire_steps::tests::Dir;
-    use kapel_project::card::ProjectKind;
+    use crate::wire_steps::{StepEnv, record_step};
+    use kapel_journal::Who;
+    use kapel_project::steplog::step_event;
+    use kapel_project::template::Step as Template;
+    use std::time::Duration;
 
     #[test]
     fn five_failing_tests_give_one_known_red_event_and_five_item_drafts() -> Result<(), Box<dyn std::error::Error>> {
@@ -141,6 +213,54 @@ mod tests {
         for (draft, name) in drafts.iter().zip(["a", "b", "c", "d", "e"]) {
             assert_eq!(draft["parent"], json!(["R-112"]));
             assert_eq!(draft["title"], format!("Fix known red: {name}"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn failing_tests_are_known_red_at_the_skeleton_step_of_an_existing_project_only()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let red = "echo 'test-outcome: a | fail'; exit 1";
+        // A filter hides the exit code of the failing command.
+        let piped = "(echo 'test-outcome: a | fail'; exit 1) | cat";
+        let clean = "echo 'test-outcome: a | pass'";
+        // The tag, the kind, the test command, whether the step passes and whether `a` is then known red.
+        for (tag, kind, tests, passes, recorded) in [
+            ("red", ProjectKind::Existing, red, true, true),
+            ("red-new", ProjectKind::New, red, false, false),
+            ("piped", ProjectKind::Existing, piped, true, true),
+            ("piped-new", ProjectKind::New, piped, true, false),
+            ("clean", ProjectKind::Existing, clean, true, false),
+        ] {
+            let dir = Dir::new(&format!("known-red-step-{tag}"))?;
+            commit_skeleton(&dir.0, ["true", "true", tests])?;
+            let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+            register_in(&mut core, &dir.0, kind)?;
+            let created = json!({"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}});
+            core.record(serde_json::from_value(created)?)?;
+            let who = Who {
+                role: Role::Program,
+                session: None,
+                env: None,
+                model: None,
+            };
+            for step in Template::all().into_iter().take_while(|s| *s != Template::Skeleton) {
+                core.record(step_event("demo", step, who.clone()))?;
+            }
+            let env = StepEnv {
+                claude: "claude".into(),
+                limiter: Limiter::default(),
+                review_timeout: Duration::from_secs(1),
+            };
+            let result = record_step(&dir.0, core.events_after(0), who, Template::Skeleton, &env);
+            assert_eq!(result.is_ok(), passes, "{tag}: {result:?}");
+            if let Ok(event) = result {
+                record_step_event(&mut core, event)?;
+                let known = known_red(core.events_after(0), "demo");
+                assert_eq!(known.new_failures(&["a".to_owned()]).is_empty(), recorded, "{tag}");
+                let drafts = core.events_after(0).iter().filter(|r| r.event().kind == "plan_change");
+                assert_eq!(drafts.count(), usize::from(recorded), "{tag}");
+            }
         }
         Ok(())
     }

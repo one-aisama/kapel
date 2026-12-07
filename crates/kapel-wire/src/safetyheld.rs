@@ -1,8 +1,11 @@
 //! The spots a safety-net hold names in the journal, and the spots a done safety net covers (R-111).
 
 use crate::base::draft_in;
+use crate::declaredvalue::effective_settings;
 use crate::safetynet::SAFETY_NET;
 use kapel_core::core::{Core, CoreError};
+use kapel_env::declared::Value as Declared;
+use kapel_journal::Recorded;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::PlanFile;
 use serde_json::json;
@@ -10,6 +13,16 @@ use std::collections::HashMap;
 
 /// The journal kind of one hot spot that held a unit; the data is `{"spot": path}`.
 pub const SAFETY_NET_HELD: &str = "safety_net_held";
+
+/// True unless the effective setting safety_nets of the project is off; settings that cannot be read
+/// keep the holds.
+pub fn safety_nets_on(events: &[Recorded], project: &str) -> bool {
+    let off = Declared::Text("off".into());
+    effective_settings(events, project).map_or(true, |all| {
+        !all.iter()
+            .any(|e| e.setting.declaration.name == "safety_nets" && e.setting.current == off)
+    })
+}
 
 /// Records `safety_net_held` for each spot that the project has no such event for.
 pub(crate) fn record_spots_held(core: &mut Core, project: &str, unit: &str, spots: &[String]) -> Result<(), CoreError> {

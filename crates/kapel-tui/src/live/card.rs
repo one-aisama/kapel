@@ -141,6 +141,10 @@ impl CardSource for Live {
         Live::mark_not_helped(self, project, check, reason)
     }
 
+    fn report_violation(&mut self, project: &str, rule: &str, place: &str, text: &str) -> Result<(), Refusal> {
+        Live::report_violation(self, project, rule, place, text)
+    }
+
     fn change_view(&mut self, project: &str, text: &str) -> Result<(), Refusal> {
         Live::change_view(self, project, text)
     }

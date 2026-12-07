@@ -18,6 +18,7 @@ use kapel_model::{Role, UnitStatus};
 use kapel_plan::{MoveProof, PlanFile};
 use kapel_reqs::remark::Parent;
 use serde_json::{Value, json};
+use std::fmt;
 
 /// What an executor is told when the center gave up on its question (R-006).
 pub(crate) const NO_ANSWER: &str = "the center gave no answer; decide within your unit or end the turn";
@@ -29,6 +30,14 @@ pub enum ApplyError {
     Refused(String),
     /// A journal or move error.
     Failed(String),
+}
+
+impl fmt::Display for ApplyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(why) | Self::Failed(why) => f.write_str(why),
+        }
+    }
 }
 
 impl From<CoreError> for ApplyError {
@@ -157,20 +166,37 @@ pub(crate) fn apply_correction(
             OwnerItemError::Core(e) => ApplyError::from(e),
             other => ApplyError::Refused(format!("the correction item is refused: {other:?}")),
         })?;
-        let state = State::from_events(core.events_after(0));
-        let free = |id: &String| !plan.units.iter().any(|u| u.id == *id) && state.status_in(project, id).is_none();
-        let numbered = (1..).map(|n: u32| format!("{}-{n}", item.id));
-        let ids: Vec<String> = numbered.filter(free).take(units.len()).collect();
-        let data = json!({"outcome": "compose", "item": item.id, "ids": ids, "parts": units});
-        record_decision(core, project, session, case, data)?;
-        let parent = [item.id.clone()];
-        let why = format!("compose the units of item {}", item.id);
-        for id in &ids {
-            let changed = record_plan_change(core, project, "added", id, &parent, Role::Center, &why, &parent);
-            changed.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
-        }
-        Ok(())
+        let data = json!({"outcome": "compose", "item": item.id});
+        record_composed(core, project, session, plan, case, &item.id, units, data)
     })
+}
+
+/// Gives the composed units of `item` free ids and records them in the decision `data` and as plan changes.
+#[allow(clippy::too_many_arguments, reason = "the parts of one composition")]
+pub(crate) fn record_composed(
+    core: &mut Core,
+    project: &str,
+    session: &str,
+    plan: &PlanFile,
+    case: &Case,
+    item: &str,
+    units: &[Part],
+    mut data: Value,
+) -> Result<(), ApplyError> {
+    let state = State::from_events(core.events_after(0));
+    let free = |id: &String| !plan.units.iter().any(|u| u.id == *id) && state.status_in(project, id).is_none();
+    let numbered = (1..).map(|n: u32| format!("{item}-{n}"));
+    let ids: Vec<String> = numbered.filter(free).take(units.len()).collect();
+    data["ids"] = json!(ids);
+    data["parts"] = json!(units);
+    record_decision(core, project, session, case, data)?;
+    let parent = [item.to_string()];
+    let why = format!("compose the units of item {item}");
+    for id in &ids {
+        let changed = record_plan_change(core, project, "added", id, &parent, Role::Center, &why, &parent);
+        changed.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
+    }
+    Ok(())
 }
 
 /// Records the answer for the session that asked the question of `case`.

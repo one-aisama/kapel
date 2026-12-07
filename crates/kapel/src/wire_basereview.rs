@@ -1,4 +1,4 @@
-//! The project review of the requirements by a reviewer with no tools (R-028, R-109, R-057).
+//! The project reviews of the requirements and of the structure by a reviewer with no tools (R-027, R-028, R-109, R-057).
 
 use crate::claudeargs::claude_flags;
 use crate::connectionstart::apply_choice;
@@ -119,7 +119,7 @@ pub fn review_record_on(
     Ok(record)
 }
 
-/// Like `review_requirements`, and pushes the journal events of the review session onto `journal`:
+/// Puts `ask` to a reviewer like that of `review_requirements`, and pushes the journal events of the review session onto `journal`:
 /// its creation first, its end after the result, also when the run failed or timed out.
 #[allow(clippy::too_many_arguments, reason = "each is one input of the review")]
 pub fn review_journaled(
@@ -129,7 +129,7 @@ pub fn review_journaled(
     project: &str,
     (model, effort): (&str, Effort),
     events: &[Recorded],
-    requirements: &str,
+    ask: &str,
     timeout: Duration,
     journal: &mut Vec<NewEvent>,
 ) -> Result<(bool, String), String> {
@@ -142,13 +142,39 @@ pub fn review_journaled(
     };
     let ended = |data| later("session_result", data);
     journal.push(created.clone());
-    let done = review_requirements(claude, &record, events, requirements, timeout);
+    let done = ask_reviewer(claude, &record, events, ask, timeout);
     journal.push(later("session_init", json!({"session": session, "is_error": false})));
     journal.push(match &done {
         Ok((passed, text)) => ended(json!({"session": session, "is_error": false, "passed": passed, "result": text})),
         Err(error) => ended(json!({"session": session, "is_error": true, "result": error})),
     });
     done
+}
+
+/// What the reviewer of the requirements is asked.
+pub fn requirements_ask(requirements: &str) -> String {
+    format!(
+        "Review these project requirements.\n\
+         {}\n\
+         Judge the requirements as written. Point only at an unclear, contradictory or untestable statement, or at something that is more complex than needed now. \
+         Never ask for new features, new cases, new limits or more detail than the requirements need. \
+         Raise a point only when a builder could not build the requirement as it stands.\n\
+         Answer with the first line exactly 'VERDICT: pass' or 'VERDICT: fail', then the reasons (at most five, each naming its requirement id).\n\n{requirements}",
+        kapel_reqs::assignment::review_conditions()
+    )
+}
+
+/// What the reviewer of the two structure diagrams is asked.
+pub fn structure_ask(requirements: &str, structure: &str) -> String {
+    format!(
+        "Review the two structure diagrams of this project against its requirements.\n\
+         {}\n\
+         Judge the diagrams as written. Point only at a contradiction with the requirements, at a requirement they leave no place for, or at something that is more complex than needed now. \
+         Never ask for new features or more detail than the requirements need.\n\
+         Answer with the first line exactly 'VERDICT: pass' or 'VERDICT: fail', then the reasons (at most five).\n\n\
+         Requirements:\n{requirements}\n\nStructure:\n{structure}",
+        kapel_reqs::assignment::review_conditions()
+    )
 }
 
 /// Asks a fresh reviewer with no tool to judge `requirements`; gives (passed, reasons).
@@ -159,6 +185,16 @@ pub fn review_requirements(
     record: &SessionRecord,
     events: &[Recorded],
     requirements: &str,
+    timeout: Duration,
+) -> Result<(bool, String), String> {
+    ask_reviewer(claude, record, events, &requirements_ask(requirements), timeout)
+}
+
+fn ask_reviewer(
+    claude: &str,
+    record: &SessionRecord,
+    events: &[Recorded],
+    ask: &str,
     timeout: Duration,
 ) -> Result<(bool, String), String> {
     let mut args = claude_flags(record, vec!["--tools".into(), String::new()]);
@@ -186,18 +222,9 @@ pub fn review_requirements(
         let mut session = Session::start_in(program, &args, &[], &[], rule, Some(folder))
             .await
             .map_err(|e| format!("{REVIEWER_FAILED}{e}"))?;
-        let ask = format!(
-            "Review these project requirements.\n\
-             {}\n\
-             Judge the requirements as written. Point only at an unclear, contradictory or untestable statement, or at something that is more complex than needed now. \
-             Never ask for new features, new cases, new limits or more detail than the requirements need. \
-             Raise a point only when a builder could not build the requirement as it stands.\n\
-             Answer with the first line exactly 'VERDICT: pass' or 'VERDICT: fail', then the reasons (at most five, each naming its requirement id).\n\n{requirements}",
-            kapel_reqs::assignment::review_conditions()
-        );
         let run = async {
             session
-                .send_user_message(&ask)
+                .send_user_message(ask)
                 .await
                 .map_err(|e| format!("{REVIEWER_FAILED}{e}"))?;
             result_text(&mut session).await

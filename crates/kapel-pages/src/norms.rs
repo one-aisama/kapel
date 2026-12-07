@@ -70,7 +70,7 @@ pub fn marked(
     let Some(name) = current_system(project, events) else {
         return Ok((Vec::new(), Vec::new()));
     };
-    let store = systems_from_journal(events).map_err(|e| Refusal::Refused(format!("{e:?}")))?;
+    let store = systems_from_journal(events).map_err(|e| Refusal::Refused(e.to_string()))?;
     let Some(entry) = store.get(&name) else {
         return Err(Refusal::Refused(format!("no system {name}")));
     };

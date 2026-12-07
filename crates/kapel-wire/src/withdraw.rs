@@ -1,7 +1,7 @@
 //! Withdraws a unit: cancels its runs, leaves the merge queue, records the branch close and the move to Dropped (R-047, R-044, R-099).
 
 use crate::base::draft_in;
-use crate::status::{MoveRecordError, record_move_in, status_event_in};
+use crate::status::{MoveRecordError, move_words, record_move_in, status_event_in};
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::State;
 use kapel_merge::queue::Queue;
@@ -10,6 +10,7 @@ use kapel_plan::{MoveProof, WithdrawError, WithdrawFacts, WithdrawPlan, plan_wit
 use kapel_runs::list::RunList;
 use kapel_runs::run::RunId;
 use serde_json::json;
+use std::fmt;
 
 /// Why a withdraw plan could not be applied.
 #[derive(Debug)]
@@ -21,6 +22,18 @@ pub enum WithdrawApplyError {
     Plan(WithdrawError),
     /// The move to Dropped was refused or not recorded.
     Move(MoveRecordError),
+}
+
+impl fmt::Display for WithdrawApplyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BadRunId(id) => write!(f, "the run number {id} is not a number"),
+            Self::Core(e) => e.fmt(f),
+            Self::Plan(WithdrawError::ReasonRequired) => f.write_str("a reason is needed"),
+            Self::Plan(WithdrawError::Move(e)) => f.write_str(&move_words(*e)),
+            Self::Move(e) => e.fmt(f),
+        }
+    }
 }
 
 impl From<CoreError> for WithdrawApplyError {

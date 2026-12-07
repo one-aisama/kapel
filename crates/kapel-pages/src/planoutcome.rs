@@ -71,7 +71,7 @@ pub fn give(
         None,
         Some(change),
     );
-    let word = recorder.map_err(|e| refused(format!("{e:?}")))?;
+    let word = recorder.map_err(|e| refused(e.to_string()))?;
     let ask = OutcomeAsk {
         item,
         outcome,
@@ -84,7 +84,7 @@ pub fn give(
     })
     .map_err(|e| match e {
         Failed::Outcome(ItemOutcomeError::Core(e)) | Failed::Core(e) => Refusal::Unavailable(e.to_string()),
-        Failed::Outcome(e) => refused(format!("{e:?}")),
+        Failed::Outcome(e) => refused(e.to_string()),
     })?;
     Ok(Done {
         seq: core.events_after(0).last().map(|r| r.event().seq),
@@ -147,6 +147,8 @@ mod tests {
             assert!(matches!(answer, Err(Refusal::Refused(_))), "{answer:?}");
             assert_eq!(core.events_after(0).len(), before);
         }
+        let untitled = give(&mut core, &plan, "p", "U-1", "override", "why", None, 1);
+        assert!(matches!(&untitled, Err(Refusal::Refused(why)) if why == "an override needs a new title"));
         let done = give(&mut core, &plan, "p", "U-1", "defer", "later", None, 2).map_err(|e| format!("{e:?}"))?;
         let data = last(&core, "item_outcome").ok_or("no outcome")?;
         assert_eq!(

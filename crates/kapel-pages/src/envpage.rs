@@ -11,7 +11,7 @@ use kapel_wire::systemword::systems_from_journal;
 pub fn section(events: &[Recorded], project: &str, live: &mut impl Live) -> EnvironmentSection {
     let system = current_system(project, events);
     let store = systems_from_journal(events);
-    let systems_unreadable = store.as_ref().err().map(|error| format!("{error:?}"));
+    let systems_unreadable = store.as_ref().err().map(|error| error.to_string());
     let entry = store.as_ref().ok().zip(system.as_deref());
     let entry = entry.and_then(|(store, name)| store.get(name));
     EnvironmentSection {
@@ -154,7 +154,7 @@ mod tests {
         put(&mut core, "system_created", "center", json!({"system": "web"}))?;
         let reason = systems_from_journal(core.events_after(0))
             .err()
-            .map(|error| format!("{error:?}"));
+            .map(|error| error.to_string());
         assert!(reason.is_some());
         let rest = EnvironmentSection {
             system: Some("web".into()),

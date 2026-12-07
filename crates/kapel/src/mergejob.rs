@@ -86,12 +86,15 @@ pub struct Ran {
 }
 
 /// How a checked merge was settled: the signals for the build loop, a merge to run again on the
-/// moved main branch, why the unit is held, or that it left the queue while the merge ran.
+/// moved main branch, why the unit is held, what in the checkout of main stopped the move, or that
+/// it left the queue while the merge ran.
 #[derive(Debug)]
 pub enum Settled {
     Signals(Vec<Signal>),
     Retry(String),
     Held(String),
+    /// The refusal and the files of the checkout of main that stopped the move (R-041).
+    Dirty(String, Vec<String>),
     /// Nothing is recorded and the unit is not held: it merges after it enters the queue again (R-134).
     Left,
 }
@@ -355,6 +358,7 @@ fn settled(
         Err(error @ MergeRunError::MainMoved) => Ok(Settled::Retry(error.to_string())),
         Err(MergeRunError::JournalFault(why)) => Ok(Settled::Retry(why)),
         Err(MergeRunError::Admit(MergeAdmitError::LeftQueue(_))) => Ok(Settled::Left),
+        Err(ref error @ MergeRunError::DirtyMain(ref files)) => Ok(Settled::Dirty(error.to_string(), files.clone())),
         Err(error) => Err(error.to_string()),
     }
 }

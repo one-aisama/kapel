@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.10"
 kapel-gate = { path = "../kapel-gate" }
 kapel-journal = { path = "../kapel-journal" }
 kapel-model = { path = "../kapel-model" }

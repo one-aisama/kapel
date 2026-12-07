@@ -16,6 +16,7 @@ use kapel_env::declared::Value;
 use kapel_env::declaredchange::Refusal;
 use kapel_env::rulefollowup::{Checkability, FollowUp, RULE_CLARIFIED, follow_up};
 use kapel_env::violation::{FoundBy, RULE_VIOLATED, Violation};
+use kapel_journal::Recorded;
 use kapel_metrics::kind::CHECK_MARKED;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
@@ -147,6 +148,41 @@ fn mark_once(core: &mut Core, project: &str, cause: u64, mark: &NotHelped) -> Re
     })
 }
 
+/// The ids of the rules of the project's system and of its own `code_rules` files.
+pub(crate) fn system_rules(events: &[Recorded], project: &str) -> Result<Vec<String>, ApplyError> {
+    let store = systems_from_journal(events).map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
+    let entry = current_system(project, events).and_then(|name| store.get(&name));
+    let mut known: Vec<String> = entry.map_or_else(Vec::new, |entry| {
+        let system = entry.system();
+        let elements = system.package.elements.iter().filter(|e| e.kind == ElementKind::Rule);
+        let parts = system.rules.iter().map(|part| part.id.clone());
+        parts.chain(elements.map(|e| e.id.clone())).collect()
+    });
+    let own = events
+        .iter()
+        .rev()
+        .map(|r| r.event())
+        .find(|e| e.project == project && e.kind == PROJECT_CODE_RULES);
+    let ids = own.and_then(|e| e.data.as_ref()?["ids"].as_array());
+    known.extend(
+        ids.into_iter()
+            .flatten()
+            .filter_map(|id| id.as_str().map(str::to_owned)),
+    );
+    Ok(known)
+}
+
+/// Whether this finder already recorded a violation of the rule at the place.
+pub(crate) fn already_recorded(events: &[Recorded], project: &str, rule: &str, place: &str, by: FoundBy) -> bool {
+    events.iter().map(|r| r.event()).any(|e| {
+        e.kind == RULE_VIOLATED
+            && e.project == project
+            && e.data
+                .as_ref()
+                .is_some_and(|d| d["rule"] == rule && d["place"] == place && d["found_by"] == by.name())
+    })
+}
+
 fn violated_once(core: &mut Core, project: &str, plan: &PlanFile, found: &Violated) -> Result<(), ApplyError> {
     let Violated {
         rule,
@@ -156,36 +192,14 @@ fn violated_once(core: &mut Core, project: &str, plan: &PlanFile, found: &Violat
         reason,
     } = found;
     let events = core.events_after(0);
-    let store = systems_from_journal(events).map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
-    let entry = current_system(project, events).and_then(|name| store.get(&name));
-    let mut known: Vec<&str> = entry.map_or_else(Vec::new, |entry| {
-        let system = entry.system();
-        let elements = system.package.elements.iter().filter(|e| e.kind == ElementKind::Rule);
-        let parts = system.rules.iter().map(|part| part.id.as_str());
-        parts.chain(elements.map(|e| e.id.as_str())).collect()
-    });
-    let own = events
-        .iter()
-        .rev()
-        .map(|r| r.event())
-        .find(|e| e.project == project && e.kind == PROJECT_CODE_RULES);
-    let ids = own.and_then(|e| e.data.as_ref()?["ids"].as_array());
-    known.extend(ids.into_iter().flatten().filter_map(|id| id.as_str()));
-    if !known.contains(&rule.as_str()) {
+    let known = system_rules(events, project)?;
+    if !known.contains(rule) {
         let why = format!("unknown rule `{rule}`; the known ids are: {}", known.join(", "));
         return Err(ApplyError::Refused(why));
     }
     let violation = Violation::new(rule, place, who, FoundBy::CenterAnalysis)
         .map_err(|e| ApplyError::Refused(format!("the violation of `{rule}`: {e}")))?;
-    let recorded = events.iter().map(|r| r.event()).any(|e| {
-        e.kind == RULE_VIOLATED
-            && e.project == project
-            && e.data.as_ref().is_some_and(|d| {
-                d["rule"] == rule.as_str()
-                    && d["place"] == place.as_str()
-                    && d["found_by"] == FoundBy::CenterAnalysis.name()
-            })
-    });
+    let recorded = already_recorded(events, project, rule, place, FoundBy::CenterAnalysis);
     let told = clarified.as_ref().is_some_and(|text| {
         events.iter().map(|r| r.event()).any(|e| {
             e.kind == RULE_CLARIFIED
@@ -223,7 +237,7 @@ fn violated_once(core: &mut Core, project: &str, plan: &PlanFile, found: &Violat
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::centeranswer::ANSWER_FORMAT;
     use crate::centergap::split_lines;
@@ -241,7 +255,7 @@ mod tests {
     use kapel_project::registry::registration_event;
     use kapel_system::record::Author;
 
-    type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+    pub(crate) type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     fn declared(name: &str, class: Class) -> Element {
         let text = format!(
@@ -256,7 +270,7 @@ mod tests {
         }
     }
 
-    fn project(name: &str) -> R<(TestDir, Core)> {
+    pub(crate) fn project(name: &str) -> R<(TestDir, Core)> {
         let dir = TestDir::new("centeracts", name)?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let who = |role| Who {

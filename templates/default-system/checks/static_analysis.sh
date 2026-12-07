@@ -1,6 +1,6 @@
 #kapel setting: static_analysis
 # Finds the stacks of the folder it runs in by their files and runs a static security analysis for each.
-# Rust is analysed with clippy, Python with bandit and TypeScript with the project's own eslint.
+# Rust is analysed with clippy, Python with bandit and TypeScript with eslint.
 found=0
 missing=0
 # Notes a stack whose analyser is missing, not a finding; the argument is the tool name.
@@ -18,14 +18,26 @@ python_stack() {
   [ $? -eq 0 ] || found=1
 }
 typescript_stack() {
-  if [ ! -x node_modules/.bin/eslint ]; then
-    no_analyser eslint
-    return
+  # The project's own eslint comes first, else the prepared one of KAPEL_ESLINT.
+  local eslint=node_modules/.bin/eslint config=()
+  if [ ! -x "$eslint" ]; then
+    eslint=$KAPEL_ESLINT
+    if [ -z "$eslint" ] || [ ! -x "$eslint" ]; then
+      no_analyser eslint
+      return
+    fi
+    # The default config is for a project that has none of its own.
+    compgen -G 'eslint.config.*' >/dev/null || compgen -G '.eslintrc*' >/dev/null ||
+      config=(--config "$KAPEL_ESLINT_CONFIG")
   fi
   local out
-  out=$(node_modules/.bin/eslint . -f unix 2>&1)
+  # stylish is a formatter that every eslint release has built in; unix left the core in eslint 9.
+  out=$("$eslint" . "${config[@]}" --no-color -f stylish 2>&1)
   local code=$?
-  printf '%s\n' "$out" | sed -nE 's/ \[[^]]*\]$//; s/^([^:[:space:]]+):([0-9]+):[0-9]+: (.*)$/finding: \1:\2 | \3/p'
+  # A file name stands on its own line, above the indented rows of its findings.
+  printf '%s\n' "${out//"$PWD/"/}" | sed -nE -e '/^[^[:space:]]/{' -e h -e d -e '}' \
+    -e 's/^ +([0-9]+):[0-9]+ +(error|warning) +(.*)$/\1 \3/' -e t\ row -e d -e :row \
+    -e 's/  +[^ ]+$//' -e G -e 's/^([0-9]+) (.*)\n(.*)$/finding: \3:\1 | \2/p'
   [ "$code" -eq 0 ] || found=1
 }
 rust_stack() {
@@ -41,6 +53,11 @@ rust_stack() {
   printf '%s\n' "$out" | sed -nE 's/^([^:[:space:]]+):([0-9]+):[0-9]+: (.*)$/finding: \1:\2 | \3/p'
   [ "$code" -eq 0 ] || found=1
 }
+if [ ! -f Cargo.toml ] && [ ! -f pyproject.toml ] && [ ! -f requirements.txt ] && [ ! -f package.json ]; then
+  echo 'note: nothing to analyse: no Cargo.toml, pyproject.toml, requirements.txt or package.json'
+  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse" >>"$KAPEL_TOOL_REPORT"
+  exit 69
+fi
 [ -f Cargo.toml ] && rust_stack
 if [ -f pyproject.toml ] || [ -f requirements.txt ]; then python_stack; fi
 [ -f package.json ] && typescript_stack

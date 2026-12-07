@@ -26,7 +26,8 @@ use serde_json::json;
 use std::path::Path;
 use std::process::Command;
 
-const TESTS_STEP: &str = "weakened tests";
+/// The name of the weakened-tests step, the one a review of weakened tests opens.
+pub const TESTS_STEP: &str = "weakened tests";
 const TYPES_STEP: &str = "weakened types";
 /// The journal kind of the separate review of weakened tests.
 const REVIEW_KIND: &str = "weakening_review";
@@ -202,6 +203,17 @@ pub fn requirements_at(repo: &Path, base: &str) -> String {
         .and_then(|text| toml::from_str::<RequirementsPath>(&text).ok());
     let path = declared.and_then(|d| d.requirements);
     show(path.as_deref().unwrap_or("docs/requirements.md")).unwrap_or_default()
+}
+
+/// True when an old or new changed path has a source extension of the languages or one of a test mark.
+pub fn touches_code(diff: &[FileDiff], languages: &[LanguageSigns], marks: &[TestMarkSpec]) -> bool {
+    let sources = languages.iter().flat_map(|l| &l.extensions);
+    let extensions: Vec<&String> = sources.chain(marks.iter().flat_map(|m| &m.extensions)).collect();
+    let mut paths = diff.iter().flat_map(|f| [&f.old_path, &f.new_path]).flatten();
+    paths.any(|path| {
+        path.rsplit_once('.')
+            .is_some_and(|(_, ext)| extensions.iter().any(|x| *x == ext))
+    })
 }
 
 /// The finding of every parent requirement that no added text of any mark's files names (R-149).

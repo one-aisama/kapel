@@ -1,7 +1,7 @@
 name = "req_wording_language"
 group = "requirements"
 domain = "words"
-default = ["english"]
+default = ["project"]
 reason = "the requirements are written in one language so that every reader and check reads the same text"
 norm = "iso-iec-29148"
 clause = "5.2.7"

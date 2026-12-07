@@ -54,6 +54,10 @@ done
 const SETUP: &str = r#"printf '%s' "$1" > ../bin/claude && chmod +x ../bin/claude && git init -q -b main &&
     git add -A && git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start"#;
 
+/// A stack with nothing to find, so the analysis of the default system has something to read.
+const STACK: &str = r#"mkdir -p node_modules/.bin && echo '{}' > package.json &&
+    echo '#!/bin/sh' > node_modules/.bin/eslint && chmod +x node_modules/.bin/eslint"#;
+
 /// The served program and its temp folder; both go away also after a failed assert.
 struct Served(Option<Child>, PathBuf);
 
@@ -121,7 +125,9 @@ fn the_attempt_and_run_pages_show_the_running_test_of_a_unit_and_then_the_outcom
         std::fs::write(dir.join(file), text)?;
     }
     let mut setup = Command::new("sh");
-    setup.args(["-c", SETUP, "sh", CLAUDE]).current_dir(&repo);
+    setup
+        .args(["-c", &format!("{STACK} && {SETUP}"), "sh", CLAUDE])
+        .current_dir(&repo);
     assert!(setup.status()?.success());
 
     let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));

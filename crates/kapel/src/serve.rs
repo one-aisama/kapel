@@ -27,6 +27,7 @@ use crate::remoteserve::{Places, desk_alive, remote_driver, wire};
 use crate::remover::Remover;
 use crate::serving::Serving;
 use crate::stepkeeper::StepKeeper;
+use crate::windowdevice::WindowDevices;
 use crate::wire_devices::local_device_added;
 use crate::wire_register::{record_default_system, register_event};
 use kapel_core::core::Core;
@@ -107,19 +108,23 @@ pub(crate) fn pages_built<'a>(
     if let Some(claude) = local_check {
         live = live.with_local_check(claude, config_text.to_string());
     }
+    live.window = WindowDevices::from_env(&|name| std::env::var(name).ok());
     Ok(Box::new(Backend::new(
         live.with_newcomer(newcomer(serving.clone(), builds)),
     )))
 }
 
-/// The live facts of the drivers; `config_text` names the ssh devices when there is no driver.
+/// The live facts of the drivers; `config_text` gives the run limiter, and the ssh devices when there is no driver.
 fn live<'a>(drivers: impl IntoIterator<Item = &'a Driver>, config_text: &str) -> Result<HostLive, String> {
+    let limiter = kapel_runs::local::parse_limiter(config_text).map_err(named("the limiter of the local config"))?;
     let mut hosted = drivers.into_iter().filter_map(|driver| Some((driver, driver.host()?)));
     let Some((driver, host)) = hosted.next() else {
         let devices = parse_ssh_devices(config_text).map_err(named("the ssh devices of the local config"))?;
-        return Ok(HostLive::new(Arc::new(Host::new()?)).with_ssh_devices(devices));
+        let live = HostLive::new(Arc::new(Host::new()?)).with_limiter(limiter);
+        return Ok(live.with_ssh_devices(devices));
     };
-    let mut live = HostLive::new(host).with_ssh_devices(driver.ssh_devices().to_vec());
+    let live = HostLive::new(host).with_limiter(limiter);
+    let mut live = live.with_ssh_devices(driver.ssh_devices().to_vec());
     if let Some(loads) = driver.measured_loads() {
         live = live.with_loads(loads);
     }
@@ -265,6 +270,7 @@ impl Newcomers {
     pub fn tick(&mut self, core: &mut Core, served: &[Driver]) -> Vec<Driver> {
         let config = self.config.as_deref();
         crate::wire_register::apply_requests(core, &mut self.handled, config, &mut self.known_red);
+        self.hot_spots.config.clone_from(&self.config);
         self.hot_spots.tick(core);
         let count = registered(core.events_after(0));
         if count == std::mem::replace(&mut self.projects, count) {
