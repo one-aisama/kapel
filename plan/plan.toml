@@ -33895,3 +33895,35 @@ files = ["templates/default-system/norms/nist-sp-800-218.toml", "templates/defau
 size = 50
 check = "cargo test -p kapel defaultsystem"
 what = """The Norms page says 'text only' and 'held by checks 0' while checks run, because the clauses of templates/default-system/norms do not name the check elements (ids in kapel defaultsystem.rs and defaultrel.rs). Name them: nist-sp-800-218 PW.4.4 and RV.1.2 the dependency audit checks, PW.5.1 the secret search checks (keep sec-secrets), PW.7.2 the static analysis check, reproducible-build the locked-build check, wcag the ui accessibility check. Test that fails before: with default settings the security group counts clauses held by checks and every element a clause names exists."""
+
+# ---------- units added by a sub-center for item P-066: Center item for SC-148 from the second live window check: a no to a release makes no work item; a correction goes through the center
+
+[[unit]]
+id = "U-3066"
+item = "P-066"
+title = "A declined version is a case of the center, closed by an answer when nothing is to correct"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centeranswer.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-081. New case kind `declined_version`: one open case per journal event `version_declined` (data version, reason) of the project, with the case unit `version:<number>`; a decision or a give-up on it closes it as for the other cases without a unit. Its prompt gives the version and the owner's reason and says: the owner said no to this version; decide whether something is to be corrected. This case accepts `answer` (the text says why nothing is changed) and records the decision. Say so in ANSWER_FORMAT. Nothing records `version_declined` yet; test with a hand-written event."""
+
+[[unit]]
+id = "U-3067"
+item = "P-066"
+title = "The center composes the correction of a declined version as a plan item with the version as parent"
+deps = ["U-3066"]
+files = ["crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centeranswer.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-081. The `declined_version` case also accepts `compose`: in one batch the program adds the plan item `fix-<number>` (title `Correct version <number>`, parent the version, view true, through `owneritems::record_owner_item`, role center) and the composed units under it, with the same checks of the units as for an uncomposed item; a refused unit records nothing. Say in ANSWER_FORMAT that this case accepts compose or answer. Test that the effective plan has the item with parent `version:<number>` and its units."""
+
+[[unit]]
+id = "U-3068"
+item = "P-066"
+title = "An owner no to a release records the word and creates no work item"
+deps = ["U-3067", "U-3038"]
+files = ["crates/kapel-wire/src/versionanswer.rs", "crates/kapel/src/wire_versions.rs", "crates/kapel/tests/owner_remark.rs"]
+size = 90
+check = "cargo test -p kapel-wire -p kapel"
+what = """R-081, R-082. Where `answer_version` now adds the correction item, it adds no plan item: it records the event `version_declined` (data version, reason; role program), once per owner word, and answers `Declined { version, reason }` instead of `Corrected`. The version stays where it is. The owner's sentence says the no is recorded and the center decides on a correction. Rollback and missing-setting paths are unchanged. Update the tests that expected the item (the versionanswer tests and owner_remark.rs: only the remark item is in the plan, and the declined event holds the reason)."""
