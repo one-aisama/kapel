@@ -36559,3 +36559,155 @@ files = ["crates/kapel/src/rollbackjob.rs", "crates/kapel-wire/src/centercase.rs
 size = 70
 check = "cargo test -p kapel rollbackjob"
 what = """R-079, R-041. In crates/kapel/src/rollbackjob.rs settle_rollback: when the rolled-back unit is itself a fix (its id is the data.fix of an earlier fix_unit_needed of the project, or that id plus a dash is a prefix of it), record unit_rolled_back as today but NOT fix_unit_needed, so no automatic fix of a fix is planned and the rolled_back case of crates/kapel-wire/src/centercase.rs opens for the center (a rolled-back unit without a later fix_unit_needed is a case). A first rollback of a plain unit still records fix_unit_needed. Tests, first red: after the first revert the fix is planned; after a revert of that fix no fix_unit_needed is recorded and centercase gives a rolled_back case for the fix unit."""
+
+# ---------- units added by a sub-center for item P-094: SC-161: gate notifications are never withdrawn (planner message, decision Planning pass 8 item 1)
+
+[[unit]]
+id = "U-3310"
+item = "P-094"
+title = "A unit's gate notifications are withdrawn once its gate passes, or it is merged or dropped"
+deps = ["U-3270"]
+files = ["crates/kapel/src/gatenotice.rs", "crates/kapel/src/feed.rs"]
+size = 90
+check = "cargo test -p kapel gatenotice"
+what = """Add a function in gatenotice.rs (for example withdraw_cleared(core, project)): every waiting owner item whose id starts with gate/<project>/<unit>/ (unit is not skeleton) is withdrawn with kapel_wire::inbox::record_withdrawal (reason: the gate of the unit passed, or the unit is merged, or the unit is dropped) when, after the item was added, the unit has a green gate_result or its status is done or dropped. Call it each turn from feed.rs right after self.findings.record, the way drive.rs withdraw_plan_notices works. A withdrawn id is not raised again by raise; a new failure has a new id. Test first (must fail before): a red notice of one unit, then a green gate_result of it, leaves no waiting gate item of it; a red notice of another unit with no later green stays waiting."""
+
+[[unit]]
+id = "U-3311"
+item = "P-094"
+title = "The Skeleton step's gate notifications are withdrawn once the step is done"
+deps = ["U-3310"]
+files = ["crates/kapel/src/gatenotice.rs"]
+size = 40
+check = "cargo test -p kapel gatenotice"
+what = """The same withdrawal function also withdraws waiting gate/<project>/skeleton/ owner items once project_step_done with the skeleton step is recorded for the project. Test first."""
+
+# ---------- units added by a sub-center for item P-099: SC-157: sessions on an ssh device get the prepared dependencies (planning pass 2, item 1)
+
+[[unit]]
+id = "U-3312"
+item = "P-099"
+title = "The remote prepare installs the dependencies for a session folder on the device"
+deps = ["U-3155", "U-3156"]
+files = ["crates/kapel/src/remotedeps.rs"]
+size = 70
+check = "cargo test -p kapel remotedeps"
+what = """R-077, R-057. In remotedeps.rs (U-3155, U-3156) add a function that installs, or reuses by fingerprint, the project's Python and npm dependencies in the project store on the device for the unit folder of a session, off the core's turn, and returns the environment words of a session: PATH with <venv>/bin first, VIRTUAL_ENV, UV_PROJECT_ENVIRONMENT=<venv>, UV_NO_SYNC=1; for node_modules a COPY into <folder>/node_modules (only when nothing is there), a node_modules line in <folder>/.git/info/exclude, and <folder>/node_modules/.bin on PATH, as sessiondeps.rs does locally. Nothing declared gives no words. Tests with the stand-in ssh."""
+
+[[unit]]
+id = "U-3313"
+item = "P-099"
+title = "Executor and reviewer sessions on a remote Linux device start with the project's prepared dependencies"
+deps = ["U-3312", "U-3161"]
+files = ["crates/kapel/src/remotelaunch.rs", "crates/kapel/src/remoteharness.rs"]
+size = 90
+check = "cargo test -p kapel remotelaunch"
+what = """R-077, R-057. The Linux branch of launch_remote calls the session-folder install of the previous unit, and linux_launch_keyed puts the environment words as exports before `exec claude`, values quoted with quote_sh. A failed install does not stop the session: it starts as today and the reason goes to the core's error output (as U-3161 does locally). Test with the stand-in ssh: the launch script holds the venv PATH and VIRTUAL_ENV. Windows devices are not part of this unit."""
+
+# ---------- units added by a sub-center for item P-095: SC-156: center added from planning pass 9 (2): give-out refuses a check the core cannot start
+
+[[unit]]
+id = "U-3314"
+item = "P-095"
+title = "Give-out refuses a check the core cannot start"
+deps = []
+files = ["crates/kapel-plan/src/giveout.rs", "crates/kapel-wire/src/giveout.rs"]
+size = 50
+check = "cargo test -p kapel-wire giveout"
+what = """Give-out refuses a unit whose check the core cannot start, with the fixed condition `check` and the reason from the startable test of checkcmd; the give_out_refused case then takes it to the center. Today giveout.rs only tests that the check is not blank, so a plan edited after the Plan step can give out a prose check or a command the device lacks, and the unit check is red every round until the counter reaches the center. Write a test that fails before the change."""
+
+# ---------- units added by a sub-center for item P-099: SC-157: Windows gate without dependencies gives no result (planning pass 10, point 2)
+
+[[unit]]
+id = "U-3315"
+item = "P-099"
+title = "A Windows gate of a project with declared dependencies has no result with the reason"
+deps = ["U-3313"]
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel/src/remoterun.rs"]
+size = 60
+check = "cargo test -p kapel-runs -p kapel"
+what = """R-110. Until a Windows prepare exists, a Windows gate step of a project with declared dependencies (a Python manifest or package.json) gives no result with the reason 'project dependencies are not installed on Windows', never red. Local gate: where local.rs prepares dependencies only on Linux; a remote Windows gate: remoterun.rs. A Windows prepare like the Linux one is later, not now. Write a test that fails before the fix."""
+
+# ---------- units added by a sub-center for item P-094: SC-161: center decisions Planning pass 10 points 1 and 4
+
+[[unit]]
+id = "U-3316"
+item = "P-094"
+title = "A red unit gate step raises no owner item"
+deps = ["U-3311"]
+files = ["crates/kapel/src/gatenotice.rs", "crates/kapel/src/findingsjournal.rs"]
+size = 40
+check = "cargo test -p kapel gatenotice"
+what = """In gatenotice.rs tell (called from findingsjournal.rs) a red unit gate step raises no owner item: it is a center case only. Keep the items of the Skeleton step gate and of a no-result whose cause only the owner can fix (missing tool, limiter busy over 30 minutes, device, dirty checkout). Test first (must fail before): a red unit step raises no item; a Skeleton red step and a missing-tool no-result still raise theirs."""
+
+[[unit]]
+id = "U-3317"
+item = "P-094"
+title = "A newer release version withdraws the older waiting release items"
+deps = []
+files = ["crates/kapel-wire/src/versions.rs"]
+size = 50
+check = "cargo test -p kapel-wire versions"
+what = """In versions.rs, where the release item version-<project>-<version> is raised, withdraw every older waiting release item of the same project with record_withdrawal, reason: superseded by <newer version>. Test first (must fail before): two versions raised in turn leave only the newer waiting."""
+
+# ---------- units added by a sub-center for item P-092: SC-150: planning pass 10, point 3: the default system ships the mutation commands per stack
+
+[[unit]]
+id = "U-3318"
+item = "P-092"
+title = "Mutation candidates script for Rust in the default system"
+deps = []
+files = ["templates/default-system/mutants/rust_candidates.sh", "crates/kapel/src/defaultmutants.rs", "crates/kapel/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel defaultmutants"
+what = """New template templates/default-system/mutants/rust_candidates.sh and a new module defaultmutants.rs in kapel (include_str, registered in lib.rs, no other file). The script prints one path:line:change per proposed mutant of the Rust folder it runs in (from cargo mutants --list, one line per mutant, path relative to the folder); when cargo-mutants is missing it prints a note, appends missing-tool: cargo-mutants to the file in KAPEL_TOOL_REPORT and exits 69, like licence_check.sh. Tests with a fake cargo, as defaultlicence.rs does: the listed mutants become path:line:change lines; a missing tool gives exit 69 and the report line. Tests fail before the fix."""
+
+[[unit]]
+id = "U-3319"
+item = "P-092"
+title = "Mutation coverage script for Rust in the default system"
+deps = ["U-3318"]
+files = ["templates/default-system/mutants/rust_coverage.sh", "crates/kapel/src/defaultmutants.rs"]
+size = 80
+check = "cargo test -p kapel defaultmutants"
+what = """New template templates/default-system/mutants/rust_coverage.sh, included and tested in defaultmutants.rs. It prints one path:line per covered line of the Rust folder (from cargo llvm-cov lcov output, lines with a hit count above 0, paths relative to the folder); when cargo-llvm-cov is missing it notes it, appends missing-tool: cargo-llvm-cov to the file in KAPEL_TOOL_REPORT and exits 69. Tests with a fake cargo: covered lines only, relative paths; a missing tool gives exit 69 and the report line."""
+
+[[unit]]
+id = "U-3320"
+item = "P-092"
+title = "Mutation judge script for Rust in the default system"
+deps = ["U-3319"]
+files = ["templates/default-system/mutants/rust_run.sh", "crates/kapel/src/defaultmutants.rs"]
+size = 80
+check = "cargo test -p kapel defaultmutants"
+what = """New template templates/default-system/mutants/rust_run.sh, included and tested in defaultmutants.rs. It judges the one mutant given in KAPEL_MUTANT_PATH, KAPEL_MUTANT_LINE and KAPEL_MUTANT_CHANGE by running cargo mutants limited to that file and line, and exits non-zero when the tests caught it (killed) and 0 when it survived; a missing cargo-mutants gives exit 69 with the report line as the other scripts. If cargo mutants cannot be limited to one line, limit it to the one mutant by its listed description; if it cannot be limited at all, stop and say so. Tests with a fake cargo: killed gives non-zero, survived gives 0, missing tool gives 69."""
+
+[[unit]]
+id = "U-3321"
+item = "P-092"
+title = "The default mutation commands for a Rust project"
+deps = ["U-3320"]
+files = ["crates/kapel/src/defaultmutants.rs"]
+size = 60
+check = "cargo test -p kapel defaultmutants"
+what = """In defaultmutants.rs add pub fn default_mutants(folder: &Path) -> Option<Mutants> (Mutants of kapel-project): for a folder with a Cargo.toml it gives the three commands, each running the shipped script text through bash in the clone (a text passed as one quoted argument; the scripts hold no single quote), with a timeout of 1800 seconds; for any other folder None. Tests that fail before the fix: a Cargo.toml folder gives the commands, which pass the project check of the commands (not blank); an empty folder gives None."""
+
+[[unit]]
+id = "U-3322"
+item = "P-092"
+title = "A project without a [mutants] table gets the default mutation commands"
+deps = ["U-3321"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/gatejob.rs"]
+size = 90
+check = "cargo test -p kapel feed"
+what = """Where the feed hands the project's mutants to the gate and to the reviews (feed.rs, the two uses of parts.project.mutants), use the project's table when it has one; otherwise, when the setting mutants is not none, the default_mutants of the project's folder. The note NO_TABLE of gatejob.rs stays only for a project with no table and no default commands for its stack. Tests that fail before the fix: a Rust project with the setting sensitive_paths and no table gets the default commands; with the setting none it gets none; a project with its own table keeps it; a non-Rust folder keeps the note."""
+
+[[unit]]
+id = "U-3323"
+item = "P-092"
+title = "Missing mutation tools are missing-tool items of the mutants setting"
+deps = ["U-3303"]
+files = ["crates/kapel-env/src/toolneed.rs", "crates/kapel/src/wire_toolmiss.rs"]
+size = 50
+check = "cargo test -p kapel-env toolneed"
+what = """In kapel-env toolneed.rs tool_setting maps cargo-mutants and cargo-llvm-cov to the setting mutants, so a missing mutation tool is a missing-tool item like any other tool and its answer is switching the setting off. In wire_toolmiss.rs the notice for them names the tool and the setting. Tests that fail before the fix: tool_setting gives mutants for both names; the notice of one of them says which tool is missing."""
