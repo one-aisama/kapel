@@ -47,6 +47,35 @@ pub fn put(remote: &RemoteRepo, path: &str, bytes: &[u8]) -> Result<(), String> 
     send(remote, "writing a file", &command, bytes)
 }
 
+/// The exit code the read command ends with when the file does not exist.
+const MISSING: i32 = 44;
+
+/// Reads the file `path` on the device unchanged; a missing file is `None`.
+pub fn get(remote: &RemoteRepo, path: &str) -> Result<Option<Vec<u8>>, String> {
+    let command = if remote.os == Os::Windows {
+        let path = windows_path(remote, path)?;
+        powershell(&format!(
+            "if (-not (Test-Path -LiteralPath '{path}')) {{ exit {MISSING} }}; \
+             $b = [System.IO.File]::ReadAllBytes('{path}'); \
+             $o = [Console]::OpenStandardOutput(); $o.Write($b, 0, $b.Length); $o.Flush()"
+        ))
+    } else {
+        let path = quote_sh(path);
+        linux_script(&format!("[ -e {path} ] || exit {MISSING}; cat {path}"))
+    };
+    let output = run(&remote.device.target, &command, b"", LIMIT).map_err(|error| error.to_string())?;
+    match output.code {
+        0 => Ok(Some(output.stdout)),
+        MISSING => Ok(None),
+        code => {
+            let id = remote.device.id.as_str();
+            Err(format!(
+                "reading a file on the device {id} failed with exit code {code}"
+            ))
+        }
+    }
+}
+
 /// Removes the file `path` on the device; a missing file is fine.
 pub fn remove(remote: &RemoteRepo, path: &str) -> Result<(), String> {
     let command = if remote.os == Os::Windows {
@@ -84,6 +113,21 @@ mod tests {
     }
 
     #[test]
+    fn linux_reads_the_bytes_unchanged_and_a_missing_file_is_none() -> Outcome {
+        let fixture = Fixture::new("file-get", LOCAL_SH);
+        let remote = fixture.remote();
+        let file = fixture.0.join("it's a $HOME file");
+        std::fs::write(&file, BYTES)?;
+        let path = file.display().to_string();
+        assert_eq!(get(&remote, &path), Ok(Some(BYTES.to_vec())));
+        assert_eq!(get(&remote, &fixture.0.join("none").display().to_string()), Ok(None));
+        let failed = Fixture::new("file-get-failed", "echo secret >&2; exit 5");
+        let expected = Err("reading a file on the device dev-a failed with exit code 5".to_string());
+        assert_eq!(get(&failed.remote(), "f"), expected);
+        Ok(())
+    }
+
+    #[test]
     fn the_windows_commands_have_literal_paths_and_an_unquotable_path_is_refused() -> Outcome {
         let seen = r#"for last; do :; done; printf '%s' "$last" > "$0.seen"; cat > "$0.in""#;
         let fixture = Fixture::new("file-windows", seen);
@@ -112,6 +156,11 @@ mod tests {
         ] {
             assert_eq!(put(&remote, bad, b""), refused, "{bad:?}");
             assert_eq!(remove(&remote, bad), refused, "{bad:?}");
+            assert_eq!(
+                get(&remote, bad),
+                Err("a file path on the device dev-a cannot be quoted".to_string()),
+                "{bad:?}"
+            );
         }
         Ok(())
     }
