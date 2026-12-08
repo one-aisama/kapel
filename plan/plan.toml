@@ -37067,3 +37067,25 @@ files = ["crates/kapel/src/remotedeps.rs"]
 size = 40
 check = "cargo test -p kapel remotedeps"
 what = """In remotedeps.rs the NODE script runs npm in the copy folder and never gives its lock back to the clone folder. In the gate script only, after npm succeeds: when the clone has no package-lock.json, copy the lock npm wrote in the copy folder there as a new regular file, never through a link. The session script keeps no lock the folder did not have, as sessiondeps.rs does locally. Tests: a gate script run with the stand-in npm that writes a lock leaves it in a clone that had none, keeps an existing lock unchanged, and the session script leaves none."""
+
+# ---------- units added by a sub-center for item P-071: SC-169: a project whose primary folder is on an ssh device is served again after a core restart (R-116, R-010, R-142)
+
+[[unit]]
+id = "U-3355"
+item = "P-071"
+title = "journaled_folders lists a project whose primary folder is on an ssh device, with its core folder and device"
+deps = []
+files = ["crates/kapel/src/journaled.rs", "crates/kapel/src/newcomerssh.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/wire_register.rs"]
+size = 70
+check = "cargo test -p kapel journaled"
+what = """R-010, R-142, R-116. In crates/kapel/src/journaled.rs journaled_folders(events, given, data_home: &Path) returns Vec<(String, PathBuf, Option<String>)>: name, folder, device. A registered, not archived project whose recorded primary device is local is listed as before with device None. One whose primary device is another one is listed with its core folder <data_home>/kapel/projects-core/<name> and Some(device), only when that core folder holds .kapel/project.toml; the core folder is looked up and never created, and a name that is not a plain name is left out. Add the lookup (a pub(crate) fn core_folder_of(data_home, name) -> Option<PathBuf>, no directory made) in crates/kapel/src/newcomerssh.rs next to core_folder, and let core_folder build on the same path. The given folders are left out by their canonical form as before. Adapt the callers (serve.rs journaled_drivers takes the data home from kapel_runs::sandbox::Sandbox::default().host.data_home and still builds with device None for now; the test in wire_register.rs) so the crate compiles. Tests (they fail before the fix): a project on an ssh device whose core folder holds the project file is listed with its device; one whose core folder has no project file, and one archived, are not; the lookup makes no folder."""
+
+[[unit]]
+id = "U-3356"
+item = "P-071"
+title = "After a restart, serve restores a project of an ssh device with its pinned driver"
+deps = ["U-3355"]
+files = ["crates/kapel/src/serve.rs"]
+size = 70
+check = "cargo test -p kapel serve"
+what = """R-010, R-142, R-116. In crates/kapel/src/serve.rs journaled_drivers passes the device of each journaled project to the builder (build(core, folder, device)), so a project of an ssh device gets its pinned remote driver and one of this device gets None. Split a journaled_drivers_in(core, served, build, data_home) that holds the logic, so a test can give the data home. A project already served by name is not built twice (Newcomers::tick calls journaled_drivers after a registration too); a project whose build fails is printed and the others are still served. Tests with a recording builder (they fail before the fix): a project of an ssh device with a core folder is built once with Some(its device); a local project is built with None; a project served by name is not built again on a second call; a project still in creation (its core folder holds only the seeded project file, no further steps recorded) is built like any other, so that its driver's first turn resumes the creation."""
