@@ -1,6 +1,7 @@
 //! The plan with the fix units of rolled-back units added: a view of the plan from the journal (R-079, R-041).
 
 use crate::centerplan::with_cuts;
+use crate::fullrun::red_steps_of_fix;
 use crate::plan::plan_change_event;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
@@ -34,10 +35,17 @@ pub fn with_fixes(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFi
                 *dep = fix.to_string();
             }
         }
-        let what = format!(
+        let mut what = format!(
             "{} The change of {unit} was rolled back after a red full run: redo it without breaking that run.",
             old.what
         );
+        let red = red_steps_of_fix(events, project, fix);
+        for step in &red {
+            what.push_str(&format!("\nRed step {}: {}", step.name, step.run));
+        }
+        if !red.is_empty() {
+            what.push_str("\nThe fix must keep these steps green.");
+        }
         let title = format!("Fix: {}", old.title);
         let id = fix.to_string();
         view.units.insert(at + 1, Unit { id, title, what, ..old });
@@ -135,6 +143,29 @@ mod tests {
             view,
             "the cut fix twice"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_fix_names_the_red_steps_of_its_rollback_and_without_steps_keeps_the_old_text() -> R {
+        let steps = json!([{"name": "tests", "run": "cargo test"}]);
+        let events = [
+            ("kapel", "snapshot_red", "-", json!({"number": 1, "steps": steps})),
+            ("kapel", "snapshot_red", "-", json!({"number": 2})),
+            ("kapel", "unit_rolled_back", "B", json!({"snapshot": 1})),
+            needed_for("kapel", "B", "B-fix"),
+            ("kapel", "unit_rolled_back", "C", json!({"snapshot": 2})),
+            needed_for("kapel", "C", "C-fix"),
+        ];
+        let (_dir, core) = journal("redsteps", &events)?;
+        let view = with_fixes(&plan()?, core.events_after(0), "kapel");
+        let what = |id: &str| view.units.iter().find(|u| u.id == id).map(|u| u.what.clone());
+        let rolled = "w The change of B was rolled back after a red full run: redo it without breaking that run.";
+        let with = format!("{rolled}\nRed step tests: cargo test\nThe fix must keep these steps green.");
+        assert_eq!(what("B-fix"), Some(with));
+        let old = "w The change of C was rolled back after a red full run: redo it without breaking that run.";
+        assert_eq!(what("C-fix").as_deref(), Some(old));
+        assert_eq!(with_fixes(&view, core.events_after(0), "kapel"), view, "applying twice");
         Ok(())
     }
 
