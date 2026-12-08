@@ -178,7 +178,7 @@ fn run_windows_step(remote: &RemoteRepo, folder: &str, step: &Step, text: &mut S
         &[]
     };
     let words: String = limiter.iter().map(|word| format!("{word} ")).collect();
-    let command = format!("cd /d \"{folder}\" && {words}cmd /d /s /c \"{}\"", step.run);
+    let command = format!("cd /d \"{folder}\" && {words}cmd /d /s /c \"{}\" 2>&1", step.run);
     let limit = Duration::from_secs(step.timeout_secs);
     let done = sshrun::run(&remote.device.target, &command, b"", limit).ok()?;
     *text = captured(&done);
@@ -663,17 +663,38 @@ mod tests {
 
     #[test]
     fn the_output_is_the_last_megabyte_without_a_partial_first_line() {
-        let done = SshOutput {
-            code: 0,
-            stdout: format!("cut\n{}\nend\n", "x\n".repeat(JUDGED_BYTES as usize / 2)).into_bytes(),
-            stderr: "warn".into(),
-        };
-        let text = captured(&done);
-        assert!(
-            text.starts_with("x\n") && text.ends_with("end\n\nwarn"),
-            "{}",
-            &text[..20]
+        // `2 * filler + 13` bytes in all: the cut is 3 (on a line boundary) or 5 (inside a line).
+        for (filler, first) in [
+            (JUDGED_BYTES as usize / 2 - 5, "bbbbb\ny\n"),
+            (JUDGED_BYTES as usize / 2 - 4, "y\n"),
+        ] {
+            let done = SshOutput {
+                code: 0,
+                stdout: format!("aa\nbbbbb\n{}end", "y\n".repeat(filler)).into_bytes(),
+                stderr: String::new(),
+            };
+            let text = captured(&done);
+            assert!(text.starts_with(first) && text.ends_with("end\n"), "{}", &text[..12]);
+            assert!(text.len() <= JUDGED_BYTES as usize);
+        }
+    }
+
+    #[test]
+    fn a_windows_step_sends_stderr_into_stdout_so_a_long_one_is_kept() {
+        let dir = temp("winerr");
+        let long = "head -c 2500 /dev/zero | tr '\\0' x; echo";
+        let probe = format!(
+            "case \"$last\" in *mkdir*) exit 0;; *'2>&1'*) exec 2>&1;; esac; echo 'test-outcome: b | fail' >&2; {long} >&2; echo 'test-outcome: a | fail' >&2; exit 1"
         );
-        assert!(text.len() <= JUDGED_BYTES as usize);
+        let mut remote = remote(&dir, "/home/u", &probe);
+        remote.os = Os::Windows;
+        let judge = KnownJudge {
+            known: Some(kapel_gate::knownred::KnownRed::from_names(&["a".to_owned()])),
+            ..KnownJudge::default()
+        };
+        let steps = [(step(false, 60), true)];
+        let (gate, _) = remote_gate(&remote, "/srv/x", &steps, &AtomicBool::default(), Some(&judge));
+        assert_eq!(gate.steps[0].exit, Some(1));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
