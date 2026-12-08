@@ -36490,3 +36490,72 @@ files = ["crates/kapel-env/src/toolneed.rs"]
 size = 30
 check = "cargo test -p kapel-env toolneed"
 what = """In kapel-env toolneed.rs, nothing_to_install() also knows python-licence-data and npm-licence-data: they are not tools, so the missing-tool item for them offers only switching the licence check off (decision: Planning pass 9, point 3). Test that fails before the fix: nothing_to_install is true for both names and the other names keep their answer."""
+
+# Item added by a sub-center for the center: SC-164: a fix unit after a red full run knows what broke and cannot loop without bound
+[[item]]
+id = "P-103"
+title = "A fix after a red full run keeps the red steps green and does not loop"
+parent = ["R-079"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-103: SC-164: a fix unit after a red full run knows what broke and cannot loop without bound
+
+[[unit]]
+id = "U-3304"
+item = "P-103"
+title = "The red snapshot keeps its red steps: type, writer and reader"
+deps = []
+files = ["crates/kapel-wire/src/fullrun.rs"]
+size = 60
+check = "cargo test -p kapel-wire fullrun"
+what = """R-079, R-078. In crates/kapel-wire/src/fullrun.rs add `RedStep { name, run }` (serde), `snapshot_red_steps(core, project, number, head, units, steps: &[RedStep])` that writes snapshot_red with an extra data field `steps` (list of {name, run}); `snapshot_red` stays and calls it with no steps (its callers keep working). Add `red_steps(events: &[Recorded], project, number) -> Vec<RedStep>`: the steps of the snapshot_red event of that number, empty when the field is missing (old journals). The tail of a step's output is not kept: the gate result holds only exit codes. Tests, written first so they fail before: a red written with steps gives them back by number; a red written with plain snapshot_red gives an empty list; the fold still reports the same open_red."""
+
+[[unit]]
+id = "U-3305"
+item = "P-103"
+title = "The full runner records the red steps of a red run"
+deps = ["U-3304"]
+files = ["crates/kapel/src/fullrunner.rs"]
+size = 50
+check = "cargo test -p kapel fullrunner"
+what = """R-079, R-078. In crates/kapel/src/fullrunner.rs, in finish(), a red outcome calls snapshot_red_steps with the steps of the run that are red in its gate (name from the gate's failed steps, command from the step list the run was started with; keep the steps in Going if they are not at hand there, do not recompute them). Test: a stand-in run whose step exits 1 gives a snapshot_red event whose `steps` holds that step's name and command, and a green step is not in it."""
+
+[[unit]]
+id = "U-3306"
+item = "P-103"
+title = "Find the red steps a fix unit must keep green"
+deps = ["U-3304"]
+files = ["crates/kapel-wire/src/fullrun.rs"]
+size = 60
+check = "cargo test -p kapel-wire fullrun"
+what = """R-079, R-041. In crates/kapel-wire/src/fullrun.rs add `red_steps_of_fix(events, project, fix) -> Vec<RedStep>`: from the fix_unit_needed event whose data.fix is `fix` (or whose data.fix plus a dash is a prefix of `fix`, a cut part of the fix), take its unit, the newest unit_rolled_back of that unit before it, its data.snapshot number, and give red_steps for that number; empty when any link is missing. Tests, first red: a journal with snapshot_red (with steps), unit_rolled_back, fix_unit_needed gives the steps for the fix id and for a cut part of it; an unknown id and a rollback with a null snapshot give an empty list."""
+
+[[unit]]
+id = "U-3307"
+item = "P-103"
+title = "A fix unit names the red steps it must keep green"
+deps = ["U-3306"]
+files = ["crates/kapel-wire/src/fixplan.rs"]
+size = 50
+check = "cargo test -p kapel-wire fixplan"
+what = """R-079, R-041. In crates/kapel-wire/src/fixplan.rs with_fixes: after the sentence that the change was rolled back, add for each red step of red_steps_of_fix a line with the step name and its command, and a sentence that the fix must keep these steps green. No red steps (old journal) leaves the text as today. Applying twice changes nothing. Tests, first red: a fix of a rolled-back unit whose red snapshot had steps names them and their commands in its what; one without steps keeps the old text."""
+
+[[unit]]
+id = "U-3308"
+item = "P-103"
+title = "A fix unit's gate runs the red steps of its snapshot"
+deps = ["U-3306"]
+files = ["crates/kapel/src/feed.rs"]
+size = 70
+check = "cargo test -p kapel feed"
+what = """R-079, R-041. In crates/kapel/src/feed.rs steps_of_change: when the unit is a fix (red_steps_of_fix of the events is not empty), add after the unit's steps a Step for each red step (name, command, the longest timeout of the project steps, heavy) whose command is not already among the steps. A unit that is no fix gets the same steps as today. Tests, first red: a fix unit's steps hold the red step's command once; a plain unit's steps are unchanged; a red step already in the steps is not doubled."""
+
+[[unit]]
+id = "U-3309"
+item = "P-103"
+title = "A second revert in one fix lineage goes to the center"
+deps = []
+files = ["crates/kapel/src/rollbackjob.rs", "crates/kapel-wire/src/centercase.rs"]
+size = 70
+check = "cargo test -p kapel rollbackjob"
+what = """R-079, R-041. In crates/kapel/src/rollbackjob.rs settle_rollback: when the rolled-back unit is itself a fix (its id is the data.fix of an earlier fix_unit_needed of the project, or that id plus a dash is a prefix of it), record unit_rolled_back as today but NOT fix_unit_needed, so no automatic fix of a fix is planned and the rolled_back case of crates/kapel-wire/src/centercase.rs opens for the center (a rolled-back unit without a later fix_unit_needed is a case). A first rollback of a plain unit still records fix_unit_needed. Tests, first red: after the first revert the fix is planned; after a revert of that fix no fix_unit_needed is recorded and centercase gives a rolled_back case for the fix unit."""
