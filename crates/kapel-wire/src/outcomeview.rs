@@ -75,7 +75,7 @@ mod tests {
     const PLAN: &str = r#"
 wave = 1
 item = [{ id = "P-1", title = "First", parent = ["R-1"], wave = 1 }]
-unit = [{ id = "U-1", item = "P-1", title = "One", files = ["a.rs"], size = 50, check = "true", what = "w" }]
+unit = [{ id = "U-1", item = "P-1", title = "One", files = ["a.rs"], size = 50, check = "cargo test", what = "w" }]
 "#;
 
     #[test]
@@ -87,7 +87,7 @@ unit = [{ id = "U-1", item = "P-1", title = "One", files = ["a.rs"], size = 50, 
             .replace("wave = 1 }]", "wave = 1 }, { id = \"P-2\", title = \"t\", parent = [\"R-1\"], wave = 1 }]")
             .replace(
                 "what = \"w\" }]",
-                "what = \"w\" }, { id = \"U-2\", item = \"P-2\", title = \"Two\", files = [\"a.rs\"], size = 50, check = \"true\", what = \"w\" }]",
+                "what = \"w\" }, { id = \"U-2\", item = \"P-2\", title = \"Two\", files = [\"a.rs\"], size = 50, check = \"cargo test\", what = \"w\" }]",
             );
         let plan = parse_plan(&text).map_err(|e| format!("{e:?}"))?;
         let inputs = GiveOutInputs {
