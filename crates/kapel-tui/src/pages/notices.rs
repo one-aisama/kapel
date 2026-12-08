@@ -119,12 +119,17 @@ impl PageImpl for Notices {
         };
         // A no, or switching a check off, is recorded with the owner's reason.
         if reason_option(&notice) == Some(option) {
+            let entry = if notice.id.starts_with("inbox/tool/") {
+                "notices.reason_entry"
+            } else {
+                "notices.reason_entry_no"
+            };
             if let Some(w) = app.win_mut() {
                 w.open = [notice.id].into();
             }
             app.edit = Some(Edit {
                 kind: EditKind::Remark,
-                label: "notices.reason_entry".to_owned(),
+                label: entry.to_owned(),
                 text: String::new(),
             });
             return;
