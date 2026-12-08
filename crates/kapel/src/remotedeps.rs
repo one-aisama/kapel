@@ -75,7 +75,7 @@ pub fn session_words(remote: &RemoteRepo, folder: &str) -> Result<Vec<(String, S
     let mut lines = out.lines();
     let path = lines.next().unwrap_or_default();
     let marks: Vec<_> = lines.collect();
-    let (mut vars, mut front) = (Vec::new(), Vec::new());
+    let (mut vars, mut front, mut back) = (Vec::new(), Vec::new(), String::new());
     if marks.contains(&"v") {
         front.push(format!("{venv}/bin"));
         for name in ["VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"] {
@@ -84,10 +84,12 @@ pub fn session_words(remote: &RemoteRepo, folder: &str) -> Result<Vec<(String, S
         vars.push(("UV_NO_SYNC".to_owned(), "1".to_owned()));
     }
     if marks.contains(&"n") {
-        front.push(format!("{folder}/node_modules/.bin"));
+        // Behind the device's own entries: the folder is writable by the agent.
+        back = format!(":{folder}/node_modules/.bin");
     }
-    if !front.is_empty() {
-        vars.push(("PATH".to_owned(), format!("{}:{path}", front.join(":"))));
+    if !front.is_empty() || !back.is_empty() {
+        front.push(path.to_owned());
+        vars.push(("PATH".to_owned(), format!("{}{back}", front.join(":"))));
     }
     Ok(vars)
 }
@@ -277,8 +279,14 @@ mod tests {
         assert_eq!(word("VIRTUAL_ENV"), Some(venv.clone()));
         assert_eq!(word("UV_PROJECT_ENVIRONMENT"), Some(venv.clone()));
         assert_eq!(word("UV_NO_SYNC"), Some("1".into()));
-        let bins = format!("{venv}/bin:{}/node_modules/.bin:", folder.display());
+        let bins = format!("{venv}/bin:");
         assert!(word("PATH").unwrap().starts_with(&bins), "{words:?}");
+        assert!(
+            word("PATH")
+                .unwrap()
+                .ends_with(&format!(":{}/node_modules/.bin", folder.display())),
+            "{words:?}"
+        );
         assert!(folder.join("node_modules/.bin").is_dir());
         assert!(!folder.join("uv.lock").exists());
         assert!(!word("PATH").unwrap().contains("added"), "{words:?}");
