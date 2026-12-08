@@ -108,8 +108,8 @@ fn prepare(remote: &RemoteRepo, folder: &str) -> bool {
         quote_sh(&cargo),
         script(folder, &deps_folder(remote, folder), "/usr/bin/python3")
     );
-    // The fetch (600 s) and the longest Python install (two steps of 900 s).
-    let limit = Duration::from_secs(600 + 1800 + SHORT_SECS);
+    // The fetch (600 s), the npm install (900 s) and the longest Python install (two steps of 900 s).
+    let limit = Duration::from_secs(600 + 900 + 1800 + SHORT_SECS);
     let done = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit);
     done.is_ok_and(|done| done.code == 0)
 }
