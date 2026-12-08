@@ -169,6 +169,8 @@ Work in the current folder. When the check of the unit passes, commit all the wo
 do not create or switch branches. Leave the working tree clean, then end the turn. \
 A test with skeleton in its file or test name is a placeholder; when your unit builds real behaviour it checked, \
 delete it and add a real test in the same change. \
+A new dependency is added to the project's declared list (pyproject.toml, requirements*.txt, package.json and its \
+lock file); the gate prepare installs it, and you never install packages yourself. \
 The program reads the commit itself, so you do not need to report a hash. \
 If the owner's view needed for the unit is unclear or not described, do not guess; \
 end the turn with a final text whose first line is UNCLEAR: followed by the question.";
@@ -321,6 +323,8 @@ Work in the current folder. When the check of the unit passes, commit all the wo
 do not create or switch branches. Leave the working tree clean, then end the turn. \
 A test with skeleton in its file or test name is a placeholder; when your unit builds real behaviour it checked, \
 delete it and add a real test in the same change. \
+A new dependency is added to the project's declared list (pyproject.toml, requirements*.txt, package.json and its \
+lock file); the gate prepare installs it, and you never install packages yourself. \
 The program reads the commit itself, so you do not need to report a hash. \
 If the owner's view needed for the unit is unclear or not described, do not guess; \
 end the turn with a final text whose first line is UNCLEAR: followed by the question.";
