@@ -60,6 +60,13 @@ consequences = "longer builds"
 decision = { owner = { option = 0 } }
 ```"#;
 
+/// The Stack text of an existing project the program added: the repository's own stack, a yes or no (R-111).
+const EXISTING_STACK_EVIDENCE: &str = "
+The repository already exists. Write the evidence file .kapel/template/stack.toml with the fields context, \
+options, recommended, consequences and decision. options holds one option (name and comparison): the stack \
+the repository already uses. recommended is 0 and decision is `{ owner = { option = 0 } }`. The owner answers \
+yes or no. The program passes the step only after the owner's word is in the journal.";
+
 const STRUCTURE_EVIDENCE: &str = "
 Write its evidence to the file .kapel/template/structure.toml with the tables system_in_environment and major_parts, \
 each with text (the diagram) and baseline (the baseline number of the requirements; the template's first one is 1).
@@ -196,6 +203,7 @@ pub(crate) fn step_note(project: &str, events: &[Recorded]) -> String {
         String::new()
     };
     let text = match step {
+        Step::Stack if added_existing(project, events) => EXISTING_STACK_EVIDENCE.into(),
         Step::Skeleton if added_existing(project, events) => EXISTING_SKELETON_EVIDENCE.into(),
         Step::Plan if added_existing(project, events) => {
             evidence(step).replace(NEW_PLAN_SENTENCES, EXISTING_PLAN_SENTENCES)
@@ -472,6 +480,35 @@ mod tests {
                 "listed in .kapel/recovered.toml need no plan item",
                 "no placeholder entry point to replace",
                 "first plan item touches at most one part of the project",
+            ] {
+                assert_eq!(note.contains(words), !new, "{words}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_stack_note_of_an_existing_project_asks_for_the_repositorys_own_stack()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for (project, kind) in [("demo", ProjectKind::New), ("old", ProjectKind::Existing)] {
+            let (_dir, mut core) = demo(&format!("stack-{project}"))?;
+            if kind == ProjectKind::Existing {
+                add_existing(&mut core)?;
+            }
+            for step in Step::all().into_iter().take_while(|step| *step != Step::Stack) {
+                core.record(steplog::step_event(project, step, owner()))?;
+            }
+            let note = step_note(project, core.events_after(0));
+            let new = kind == ProjectKind::New;
+            assert_eq!(note.contains(evidence(Step::Stack)), new, "{note}");
+            for words in [".kapel/template/stack.toml", "`{ owner = { option = 0 } }`"] {
+                assert!(note.contains(words), "{words}");
+            }
+            for words in [
+                "holds one option",
+                "the stack the repository already uses",
+                "recommended is 0",
+                "The owner answers yes or no",
             ] {
                 assert_eq!(note.contains(words), !new, "{words}");
             }
