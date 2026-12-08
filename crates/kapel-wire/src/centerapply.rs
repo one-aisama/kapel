@@ -577,4 +577,79 @@ mod tests {
         assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
         Ok(())
     }
+
+    #[test]
+    fn a_relative_check_in_a_composed_unit_is_looked_up_in_the_project_folder() -> R {
+        use kapel_env::class::{Class, Element, ElementKind, Topic};
+        use kapel_env::package::{Package, Version};
+        use kapel_journal::Who;
+        use kapel_project::card::ProjectKind;
+        use kapel_project::projectfolders::{DeviceFolder, ProjectFolders, folders_event};
+        use kapel_project::registry::{register_next, registration_event};
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let unit = Part {
+            title: "t".into(),
+            what: "w".into(),
+            files: vec!["a.rs".into()],
+            size: 5,
+            check: "./run_tests.sh".into(),
+            needs: None,
+        };
+        for (name, exists) in [("absent", false), ("present", true)] {
+            let dir = TestDir::new("centerapply", name)?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            let number = publish_version(&mut core, "web", "aaa", &[])?.to_string();
+            let data = json!({"version": number, "reason": "too slow"});
+            core.record(draft_in("web", "version_declined", Role::Program, None, data))?;
+            let case = open_cases(core.events_after(0), "web", &plan).pop().ok_or("no case")?;
+            let folder = dir.join("project");
+            std::fs::create_dir_all(&folder)?;
+            if exists {
+                let script = folder.join("run_tests.sh");
+                std::fs::write(&script, "#!/bin/sh\n")?;
+                #[cfg(unix)]
+                std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+            }
+            let who = Who {
+                role: Role::Owner,
+                session: None,
+                env: None,
+                model: None,
+            };
+            let element = Element {
+                id: "a".into(),
+                kind: ElementKind::Guard,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text: "x".into(),
+            };
+            let package = Package {
+                version: Version(1),
+                elements: vec![element],
+                docs: vec![],
+            };
+            let reg = register_next(&[], "web", ProjectKind::Existing, &package).map_err(|e| format!("{e:?}"))?;
+            core.record(registration_event(&reg, who.clone())?)?;
+            let primary = DeviceFolder {
+                device: "local".into(),
+                folder: folder.to_string_lossy().into_owned(),
+            };
+            let folders = ProjectFolders {
+                primary,
+                others: vec![],
+            };
+            core.record(folders_event("web", who, &folders).map_err(|e| format!("{e:?}"))?)?;
+            let got = apply_correction(&mut core, "web", "s-1", &plan, &case, std::slice::from_ref(&unit));
+            if exists {
+                assert_eq!(got, Ok(()));
+            } else {
+                assert!(
+                    matches!(&got, Err(ApplyError::Refused(r)) if r.contains("no such file in the project")),
+                    "{got:?}"
+                );
+            }
+        }
+        Ok(())
+    }
 }
