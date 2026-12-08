@@ -119,6 +119,15 @@ pub fn give_out_next(
         known_requirements: inputs.known_requirements.clone(),
     };
     give_out(plan, unit_id, &facts, &stop).map_err(GiveOutError::Refused)?;
+    let check = plan
+        .units
+        .iter()
+        .find(|u| u.id == unit_id)
+        .map_or("", |u| u.check.as_str());
+    if let Err(reason) = crate::checkcmd::startable(check) {
+        let kind = RefusalKind::Condition(Condition::Check);
+        return Err(GiveOutError::Refused(vec![Refusal { kind, reason }]));
+    }
     if let Some((hold, open)) = safety_net_hold(core.events_after(0), project, plan, unit_id, &facts.statuses) {
         record_hold(core, project, unit_id, &hold)?;
         record_spots_held(core, project, unit_id, &open)?;
@@ -200,6 +209,40 @@ mod tests {
         let (result, _, status) = run("ok", "", 10);
         assert!(result.is_ok());
         assert_eq!(status, Some(UnitStatus::Running));
+    }
+
+    #[test]
+    fn a_check_the_core_cannot_start_refuses_with_the_check_condition() {
+        let dir = TestDir::new("giveout", "prose-check").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        record_move_in(&mut core, "demo", "U-1", UnitStatus::InList, Role::Program, &proof).unwrap();
+        let text = PLAN
+            .replace("DEPS", "")
+            .replace("\"cargo test\"", "\"Make sure the parser works\"");
+        let plan = parse_plan(&text).unwrap();
+        let reading = UsageReading { percent: 10 };
+        let result = give_out_next(
+            &mut core,
+            "demo",
+            &plan,
+            "U-1",
+            &inputs(),
+            reading,
+            &Settings::default(),
+            &[],
+        );
+        let Err(GiveOutError::Refused(refusals)) = result else {
+            panic!("expected a refusal");
+        };
+        assert_eq!(refusals.len(), 1);
+        assert_eq!(refusals[0].kind, RefusalKind::Condition(Condition::Check));
+        assert!(refusals[0].reason.contains("Make"));
+        let status = core.units().iter().find(|u| u.id == "U-1").and_then(|u| u.status);
+        assert_eq!(status, Some(UnitStatus::InList));
     }
 
     #[test]
