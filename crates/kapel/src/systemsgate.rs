@@ -52,7 +52,7 @@ pub fn steps_for(
 }
 
 /// Runs [`system_gate`] in a thread of its own.
-pub fn spawn_system_gate(
+pub(crate) fn spawn_system_gate(
     remote: Arc<RemoteRepo>,
     repo: PathBuf,
     unit: String,

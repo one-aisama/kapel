@@ -30,6 +30,9 @@ use crate::systemwait::{ask_for_system, is_waiting, withdraw_system_wait};
 /// The journal kind of one more try of a gate with no result.
 const RETRIED: &str = "system_gate_retried";
 
+/// The steps of a system, each with its mark for Windows.
+type StepsOf<'a> = &'a dyn Fn(Os) -> Vec<(Step, bool)>;
+
 /// The gate of one system under one environment key.
 struct Gating {
     system: Os,
@@ -79,13 +82,13 @@ impl OtherSystems {
     /// result while retries are left, records the others that ended,
     /// and asks the owner for a device that is missing. `steps` gives the steps of a system, and
     /// `judge` excuses the known red of a step as the unit gate does (R-112).
-    pub fn ready(
+    pub(crate) fn ready(
         &mut self,
         core: &mut Core,
         ctx: &ReviewCtx,
         (unit, commit): (&str, &str),
         (required, local): (&[Os], Os),
-        (steps, judge): (&dyn Fn(Os) -> Vec<(Step, bool)>, Option<&KnownJudge>),
+        (steps, judge): (StepsOf<'_>, Option<&KnownJudge>),
     ) -> bool {
         let mut all = true;
         for &system in required.iter().filter(|&&system| system != local) {
@@ -107,7 +110,7 @@ impl OtherSystems {
         ctx: &ReviewCtx,
         (unit, commit): (&str, &str),
         system: Os,
-        (steps, judge): (&dyn Fn(Os) -> Vec<(Step, bool)>, Option<&KnownJudge>),
+        (steps, judge): (StepsOf<'_>, Option<&KnownJudge>),
     ) -> Result<bool, CoreError> {
         // Ahead of the stored mark: the step may be added while the refused commit is still handed in.
         let refusal = refusal_id(ctx.project, unit, system);
@@ -556,7 +559,7 @@ mod tests {
                 assert!(started.elapsed() < Duration::from_secs(60), "no mark");
                 std::thread::sleep(Duration::from_millis(20));
             }
-            let mut store = system_store(core.events_after(0))?;
+            let store = system_store(core.events_after(0))?;
             let fingerprint = Fingerprint::of(&commit, "env-1");
             let RunDecision::Reuse(mark) = store.decide(Os::Linux, &fingerprint) else {
                 return Err("no mark".into());
