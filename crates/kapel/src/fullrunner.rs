@@ -562,8 +562,14 @@ pub(crate) fn spawn_remote_try(
                     unit: &ask.unit,
                     commit: &head,
                     suites: &suites,
-                    // A full run changes no file, so the linter excuses a red naming tracked files.
-                    judge: KnownJudge::of(journal, Some((tracked_files(&ask.folder), Some(Vec::new())))),
+                    // A full run changes no file, so with a known red the linter excuses a red naming tracked files.
+                    judge: KnownJudge::of(
+                        journal.clone(),
+                        journal
+                            .known
+                            .as_ref()
+                            .map(|_| (tracked_files(&ask.folder), Some(Vec::new()))),
+                    ),
                 };
                 run_split_gate(&remote, &job, &steps, (&limiter, &sandbox), &waited)
             }
@@ -1044,6 +1050,52 @@ mod tests {
         let runs = events.filter(|e| e.kind == "run_started" || e.kind == "run_finished");
         let devices: Vec<_> = runs.filter_map(|e| e.device.as_deref()).collect();
         assert_eq!(devices, ["local", "local", "dev-a", "dev-a"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_remote_try_excuses_only_by_a_known_red_and_never_a_lint_red_by_the_quarantine() -> Outcome {
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        let fixture = Fixture::new("remote-try-judged", LOCAL_SH);
+        let (head, repo) = (fixture.commit(), fixture.0.join("repo"));
+        let step = Step {
+            name: "lint".into(),
+            run: "echo 'test-outcome: a | fail'; echo 'warning: crlf.txt'; false".into(),
+            heavy: false,
+            timeout_secs: 60,
+        };
+        let known = kapel_gate::knownred::KnownRed::from_names(&["a".to_owned()]);
+        let by_known = FromJournal {
+            known: Some(known),
+            ..FromJournal::default()
+        };
+        let by_quarantine = FromJournal {
+            quarantined: Some(vec!["b".to_owned()]),
+            ..FromJournal::default()
+        };
+        let remote = Arc::new(fixture.remote());
+        for (journal, want) in [(by_known, RunOutcome::Green), (by_quarantine, RunOutcome::Red)] {
+            let ask = RemoteTry {
+                repo: repo.clone(),
+                folder: fixture.0.join("try"),
+                head: head.clone(),
+                reverts: Vec::new(),
+                project: "demo".to_owned(),
+                unit: "full-run".to_owned(),
+            };
+            let (steps, limiter) = (vec![step.clone()], Limiter::default());
+            let waited = Arc::new(AtomicBool::new(false));
+            let spawned = spawn_remote_try(
+                remote.clone(),
+                ask,
+                steps,
+                limiter,
+                waited,
+                (Suites::default(), journal),
+            );
+            let run = spawned.join().map_err(|_| "the try panicked")?;
+            assert_eq!(run.gate.outcome(), want);
+        }
         Ok(())
     }
 

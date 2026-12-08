@@ -170,7 +170,8 @@ fn check_flagged(
                     Some(sandbox) => match place {
                         Some(remote) => {
                             let changed = crate::touched::changed(&ask.folder, &old, &new);
-                            let lint = Some((tracked_files(&ask.folder), changed));
+                            let known = ask.from_journal.known.as_ref();
+                            let lint = known.map(|_| (tracked_files(&ask.folder), changed));
                             let job = SplitRun {
                                 repo: &ask.repo,
                                 folder: &ask.folder,
