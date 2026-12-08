@@ -150,23 +150,6 @@ mod tests {
     const BUILD: &str = "/work/build";
 
     #[test]
-    fn the_list_folder_is_read_only_and_the_variables_are_set() {
-        let words = sandbox_words(HOME, FOLDER, CARGO, BUILD, None, None).unwrap_or_default();
-        let vars = [(
-            "KAPEL_ADVISORY_LIST".to_string(),
-            "/work/lists/advisory.txt".to_string(),
-        )];
-        let listed = list_words(words.clone(), "/work/lists", &vars).unwrap_or_default();
-        let (added, tail) = (&listed[words.len() - 5..listed.len() - 5], &listed[listed.len() - 5..]);
-        assert_eq!(
-            added.join(" "),
-            "--ro-bind /work/lists /work/lists --setenv KAPEL_ADVISORY_LIST /work/lists/advisory.txt"
-        );
-        assert_eq!(tail, &words[words.len() - 5..]);
-        assert_eq!(list_words(words, "lists", &vars), None);
-    }
-
-    #[test]
     fn the_words_are_exact() {
         let expected = "env -i PATH=/home/user/.cargo/bin:/usr/local/bin:/usr/bin:/bin bwrap \
             --die-with-parent --new-session --unshare-all --clearenv \

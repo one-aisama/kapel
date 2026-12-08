@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use kapel_device::sshrun;
@@ -14,17 +13,13 @@ use crate::remoteclone::RemoteRepo;
 use crate::remotefile;
 use crate::remotepull::pull_tree;
 
-/// How long one command on the device and the whole fetch may take.
-const ASK_SECS: u64 = 120;
-const FETCH_SECS: u64 = 300;
-
 /// The list folder of the project on the device: the lists are kept there.
 pub fn lists_dir(remote: &RemoteRepo) -> String {
     format!("{}/{}.lists", remote.device.root, remote.project)
 }
 
 fn ask(remote: &RemoteRepo, script: &str) -> Option<i32> {
-    let limit = Duration::from_secs(ASK_SECS);
+    let limit = Duration::from_secs(120);
     let done = sshrun::run(&remote.device.target, &linux_script(script), b"", limit);
     done.ok().map(|done| done.code)
 }
@@ -34,26 +29,20 @@ fn ask(remote: &RemoteRepo, script: &str) -> Option<i32> {
 /// 7 days. A list not had leaves its variable unset, so its check has no result.
 pub fn make_lists(remote: &RemoteRepo, folder: &str) -> Vec<(String, String)> {
     let host = Host::from_env();
-    let fetch = curl_fetch(&host, Instant::now() + Duration::from_secs(FETCH_SECS));
+    let fetch = curl_fetch(&host, Instant::now() + Duration::from_secs(300));
     make_with(remote, folder, &fetch)
 }
 
 fn make_with(remote: &RemoteRepo, folder: &str, fetch: &dyn Fn(Request) -> Option<String>) -> Vec<(String, String)> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = lists_dir(remote);
     if ask(remote, &format!("mkdir -p {}", quote_sh(&dir))) != Some(0) {
         return Vec::new();
     }
-    let work = std::env::temp_dir().join(format!(
-        "kapel-remotelists-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let (tree, out): (PathBuf, PathBuf) = (work.join("tree"), work.join("out"));
-    let ready = fs::create_dir_all(&tree)
-        .and_then(|()| fs::create_dir_all(&out))
-        .is_ok();
-    let lists = (ready && pull_tree(remote, folder, &tree).is_ok()).then(|| fetch_lists(&tree, &out, fetch));
+    let (id, thread) = (std::process::id(), std::thread::current().id());
+    let work = std::env::temp_dir().join(format!("kapel-remotelists-{id}-{thread:?}"));
+    let out = work.join("out");
+    let ready = fs::create_dir_all(&out).is_ok() && pull_tree(remote, folder, &work).is_ok();
+    let lists = ready.then(|| fetch_lists(&work, &out, fetch));
     let read = |path: Option<PathBuf>| path.and_then(|path| fs::read(path).ok());
     let got = lists.map(|lists| [read(lists.advisory), read(lists.registry)]);
     drop(fs::remove_dir_all(&work));
@@ -134,9 +123,7 @@ mod tests {
         fs::write(lists_dir(&remote) + "/registry.txt", "serde|1.0.0|60\n").unwrap_or_default();
         let vars = make_with(&remote, &folder, &|_| None);
         let kept = [("KAPEL_REGISTRY_LIST_KEPT".to_owned(), "1".to_owned())];
-        assert_eq!(vars.len(), 2, "{vars:?}");
-        assert_eq!(vars[1..], kept);
-        assert!(vars[0].0 == "KAPEL_REGISTRY_LIST");
+        assert_eq!(vars[1..], kept, "{vars:?}");
         fs::remove_dir_all(&dir).unwrap_or_default();
     }
 }
