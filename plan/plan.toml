@@ -36349,3 +36349,132 @@ files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/structurerun.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-027, R-028. keep_structure in stepkeeper uses the reviewed form of structurerun in a thread of its own (the keeper never blocks). A failed review is journaled as a structure review round and told to the creation session; the same file text is not reviewed twice; at the round limit the owner gets the same inbox item as for the Structure step and his yes accepts the file. Remove the unreviewed path. Write the test first so that it fails without the change."""
+
+# Item added by a sub-center for the center: SC-163: a device connected from the window gets runs: the owner chooses the projects of a device (R-061); a running core uses a newly connected or newly admitted device without a restart
+[[item]]
+id = "P-102"
+title = "A device connected from the window gets runs: admission of projects from the device page, no restart"
+parent = ["R-061", "R-060"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-102: SC-163: a device connected from the window gets runs: the owner chooses the projects of a device (R-061); a running core uses a newly connected or newly admitted device without a restart
+
+[[unit]]
+id = "U-3291"
+item = "P-102"
+title = "A shared list of the ssh devices of a running core"
+deps = []
+files = ["crates/kapel/src/devlist.rs", "crates/kapel/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel devlist"
+what = """New module devlist.rs in the kapel crate: DeviceList, a cloneable handle (Arc<Mutex<Vec<SshDevice>>>) with From<Vec<SshDevice>>, find(id) -> Option<SshDevice>, push(device) (replaces a device of the same id), set_projects(id, projects) -> bool, to_vec(). Clones see each other's changes. Test first: a clone sees a pushed device and changed projects. Add the module to lib.rs."""
+
+[[unit]]
+id = "U-3292"
+item = "P-102"
+title = "The sign-of-life probe finds a device connected after the start"
+deps = ["U-3291"]
+files = ["crates/kapel/src/devbeat.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/remoteserve.rs", "crates/kapel/src/fleet.rs", "crates/kapel/tests/device_retry.rs", "crates/kapel/tests/device_beat.rs", "crates/kapel/tests/serve_projects.rs", "crates/kapel/tests/device_return.rs"]
+size = 70
+check = "cargo test -p kapel devbeat"
+what = """SshAlive.devices becomes a DeviceList; every user of SshAlive (serve, remoteserve, fleet test and the integration tests that build one) passes a DeviceList. Test first: an SshAlive built with an empty list answers for a device pushed to a clone of the list afterwards (it must fail before the change: today the list is a copy)."""
+
+[[unit]]
+id = "U-3293"
+item = "P-102"
+title = "The load meter finds a device connected after the start"
+deps = ["U-3292"]
+files = ["crates/kapel/src/devload.rs", "crates/kapel/src/serve.rs", "crates/kapel/tests/device_load.rs"]
+size = 50
+check = "cargo test -p kapel devload"
+what = """Meters.devices becomes a DeviceList; its users (serve, the load tests) pass one. Test first: a Meters built with an empty list measures a device pushed afterwards (fails before: the list is a copy)."""
+
+[[unit]]
+id = "U-3294"
+item = "P-102"
+title = "The device recheck finds a device connected after the start"
+deps = ["U-3293"]
+files = ["crates/kapel/src/recheck.rs", "crates/kapel/src/serve.rs", "crates/kapel/tests/device_return.rs"]
+size = 50
+check = "cargo test -p kapel recheck"
+what = """Rechecker.devices becomes a DeviceList; its users (serve, recheck test, the return test) pass one. Test first: a Rechecker built with an empty list rechecks a device pushed afterwards (fails before)."""
+
+[[unit]]
+id = "U-3295"
+item = "P-102"
+title = "The driver holds the shared device list and the desk uses it"
+deps = ["U-3294"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/remoteserve.rs"]
+size = 70
+check = "cargo test -p kapel drive"
+what = """Driver keeps its ssh devices as a DeviceList: with_ssh_devices(Vec) still takes a vector, new device_list() gives a handle. with_device_desk and the remote serve give the desk's SshAlive, Rechecker and Meters the driver's handle, not a copy. Test first: a device pushed to driver.device_list() after the desk is built is known to the desk's probe (fails before)."""
+
+[[unit]]
+id = "U-3296"
+item = "P-102"
+title = "A device connected from the window joins the lists of the running drivers"
+deps = ["U-3295"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/serve.rs"]
+size = 70
+check = "cargo test -p kapel pageslive"
+what = """HostLive.connect_device, after the device is journaled, pushes it to the DeviceList of every driver HostLive was built from (live() in serve.rs hands the lists over), besides its own list. Test first: after connect_device the driver's list holds the device (fails before: only HostLive's own vector gets it)."""
+
+[[unit]]
+id = "U-3297"
+item = "P-102"
+title = "Admission of projects in the local machine config"
+deps = []
+files = ["crates/kapel/src/windowdevice.rs"]
+size = 90
+check = "cargo test -p kapel windowdevice"
+what = """windowdevice.rs: with_admission(config, device, projects) -> Result<String,String> sets the projects list of the ssh_device table of that id and keeps the rest; an unknown device or a bad project name is refused; write_admission(file, device, projects, ) rewrites the config file, a refusal leaves it as it was. Test first: a device written with no project gets two; unknown device refused."""
+
+[[unit]]
+id = "U-3298"
+item = "P-102"
+title = "WindowDevices admits projects to a device and journals the new card"
+deps = ["U-3291", "U-3297"]
+files = ["crates/kapel/src/windowdevice.rs"]
+size = 100
+check = "cargo test -p kapel windowdevice"
+what = """WindowDevices::admit(core, lists, device, projects): writes the config (with_admission), sets the projects in every DeviceList of lists, and journals a device_added event with the latest card data of the device and the new projects, so the pool rebuilt from the journal admits those projects at once. Test first: after admit a device_added of the device holds the projects and the card rebuilt from the journal admits the project; a project removed is no longer admitted; a recheck card built from the list keeps the admission."""
+
+[[unit]]
+id = "U-3299"
+item = "P-102"
+title = "The link action AdmitDevice and its dispatch"
+deps = []
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """kapel-link Action::AdmitDevice { device, projects } with serde round trip test; kapel-pages Live::admit_device(core, device, projects) -> Result<(), Refusal> (default Unavailable) and the Backend dispatch of the action with the same Refusal handling as ConnectDevice. Test first: the action reaches Live::admit_device with its fields; a refusal comes back as a refusal."""
+
+[[unit]]
+id = "U-3300"
+item = "P-102"
+title = "HostLive admits projects to a device"
+deps = ["U-3296", "U-3298", "U-3299"]
+files = ["crates/kapel/src/pageslive.rs"]
+size = 80
+check = "cargo test -p kapel pageslive"
+what = """HostLive::admit_device calls WindowDevices::admit with the lists of its drivers; without a window connector it answers Unavailable; an unknown project (not registered) is refused. Test first: after the action the pool card of the device admits the project."""
+
+[[unit]]
+id = "U-3301"
+item = "P-102"
+title = "The window source sends the admission of a device"
+deps = ["U-3299"]
+files = ["crates/kapel-tui/src/data/devices.rs", "crates/kapel-tui/src/sample/devices.rs", "crates/kapel-tui/src/live/devices.rs"]
+size = 90
+check = "cargo test -p kapel-tui devices"
+what = """kapel-tui: the devices source trait gets admit_device(device, projects) -> Result<(), Refusal>; the sample source stores them, the unavailable source refuses, the live source sends Action::AdmitDevice. Test first for each source."""
+
+[[unit]]
+id = "U-3302"
+item = "P-102"
+title = "The device page lets the owner choose the projects of a device"
+deps = ["U-3301"]
+files = ["crates/kapel-tui/src/pages/device.rs", "locales/tui/connect.en.toml", "locales/tui/connect.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui device"
+what = """kapel-tui device page: a key opens the list of the projects the owner has, Space marks or unmarks one, Enter sends the admission through the source; the page shows the admitted projects after it. Texts in both locale files. Test first: marking a project and confirming calls admit_device with the chosen names. If the unit goes over the limit, cut it."""
