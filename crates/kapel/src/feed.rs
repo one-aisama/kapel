@@ -726,10 +726,10 @@ impl Feed for LocalFeed {
     }
 }
 
-/// The project's `[mutants]` table, else the default commands of its folder unless the setting says none.
+/// The project's `[mutants]` table, else the default commands of its folder when the setting is declared and not none.
 fn mutants_of(table: Option<&Mutants>, folder: &Path, pick: &MutantPick) -> Option<Mutants> {
     let table = table.cloned();
-    table.or_else(|| default_mutants(folder).filter(|_| pick.value != "none"))
+    table.or_else(|| default_mutants(folder).filter(|_| pick.declared && pick.value != "none"))
 }
 
 fn context(parts: &FeedParts) -> ReviewCtx<'_> {
@@ -882,6 +882,7 @@ mod tests {
         assert_eq!(given, default_mutants(&dir.0));
         assert!(given.is_some());
         assert_eq!(mutants_of(None, &dir.0, &picked("none")), None);
+        assert_eq!(mutants_of(None, &dir.0, &MutantPick::default()), None);
         let own = Mutants {
             coverage: "c".to_owned(),
             candidates: "l".to_owned(),
