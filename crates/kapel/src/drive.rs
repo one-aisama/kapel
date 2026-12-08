@@ -3,6 +3,7 @@
 use crate::cardversions::CardVersions;
 use crate::cleaning::Cleaner;
 use crate::devdesk::{DeviceDesk, Verdict};
+use crate::devlist::DeviceList;
 use crate::devload::MeasuredLoads;
 use crate::host::Host;
 use crate::journalgate::JournalGate;
@@ -300,7 +301,7 @@ pub struct Driver {
     /// The folder of the project, if given to [`Driver::with_folder`].
     folder: Option<PathBuf>,
     /// The ssh devices given to [`Driver::with_ssh_devices`].
-    ssh_devices: Vec<SshDevice>,
+    ssh_devices: DeviceList,
     /// What a creation session starts with, if given to [`Driver::with_creation`].
     creation: Option<Arc<CreationParts>>,
     /// Set only by [`Driver::with_desk`]; without it no start waits for a device.
@@ -358,7 +359,7 @@ impl Driver {
             feed_stops: None,
             feeds: Vec::new(),
             folder: None,
-            ssh_devices: Vec::new(),
+            ssh_devices: DeviceList::default(),
             creation: None,
             desk: None,
             placer: None,
@@ -464,13 +465,13 @@ impl Driver {
 
     /// Keeps the ssh devices of the local config, for the pages of the served core (R-142).
     pub fn with_ssh_devices(mut self, devices: Vec<SshDevice>) -> Self {
-        self.ssh_devices = devices;
+        self.ssh_devices = devices.into();
         self
     }
 
-    /// The ssh devices given to [`Driver::with_ssh_devices`].
-    pub fn ssh_devices(&self) -> &[SshDevice] {
-        &self.ssh_devices
+    /// The shared list of the ssh devices given to [`Driver::with_ssh_devices`]; a clone sees every later change.
+    pub fn device_list(&self) -> DeviceList {
+        self.ssh_devices.clone()
     }
 
     /// Keeps what a creation session starts with, for the pages of the served core (R-142).
