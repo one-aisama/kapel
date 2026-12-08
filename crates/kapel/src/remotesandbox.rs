@@ -115,6 +115,19 @@ pub fn sandbox_words(
     Some(words)
 }
 
+/// `words` with the list folder `dir` shown read-only and `vars` set, before the closing words.
+/// `None` if `dir` is refused.
+pub fn list_words(mut words: Vec<String>, dir: &str, vars: &[(String, String)]) -> Option<Vec<String>> {
+    parts(dir)?;
+    let closing = words.split_off(words.len().checked_sub(5)?);
+    words.extend(["--ro-bind", dir, dir].map(String::from));
+    for (name, value) in vars {
+        words.extend(["--setenv", name, value].map(String::from));
+    }
+    words.extend(closing);
+    Some(words)
+}
+
 /// The names of an absolute path; `None` for a relative path, the root or a `..`.
 fn parts(path: &str) -> Option<Vec<&str>> {
     let names = path.strip_prefix('/')?.split('/');
@@ -135,6 +148,23 @@ mod tests {
     const FOLDER: &str = "/work/unit";
     const CARGO: &str = "/work/cargo";
     const BUILD: &str = "/work/build";
+
+    #[test]
+    fn the_list_folder_is_read_only_and_the_variables_are_set() {
+        let words = sandbox_words(HOME, FOLDER, CARGO, BUILD, None, None).unwrap_or_default();
+        let vars = [(
+            "KAPEL_ADVISORY_LIST".to_string(),
+            "/work/lists/advisory.txt".to_string(),
+        )];
+        let listed = list_words(words.clone(), "/work/lists", &vars).unwrap_or_default();
+        let (added, tail) = (&listed[words.len() - 5..listed.len() - 5], &listed[listed.len() - 5..]);
+        assert_eq!(
+            added.join(" "),
+            "--ro-bind /work/lists /work/lists --setenv KAPEL_ADVISORY_LIST /work/lists/advisory.txt"
+        );
+        assert_eq!(tail, &words[words.len() - 5..]);
+        assert_eq!(list_words(words, "lists", &vars), None);
+    }
 
     #[test]
     fn the_words_are_exact() {

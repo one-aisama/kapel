@@ -12,7 +12,8 @@ use kapel_runs::local::Step;
 use kapel_runs::toolmiss::TOOL_MISSING_EXIT;
 
 use crate::remoteclone::RemoteRepo;
-use crate::remotesandbox::sandbox_words;
+use crate::remotelists::make_lists;
+use crate::remotesandbox::{list_words, sandbox_words};
 
 /// How long the home question and the probe may take.
 const SHORT_SECS: u64 = 120;
@@ -20,6 +21,11 @@ const SHORT_SECS: u64 = 120;
 /// The quoted sandbox words to put before a command run in `folder` on the device. `None` if
 /// the device cannot be asked or the sandbox does not work: a step never runs unsandboxed.
 pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
+    prefix_with(remote, folder, &[])
+}
+
+/// [`sandbox_prefix`], the list folder shown read-only and the list variables set when `lists` has any.
+fn prefix_with(remote: &RemoteRepo, folder: &str, lists: &[(String, String)]) -> Option<String> {
     let ask = |script: &str| -> Option<SshOutput> {
         let limit = Duration::from_secs(SHORT_SECS);
         sshrun::run(&remote.device.target, &linux_script(script), b"", limit).ok()
@@ -29,6 +35,11 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
     let (root, project) = (&remote.device.root, &remote.project);
     let (cargo, build) = (format!("{root}/{project}.cargo"), format!("{root}/{project}.build"));
     let wrap = sandbox_words(&home, folder, &cargo, &build, None, None)?;
+    let wrap = if lists.is_empty() {
+        wrap
+    } else {
+        list_words(wrap, &format!("{root}/{project}.lists"), lists)?
+    };
     let wrap = wrap.iter().map(|word| quote_sh(word)).collect::<Vec<_>>().join(" ");
     let make = format!("mkdir -p {} {}", quote_sh(&cargo), quote_sh(&build));
     let probe = ask(&format!(
@@ -41,15 +52,21 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
 /// Exit code of one step run in `folder` on the device; `None` is no result (R-064). A heavy step
 /// goes through the limiter of the device; the connection is cut a little after the step's limit.
 pub fn run_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i32> {
-    run_step_noting(remote, folder, step, &mut false)
+    run_step_noting(remote, folder, step, &[], &mut false)
 }
 
 /// [`run_step`], and `missing` tells that the step ended with the missing-tool code (R-064).
-fn run_step_noting(remote: &RemoteRepo, folder: &str, step: &Step, missing: &mut bool) -> Option<i32> {
+fn run_step_noting(
+    remote: &RemoteRepo,
+    folder: &str,
+    step: &Step,
+    lists: &[(String, String)],
+    missing: &mut bool,
+) -> Option<i32> {
     if step.timeout_secs == 0 {
         return None;
     }
-    let wrap = sandbox_prefix(remote, folder)?;
+    let wrap = prefix_with(remote, folder, lists)?;
     let limiter = if step.heavy {
         remote.device.limiter.as_slice()
     } else {
@@ -123,13 +140,19 @@ pub fn remote_gate(remote: &RemoteRepo, folder: &str, steps: &[(Step, bool)], ca
     if cancel.load(Ordering::Relaxed) || (!windows && !prepare(remote, folder)) {
         return gate;
     }
+    // Made outside the sandbox with the network, after the prepare, before any step.
+    let lists = if windows {
+        Vec::new()
+    } else {
+        make_lists(remote, folder)
+    };
     for (result, (step, marked)) in gate.steps.iter_mut().zip(steps) {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
         let mut missing = false;
         result.exit = match (windows, marked) {
-            (false, _) => run_step_noting(remote, folder, step, &mut missing),
+            (false, _) => run_step_noting(remote, folder, step, &lists, &mut missing),
             (true, true) => run_windows_step(remote, folder, step),
             (true, false) => None,
         };
@@ -142,7 +165,7 @@ pub fn remote_gate(remote: &RemoteRepo, folder: &str, steps: &[(Step, bool)], ca
 
 #[cfg(test)]
 #[cfg(unix)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use kapel_device::sshconfig::SshDevice;
     use kapel_device::{DeviceId, Kind, Os, SshTarget};
@@ -150,7 +173,7 @@ mod tests {
 
     /// The remote of a stand-in ssh that answers by the content of the command: the home question
     /// gets `home`, any other command is logged and ends with `probe`.
-    fn remote(dir: &Path, home: &str, probe: &str) -> RemoteRepo {
+    pub(crate) fn remote(dir: &Path, home: &str, probe: &str) -> RemoteRepo {
         let script = format!(
             "for last; do :; done; case \"$last\" in *printf*) printf %s '{home}';; *) printf '%s\\n' \"$last\" >> '{0}/log'; {probe};; esac",
             dir.display()
@@ -182,7 +205,7 @@ mod tests {
         }
     }
 
-    fn temp(name: &str) -> std::path::PathBuf {
+    pub(crate) fn temp(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("kapel-remoterun-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
