@@ -30,7 +30,7 @@ pub struct ViewRebase {
     /// The view whose creation folder was pulled from the device and committed.
     pulled: Option<String>,
     /// A pull failed: no new try until a turn end.
-    blocked: bool,
+    pub(crate) blocked: bool,
     /// The pull and commit of the creation folder, in a thread of its own.
     pulling: Option<(String, JoinHandle<Result<(), String>>)>,
 }

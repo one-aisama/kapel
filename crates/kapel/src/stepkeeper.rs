@@ -688,9 +688,19 @@ mod tests {
         let mut keeper = StepKeeper::new_remote(dir.0.clone(), claude, Limiter::default(), Arc::new(fixture.remote()));
         keeper.sessions.entry("creation-1".into()).or_default();
         let host = Host::new()?;
-        // The device folder is missing: the pull fails and nothing is recorded.
+        // The device folder is missing: the step attempt ends and the keeper's own pull fails.
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while !(keeper.running.is_none() && !keeper.rebase.pulling() && keeper.rebase.blocked) {
+            assert!(
+                std::time::Instant::now() < end,
+                "the keeper's pull did not fail in time"
+            );
+            keeper.advance(&mut core, "demo", &host)?;
+            std::thread::sleep(Duration::from_millis(20));
+        }
         for _ in 0..3 {
             keeper.advance(&mut core, "demo", &host)?;
+            assert!(!keeper.rebase.pulling());
         }
         assert_eq!(entries("demo", core.events_after(0)).len(), 1);
         std::fs::create_dir_all(&device)?;
