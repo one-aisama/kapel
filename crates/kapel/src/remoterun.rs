@@ -17,6 +17,12 @@ use crate::remotesandbox::sandbox_words;
 /// How long the home question and the probe may take.
 const SHORT_SECS: u64 = 120;
 
+/// The venv of the gate in `folder`: one per gate, so gates of one project never share it.
+fn deps_folder(remote: &RemoteRepo, folder: &str) -> String {
+    let gate = folder.rsplit('/').next().unwrap_or_default();
+    format!("{}/{}.deps/{gate}", remote.device.root, remote.project)
+}
+
 /// The quoted sandbox words to put before a command run in `folder` on the device. `None` if
 /// the device cannot be asked or the sandbox does not work: a step never runs unsandboxed.
 pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
@@ -25,7 +31,7 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
         sshrun::run(&remote.device.target, &linux_script(script), b"", limit).ok()
     };
     let (root, project) = (&remote.device.root, &remote.project);
-    let deps = format!("{root}/{project}.deps");
+    let deps = deps_folder(remote, folder);
     // A newline after the home marks a venv that was made whole.
     let home = ask(&format!(
         r#"printf %s "$HOME"; test -f {}/done && echo"#,
@@ -84,9 +90,10 @@ fn prepare(remote: &RemoteRepo, folder: &str) -> bool {
     let script = format!(
         "cd / && D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch --manifest-path \"$D/Cargo.toml\" $L; fi && {}",
         quote_sh(&cargo),
-        script(folder, &format!("{}/{}.deps", remote.device.root, remote.project))
+        script(folder, &deps_folder(remote, folder), "/usr/bin/python3")
     );
-    let limit = Duration::from_secs(600 + SHORT_SECS);
+    // The fetch (600 s) and the longest Python install (two steps of 900 s).
+    let limit = Duration::from_secs(600 + 1800 + SHORT_SECS);
     let done = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit);
     done.is_ok_and(|done| done.code == 0)
 }
@@ -413,10 +420,10 @@ mod tests {
         );
         assert_eq!(gate.outcome(), RunOutcome::NoResult);
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
-        assert!(log.contains("V=") && log.contains("/srv/root/proj-a.deps"), "{log}");
+        assert!(log.contains("V=") && log.contains("/srv/root/proj-a.deps/U-1"), "{log}");
         let prefix = sandbox_prefix(&remote(&dir, "/home/u\n", "exit 0"), "/srv/root/proj-a/U-1").unwrap();
         assert!(
-            prefix.contains("'/srv/root/proj-a.deps' '/srv/root/proj-a.deps'"),
+            prefix.contains("'/srv/root/proj-a.deps/U-1' '/srv/root/proj-a.deps/U-1'"),
             "{prefix}"
         );
         std::fs::remove_dir_all(&dir).unwrap();
