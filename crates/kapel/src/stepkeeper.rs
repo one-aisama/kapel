@@ -1083,7 +1083,7 @@ mod tests {
         use crate::structurestale::tests::{baseline, setup};
         use crate::viewpending::view_why;
         use crate::wire_rebaseline::tests::stand_in;
-        let (dir, mut core) = setup("keeper-structure")?;
+        let (dir, mut core) = setup(&format!("keeper-structure-{verdict}"))?;
         let host = Host::new()?;
         let mut keeper = StepKeeper::new(dir.to_path_buf(), "claude".into(), Limiter::default());
         keeper.env = Arc::new(stand_in(&dir, verdict)?);
