@@ -11,6 +11,7 @@ use kapel_project::localproject::launcher_unfit;
 use kapel_runs::local::Step;
 
 use crate::remoteclone::RemoteRepo;
+use crate::remotedeps::script;
 use crate::remotesandbox::sandbox_words;
 
 /// How long the home question and the probe may take.
@@ -23,11 +24,19 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
         let limit = Duration::from_secs(SHORT_SECS);
         sshrun::run(&remote.device.target, &linux_script(script), b"", limit).ok()
     };
-    let home = ask(r#"printf %s "$HOME""#)?;
-    let home = String::from_utf8(home.stdout).ok().filter(|home| !home.is_empty())?;
     let (root, project) = (&remote.device.root, &remote.project);
+    let deps = format!("{root}/{project}.deps");
+    // A newline after the home marks a venv that was made whole.
+    let home = ask(&format!(
+        r#"printf %s "$HOME"; test -f {}/done && echo"#,
+        quote_sh(&deps)
+    ))?;
+    let home = String::from_utf8(home.stdout).ok().filter(|home| !home.is_empty())?;
+    let (home, venv) = home
+        .strip_suffix('\n')
+        .map_or((home.as_str(), None), |home| (home, Some(deps.as_str())));
     let (cargo, build) = (format!("{root}/{project}.cargo"), format!("{root}/{project}.build"));
-    let wrap = sandbox_words(&home, folder, &cargo, &build, None, None)?;
+    let wrap = sandbox_words(home, folder, &cargo, &build, venv, None)?;
     let wrap = wrap.iter().map(|word| quote_sh(word)).collect::<Vec<_>>().join(" ");
     let make = format!("mkdir -p {} {}", quote_sh(&cargo), quote_sh(&build));
     let probe = ask(&format!(
@@ -73,8 +82,9 @@ fn prepare(remote: &RemoteRepo, folder: &str) -> bool {
     // working directory, which would run the agent's code outside the sandbox.
     let dir = quote_sh(folder);
     let script = format!(
-        "cd / && D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch --manifest-path \"$D/Cargo.toml\" $L; fi",
-        quote_sh(&cargo)
+        "cd / && D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch --manifest-path \"$D/Cargo.toml\" $L; fi && {}",
+        quote_sh(&cargo),
+        script(folder, &format!("{}/{}.deps", remote.device.root, remote.project))
     );
     let limit = Duration::from_secs(600 + SHORT_SECS);
     let done = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit);
@@ -386,6 +396,28 @@ mod tests {
         assert!(
             log.contains("cd / &&") && log.contains("--manifest-path") && !log.contains("cd '/srv"),
             "{log}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_python_install_is_no_result_and_a_venv_goes_to_the_sandbox() {
+        let dir = temp("deps");
+        let steps = [(step(false, 60), false)];
+        let probe = "case \"$last\" in *venv*) exit 1;; esac; exit 0";
+        let gate = remote_gate(
+            &remote(&dir, "/home/u", probe),
+            "/srv/root/proj-a/U-1",
+            &steps,
+            &AtomicBool::default(),
+        );
+        assert_eq!(gate.outcome(), RunOutcome::NoResult);
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert!(log.contains("V=") && log.contains("/srv/root/proj-a.deps"), "{log}");
+        let prefix = sandbox_prefix(&remote(&dir, "/home/u\n", "exit 0"), "/srv/root/proj-a/U-1").unwrap();
+        assert!(
+            prefix.contains("'/srv/root/proj-a.deps' '/srv/root/proj-a.deps'"),
+            "{prefix}"
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
