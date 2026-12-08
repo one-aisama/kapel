@@ -77,17 +77,19 @@ mod tests {
 
     /// Runs the judge on one mutant; the fake cargo answers `--version` with 0 and `mutants` with `body`.
     fn judge(name: &str, body: &str) -> Result<(i32, String), String> {
-        let fake = format!("[ \"$2\" = --version ] && exit 0\nprintf '%s\\n' \"$*\" >&2\n{body}");
+        let fake = format!("[ \"$2\" = --version ] && exit 0\nprintf '%s\\n' \"$*\" >>\"$KAPEL_TOOL_REPORT\"\n{body}");
         let script = format!(
-            "KAPEL_MUTANT_PATH=src/a.rs KAPEL_MUTANT_LINE=12 KAPEL_MUTANT_CHANGE='replace + with *'\n{RUST_RUN}"
+            "KAPEL_MUTANT_PATH=src/a.rs KAPEL_MUTANT_LINE=12 KAPEL_MUTANT_CHANGE='replace f -> Result<(), E> with Ok(())'\n{RUST_RUN}"
         );
-        let (code, out, report) = run_script(&script, name, &fake)?;
-        Ok((code, format!("{out}{report}")))
+        let (code, _, report) = run_script(&script, name, &fake)?;
+        Ok((code, report))
     }
 
     #[test]
     fn a_killed_mutant_gives_non_zero_and_a_survivor_gives_0() -> Result<(), String> {
-        assert_eq!(judge("killed", "exit 0")?.0, 1);
+        let (code, args) = judge("killed", "exit 0")?;
+        let re = r"^src\/a\.rs:12:[0-9]+: replace f -> Result<\(\), E> with Ok\(\(\)\)$";
+        assert_eq!((code, args), (1, format!("mutants --file src/a.rs --re {re}\n")));
         assert_eq!(judge("survived", "exit 2")?.0, 0);
         assert_eq!(judge("broken", "exit 4")?.0, 1);
         Ok(())
