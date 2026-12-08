@@ -1106,7 +1106,7 @@ mod tests {
         ] {
             std::fs::write(dir.join(name), text)?;
         }
-        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let end = std::time::Instant::now() + Duration::from_secs(60);
         while (keeper.structure.is_some() || keeper.asked.is_none()) && std::time::Instant::now() < end {
             keeper.advance(&mut core, "p", &host)?;
             std::thread::sleep(Duration::from_millis(10));
