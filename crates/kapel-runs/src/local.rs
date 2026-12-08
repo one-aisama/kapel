@@ -242,7 +242,7 @@ pub fn run_gate_telling(
     let store = in_use.as_ref().map(|(store, _lock)| store);
     mark_build(sandbox, store);
     let ready = prepared(folder, sandbox, store).and_then(|()| {
-        with_dependencies(folder, sandbox, store, cancel).map_err(|reason| Unprepared {
+        with_dependencies(folder, sandbox, store, cancel, cfg!(windows)).map_err(|reason| Unprepared {
             red: None,
             output: Some(reason),
         })
@@ -306,8 +306,14 @@ fn with_dependencies(
     sandbox: &Sandbox,
     store: Option<&ProjectStore>,
     cancel: Option<&AtomicBool>,
+    windows: bool,
 ) -> Result<Sandbox, String> {
     let mut own = sandbox.clone();
+    // There is no Windows prepare yet: a step there would run without its dependencies (R-110).
+    let declared = !matches!(fingerprint(folder), Ok(None)) || declares_npm(folder);
+    if windows && sandbox.prepare.contains(&Prepare::Dependencies) && declared {
+        return Err("project dependencies are not installed on Windows".to_owned());
+    }
     let wanted = cfg!(target_os = "linux") && sandbox.prepare.contains(&Prepare::Dependencies) && !is_set(cancel);
     let python = wanted && own.venv.is_none() && may_install() && !matches!(fingerprint(folder), Ok(None));
     let node = wanted && own.node_modules.is_none() && declares_npm(folder);
@@ -1982,6 +1988,27 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
             "{:?}",
             got.unstarted
         );
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn declared_dependencies_on_windows_are_no_installed_sandbox() -> std::io::Result<()> {
+        let unit = Folder::new("win-deps")?;
+        let sandbox = Sandbox::default();
+        let ask = |windows| with_dependencies(&unit.0, &sandbox, None, None, windows);
+        assert!(ask(true).is_ok());
+        for (name, text) in [
+            ("package.json", r#"{"dependencies":{"a":"1"}}"#),
+            ("requirements.txt", "a\n"),
+        ] {
+            std::fs::write(unit.0.join(name), text)?;
+            assert_eq!(
+                ask(true).err().as_deref(),
+                Some("project dependencies are not installed on Windows")
+            );
+            std::fs::remove_file(unit.0.join(name))?;
+        }
         Ok(())
     }
 

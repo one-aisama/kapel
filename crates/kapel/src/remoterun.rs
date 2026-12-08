@@ -182,6 +182,26 @@ fn run_windows_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i3
     (!busy).then_some(code)
 }
 
+/// Exit code of [`declares_dependencies`] when the folder holds a manifest of dependencies.
+const DECLARED_EXIT: i32 = 7;
+
+/// Whether the folder on a Windows device holds a Python manifest or a `package.json`; with no
+/// Windows prepare yet (R-110), the steps there would run without their dependencies.
+fn declares_dependencies(remote: &RemoteRepo, folder: &str) -> bool {
+    let names = "pyproject.toml uv.lock requirements*.txt package.json";
+    let command = format!("cd /d \"{folder}\" && for %f in ({names}) do @if exist %f exit {DECLARED_EXIT}");
+    let done = sshrun::run(&remote.device.target, &command, b"", Duration::from_secs(SHORT_SECS));
+    done.is_ok_and(|done| done.code == DECLARED_EXIT)
+}
+
+/// Why a gate in `folder` on a Windows device has no result, when it has none (R-064, R-110).
+fn windows_no_result(remote: &RemoteRepo, folder: &str) -> Option<&'static str> {
+    if launcher_unfit(folder).is_some() {
+        return Some("the folder name cannot be passed to the Windows launcher");
+    }
+    declares_dependencies(remote, folder).then_some("project dependencies are not installed on Windows")
+}
+
 /// The gate of `steps` (each with its mark for Windows) in `folder` on the device. It stops at
 /// the first step that is not green. On Linux a cargo project is prepared first; on Windows a
 /// step without the mark has no result (R-064, R-133). Once `cancel` is set nothing further
@@ -197,6 +217,11 @@ pub fn remote_gate(
     let windows = remote.os == Os::Windows;
     let mut tools = Vec::new();
     if cancel.load(Ordering::Relaxed) || (!windows && !prepare(remote, folder)) {
+        return (gate, tools);
+    }
+    // Not red: the project's dependencies are not installed on Windows (R-110).
+    if let Some(reason) = windows.then(|| windows_no_result(remote, folder)).flatten() {
+        eprintln!("kapel: no result of the gate in {folder:?}: {reason}");
         return (gate, tools);
     }
     // Made outside the sandbox with the network, after the prepare, before any step.
@@ -429,7 +454,26 @@ pub(crate) mod tests {
             &AtomicBool::default(),
         );
         assert_eq!(gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>(), [None, None]);
-        assert!(!dir.join("log").exists());
+        let log = std::fs::read_to_string(dir.join("log")).unwrap_or_default();
+        assert!(!log.contains("cmd /d /s /c"), "{log}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_windows_gate_of_declared_dependencies_is_no_result() {
+        let dir = temp("windeps");
+        let probe = "case \"$last\" in *'exit 7'*) exit 7;; esac; exit 0";
+        let mut remote = remote(&dir, "/home/u", probe);
+        remote.os = Os::Windows;
+        let steps = [(step(false, 60), true)];
+        let (gate, _) = remote_gate(&remote, "C:/w/U-1", &steps, &AtomicBool::default());
+        assert_eq!(gate.outcome(), RunOutcome::NoResult);
+        assert_eq!(
+            windows_no_result(&remote, "C:/w/U-1"),
+            Some("project dependencies are not installed on Windows")
+        );
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert!(!log.contains("echo it's"), "{log}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
