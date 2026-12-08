@@ -18,7 +18,7 @@ use crate::remotesandbox::sandbox_words;
 const SHORT_SECS: u64 = 120;
 
 /// The venv of the gate in `folder`: one per gate, so gates of one project never share it.
-fn deps_folder(remote: &RemoteRepo, folder: &str) -> String {
+pub(crate) fn deps_folder(remote: &RemoteRepo, folder: &str) -> String {
     let gate = folder.rsplit('/').next().unwrap_or_default();
     format!("{}/{}.deps/{gate}", remote.device.root, remote.project)
 }
@@ -88,7 +88,7 @@ fn prepare(remote: &RemoteRepo, folder: &str) -> bool {
     // working directory, which would run the agent's code outside the sandbox.
     let dir = quote_sh(folder);
     let script = format!(
-        "cd / && D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch --manifest-path \"$D/Cargo.toml\" $L; fi && {}",
+        "cd / && D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch --manifest-path \"$D/Cargo.toml\" $L || exit 1; fi; {}",
         quote_sh(&cargo),
         script(folder, &deps_folder(remote, folder), "/usr/bin/python3")
     );
@@ -426,6 +426,20 @@ mod tests {
             prefix.contains("'/srv/root/proj-a.deps/U-1' '/srv/root/proj-a.deps/U-1'"),
             "{prefix}"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_cargo_fetch_ends_the_prepare() {
+        let dir = temp("cargo");
+        let (bin, folder) = (dir.join("bin"), dir.join("folder"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Cargo.toml"), "").unwrap();
+        std::fs::write(bin.join("cargo"), "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(bin.join("cargo"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let probe = format!("PATH='{}':$PATH; exec sh -c \"$last\"", bin.display());
+        assert!(!prepare(&remote(&dir, "/home/u", &probe), folder.to_str().unwrap()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
