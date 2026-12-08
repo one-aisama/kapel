@@ -556,7 +556,7 @@ pub(crate) fn record_step_journaled(
     }
 }
 
-fn structure_target(digest: &str) -> String {
+pub(crate) fn structure_target(digest: &str) -> String {
     format!("structure/{digest}")
 }
 
