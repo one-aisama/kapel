@@ -46,6 +46,7 @@ pub fn script(folder: &str, deps: &str, python: &str) -> String {
 /// (only when nothing is there) and keeps it out of the commits. It prints the `PATH` of the
 /// device, then `v` for a whole venv and `n` for installed `node_modules`.
 const SESSION: &str = r#"
+for f in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/package.json "$D"/package-lock.json; do if test -L "$f" || { test -e "$f" && ! test -f "$f"; }; then exit 1; fi; done;
 M="$V-cache/node/node_modules"; F=$(cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/package.json "$D"/package-lock.json 2>/dev/null | sha256sum);
 if test "$(cat "$V.fp" 2>/dev/null)" != "$F"; then rm -f "$V.fp"; L=; test -e "$D/uv.lock" || L=1; ( INSTALL ) >&2; R=$?; if test -n "$L"; then rm -f "$D/uv.lock"; fi; test $R = 0 || exit 1; mkdir -p "$(dirname "$V")" && printf %s "$F" > "$V.fp" || exit 1; fi;
 if test -d "$M"; then for n in .git .git/info .git/info/exclude; do test -L "$D/$n" && exit 1; done;
@@ -285,6 +286,17 @@ mod tests {
         assert!(exclude.lines().any(|line| line == "node_modules"));
         assert_eq!(session_words(&remote, folder.to_str().unwrap()), Ok(words));
         assert_eq!(std::fs::read_to_string(dir.join("runs")).unwrap(), "npm\nuv\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_linked_manifest_is_refused_without_reading_it() {
+        let dir = std::env::temp_dir().join(format!("kapel-remotedeps-linked-{}", std::process::id()));
+        let remote = device(&dir);
+        let folder = dir.join("unit");
+        std::fs::create_dir_all(&folder).unwrap();
+        symlink("/dev/zero", folder.join("pyproject.toml")).unwrap();
+        assert!(session_words(&remote, folder.to_str().unwrap()).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
