@@ -419,6 +419,24 @@ impl Live for HostLive {
         Ok(seq)
     }
 
+    fn admit_device(&mut self, core: &mut Core, device: &str, projects: &[String]) -> Result<(), Refusal> {
+        let Some(window) = &self.window else {
+            return Err(Refusal::Unavailable("no device connector here".to_string()));
+        };
+        let known = |name: &String| {
+            core.events_after(0)
+                .iter()
+                .any(|r| r.event().kind == "project_registered" && r.event().project == *name)
+        };
+        if let Some(unknown) = projects.iter().find(|name| !known(name)) {
+            return Err(Refusal::Refused(format!("project {unknown} is not registered")));
+        }
+        window
+            .admit(core, &self.driver_lists, device, projects)
+            .map(drop)
+            .map_err(Refusal::Refused)
+    }
+
     fn recheck_local(&mut self, core: &mut Core) {
         let Some((claude, config)) = &self.local_check else {
             return;
@@ -1044,6 +1062,69 @@ mod tests {
         assert_eq!((data.name.as_str(), data.system.as_str()), ("ordinary", DEFAULT_SYSTEM));
         assert!(!polled(&host, 1).is_empty());
         assert!(of("session_created").is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn an_admitted_project_shows_on_the_pool_card_and_an_unknown_one_is_refused()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::devjournal::card_data;
+        use crate::windowdevice::{WindowDevices, write_device};
+        use kapel_device::{Kind, Probed, card_from_probe, fit::admits, parse_ssh_devices};
+        use kapel_link::DeviceDraft;
+        use kapel_wire::device::device_event;
+
+        let dir = crate::testdir::TestDir::new("kapel-pageslive", "admit")?;
+        let file = dir.join("config.toml");
+        let draft = DeviceDraft {
+            name: "dev-a".into(),
+            address: "host.example".into(),
+            user: "builder".into(),
+            key_path: "~/test-key".into(),
+            work_folder: "/work".into(),
+        };
+        write_device(&file, &draft, &dir)?;
+        let list = DeviceList::from(parse_ssh_devices(&std::fs::read_to_string(&file)?)?);
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let who = serde_json::from_value(serde_json::json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "proj-a", ProjectKind::New, who)?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        let probed = Probed {
+            os: Os::Linux,
+            os_version: "6.1".into(),
+            memory_mib: 8192,
+            cores: 4,
+            cpu_model: "cpu-x".into(),
+            programs: Default::default(),
+            claude_version: None,
+        };
+        let id = list.find("dev-a").ok_or("no device")?.id;
+        let card = card_from_probe(id, &probed, "1", &[], Kind::Own);
+        core.record(device_event("device_added", &card.id, card_data(&card)))?;
+        let mut live = HostLive::new(Arc::new(Host::new()?)).with_driver_list(list);
+        let one = ["proj-a".to_string()];
+        let without = live.admit_device(&mut core, "dev-a", &one);
+        assert!(matches!(without, Err(Refusal::Unavailable(_))));
+        live.window = Some(WindowDevices {
+            file,
+            home: dir.to_path_buf(),
+            ssh: None,
+        });
+        let unknown = live.admit_device(&mut core, "dev-a", &["proj-x".to_string()]);
+        assert!(matches!(unknown, Err(Refusal::Refused(_))));
+        assert!(
+            !live
+                .device_cards(core.events_after(0))
+                .iter()
+                .any(|c| admits(c, "proj-a"))
+        );
+        live.admit_device(&mut core, "dev-a", &one)
+            .map_err(|e| format!("{e:?}"))?;
+        assert!(
+            live.device_cards(core.events_after(0))
+                .iter()
+                .any(|c| admits(c, "proj-a"))
+        );
         Ok(())
     }
 
