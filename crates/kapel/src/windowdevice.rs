@@ -1,10 +1,12 @@
 //! A device of the window form: checked over ssh, written into the local machine config and connected (R-061).
 
 use crate::devjournal::card_data;
+use crate::devlist::DeviceList;
 use crate::remoteconnect::{STEP, record_probe};
 use kapel_core::core::Core;
-use kapel_device::{Kind, SshDevice, card_from_probe, parse_ssh_devices, probe_over_ssh};
+use kapel_device::{DeviceId, Kind, SshDevice, card_from_probe, parse_ssh_devices, probe_over_ssh};
 use kapel_link::{DeviceCheck, DeviceDraft};
+use kapel_wire::device::device_event;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use toml::{Table, Value};
@@ -65,6 +67,42 @@ pub fn write_device(file: &Path, draft: &DeviceDraft, home: &Path) -> Result<(),
     std::fs::write(file, text).map_err(failed)
 }
 
+/// `config` with the projects of the ssh device `device` set to `projects`; the rest of the text is kept.
+/// An unknown device or a project name that is empty or holds a character beyond letters, digits, `-`, `_` and `.` is refused.
+pub fn with_admission(config: &str, device: &str, projects: &[String]) -> Result<String, String> {
+    let name_ok = |name: &String| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    if !projects.iter().all(name_ok) {
+        return Err("a project name is not valid".into());
+    }
+    let mut document: toml_edit::DocumentMut = config.parse().map_err(|_| "the local config is not TOML")?;
+    let table = document
+        .get_mut("ssh_device")
+        .and_then(|item| item.as_array_of_tables_mut())
+        .and_then(|tables| {
+            tables
+                .iter_mut()
+                .find(|t| t.get("id").and_then(|id| id.as_str()) == Some(device))
+        })
+        .ok_or_else(|| format!("no ssh device {device}"))?;
+    table["projects"] = toml_edit::value(projects.iter().collect::<toml_edit::Array>());
+    let text = document.to_string();
+    parse_ssh_devices(&text).map_err(|error| error.to_string())?;
+    Ok(text)
+}
+
+/// Rewrites the config file with the projects admitted to `device`; a refusal leaves it as it was.
+pub fn write_admission(file: &Path, device: &str, projects: &[String]) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("the local config: {error}");
+    let config = std::fs::read_to_string(file).map_err(failed)?;
+    let text = with_admission(&config, device, projects)?;
+    std::fs::write(file, text).map_err(failed)
+}
+
 /// Where the devices of the window form go, and the ssh program that reaches them.
 #[derive(Debug, Clone)]
 pub struct WindowDevices {
@@ -118,6 +156,30 @@ impl WindowDevices {
         let device = self.device(&config, &draft.name)?;
         let (_, seq) = record_probe(core, &config, &device)?;
         Ok((seq, device))
+    }
+
+    /// Admits `projects` to `device`: the config, every list and a new `device_added` with the latest card data
+    /// of the device, so the pool rebuilt from the journal admits them at once; answers the seq of that event.
+    pub fn admit(
+        &self,
+        core: &mut Core,
+        lists: &[DeviceList],
+        device: &str,
+        projects: &[String],
+    ) -> Result<u64, String> {
+        let id = DeviceId::new(device).map_err(|error| error.to_string())?;
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let latest = events.rfind(|e| e.device.as_deref() == Some(device) && e.kind == "device_added");
+        let mut data = latest
+            .and_then(|e| e.data.clone())
+            .ok_or_else(|| format!("no card of device {device}"))?;
+        data["projects"] = projects.into();
+        write_admission(&self.file, device, projects)?;
+        for list in lists {
+            list.set_projects(device, projects.to_vec());
+        }
+        let recorded = core.record(device_event("device_added", &id, data));
+        recorded.map(|r| r.event().seq).map_err(|error| error.to_string())
     }
 }
 
@@ -183,6 +245,71 @@ mod tests {
             }
             assert_eq!(std::fs::read_to_string(&file)?, before);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_with_no_project_is_admitted_two_and_an_unknown_one_is_refused() -> Outcome {
+        let dir = TestDir::new("kapel-windowdevice", "admit")?;
+        let file = dir.join("config.toml");
+        write_device(&file, &draft("dev-a"), &dir)?;
+        write_device(&file, &draft("dev-b"), &dir)?;
+        let before = std::fs::read_to_string(&file)?;
+        let two = ["proj-a".to_string(), "proj_b".to_string()];
+        write_admission(&file, "dev-b", &two)?;
+        let devices = parse_ssh_devices(&std::fs::read_to_string(&file)?)?;
+        assert!(devices[0].projects.is_empty());
+        assert_eq!(devices[1].projects, two);
+        std::fs::write(&file, &before)?;
+        for (device, projects) in [("dev-c", &two[..]), ("dev-a", &["bad name".to_string()][..])] {
+            assert!(write_admission(&file, device, projects).is_err());
+            assert_eq!(std::fs::read_to_string(&file)?, before);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_admission_is_journaled_so_the_rebuilt_card_admits_and_a_removal_ends_it() -> Outcome {
+        use crate::devcard::cards_from_events;
+        use kapel_device::{Os, Probed, fit::admits};
+
+        let dir = TestDir::new("kapel-windowdevice", "journaled")?;
+        let file = dir.join("config.toml");
+        write_device(&file, &draft("dev-a"), &dir)?;
+        let list = DeviceList::from(parse_ssh_devices(&std::fs::read_to_string(&file)?)?);
+        let devices = WindowDevices {
+            file: file.clone(),
+            home: dir.to_path_buf(),
+            ssh: None,
+        };
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let probed = Probed {
+            os: Os::Linux,
+            os_version: "6.1".into(),
+            memory_mib: 8192,
+            cores: 4,
+            cpu_model: "cpu-x".into(),
+            programs: Default::default(),
+            claude_version: None,
+        };
+        let device = list.find("dev-a").ok_or("no device")?;
+        let card = card_from_probe(device.id, &probed, "1", &[], Kind::Own);
+        core.record(device_event("device_added", &card.id, card_data(&card)))?;
+        let one = ["proj-a".to_string()];
+        let lists = [list.clone(), DeviceList::from(list.to_vec())];
+        devices.admit(&mut core, &lists, "dev-a", &one)?;
+        let admitted = |core: &Core, project| {
+            let cards = cards_from_events(core.events_after(0), "");
+            cards.iter().any(|card| admits(card, project))
+        };
+        assert!(admitted(&core, "proj-a") && !admitted(&core, "proj-b"));
+        assert!(lists.iter().all(|l| l.find("dev-a").is_some_and(|d| d.projects == one)));
+        let rechecked = list.find("dev-a").ok_or("no device")?;
+        let card = card_from_probe(rechecked.id, &probed, "1", &rechecked.projects, Kind::Own);
+        assert!(admits(&card, "proj-a"));
+        devices.admit(&mut core, &lists, "dev-a", &[])?;
+        assert!(!admitted(&core, "proj-a"));
+        assert!(devices.admit(&mut core, &lists, "dev-b", &one).is_err());
         Ok(())
     }
 

@@ -25,7 +25,10 @@ pub fn install_note(tools: &[String]) -> Option<String> {
 
 /// Whether the reported name tells of a check with nothing to read: only switching it off answers it.
 pub fn nothing_to_install(tool: &str) -> bool {
-    matches!(tool, "nothing-to-analyse-static" | "nothing-to-analyse-dependencies")
+    matches!(
+        tool,
+        "nothing-to-analyse-static" | "nothing-to-analyse-dependencies" | "python-licence-data" | "npm-licence-data"
+    )
 }
 
 /// The project setting that switches off the shipped check reporting `tool`, None for an unknown tool.
@@ -61,6 +64,15 @@ mod tests {
     fn nothing_missing_gives_empty() {
         let got = tools_to_install(&names(&["git"]), &card(&["git", "curl"]));
         assert!(got.is_empty());
+    }
+
+    #[test]
+    fn licence_data_is_nothing_to_install_and_real_tools_are_not() {
+        assert!(nothing_to_install("python-licence-data"));
+        assert!(nothing_to_install("npm-licence-data"));
+        assert!(nothing_to_install("nothing-to-analyse-static"));
+        assert!(!nothing_to_install("cargo-metadata"));
+        assert!(!nothing_to_install("bandit"));
     }
 
     #[test]

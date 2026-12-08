@@ -24,6 +24,7 @@ pub mod pyreqs;
 pub mod pyuv;
 pub mod run;
 pub mod sandbox;
+pub mod sessiondeps;
 pub mod slotwait;
 pub mod stacktools;
 pub mod store;

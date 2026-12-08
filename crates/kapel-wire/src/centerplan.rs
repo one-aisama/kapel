@@ -19,6 +19,9 @@ pub fn with_cuts(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFil
             "center_decision" if event.data.as_ref().is_some_and(|d| d["outcome"] == "wait") => {
                 add_wait(&mut view.units, events, event);
             }
+            "center_decision" if event.data.as_ref().is_some_and(|d| d["outcome"] == "undepend") => {
+                remove_deps(&mut view.units, event);
+            }
             "center_decision" => apply(&mut view.units, event),
             "plan_item_added" => add_item(&mut view, event, running.saturating_add(1)),
             "edit_unit_added" => add_unit(&mut view.units, event),
@@ -145,6 +148,15 @@ fn add_wait(units: &mut [Unit], events: &[Recorded], event: &Event) {
                 unit.deps.push(dep);
             }
         }
+    }
+}
+
+/// Removes from the unit of an undepend decision the dependencies it names (R-031).
+fn remove_deps(units: &mut [Unit], event: &Event) {
+    let deps: Option<Vec<String>> = event.data.as_ref().and_then(|d| field(d, "deps"));
+    let unit = units.iter_mut().find(|u| Some(&u.id) == event.unit.as_ref());
+    if let (Some(unit), Some(deps)) = (unit, deps) {
+        unit.deps.retain(|dep| !deps.contains(dep));
     }
 }
 
@@ -443,6 +455,26 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn an_undepend_takes_the_dependency_out_of_the_first_part_of_a_later_cut() -> R {
+        let dir = TestDir::new("centerplan", "undepend")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let undepend = json!({"outcome": "undepend", "deps": ["A"]});
+        core.record(draft_in("kapel", "center_decision", Role::Center, Some("C"), undepend))?;
+        let part = json!({"title": "p", "what": "do", "files": ["a.rs"], "size": 5, "check": "c"});
+        let cut = json!({"outcome": "cut", "ids": ["C1", "C2"], "parts": [part.clone(), part]});
+        core.record(draft_in("kapel", "center_decision", Role::Center, Some("C"), cut))?;
+        let events = core.events_after(0);
+        let view = with_cuts(&plan()?, events, "kapel");
+        assert_eq!(shape(&view), ["A:", "B:A", "C1:B", "C2:C1"]);
+        assert_eq!(
+            shape(&with_cuts(&view, events, "kapel")),
+            shape(&view),
+            "applying twice"
+        );
+        Ok(())
+    }
+
     /// One `Next` step of the build loop on the view of the plan from the journal.
     fn next_on_view(core: &mut Core, base: &PlanFile) -> R<Vec<StepOutcome>> {
         let requirements = ["R-1".to_string()];
@@ -458,6 +490,7 @@ mod tests {
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         let reading = UsageReading { percent: 10 };
         step(core, &ctx, &mut StandIn(None), reading, Signal::Next).map_err(|e| format!("{e:?}").into())

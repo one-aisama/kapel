@@ -28,6 +28,10 @@ Make the unit wait for other units of the plan, where a rework of the unit is ac
 DECISION: wait
 {"after":["U-2"],"reason":"it calls the parser that U-2 adds"}
 
+Only for a case of kind dependency_dropped: remove dependencies of the unit that the case names as dead; deps lists 1 or more unit ids; the reason is not blank:
+DECISION: undepend
+{"deps":["U-2"],"reason":"U-2 is withdrawn and nothing of it is needed"}
+
 Withdraw the unit; the reason is not blank:
 DECISION: withdraw
 {"reason":"another unit already does this"}
@@ -116,6 +120,11 @@ pub enum Decision {
         after: Vec<String>,
         reason: String,
     },
+    /// The unit no longer depends on the units of `deps` (R-031).
+    Undepend {
+        deps: Vec<String>,
+        reason: String,
+    },
     Withdraw {
         reason: String,
     },
@@ -173,6 +182,13 @@ struct Wait {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Undepend {
+    deps: Vec<String>,
+    reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Withdraw {
     reason: String,
 }
@@ -222,6 +238,13 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
                 reason: filled("reason", reason)?,
             })
         }
+        "DECISION: undepend" => {
+            let Undepend { deps, reason } = object(rest)?;
+            Ok(Decision::Undepend {
+                deps,
+                reason: filled("reason", reason)?,
+            })
+        }
         "DECISION: withdraw" => {
             let Withdraw { reason } = object(rest)?;
             Ok(Decision::Withdraw {
@@ -260,7 +283,7 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
             Ok(Decision::Edit(mark))
         }
         other => Err(format!(
-            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: wait`, `DECISION: withdraw`, `DECISION: duplicate`, `DECISION: compose`, `DECISION: ask`, `DECISION: answer` or `DECISION: edit`, got `{other}`"
+            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: wait`, `DECISION: undepend`, `DECISION: withdraw`, `DECISION: duplicate`, `DECISION: compose`, `DECISION: ask`, `DECISION: answer` or `DECISION: edit`, got `{other}`"
         )),
     }
 }
@@ -482,6 +505,7 @@ mod tests {
             "cut",
             "compose",
             "wait",
+            "undepend",
             "withdraw",
             "duplicate",
             "ask",
@@ -498,6 +522,15 @@ mod tests {
         let text = "DECISION: wait\n{\"after\":[\"U-2\"],\"reason\":\"later\"}";
         assert_eq!(parse_decision(text), Ok(Decision::Wait { after, reason }));
         refused(&[&text.replace("later", " ")], "reason is blank");
+        refused(&[&text.replace("}", ",\"note\":\"x\"}")], "bad decision JSON");
+    }
+
+    #[test]
+    fn an_undepend_is_read_and_a_bad_one_refused() {
+        let (deps, reason) = (vec!["U-2".to_string()], "gone".to_string());
+        let text = "DECISION: undepend\n{\"deps\":[\"U-2\"],\"reason\":\"gone\"}";
+        assert_eq!(parse_decision(text), Ok(Decision::Undepend { deps, reason }));
+        refused(&[&text.replace("gone", " ")], "reason is blank");
         refused(&[&text.replace("}", ",\"note\":\"x\"}")], "bad decision JSON");
     }
 

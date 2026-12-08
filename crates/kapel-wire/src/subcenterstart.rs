@@ -115,6 +115,7 @@ mod tests {
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         let ask = SubcenterAsk {
             items: vec!["P-001".into()],

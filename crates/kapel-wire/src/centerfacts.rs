@@ -234,7 +234,8 @@ fn dependency_part(events: &[Recorded], project: &str, plan: &PlanFile, case: &C
             case.unit
         );
     }
-    text + "Decide: withdraw, cut or ask.\n"
+    text + "Decide: undepend first, to remove the dead dependency; withdraw or ask.\n\
+        A cut keeps the unit's dependencies, so its first part would wait for the dead unit too.\n"
 }
 
 /// The fixed conditions that the give-out check refused a unit for, and what to decide (R-035).

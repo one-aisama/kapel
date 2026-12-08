@@ -130,24 +130,32 @@ fn program_event(project: &str, kind: &str, data: Value) -> Event {
 
 /// The event and the item are written together, so a told tool always has its item.
 fn tell(core: &mut Core, project: &str, tool: &String) -> Result<(), CoreError> {
-    let nothing = nothing_to_install(tool);
-    let note = install_note(std::slice::from_ref(tool)).filter(|_| !nothing);
-    let note = note.unwrap_or_default();
     let id = item_id(project, tool);
     let setting = tool_setting(tool);
-    let answer = match setting {
-        Some(setting) => format!(
-            "Either {note} (the device card names the tool), \
-             or switch this check off for the project: set {setting} to off with your reason"
-        ),
-        None => format!("To go on, {note} (the device card names the tool)"),
+    // These names are no tools: the check ran and could not judge, so nothing is to be installed.
+    let blind = match tool.as_str() {
+        name if nothing_to_install(name) => Some("there was nothing to analyse"),
+        "advisory-list" => Some("there was no usable advisory list"),
+        "registry-list" => Some("there was no usable registry list"),
+        _ => None,
     };
-    let title = match setting.filter(|_| nothing) {
-        Some(setting) => format!(
-            "The check had nothing to analyse, there is nothing to install. \
-             Switch this check off for the project: set {setting} to off with your reason"
+    let note = install_note(std::slice::from_ref(tool)).filter(|_| blind.is_none());
+    let note = note.unwrap_or_default();
+    let title = match (blind, setting) {
+        (Some(why), Some(setting)) => format!(
+            "A check had no result: {why}. \
+             To switch this check off for the project, set {setting} to off with your reason"
         ),
-        None => format!("The gate could not install {tool}. {answer}"),
+        _ => {
+            let answer = match setting {
+                Some(setting) => format!(
+                    "Either {note} (the device card names the tool), \
+                     or switch this check off for the project: set {setting} to off with your reason"
+                ),
+                None => format!("To go on, {note} (the device card names the tool)"),
+            };
+            format!("The gate could not install {tool}. {answer}")
+        }
     };
     // The closed list of kinds (R-017) has the device as the nearest one for a missing tool.
     let item = InboxItem::new(&id, project, InboxKind::DeviceNeeded, &title, tool)
@@ -290,6 +298,44 @@ mod tests {
             !title.contains("install:") && !title.contains("could not install"),
             "{title}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_check_without_a_result_says_why_and_offers_no_install() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-toolmiss", "blind")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let cases = [
+            (
+                "nothing-to-analyse-static",
+                "nothing to analyse",
+                "set static_analysis to off",
+            ),
+            (
+                "nothing-to-analyse-dependencies",
+                "nothing to analyse",
+                "set dependency_audit to off",
+            ),
+            (
+                "advisory-list",
+                "no usable advisory list",
+                "set dependency_audit to off",
+            ),
+            (
+                "registry-list",
+                "no usable registry list",
+                "set dependency_audit to off",
+            ),
+        ];
+        for (name, why, answer) in cases {
+            record_missing_tools(&mut core, name, &[name.to_owned()]);
+            let waiting = waiting_from_events(core.events_after(0));
+            let title = &waiting.iter().find(|item| item.project == name).ok_or("no item")?.title;
+            for part in ["no result", why, answer, "reason"] {
+                assert!(title.contains(part), "{title}");
+            }
+            assert!(!title.contains("install"), "{title}");
+        }
         Ok(())
     }
 

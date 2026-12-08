@@ -309,6 +309,7 @@
 | `crates/kapel-runs/src/pyuv.rs` | Gate dependencies of a Python project: `uv sync` of prebuilt packages into the project store (R-077, R-110). |
 | `crates/kapel-runs/src/run.rs` | Run kinds and strict requirements (R-065, R-069). |
 | `crates/kapel-runs/src/sandbox.rs` | Gate sandbox: the bubblewrap command with only the step's folders writable (R-077, R-053). |
+| `crates/kapel-runs/src/sessiondeps.rs` | Prepared dependencies of a session folder: installed into the project store as the gate does (R-077, R-057). |
 | `crates/kapel-runs/src/slotwait.rs` | A wait for a run slot is a list entry with a threshold (R-072). |
 | `crates/kapel-runs/src/stacktools.rs` | Stack tools: what of the device's Python tools and node a sandbox shows (R-077, R-053, R-158). |
 | `crates/kapel-runs/src/store.rs` | Per-project store: the folders of one project on this device (R-077). |
@@ -713,7 +714,7 @@
 | `crates/kapel/src/adoptfolder.rs` | An ordinary repository is prepared to be added as an existing project (R-111). |
 | `crates/kapel/src/archivequiet.rs` | The feed of an archived project: its sessions are closed and only their stream lines are kept (R-134). |
 | `crates/kapel/src/asvsgaps.rs` | Application security level and the security rules not yet linked to it. |
-| `crates/kapel/src/basereviewrounds.rs` | Counts the failed Base version and Structure reviews of a project since that step last passed (R-109, R-028, R-027). |
+| `crates/kapel/src/basereviewrounds.rs` | Counts the failed Base version and Structure reviews of a project since that step last passed (for Structure also since structure_updated) (R-109, R-028, R-027). |
 | `crates/kapel/src/batchanswer.rs` | A batch reviewer's answer split into one answer for each of its units (R-057). |
 | `crates/kapel/src/bin/standin_claude.rs` | Stand-in claude program: plays the script stored next to this executable. |
 | `crates/kapel/src/cardversions.rs` | The Claude Code versions of the device cards, shared and following the journal (R-005, R-083). |
@@ -728,6 +729,7 @@
 | `crates/kapel/src/defaultcheck.rs` | Test of the default system as a new project gets it: five groups, a mark on every clause (R-155). |
 | `crates/kapel/src/defaultdata.rs` | Default system rules on language models and personal data, with the reviewer question on models, and the personal data topic (R-158). |
 | `crates/kapel/src/defaultlicence.rs` | The licence check of the default system (R-158): one script, run at the gate and at the release. |
+| `crates/kapel/src/defaultmutants.rs` | The mutation candidates and coverage scripts of the default system for Rust folders. |
 | `crates/kapel/src/defaultrel.rs` | Default system content of the release group that is not a setting or a norm (R-159). |
 | `crates/kapel/src/defaultreq.rs` | Default system content of the requirements group: the nine characteristics as topics (R-156). |
 | `crates/kapel/src/defaultsystem.rs` | The content of the default system (R-155): its settings, norms and rules, read from templates/default-system. |
@@ -738,6 +740,7 @@
 | `crates/kapel/src/devcheck.rs` | The local device check before the build loop starts (R-008, R-062, R-083). |
 | `crates/kapel/src/devdesk.rs` | The device desk: the pool, the run list, upkeep and the next start decision of the loop (R-060, R-062, R-063, R-067, R-068, R-072). |
 | `crates/kapel/src/devjournal.rs` | The outcome of the local device check in the journal, with the full card (R-061, R-062, R-099). |
+| `crates/kapel/src/devlist.rs` | A shared, cloneable list of the ssh devices of a running core. |
 | `crates/kapel/src/devload.rs` | Load of the devices: measured by the serve program itself on the cadence of the settings (R-067, R-072). |
 | `crates/kapel/src/devloss.rs` | A lost device: the sweep of silent devices, the return of their runs and the release of the pins (R-063, R-137). |
 | `crates/kapel/src/devpool.rs` | The device pool of the loop: rebuilt from the journal, shown as views (R-060, R-062, R-067). |

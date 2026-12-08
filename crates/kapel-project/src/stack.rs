@@ -28,13 +28,17 @@ pub struct StackRecord {
     pub recommended: usize,
     pub consequences: String,
     pub decision: Option<Decision>,
+    /// Set by the program, never read from the file: the project is an existing one that runs the template, so the
+    /// repository's own stack may be the one option (R-111).
+    #[serde(skip)]
+    pub existing: bool,
 }
 
 /// One finding about a stack record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackProblem {
     MissingContext,
-    /// There are not 2 or 3 options.
+    /// There are not 2 or 3 options, nor the one stack of an existing repository.
     OptionCount,
     /// The option has a blank name or a blank comparison.
     BlankOption(usize),
@@ -99,7 +103,8 @@ impl StackRecord {
         if blank(&self.context) {
             found.push(StackProblem::MissingContext);
         }
-        if !(2..=3).contains(&count) {
+        let least = if self.existing { 1 } else { 2 };
+        if !(least..=3).contains(&count) {
             found.push(StackProblem::OptionCount);
         }
         for (index, option) in self.options.iter().enumerate() {
@@ -169,6 +174,7 @@ mod tests {
             recommended: 0,
             consequences: "longer builds".into(),
             decision: Some(Decision::Owner { option: 1 }),
+            existing: false,
         }
     }
 

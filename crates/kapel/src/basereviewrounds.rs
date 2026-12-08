@@ -1,4 +1,4 @@
-//! Counts the failed Base version and Structure reviews of a project since that step last passed (R-109, R-028, R-027).
+//! Counts the failed Base version and Structure reviews of a project since that step last passed (for Structure also since structure_updated) (R-109, R-028, R-027).
 
 use kapel_journal::Recorded;
 use kapel_metrics::settings::Settings;
@@ -30,11 +30,9 @@ pub fn at_limit(events: &[Recorded], project: &str, failed: usize) -> bool {
 
 fn rounds_since(events: &[Recorded], project: &str, step: Step, kind: &str) -> usize {
     let done = |event: &kapel_journal::Event| {
-        event.kind == "project_step_done"
-            && event
-                .data
-                .as_ref()
-                .is_some_and(|d| d["step"] == serde_json::json!(step))
+        let named = |d: &serde_json::Value| d["step"] == serde_json::json!(step);
+        let structure_updated = step == Step::Structure && event.kind == crate::structurerun::KIND;
+        structure_updated || (event.kind == "project_step_done" && event.data.as_ref().is_some_and(named))
     };
     events
         .iter()

@@ -1,9 +1,11 @@
 //! The center makes a unit wait for other units: the decision and its plan change (R-031).
 
 use crate::centerapply::{ApplyError, record_decision};
-use crate::centercase::Case;
+use crate::centercase::{Case, dead_deps};
+use crate::centerplan::with_cuts;
 use crate::fixplan::with_fixes;
 use crate::linestart::open_run;
+use crate::outcomeview::with_outcomes;
 use crate::pick::statuses;
 use crate::plan::record_plan_change;
 use crate::status::record_move_in;
@@ -57,6 +59,43 @@ pub fn apply_wait(
         let changed = record_plan_change(core, project, "changed", unit, parent, Role::Center, reason, &affects);
         changed.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
         back_in_list(core, project, unit)
+    })
+}
+
+/// Records that the unit of a dependency_dropped case no longer depends on `deps`, in one batch; each must be a
+/// dead dependency of the unit, else nothing is recorded.
+pub fn apply_undepend(
+    core: &mut Core,
+    project: &str,
+    session: &str,
+    plan: &PlanFile,
+    case: &Case,
+    deps: &[String],
+    reason: &str,
+) -> Result<(), ApplyError> {
+    let unit = case.unit.as_str();
+    let events = core.events_after(0);
+    let view = with_outcomes(&with_cuts(plan, events, project), events, project);
+    let dead = dead_deps(events, project, &view, unit);
+    if deps.is_empty() {
+        return Err(ApplyError::Refused("an undepend names at least one unit".to_string()));
+    }
+    if let Some(dep) = deps.iter().find(|dep| !dead.iter().any(|(id, _, _)| id == *dep)) {
+        return Err(ApplyError::Refused(format!(
+            "{dep} is not a dead dependency of unit {unit}"
+        )));
+    }
+    let Some(item) = view.units.iter().find(|u| u.id == unit).map(|u| u.item.clone()) else {
+        return Err(ApplyError::Refused(format!("unit {unit} is not in the plan")));
+    };
+    core.batch(|core| {
+        let data = json!({"outcome": "undepend", "deps": deps, "reason": reason});
+        record_decision(core, project, session, case, data)?;
+        let affects = kapel_plan::affects(&view, unit);
+        let parent = std::slice::from_ref(&item);
+        let changed = record_plan_change(core, project, "changed", unit, parent, Role::Center, reason, &affects);
+        changed.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
+        Ok(())
     })
 }
 

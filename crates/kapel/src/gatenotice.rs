@@ -4,11 +4,13 @@ use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kapel_core::core::Core;
+use kapel_device::card::Os;
+use kapel_gate::required::system_name;
 use kapel_gate::steps::outcome_of;
 use kapel_gate::testoutcome::parse_outcomes;
 use kapel_model::RunOutcome;
 use kapel_runs::local::LIMITER_BUSY;
-use kapel_wire::inbox::record_item;
+use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
 use kapel_word::{InboxItem, InboxKind};
 
 use crate::findingsjournal::NOT_STARTED;
@@ -78,6 +80,39 @@ fn last_of<'a>(core: &'a Core, id: &str) -> Option<&'a str> {
     kinds.next()
 }
 
+/// Withdraws the waiting gate items of the units of `project` that, after the item was added, got a
+/// green gate result or became merged, done or dropped; the Skeleton items stay.
+pub(crate) fn withdraw_cleared(core: &mut Core, project: &str) {
+    let head = format!("gate/{project}/");
+    let mut items = waiting_from_events(core.events_after(0));
+    items.retain(|w| w.project == project && w.id.starts_with(&head));
+    for item in items {
+        let unit = item.id[head.len()..].split('/').next().unwrap_or_default();
+        let events: Vec<_> = core.events_after(0).iter().map(|recorded| recorded.event()).collect();
+        let added = events
+            .iter()
+            .rposition(|e| e.kind == "inbox_item_added" && e.data.as_ref().is_some_and(|d| d["id"] == item.id));
+        let later = events.iter().skip(added.map_or(usize::MAX, |at| at + 1));
+        let cleared = later
+            .filter(|e| e.project == project && e.unit.as_deref() == Some(unit))
+            .find_map(|e| {
+                let data = e.data.as_ref()?;
+                match (e.kind.as_str(), data["outcome"].as_str(), data["status"].as_str()) {
+                    ("gate_result", Some("green"), _) => Some("the gate of the unit passed"),
+                    ("status", _, Some("done" | "merged")) => Some("the unit is merged"),
+                    ("status", _, Some("dropped")) => Some("the unit is dropped"),
+                    _ => None,
+                }
+            });
+        let Some(reason) = cleared.filter(|_| unit != "skeleton") else {
+            continue;
+        };
+        if let Err(error) = record_withdrawal(core, project, &item.id, reason) {
+            eprintln!("kapel: a gate notification of {unit} is not withdrawn: {error}");
+        }
+    }
+}
+
 fn add(core: &mut Core, project: &str, id: &str, title: &str, subject: &str) {
     let item = InboxItem::new(id, project, InboxKind::CenterQuestion, title, subject);
     if let Err(error) = item
@@ -118,7 +153,7 @@ pub(crate) fn busy_since(core: &Core, project: &str, unit: &str, step: &str) -> 
             since = None;
         }
         let failed = data["failed_steps"].as_array();
-        let red = failed.is_some_and(|names| names.iter().any(|name| name == step));
+        let red = failed.is_some_and(|names| names.iter().any(|name| names_step(name.as_str(), step)));
         if event.kind == "gate_result" && (data["outcome"] == "green" || red) {
             since = None;
         }
@@ -130,6 +165,15 @@ pub(crate) fn busy_since(core: &Core, project: &str, unit: &str, step: &str) -> 
         }
     }
     since
+}
+
+/// Whether the failed step `name` is `step`, alone or after the name of a system and `": "`.
+fn names_step(name: Option<&str>, step: &str) -> bool {
+    name.is_some_and(|name| {
+        let mut systems = Os::ALL.into_iter().map(system_name);
+        let bare = systems.find_map(|system| name.strip_prefix(system)?.strip_prefix(": "));
+        name == step || bare == Some(step)
+    })
 }
 
 /// What makes two failures the same one: the names of the failing tests, or else how the step ended
@@ -216,7 +260,7 @@ mod tests {
         let output = "first\n2\n3\n4\n5\n6\n7\n8\nkey s3cr3t-value\nlast\n";
         std::fs::write(dir.join(name), output)?;
         for commit in ["abc", "def"] {
-            tell_ends(&journal.sender(), ("U-1", commit), &dir, (&gate(Some(1)), &[]));
+            tell_ends(&journal.sender(), ("U-1", commit), &dir, (&gate(Some(1)), &[]), false);
             journal.record(&mut core, "demo");
         }
         let waiting = waiting_from_events(core.events_after(0));
@@ -296,7 +340,7 @@ mod tests {
             step: "test".to_owned(),
             text: "x".repeat(700),
         };
-        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate(None), &[missed]));
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate(None), &[missed]), false);
         journal.record(&mut core, "demo");
         let waiting = waiting_from_events(core.events_after(0));
         let expected = format!("Gate has no result: U-1, step test\n{}", "x".repeat(CHARS));
@@ -318,7 +362,7 @@ mod tests {
         let output = format!("{NOT_STARTED}{text}");
         let of = ("demo", "U-1", "test");
         let waiting = |core: &Core| waiting_from_events(core.events_after(0));
-        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate(None), &missed));
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate(None), &missed), false);
         journal.record(&mut core, "demo");
         assert_eq!(waiting(&core).len(), 0);
         let first = core.events_after(0).last().map_or(0, |recorded| recorded.at_ms());
@@ -392,6 +436,29 @@ mod tests {
     }
 
     #[test]
+    fn a_red_step_of_one_system_ends_the_wait() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "systems")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let output = format!("{NOT_STARTED}{LIMITER_BUSY}");
+        for (failed, ended) in [
+            ("other: test", false),
+            ("windows: lint", false),
+            ("linux: test", true),
+            ("windows: test", true),
+            ("macos: test", true),
+        ] {
+            let mut busy = crate::recover::program_event("demo", "gate_step_output", Some("U-1"));
+            busy.data = Some(serde_json::json!({"step": "test", "output": output}));
+            core.record(busy)?;
+            let mut result = crate::recover::program_event("demo", "gate_result", Some("U-1"));
+            result.data = Some(serde_json::json!({"outcome": "red", "failed_steps": [failed]}));
+            core.record(result)?;
+            assert_eq!(busy_since(&core, "demo", "U-1", "test").is_none(), ended, "{failed}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_red_step_with_unreadable_output_is_still_told() -> R {
         let dir = TestDir::new("kapel-gatenotice", "unreadable")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
@@ -399,9 +466,9 @@ mod tests {
         // First no output file at all, then a folder in its place.
         let mut stopped = gate(Some(1));
         stopped.steps.extend(Gate::planned(["later"]).steps);
-        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&stopped, &[]));
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&stopped, &[]), false);
         std::fs::create_dir_all(dir.join(".git").join("kapel-step-output-0"))?;
-        tell_ends(&journal.sender(), ("U-2", "abc"), &dir, (&gate(Some(1)), &[]));
+        tell_ends(&journal.sender(), ("U-2", "abc"), &dir, (&gate(Some(1)), &[]), false);
         journal.record(&mut core, "demo");
         let waiting = waiting_from_events(core.events_after(0));
         let mut titles: Vec<&str> = waiting.iter().map(|item| item.title.as_str()).collect();
@@ -410,6 +477,33 @@ mod tests {
         assert_eq!(titles, [told("U-1"), told("U-2")]);
         let events = core.events_after(0).iter().map(|recorded| recorded.event());
         assert_eq!(events.filter(|event| event.kind == "gate_step_output").count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_green_gate_or_an_end_withdraws_the_notices_of_its_unit_only() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "cleared")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for unit in ["U-1", "U-2", "U-3", "skeleton"] {
+            tell(&mut core, "demo", unit, "test", Some(1), "boom");
+        }
+        let mut green = crate::recover::program_event("demo", "gate_result", Some("U-1"));
+        green.data = Some(serde_json::json!({"outcome": "green", "failed_steps": []}));
+        core.record(green)?;
+        let mut dropped = crate::recover::program_event("demo", "status", Some("U-3"));
+        dropped.data = Some(serde_json::json!({"status": "dropped"}));
+        core.record(dropped)?;
+        for _ in 0..2 {
+            withdraw_cleared(&mut core, "demo");
+            let ids: Vec<_> = waiting_from_events(core.events_after(0))
+                .into_iter()
+                .map(|w| w.id)
+                .collect();
+            assert_eq!(ids.len(), 2, "{ids:?}");
+            assert!(ids[0].starts_with("gate/demo/U-2/") && ids[1].starts_with("gate/demo/skeleton/"));
+        }
+        tell(&mut core, "demo", "U-1", "test", Some(1), "boom");
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 2);
         Ok(())
     }
 }

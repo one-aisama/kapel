@@ -17,7 +17,8 @@ use kapel_runs::local::{GateRun, Limiter, Step};
 use kapel_runs::run::{RunId, RunKind};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::fullrun::{
-    FullRuns, fold, full_run_no_result, snapshot_green, snapshot_red, snapshot_taken, snapshot_unreproduced,
+    FullRuns, RedStep, fold, full_run_no_result, snapshot_green, snapshot_red_steps, snapshot_taken,
+    snapshot_unreproduced,
 };
 use kapel_wire::mergerun::still_stops_move;
 use kapel_wire::releasekeepwire::wanted;
@@ -41,7 +42,7 @@ use crate::rollbackjob::{gave_no_result, settle_rollback, spawn_rollback};
 use crate::runneeds::needs_of_all;
 use crate::suite::{Suites, unrun};
 use crate::wire_guard::record_full_crashes;
-use crate::wire_toolmiss::record_missing_tools;
+use crate::wire_toolmiss::{note_missed_steps, record_missing_tools, withdraw_found_tools};
 use crate::wire_versions::{deferred, keep_fast, published, unversioned_green};
 
 /// A snapshot whose full run is going.
@@ -51,6 +52,8 @@ struct Going {
     run: RunId,
     head: String,
     units: Vec<String>,
+    /// The steps this try was started with: the commands of its red steps.
+    steps: Vec<Step>,
     thread: JoinHandle<GateRun>,
     /// The length of the journal when the steps of this try were read from it.
     seen: usize,
@@ -386,13 +389,24 @@ impl FullRunner {
             run,
             head,
             units,
+            steps,
             thread,
             seen,
             ..
         } = going;
+        let mut red = Vec::new();
         let outcome = thread.join().map_or(RunOutcome::NoResult, |run| {
             record_full_crashes(core, project, &units, seen, &run.crashed);
             record_missing_tools(core, project, &run.missing_tools);
+            note_missed_steps(core, project, &run.missing_tools, &run.gate);
+            withdraw_found_tools(core, project, &run.gate);
+            for name in run.gate.failed_steps() {
+                let command = steps.iter().find(|step| step.name == name).map(|step| step.run.clone());
+                red.push(RedStep {
+                    name: name.to_owned(),
+                    run: command.unwrap_or_default(),
+                });
+            }
             run.gate.outcome()
         });
         if let Err(error) = record_full_run_finished(core, project, run, outcome) {
@@ -403,7 +417,7 @@ impl FullRunner {
                 let versions = (&mut self.unpublished, &mut self.unkept);
                 return green(core, parts, number, &head, units, false, versions);
             }
-            RunOutcome::Red => snapshot_red(core, project, number, &head, &units),
+            RunOutcome::Red => snapshot_red_steps(core, project, number, &head, &units, &red),
             RunOutcome::NoResult => full_run_no_result(core, project, number, &head, &units),
         };
         if let Err(error) = written {
@@ -458,6 +472,7 @@ fn start(
     steps: Vec<Step>,
 ) -> Going {
     let seen = core.events_after(0).len();
+    let started = steps.clone();
     let tries = full_tries(core, &parts.project.name, &head);
     let name = format!("full-{number}-{}-{tries}", std::process::id());
     let (repo, folder, limiter) = (parts.repo.clone(), parts.units.join(name), parts.limiter.clone());
@@ -503,6 +518,7 @@ fn start(
         run,
         head,
         units,
+        steps: started,
         thread,
         seen,
         waited: Some(waited),
@@ -687,6 +703,7 @@ mod tests {
     use crate::mergejob::tests::Temp;
     use crate::runmirror::RunMirror;
     use kapel_journal::state::STATUS_KIND;
+    use kapel_wire::fullrun::snapshot_red;
     use kapel_wire::inbox::waiting_from_events;
     use std::time::Duration;
 
@@ -927,6 +944,24 @@ mod tests {
     }
 
     #[test]
+    fn a_red_full_run_records_its_red_steps_with_their_commands_and_not_the_green_ones() -> Outcome {
+        let two = PROJECT.replace(
+            "timeout = 60 }]",
+            r#"timeout = 60 }, { name = "broken", run = "test ! -f unit.rs", timeout = 60 }]"#,
+        );
+        let (_temp, parts, mut core) = merged("fullrun-red-steps", &two, r#"exec "$@""#)?;
+        let mut runner = FullRunner::default();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while of_kind(&core, "snapshot_red").is_empty() && Instant::now() < deadline {
+            assert!(runner.advance(&mut core, &parts).is_empty());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let red = json!([{"name": "broken", "run": "test ! -f unit.rs"}]);
+        assert_eq!(of_kind(&core, "snapshot_red")[0]["steps"], red);
+        Ok(())
+    }
+
+    #[test]
     fn a_full_run_is_in_the_run_list_first_long_then_short() -> Outcome {
         let (temp, parts, mut core) = merged("fullrun-listed", PROJECT, "exit 1")?;
         let head = temp.git(&["rev-parse", "main"])?;
@@ -1159,6 +1194,32 @@ mod tests {
             assert!(runner.bisecting.is_none());
             assert_eq!(of_kind(&core, "full_run_retried").len(), 4);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_full_run_notes_the_steps_of_a_missed_tool_and_its_green_repeat_withdraws_the_item() -> Outcome {
+        let (_temp, parts, mut core) = merged("fullrun-tool", PROJECT, "exit 1")?;
+        let mut runner = FullRunner::default();
+        assert!(runner.advance(&mut core, &parts).is_empty());
+        // The first run ends as one whose step missed a tool; its repeat is a real green run.
+        let missed = std::thread::spawn(|| GateRun {
+            gate: kapel_gate::steps::Gate::planned(["shared"]),
+            prepare_output: None,
+            crashed: Vec::new(),
+            limiter_busy: false,
+            unstarted: Vec::new(),
+            missing_tools: vec!["bandit".to_owned()],
+        });
+        let going = runner.going.as_mut().ok_or("no full run")?;
+        drop(std::mem::replace(&mut going.thread, missed).join());
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while runner.advance(&mut core, &parts).is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let noted = json!({"tool": "bandit", "steps": ["shared"]});
+        assert_eq!(of_kind(&core, "tool_missing_steps"), [noted]);
+        assert_eq!(of_kind(&core, "inbox_item_withdrawn").len(), 1);
         Ok(())
     }
 

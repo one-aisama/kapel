@@ -213,7 +213,12 @@ pub(crate) fn raise_item(core: &mut Core, project_dir: &Path, step: Step) -> Res
         // Built directly: up to three stacks and the pick are more than a question holds.
         let stack = evidence_file(&files.repo, "stack.toml", toml::from_str::<StackRecord>)?;
         let mut options: Vec<String> = stack.options.into_iter().map(|option| option.name).collect();
-        options.push("Pick it yourself".into());
+        // The one stack of an existing repository is confirmed, not chosen (R-111).
+        if options.len() == 1 {
+            options = vec!["Yes".into(), "No".into()];
+        } else {
+            options.push("Pick it yourself".into());
+        }
         InboxItem::new(&id, &project, InboxKind::StackChoice, &title, &target).map(|item| InboxItem {
             options,
             recommended: Some(stack.recommended),
