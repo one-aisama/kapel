@@ -1727,9 +1727,9 @@ mod tests {
     }
 
     /// A stand-in that keeps what `admit_device` is asked and refuses a device named `none`.
-    type Asked = std::sync::Arc<std::sync::Mutex<Vec<(String, Vec<String>)>>>;
+    type Admitted = std::sync::Arc<std::sync::Mutex<Vec<(String, Vec<String>)>>>;
 
-    struct Admit(Asked);
+    struct Admit(Admitted);
 
     impl Live for Admit {
         fn admit_device(&mut self, _core: &mut Core, device: &str, projects: &[String]) -> Result<(), Refusal> {
