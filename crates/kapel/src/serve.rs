@@ -353,7 +353,9 @@ fn with_device_desk(
         })
     };
     let mut desk = desk.with_recheck(check()).with_pool_check(check());
-    desk = desk.with_meter(Box::new(Meters { devices }));
+    desk = desk.with_meter(Box::new(Meters {
+        devices: devices.into(),
+    }));
     if let Some(device) = sessions {
         desk = desk.sessions_on(device);
     }
