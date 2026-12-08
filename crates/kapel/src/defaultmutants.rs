@@ -1,5 +1,8 @@
 //! The mutation candidates, coverage and judge scripts of the default system for Rust folders.
 
+use kapel_project::fastchecks::Mutants;
+use std::path::Path;
+
 /// The script that prints one path:line:change per proposed mutant.
 pub const RUST_CANDIDATES: &str = include_str!("../../../templates/default-system/mutants/rust_candidates.sh");
 
@@ -8,6 +11,20 @@ pub const RUST_COVERAGE: &str = include_str!("../../../templates/default-system/
 
 /// The script that judges one mutant: non-zero when the tests caught it, 0 when it survived.
 pub const RUST_RUN: &str = include_str!("../../../templates/default-system/mutants/rust_run.sh");
+
+/// The commands for a folder with a `Cargo.toml`, each running a shipped script through bash; `None` for any other folder.
+pub fn default_mutants(folder: &Path) -> Option<Mutants> {
+    if !folder.join("Cargo.toml").is_file() {
+        return None;
+    }
+    let command = |script: &str| format!("bash -c '{}'", script.replace('\'', "'\\''"));
+    Some(Mutants {
+        coverage: command(RUST_COVERAGE),
+        candidates: command(RUST_CANDIDATES),
+        run: command(RUST_RUN),
+        timeout: 1800,
+    })
+}
 
 #[cfg(all(test, unix))]
 mod tests {
@@ -101,6 +118,35 @@ mod tests {
         let text = format!("{out}{report}");
         assert_eq!(code, 69);
         assert!(text.ends_with("missing-tool: cargo-mutants\n"), "{text}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_cargo_folder_gives_the_three_quoted_commands() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("kapel-defmut-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        std::fs::write(dir.join("Cargo.toml"), "").map_err(|x| x.to_string())?;
+        let found = default_mutants(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        let mutants = found.ok_or("no commands")?;
+        for (command, script) in [
+            (&mutants.coverage, RUST_COVERAGE),
+            (&mutants.candidates, RUST_CANDIDATES),
+            (&mutants.run, RUST_RUN),
+        ] {
+            assert_eq!(command, &format!("bash -c '{}'", script.replace('\'', "'\\''")));
+        }
+        assert_eq!(mutants.timeout, 1800);
+        Ok(())
+    }
+
+    #[test]
+    fn an_empty_folder_gives_none() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("kapel-defmut-none-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let found = default_mutants(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(found.is_none());
         Ok(())
     }
 }
