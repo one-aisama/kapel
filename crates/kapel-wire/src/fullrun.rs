@@ -2,9 +2,10 @@
 
 use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
-use kapel_journal::{Event, State};
+use kapel_journal::{Event, Recorded, State};
 use kapel_merge::snapshot::{Snapshot, SnapshotState, Tracker};
 use kapel_model::{Role, UnitStatus};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// One effective merge: unit, merge commit, old commit.
@@ -139,8 +140,37 @@ pub fn snapshot_red(
     head: &str,
     units: &[String],
 ) -> Result<(), CoreError> {
-    let data = json!({"number": number, "head": head, "units": units});
+    snapshot_red_steps(core, project, number, head, units, &[])
+}
+
+/// A step of the full run that failed: its name and the command that ran it; no output is kept (R-079).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RedStep {
+    pub name: String,
+    pub run: String,
+}
+
+/// Writes the red snapshot with the steps that failed, so a fix can be checked against them (R-079).
+pub fn snapshot_red_steps(
+    core: &mut Core,
+    project: &str,
+    number: u64,
+    head: &str,
+    units: &[String],
+    steps: &[RedStep],
+) -> Result<(), CoreError> {
+    let data = json!({"number": number, "head": head, "units": units, "steps": steps});
     write(core, project, "snapshot_red", head, data)
+}
+
+/// The red steps of the snapshot_red event of this number; empty when the field is missing (old journals).
+pub fn red_steps(events: &[Recorded], project: &str, number: u64) -> Vec<RedStep> {
+    let red = events.iter().map(|r| r.event()).find(|e| {
+        let of_number = e.data.as_ref().is_some_and(|d| d["number"].as_u64() == Some(number));
+        e.kind == "snapshot_red" && e.project == project && of_number
+    });
+    let steps = red.and_then(|e| e.data.as_ref()?.get("steps").cloned());
+    steps.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
 
 /// The bisection of the red snapshot found its whole range green: the red is resolved (R-079, R-064).
@@ -213,6 +243,42 @@ mod tests {
 
     fn since(runs: &FullRuns) -> Vec<&str> {
         runs.since_green.iter().map(|(merge, _)| merge.0.as_str()).collect()
+    }
+
+    #[test]
+    fn red_steps_come_back_by_number() -> R {
+        let dir = TestDir::new("fullrun", "steps")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let step = RedStep {
+            name: "tests".into(),
+            run: "cargo test".into(),
+        };
+        snapshot_red_steps(
+            &mut core,
+            "kapel",
+            1,
+            "m1",
+            &["U-1".into()],
+            std::slice::from_ref(&step),
+        )?;
+        snapshot_red_steps(&mut core, "kapel", 2, "m2", &["U-2".into()], &[])?;
+        assert_eq!(red_steps(core.events_after(0), "kapel", 1), [step]);
+        assert!(red_steps(core.events_after(0), "kapel", 2).is_empty());
+        assert!(red_steps(core.events_after(0), "other", 1).is_empty());
+        let open = fold(&core, "kapel").open_red.and_then(|e| e.data?["number"].as_u64());
+        assert_eq!(open, Some(2));
+        Ok(())
+    }
+
+    #[test]
+    fn plain_red_has_no_steps_and_is_still_open() -> R {
+        let dir = TestDir::new("fullrun", "plain")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        snapshot_red(&mut core, "kapel", 1, "m1", &["U-1".into()])?;
+        assert!(red_steps(core.events_after(0), "kapel", 1).is_empty());
+        let open = fold(&core, "kapel").open_red.and_then(|e| e.data?["number"].as_u64());
+        assert_eq!(open, Some(1));
+        Ok(())
     }
 
     #[test]
