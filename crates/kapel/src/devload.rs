@@ -5,8 +5,9 @@ use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use kapel_device::{DeviceCard, DeviceId, Load, Os, Pool, SshDevice, linux_script, load_command, read_load, sshrun};
+use kapel_device::{DeviceCard, DeviceId, Load, Os, Pool, linux_script, load_command, read_load, sshrun};
 
+use crate::devlist::DeviceList;
 use crate::offturn::Pending;
 
 /// The longest one load command over ssh may take.
@@ -28,7 +29,7 @@ pub trait Meter {
 /// Measures this machine and the ssh devices; no error leaves it, so none carries the key, user or
 /// address.
 pub struct Meters {
-    pub devices: Vec<SshDevice>,
+    pub devices: DeviceList,
 }
 
 impl Meter for Meters {
@@ -46,7 +47,7 @@ impl Meter for Meters {
         if card.id.as_str() == "local" {
             return None;
         }
-        let device = self.devices.iter().find(|known| known.id == card.id)?;
+        let device = self.devices.find(card.id.as_str())?;
         let (target, os, cores) = (device.target.clone(), card.os, card.processor.cores);
         Some(Box::new(move || {
             let command = load_command(os)?;
@@ -306,9 +307,21 @@ mod tests {
             printf 'MemTotal: 16384000 kB\nMemAvailable: 12288000 kB\n1.60 1.10 0.90 3/467 12345\n'"#;
         let fixture = crate::remoteclone::tests::Fixture::new("load", script);
         let mut meters = Meters {
-            devices: vec![fixture.remote().device],
+            devices: DeviceList::from(vec![fixture.remote().device]),
         };
         assert_eq!(meters.measure(&card("dev-a")), Some(load(4000, 2)));
         assert_eq!(meters.measure(&card("dev-z")), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_device_pushed_after_the_start_is_measured() {
+        let script = r#"printf 'MemTotal: 16384000 kB\nMemAvailable: 12288000 kB\n1.60 1.10 0.90 3/467 12345\n'"#;
+        let fixture = crate::remoteclone::tests::Fixture::new("load-late", script);
+        let list = DeviceList::default();
+        let mut meters = Meters { devices: list.clone() };
+        assert_eq!(meters.measure(&card("dev-a")), None);
+        list.push(fixture.remote().device);
+        assert_eq!(meters.measure(&card("dev-a")), Some(load(4000, 2)));
     }
 }

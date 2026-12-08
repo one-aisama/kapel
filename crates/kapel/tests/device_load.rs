@@ -143,7 +143,7 @@ fn a_line_is_held_while_the_measured_devices_are_loaded() -> R {
     // The desk judges only runs already in the list; one of a unit without a status is never closed as dead.
     record_run_queued(&mut core, "sample", RunId(1), "U-9")?;
     let meters = Meters {
-        devices: parse_ssh_devices(&config)?,
+        devices: parse_ssh_devices(&config)?.into(),
     };
     let desk = DeviceDesk::open(&mut core, "sample", Box::new(Up))?.with_meter(Box::new(LocalFull(meters)));
     let mut driver = driver.with_desk(desk);

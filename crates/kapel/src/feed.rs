@@ -1,7 +1,7 @@
 //! The feed of a local run: session lines become journal events and loop signals (R-007, R-015, R-039, R-058).
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -10,11 +10,13 @@ use kapel_core::core::Core;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_plan::{PlanFile, UsageReading};
+use kapel_project::fastchecks::Mutants;
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{Limiter, Step};
 use kapel_sessions::{RejectReason, map_incoming, rejected_event};
 use kapel_system::connection::Connections;
 use kapel_wire::buildloop::Signal;
+use kapel_wire::fullrun::red_steps_of_fix;
 use kapel_wire::gatepath::GateInput;
 use kapel_wire::guardcrash::guard_crashed_without_package;
 use kapel_wire::projectflag::project_flag;
@@ -26,6 +28,7 @@ use serde_json::{Value, json};
 use crate::batchanswer;
 use crate::centerdesk::CenterDesk;
 use crate::commandcreation::start_command_creation;
+use crate::defaultmutants::default_mutants;
 use crate::drive::Feed;
 use crate::fastdesk::FastDesk;
 use crate::findingsjournal::FindingsJournal;
@@ -616,21 +619,21 @@ impl Feed for LocalFeed {
             &parts.project.name,
             &parts.project.sensitive_paths,
         );
-        self.reviews
-            .set_mutants(parts.project.mutants.clone().map(|commands| MutantAsk {
-                list: ListAsk {
-                    project: parts.project.name.clone(),
-                    limiter: parts.limiter.clone(),
-                    timeout: commands.timeout,
-                },
-                repo: parts.repo.clone(),
-                folder: parts.units.clone(),
-                base: String::new(),
-                commit: String::new(),
-                commands,
-                store: PathBuf::new(),
-                pick: pick.clone(),
-            }));
+        let mutants = mutants_of(parts.project.mutants.as_ref(), &parts.repo, &pick);
+        self.reviews.set_mutants(mutants.clone().map(|commands| MutantAsk {
+            list: ListAsk {
+                project: parts.project.name.clone(),
+                limiter: parts.limiter.clone(),
+                timeout: commands.timeout,
+            },
+            repo: parts.repo.clone(),
+            folder: parts.units.clone(),
+            base: String::new(),
+            commit: String::new(),
+            commands,
+            store: PathBuf::new(),
+            pick: pick.clone(),
+        }));
         let planned = parts.plan.units.iter();
         let needs = planned.map(|u| (u.id.clone(), needs_from(u.needs.as_deref())));
         self.reviews.set_needs(needs.collect());
@@ -657,7 +660,7 @@ impl Feed for LocalFeed {
                 let project = parts.project.name.clone();
                 let (started, suites) = (Some(started), Suites::of(&parts.project, events));
                 let findings = Some(self.findings.sender());
-                let mutants = parts.project.mutants.clone();
+                let mutants = mutants.clone();
                 let quarantined = quarantined(events, &parts.project.name);
                 spawn_gate_telling(
                     repo,
@@ -724,6 +727,12 @@ impl Feed for LocalFeed {
     }
 }
 
+/// The project's `[mutants]` table, else the default commands of its folder when the setting is declared and not none.
+fn mutants_of(table: Option<&Mutants>, folder: &Path, pick: &MutantPick) -> Option<Mutants> {
+    let table = table.cloned();
+    table.or_else(|| default_mutants(folder).filter(|_| pick.declared && pick.value != "none"))
+}
+
 fn context(parts: &FeedParts) -> ReviewCtx<'_> {
     ReviewCtx {
         repo: &parts.repo,
@@ -780,6 +789,17 @@ pub(crate) fn steps_of_change(
         .unwrap_or(limit);
     all.extend(keeper_steps(&parts.project.name, events, longest));
     all.extend(with_system_checks(project_steps, check, system, limit));
+    // A fix keeps the red steps of its snapshot green (R-079): the ones not yet among the steps follow them.
+    for red in red_steps_of_fix(events, &parts.project.name, unit) {
+        if !all.iter().any(|step| step.run == red.run) {
+            all.push(Step {
+                name: red.name,
+                run: red.run,
+                heavy: true,
+                timeout_secs: longest,
+            });
+        }
+    }
     all
 }
 
@@ -853,6 +873,36 @@ mod tests {
         fn drop(&mut self) {
             drop(std::fs::remove_dir_all(&self.0));
         }
+    }
+
+    fn picked(value: &str) -> MutantPick {
+        MutantPick {
+            value: value.to_owned(),
+            sensitive: vec!["auth".to_owned()],
+            declared: true,
+        }
+    }
+
+    #[test]
+    fn a_project_without_a_table_gets_the_default_commands_unless_the_setting_is_none()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-mutants-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        assert_eq!(mutants_of(None, &dir.0, &picked("sensitive_paths")), None);
+        std::fs::write(dir.0.join("Cargo.toml"), "")?;
+        let given = mutants_of(None, &dir.0, &picked("sensitive_paths"));
+        assert_eq!(given, default_mutants(&dir.0));
+        assert!(given.is_some());
+        assert_eq!(mutants_of(None, &dir.0, &picked("none")), None);
+        assert_eq!(mutants_of(None, &dir.0, &MutantPick::default()), None);
+        let own = Mutants {
+            coverage: "c".to_owned(),
+            candidates: "l".to_owned(),
+            run: "r".to_owned(),
+            timeout: 5,
+        };
+        assert_eq!(mutants_of(Some(&own), &dir.0, &picked("none")), Some(own));
+        Ok(())
     }
 
     #[test]
@@ -1663,6 +1713,63 @@ mod tests {
             let got = steps(&parts, "U-1", core.events_after(0));
             assert_eq!(got.iter().any(|step| step.name == "system check ui"), want);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_fix_unit_gets_the_red_steps_of_its_snapshot_once_and_a_plain_unit_does_not()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-red-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            gate = [{ name = "g", run = "make g", timeout = 7, heavy = true }]
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let parts = FeedParts {
+            repo: dir.0.clone(),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        };
+        let plain = steps(&parts, "U-2", core.events_after(0));
+        let record = |core: &mut Core, kind: &str, unit: &str, data: Value| -> Result<(), Box<dyn std::error::Error>> {
+            let event = json!({"seq": 0, "kind": kind, "project": "demo", "unit": unit,
+                "who": {"role": "program"}, "data": data});
+            Ok(core.record(serde_json::from_value(event)?).map(|_| ())?)
+        };
+        let red = json!({"number": 4, "steps": [{"name": "tests", "run": "make red-only"}]});
+        record(&mut core, "snapshot_red", "", red)?;
+        record(&mut core, "unit_rolled_back", "U-1", json!({"snapshot": 4}))?;
+        record(&mut core, "fix_unit_needed", "U-1", json!({"fix": "U-2"}))?;
+        let fix = steps(&parts, "U-2", core.events_after(0));
+        assert_eq!(fix.len(), plain.len() + 1);
+        assert_eq!(fix.iter().filter(|step| step.run == "make red-only").count(), 1);
+        let last = fix.last().ok_or("no steps")?;
+        assert!(last.heavy && last.name == "tests" && last.timeout_secs == 7);
+        assert_eq!(steps(&parts, "U-3", core.events_after(0)).len(), plain.len());
+        // A red step already among the steps is not doubled.
+        let known = "make g";
+        record(
+            &mut core,
+            "snapshot_red",
+            "",
+            json!({"number": 5, "steps": [{"name": "again", "run": known}]}),
+        )?;
+        record(&mut core, "unit_rolled_back", "U-5", json!({"snapshot": 5}))?;
+        record(&mut core, "fix_unit_needed", "U-5", json!({"fix": "U-6"}))?;
+        assert_eq!(steps(&parts, "U-6", core.events_after(0)).len(), plain.len());
         Ok(())
     }
 }

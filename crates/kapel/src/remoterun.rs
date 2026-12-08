@@ -1,6 +1,6 @@
 //! The sandbox prefix and the gate of a remote device: prepare, steps, Windows (R-077, R-053, R-064, R-133).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use kapel_device::sshrun::{self, SshOutput};
@@ -9,14 +9,28 @@ use kapel_gate::steps::{Gate, outcome_of};
 use kapel_model::RunOutcome;
 use kapel_project::localproject::launcher_unfit;
 use kapel_runs::local::Step;
-use kapel_runs::toolmiss::TOOL_MISSING_EXIT;
+use kapel_runs::toolmiss::{REPORT_VAR, TOOL_MISSING_EXIT, read_report};
 
 use crate::remoteclone::RemoteRepo;
+use crate::remotedeps::script;
 use crate::remotelists::{drop_lists, gate_dir, make_lists};
 use crate::remotesandbox::{list_words, sandbox_words};
 
 /// How long the home question and the probe may take.
 const SHORT_SECS: u64 = 120;
+/// The most bytes of a tool report read back from the device.
+const REPORT_BYTES: usize = 4096;
+
+/// The venv of the gate in `folder`: one per gate, so gates of one project never share it.
+pub(crate) fn deps_folder(remote: &RemoteRepo, folder: &str) -> String {
+    let gate = folder.rsplit('/').next().unwrap_or_default();
+    format!("{}/{}.deps/{gate}", remote.device.root, remote.project)
+}
+
+/// The `node_modules` of the gate in `folder`: it lives in the install copy that `remotedeps` makes.
+fn modules_folder(remote: &RemoteRepo, folder: &str) -> String {
+    format!("{}-cache/node/node_modules", deps_folder(remote, folder))
+}
 
 /// The quoted sandbox words to put before a command run in `folder` on the device. `None` if
 /// the device cannot be asked or the sandbox does not work: a step never runs unsandboxed. The list
@@ -26,11 +40,23 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str, lists: &[(String, Strin
         let limit = Duration::from_secs(SHORT_SECS);
         sshrun::run(&remote.device.target, &linux_script(script), b"", limit).ok()
     };
-    let home = ask(r#"printf %s "$HOME""#)?;
-    let home = String::from_utf8(home.stdout).ok().filter(|home| !home.is_empty())?;
     let (root, project) = (&remote.device.root, &remote.project);
+    let deps = deps_folder(remote, folder);
+    let modules = modules_folder(remote, folder);
+    // After the home a newline starts the marks: `v` for a venv made whole, `n` for node_modules.
+    let home = ask(&format!(
+        r#"printf %s "$HOME"; test -f {}/done && printf '\nv'; test -d {} && printf '\nn'"#,
+        quote_sh(&deps),
+        quote_sh(&modules)
+    ))?;
+    let home = String::from_utf8(home.stdout).ok().filter(|home| !home.is_empty())?;
+    let (home, marks) = home.split_once('\n').unwrap_or((&home, ""));
+    let (venv, modules) = (
+        marks.contains('v').then_some(deps.as_str()),
+        marks.contains('n').then_some(modules.as_str()),
+    );
     let (cargo, build) = (format!("{root}/{project}.cargo"), format!("{root}/{project}.build"));
-    let wrap = sandbox_words(&home, folder, &cargo, &build, None, None)?;
+    let wrap = sandbox_words(home, folder, &cargo, &build, venv, modules)?;
     let wrap = match gate_dir(lists) {
         Some(dir) => list_words(wrap, dir, lists)?,
         None => wrap,
@@ -47,16 +73,17 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str, lists: &[(String, Strin
 /// Exit code of one step run in `folder` on the device; `None` is no result (R-064). A heavy step
 /// goes through the limiter of the device; the connection is cut a little after the step's limit.
 pub fn run_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i32> {
-    run_step_noting(remote, folder, step, &[], &mut false)
+    run_step_noting(remote, folder, step, &[], &mut None)
 }
 
-/// [`run_step`], and `missing` tells that the step ended with the missing-tool code (R-064).
+/// [`run_step`], and `missing` is `Some` with the tool names of the report file of the step when
+/// it ended with the missing-tool code (R-064).
 fn run_step_noting(
     remote: &RemoteRepo,
     folder: &str,
     step: &Step,
     lists: &[(String, String)],
-    missing: &mut bool,
+    missing: &mut Option<Vec<String>>,
 ) -> Option<i32> {
     if step.timeout_secs == 0 {
         return None;
@@ -68,20 +95,48 @@ fn run_step_noting(
         &[]
     };
     let words: String = limiter.iter().map(|word| format!("{} ", quote_sh(word))).collect();
+    // The report lies in the build area of the device, which the sandbox lets the step write.
+    let name = folder.rsplit('/').next().unwrap_or(folder);
+    let report = quote_sh(&format!(
+        "{}/{}.build/{name}.report",
+        remote.device.root, remote.project
+    ));
     let script = format!(
-        "cd {} && {words}timeout -k 5 {} {wrap} bash -c {}",
+        "rm -f {report}; cd {} && {words}timeout -k 5 {} {wrap} bash -c {}",
         quote_sh(folder),
         step.timeout_secs,
-        quote_sh(&format!("set -o pipefail; {}", step.run))
+        quote_sh(&format!("export {REPORT_VAR}={report}; set -o pipefail; {}", step.run))
     );
     let limit = Duration::from_secs(step.timeout_secs.saturating_add(SHORT_SECS));
     let code = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit)
         .ok()?
         .code;
     let busy = !limiter.is_empty() && code == remote.device.busy_code;
-    *missing = !busy && code == TOOL_MISSING_EXIT;
+    *missing = (!busy && code == TOOL_MISSING_EXIT).then(|| read_back(remote, &report));
     // 124 is a timeout, 128+N a signal, 255 a lost connection.
     (!matches!(code, 124 | TOOL_MISSING_EXIT | 129..=192 | 255) && !busy).then_some(code)
+}
+
+/// The tool names of the report file `report` on the device, read with a size limit; none if it
+/// cannot be read.
+fn read_back(remote: &RemoteRepo, report: &str) -> Vec<String> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    // Only a plain file: the step could have put a link or a pipe there.
+    let script = format!(
+        "test -f {report} && test ! -L {report} && head -c {REPORT_BYTES} -- {report} 2>/dev/null; rm -f {report}"
+    );
+    let limit = Duration::from_secs(SHORT_SECS);
+    let Ok(done) = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit) else {
+        return Vec::new();
+    };
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let local = std::env::temp_dir().join(format!("kapel-report-{}-{number}", std::process::id()));
+    let written = std::fs::OpenOptions::new().write(true).create_new(true).open(&local);
+    let names = written
+        .and_then(|mut file| std::io::Write::write_all(&mut file, &done.stdout))
+        .map(|()| read_report(&local));
+    drop(std::fs::remove_file(&local));
+    names.unwrap_or_default()
 }
 
 /// One prepare of a cargo project in `folder`, outside the sandbox and the limiter (R-077): the
@@ -92,10 +147,12 @@ fn prepare(remote: &RemoteRepo, folder: &str) -> bool {
     // working directory, which would run the agent's code outside the sandbox.
     let dir = quote_sh(folder);
     let script = format!(
-        "cd / && D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch --manifest-path \"$D/Cargo.toml\" $L; fi",
-        quote_sh(&cargo)
+        "cd / && D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch --manifest-path \"$D/Cargo.toml\" $L || exit 1; fi; {}",
+        quote_sh(&cargo),
+        script(folder, &deps_folder(remote, folder), "/usr/bin/python3")
     );
-    let limit = Duration::from_secs(600 + SHORT_SECS);
+    // The fetch (600 s), the npm install (900 s) and the longest Python install (two steps of 900 s).
+    let limit = Duration::from_secs(600 + 900 + 1800 + SHORT_SECS);
     let done = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit);
     done.is_ok_and(|done| done.code == 0)
 }
@@ -128,12 +185,19 @@ fn run_windows_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i3
 /// The gate of `steps` (each with its mark for Windows) in `folder` on the device. It stops at
 /// the first step that is not green. On Linux a cargo project is prepared first; on Windows a
 /// step without the mark has no result (R-064, R-133). Once `cancel` is set nothing further
-/// starts, neither the prepare nor a step, and the rest has no result (R-055).
-pub fn remote_gate(remote: &RemoteRepo, folder: &str, steps: &[(Step, bool)], cancel: &AtomicBool) -> Gate {
+/// starts, neither the prepare nor a step, and the rest has no result (R-055). The second part
+/// is the sorted names of the tools that steps reported missing.
+pub fn remote_gate(
+    remote: &RemoteRepo,
+    folder: &str,
+    steps: &[(Step, bool)],
+    cancel: &AtomicBool,
+) -> (Gate, Vec<String>) {
     let mut gate = Gate::planned(steps.iter().map(|(step, _)| step.name.as_str()));
     let windows = remote.os == Os::Windows;
+    let mut tools = Vec::new();
     if cancel.load(Ordering::Relaxed) || (!windows && !prepare(remote, folder)) {
-        return gate;
+        return (gate, tools);
     }
     // Made outside the sandbox with the network, after the prepare, before any step.
     let lists = if windows || cancel.load(Ordering::Relaxed) {
@@ -145,18 +209,22 @@ pub fn remote_gate(remote: &RemoteRepo, folder: &str, steps: &[(Step, bool)], ca
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let mut missing = false;
+        let mut missing = None;
         result.exit = match (windows, marked) {
             (false, _) => run_step_noting(remote, folder, step, &lists, &mut missing),
             (true, true) => run_windows_step(remote, folder, step),
             (true, false) => None,
         };
-        if outcome_of(result.exit) != RunOutcome::Green && !missing {
+        let reported = missing.is_some();
+        tools.extend(missing.unwrap_or_default());
+        if outcome_of(result.exit) != RunOutcome::Green && !reported {
             break;
         }
     }
     drop_lists(remote, &lists);
-    gate
+    tools.sort();
+    tools.dedup();
+    (gate, tools)
 }
 
 #[cfg(test)]
@@ -293,7 +361,7 @@ pub(crate) mod tests {
         let remote = remote(&dir, "/home/u", &probe);
         assert_eq!(run_step(&remote, folder, &step(false, 60)), None);
         let steps = [(step(false, 60), false), (step(false, 60), false)];
-        let gate = remote_gate(&remote, folder, &steps, &AtomicBool::default());
+        let (gate, _) = remote_gate(&remote, folder, &steps, &AtomicBool::default());
         assert_eq!(gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>(), [None, None]);
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
         assert_eq!(log.lines().filter(|line| line.contains("echo it")).count(), 3, "{log}");
@@ -354,7 +422,7 @@ pub(crate) mod tests {
         let dir = temp("unmarked");
         let mut remote = ending(&dir, 0);
         remote.os = Os::Windows;
-        let gate = remote_gate(
+        let (gate, _) = remote_gate(
             &remote,
             "C:/w/U-1",
             &[(step(false, 60), false), (step(false, 60), true)],
@@ -372,7 +440,9 @@ pub(crate) mod tests {
         remote.os = Os::Windows;
         let marked = [(step(false, 60), true)];
         assert_eq!(
-            remote_gate(&remote, "C:/w/U-1", &marked, &AtomicBool::default()).outcome(),
+            remote_gate(&remote, "C:/w/U-1", &marked, &AtomicBool::default())
+                .0
+                .outcome(),
             RunOutcome::Green
         );
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
@@ -383,7 +453,9 @@ pub(crate) mod tests {
         let mut red = ending(&dir, 1);
         red.os = Os::Windows;
         assert_eq!(
-            remote_gate(&red, "C:/w/U-1", &marked, &AtomicBool::default()).outcome(),
+            remote_gate(&red, "C:/w/U-1", &marked, &AtomicBool::default())
+                .0
+                .outcome(),
             RunOutcome::Red
         );
         let quoted = Step {
@@ -391,7 +463,10 @@ pub(crate) mod tests {
             ..step(false, 60)
         };
         assert_eq!(
-            remote_gate(&remote, "C:/w/U-1", &[(quoted, true)], &AtomicBool::default()).steps[0].exit,
+            remote_gate(&remote, "C:/w/U-1", &[(quoted, true)], &AtomicBool::default())
+                .0
+                .steps[0]
+                .exit,
             None
         );
         std::fs::remove_dir_all(&dir).unwrap();
@@ -401,7 +476,7 @@ pub(crate) mod tests {
     fn a_cancelled_gate_sends_neither_the_prepare_nor_a_step() {
         let dir = temp("cancelled");
         let steps = [(step(false, 60), false), (step(false, 60), false)];
-        let gate = remote_gate(&ending(&dir, 0), "/srv/root/proj-a/U-1", &steps, &AtomicBool::new(true));
+        let (gate, _) = remote_gate(&ending(&dir, 0), "/srv/root/proj-a/U-1", &steps, &AtomicBool::new(true));
         assert_eq!(gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>(), [None, None]);
         assert!(!dir.join("log").exists());
         std::fs::remove_dir_all(&dir).unwrap();
@@ -418,7 +493,7 @@ pub(crate) mod tests {
             &[(step(false, 60), false)],
             &AtomicBool::default(),
         );
-        assert_eq!(gate.outcome(), RunOutcome::NoResult);
+        assert_eq!(gate.0.outcome(), RunOutcome::NoResult);
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
         assert_eq!(log.lines().count(), 1, "{log}");
         assert!(
@@ -429,6 +504,104 @@ pub(crate) mod tests {
             log.contains("cd / &&") && log.contains("--manifest-path") && !log.contains("cd '/srv"),
             "{log}"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_tool_report_is_read_back_and_a_step_without_one_gives_none() {
+        let dir = temp("report");
+        let folder = "/srv/root/proj-a/U-1";
+        let report = format!(
+            "printf 'missing-tool: bandit\\nmissing-tool: uv\\n' > '{}/rep'",
+            dir.display()
+        );
+        let probe = |write: &str| {
+            let read = format!("cat '{}/rep'", dir.display());
+            format!(
+                "case \"$last\" in *mkdir*) exit 0;; *'head -c'*) {read};; *pipefail*) {write}; exit {TOOL_MISSING_EXIT};; esac; exit 0"
+            )
+        };
+        let steps = [(step(false, 60), false)];
+        let (gate, tools) = remote_gate(
+            &remote(&dir, "/home/u", &probe(&report)),
+            folder,
+            &steps,
+            &AtomicBool::default(),
+        );
+        assert_eq!(
+            (gate.outcome(), tools),
+            (RunOutcome::NoResult, vec!["bandit".to_owned(), "uv".to_owned()])
+        );
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert!(
+            log.contains("export KAPEL_TOOL_REPORT=") && log.contains("/srv/root/proj-a.build/U-1.report"),
+            "{log}"
+        );
+        std::fs::remove_file(dir.join("rep")).unwrap();
+        let (_, none) = remote_gate(
+            &remote(&dir, "/home/u", &probe("true")),
+            folder,
+            &steps,
+            &AtomicBool::default(),
+        );
+        assert!(none.is_empty(), "{none:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_report_that_is_a_link_or_not_a_plain_file_gives_no_names() {
+        let dir = temp("link");
+        let probe = format!(
+            "case \"$last\" in *mkdir*) exit 0;; *'head -c'*) case \"$last\" in *'test -f'*'test ! -L'*) exit 1;; esac; cat '{}/rep';; *pipefail*) exit {TOOL_MISSING_EXIT};; esac; exit 0",
+            dir.display()
+        );
+        std::fs::write(dir.join("rep"), "missing-tool: uv\n").unwrap();
+        let steps = [(step(false, 60), false)];
+        let (_, none) = remote_gate(
+            &remote(&dir, "/home/u", &probe),
+            "/srv/root/proj-a/U-1",
+            &steps,
+            &AtomicBool::default(),
+        );
+        assert!(none.is_empty(), "{none:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_python_install_is_no_result_and_a_venv_goes_to_the_sandbox() {
+        let dir = temp("deps");
+        let steps = [(step(false, 60), false)];
+        let probe = "case \"$last\" in *venv*) exit 1;; esac; exit 0";
+        let (gate, _) = remote_gate(
+            &remote(&dir, "/home/u", probe),
+            "/srv/root/proj-a/U-1",
+            &steps,
+            &AtomicBool::default(),
+        );
+        assert_eq!(gate.outcome(), RunOutcome::NoResult);
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert!(log.contains("V=") && log.contains("/srv/root/proj-a.deps/U-1"), "{log}");
+        let prefix = sandbox_prefix(&remote(&dir, "/home/u\nvn", "exit 0"), "/srv/root/proj-a/U-1", &[]).unwrap();
+        assert!(
+            prefix.contains("'/srv/root/proj-a.deps/U-1' '/srv/root/proj-a.deps/U-1'"),
+            "{prefix}"
+        );
+        let modules = "'/srv/root/proj-a.deps/U-1-cache/node/node_modules' '/srv/root/proj-a/U-1/node_modules'";
+        assert!(prefix.contains(modules), "{prefix}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_cargo_fetch_ends_the_prepare() {
+        let dir = temp("cargo");
+        let (bin, folder) = (dir.join("bin"), dir.join("folder"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Cargo.toml"), "").unwrap();
+        std::fs::write(bin.join("cargo"), "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(bin.join("cargo"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let probe = format!("PATH='{}':$PATH; exec sh -c \"$last\"", bin.display());
+        assert!(!prepare(&remote(&dir, "/home/u", &probe), folder.to_str().unwrap()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -58,12 +58,12 @@ pub fn spawn_system_gate(
     commit: String,
     steps: Vec<(Step, bool)>,
 ) -> JoinHandle<Gate> {
-    std::thread::spawn(move || system_gate(&remote, &repo, &unit, &commit, &steps, &AtomicBool::default()))
+    std::thread::spawn(move || system_gate(&remote, &repo, &unit, &commit, &steps, &AtomicBool::default()).0)
 }
 
 /// Runs [`remote_gate`] on a new folder of the device at exactly `commit`, never the folder of the
 /// executor, and removes it again. No steps, or a folder that cannot be made, give no result.
-/// `cancel` stops the gate between steps, as in [`remote_gate`].
+/// `cancel` stops the gate between steps, as in [`remote_gate`]; the names of missing tools come with it.
 pub(crate) fn system_gate(
     remote: &RemoteRepo,
     repo: &Path,
@@ -71,15 +71,20 @@ pub(crate) fn system_gate(
     commit: &str,
     steps: &[(Step, bool)],
     cancel: &AtomicBool,
-) -> Gate {
+) -> (Gate, Vec<String>) {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let planned = || Gate::planned(steps.iter().map(|(step, _)| step.name.as_str()));
+    let planned = || {
+        (
+            Gate::planned(steps.iter().map(|(step, _)| step.name.as_str())),
+            Vec::new(),
+        )
+    };
     if steps.is_empty() {
         return planned();
     }
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
     let name = format!("gate-{unit}-{}-{number}", std::process::id());
-    let gate = match create(remote, repo, &name, commit) {
+    let result = match create(remote, repo, &name, commit) {
         Ok(()) => remote_gate(remote, &remote.folder(&name), steps, cancel),
         Err(error) => {
             eprintln!("kapel: no gate for unit {unit:?}: {error}");
@@ -90,7 +95,7 @@ pub(crate) fn system_gate(
     if let Err(error) = remove(remote, repo, &name) {
         eprintln!("kapel: the gate folder {name:?} stays: {error}");
     }
-    gate
+    result
 }
 
 /// Removes the folder and the judge repository of `name` on the device, and its ref on the core.
@@ -107,8 +112,10 @@ fn remove(remote: &RemoteRepo, repo: &Path, name: &str) -> Result<(), String> {
         let [folder, judge] = paths.map(|path| path.replace('/', "\\"));
         format!("rmdir /s /q \"{folder}\" \"{judge}\"")
     } else {
-        let [folder, judge] = paths.map(|path| quote_sh(&path));
-        linux_script(&format!("rm -rf -- {folder} {judge}"))
+        let deps = crate::remoterun::deps_folder(remote, &paths[0]);
+        let [folder, judge, cache] = [&paths[0], &paths[1], &format!("{deps}-cache")].map(|path| quote_sh(path));
+        let deps = quote_sh(&deps);
+        linux_script(&format!("rm -rf -- {folder} {judge} {deps} {cache}"))
     };
     let done = sshrun::run(&remote.device.target, &command, b"", REMOVE_LIMIT).map_err(|error| error.to_string())?;
     (done.code == 0).then_some(()).ok_or(done.stderr)
@@ -170,6 +177,20 @@ mod tests {
             assert_eq!(std::fs::read_dir(fixture.0.join("root/proj-a"))?.count(), 2);
         }
         assert!(Path::new(&remote.folder("U-1")).exists() && Path::new(&remote.judge("U-1")).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn the_venv_and_its_cache_go_with_the_gate_folder() -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new("systemsgate-deps", LOCAL_SH);
+        let (_commit, repo) = (fixture.commit(), fixture.0.join("repo"));
+        let remote = fixture.remote();
+        let deps = crate::remoterun::deps_folder(&remote, &remote.folder("U-1"));
+        for path in [deps.clone(), format!("{deps}-cache")] {
+            std::fs::create_dir_all(&path)?;
+        }
+        remove(&remote, &repo, "U-1")?;
+        assert!(!Path::new(&deps).exists() && !Path::new(&format!("{deps}-cache")).exists());
         Ok(())
     }
 }

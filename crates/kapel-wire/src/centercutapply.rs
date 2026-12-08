@@ -1,7 +1,7 @@
 //! The center's cut of a unit into finer ones, carried out in the journal (R-035, R-043, R-048, R-031).
 
 use crate::centeranswer::{Part, check_cut};
-use crate::centerapply::{ApplyError, record_decision};
+use crate::centerapply::{ApplyError, check_folder, record_decision};
 use crate::centercase::Case;
 use crate::plan::record_plan_change;
 use crate::status::record_move_in;
@@ -11,6 +11,7 @@ use kapel_journal::{Recorded, State};
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{MoveProof, PlanFile};
 use serde_json::json;
+use std::path::Path;
 
 /// Records the cut of the case's unit, drops the unit and records the plan changes, in one batch.
 pub fn apply_cut(
@@ -28,7 +29,7 @@ pub fn apply_cut(
         let Some(old) = plan.units.iter().find(|u| u.id == unit) else {
             return Err(ApplyError::Refused(format!("unit {unit} is not in the plan")));
         };
-        let parts = resolved(parts, &old.check)?;
+        let parts = resolved(parts, &old.check, check_folder(core, project).as_deref())?;
         let ids: Vec<String> = (1..=parts.len()).map(|n| format!("{unit}-{n}")).collect();
         let state = State::from_events(core.events_after(0));
         let taken = |id: &&String| plan.units.iter().any(|u| u.id == **id) || state.status_in(project, id).is_some();
@@ -64,13 +65,14 @@ pub fn apply_cut(
 }
 
 /// The parts with a blank check given the check of the cut unit; the first check that is no command refuses the cut.
-fn resolved(parts: &[Part], unit_check: &str) -> Result<Vec<Part>, ApplyError> {
+fn resolved(parts: &[Part], unit_check: &str, folder: Option<&Path>) -> Result<Vec<Part>, ApplyError> {
     let mut out = parts.to_vec();
     for (n, part) in out.iter_mut().enumerate() {
         if part.check.trim().is_empty() {
             part.check = unit_check.to_string();
         }
-        crate::checkcmd::startable(&part.check).map_err(|why| ApplyError::Refused(format!("part {n}: {why}")))?;
+        crate::checkcmd::startable_in(&part.check, folder)
+            .map_err(|why| ApplyError::Refused(format!("part {n}: {why}")))?;
     }
     Ok(out)
 }
@@ -145,6 +147,7 @@ mod tests {
             size,
             check: "cargo test".to_string(),
             needs: None,
+            kind: None,
         };
         apply_cut(core, "web", "s-1", &view, &case, "r", &[part.clone(), part])
     }
@@ -215,6 +218,7 @@ mod tests {
             size: 1,
             check: check.to_string(),
             needs: None,
+            kind: None,
         };
         apply_cut(
             core,

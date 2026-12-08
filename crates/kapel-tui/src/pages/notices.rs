@@ -117,14 +117,19 @@ impl PageImpl for Notices {
         let Some((_, word)) = answers(&notice).into_iter().nth(option) else {
             return app.say(t("notices.no_option"));
         };
-        // Switching the check of a missing tool off is recorded with the owner's reason.
-        if notice.id.starts_with("inbox/tool/") && word == SWITCH_OFF {
+        // A no, or switching a check off, is recorded with the owner's reason.
+        if reason_option(&notice) == Some(option) {
+            let entry = if notice.id.starts_with("inbox/tool/") {
+                "notices.reason_entry"
+            } else {
+                "notices.reason_entry_no"
+            };
             if let Some(w) = app.win_mut() {
                 w.open = [notice.id].into();
             }
             app.edit = Some(Edit {
                 kind: EditKind::Remark,
-                label: "notices.reason_entry".to_owned(),
+                label: entry.to_owned(),
                 text: String::new(),
             });
             return;
@@ -140,11 +145,12 @@ impl PageImpl for Notices {
         let Some(notice) = asked.filter(|_| !reason.is_empty()) else {
             return;
         };
-        let Some(option) = notice.options.iter().position(|word| word == SWITCH_OFF) else {
+        let Some(option) = reason_option(&notice) else {
             return;
         };
         let result = app.source.answer_with_reason(&notice.id, option, reason);
-        report(app, &notice, SWITCH_OFF, result);
+        let word = answers(&notice).into_iter().nth(option).map(|(_, word)| word);
+        report(app, &notice, &word.unwrap_or_default(), result);
     }
 }
 
@@ -163,6 +169,18 @@ fn kind_word(notice: &Notice) -> String {
 
 /// The option of a missing-tool item that switches the check off.
 const SWITCH_OFF: &str = "Switch the check off";
+
+/// The option of an item that needs the owner's reason: switching a tool check off, the no of a
+/// template step, the no of a release.
+fn reason_option(notice: &Notice) -> Option<usize> {
+    if notice.id.starts_with("inbox/tool/") {
+        return notice.options.iter().position(|word| word == SWITCH_OFF);
+    }
+    if notice.id.starts_with("inbox/step/") {
+        return notice.options.iter().position(|word| word == "No");
+    }
+    (notice.kind == NoticeKind::Release).then_some(1)
+}
 
 /// Says how the answer went and keeps the selection on an item.
 fn report(app: &mut App, notice: &Notice, word: &str, result: Result<(), Refusal>) {

@@ -1,4 +1,4 @@
-//! The mutation candidates, coverage and judge scripts of the default system for Rust folders.
+//! The mutation candidates, coverage and judge scripts of the default system for Rust and Python folders.
 
 use kapel_project::fastchecks::Mutants;
 use std::path::Path;
@@ -9,8 +9,17 @@ pub const RUST_CANDIDATES: &str = include_str!("../../../templates/default-syste
 /// The script that prints one path:line per covered line.
 pub const RUST_COVERAGE: &str = include_str!("../../../templates/default-system/mutants/rust_coverage.sh");
 
+/// The script that prints one path:line per covered line of a Python folder.
+pub const PYTHON_COVERAGE: &str = include_str!("../../../templates/default-system/mutants/python_coverage.sh");
+
+/// The script that prints one path:line:change per simple operator swap in a Python folder.
+pub const PYTHON_CANDIDATES: &str = include_str!("../../../templates/default-system/mutants/python_candidates.sh");
+
 /// The script that judges one mutant: non-zero when the tests caught it, 0 when it survived.
 pub const RUST_RUN: &str = include_str!("../../../templates/default-system/mutants/rust_run.sh");
+
+/// The script that judges one Python mutant: non-zero when the tests caught it, 0 when it survived.
+pub const PYTHON_RUN: &str = include_str!("../../../templates/default-system/mutants/python_run.sh");
 
 /// The commands for a folder with a `Cargo.toml`, each running a shipped script through bash; `None` for any other folder.
 pub fn default_mutants(folder: &Path) -> Option<Mutants> {
@@ -40,6 +49,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kapel-mutants-{}-{name}", std::process::id()));
         std::fs::create_dir_all(dir.join("bin")).map_err(|x| x.to_string())?;
         crate::testdir::write_exec(&dir.join("bin/cargo"), &format!("#!/bin/sh\n{body}\n"))
+            .map_err(|x| x.to_string())?;
+        crate::testdir::write_exec(&dir.join("bin/python"), &format!("#!/bin/sh\n{body}\n"))
+            .map_err(|x| x.to_string())?;
+        crate::testdir::write_exec(&dir.join("bin/coverage"), &format!("#!/bin/sh\n{body}\n"))
             .map_err(|x| x.to_string())?;
         let out = std::process::Command::new("/bin/bash")
             .args(["-c", script])
@@ -92,6 +105,51 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn python_coverage_lists_covered_lines_of_own_non_test_files() -> Result<(), String> {
+        let lcov = "SF:%s/src/a.py\\nDA:1,3\\nDA:2,0\\nDA:5,1\\nend_of_record\\nSF:b.py\\nDA:9,2\\nend_of_record\\nSF:tests/test_a.py\\nDA:1,1\\nend_of_record\\nSF:src/a_test.py\\nDA:1,1\\nend_of_record\\nSF:conftest.py\\nDA:1,1\\nend_of_record\\nSF:.venv/lib/x.py\\nDA:1,1\\nend_of_record\\nSF:/usr/lib/y.py\\nDA:1,1\\nend_of_record\\n";
+        let body = format!(
+            "[ \"$1\" = --version ] && exit 0\necho \"$*\" >>\"$KAPEL_TOOL_REPORT\"\n[ \"$1\" = run ] && : >\"$COVERAGE_FILE\"\n[ \"$1\" = lcov ] && [ -e \"$COVERAGE_FILE\" ] && printf '{lcov}' \"$PWD\" >\"$3\"\nexit 0"
+        );
+        let (code, out, report) = run_script(PYTHON_COVERAGE, "pycover", &body)?;
+        assert_eq!((code, out.as_str()), (0, "src/a.py:1\nsrc/a.py:5\nb.py:9\n"));
+        let calls: Vec<&str> = report.lines().collect();
+        assert_eq!(calls.len(), 2, "{report}");
+        assert_eq!(calls[0], "run --source=. -m pytest -q");
+        assert!(calls[1].starts_with("lcov -o "), "{report}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_coverage_gives_exit_69_and_the_report_line() -> Result<(), String> {
+        let (code, out, report) = run_script(PYTHON_COVERAGE, "nopycov", "exit 101")?;
+        assert_eq!(code, 69);
+        assert!(out.starts_with("note: "), "{out}");
+        assert_eq!(report, "missing-tool: coverage\n");
+        Ok(())
+    }
+
+    #[test]
+    fn python_candidates_list_each_swap_once_with_its_line() -> Result<(), String> {
+        let a = "x = a == b\\nif a < b and c:\\n    y = 1\\nz = \"==\"  # a != b\\nok = True\\nn = a + 1 - 2\\nf(x) -> int\\nif a != b or c <= d or e >= f or g > h:\\n    return False\\nm = a + b + c\\n";
+        let script = format!(
+            "mkdir -p src tests\nprintf '{a}' >src/a.py\nprintf 'x = a == b\\n' >tests/t.py\nprintf 'x = a == b\\n' >test_b.py\n{PYTHON_CANDIDATES}"
+        );
+        let (code, out, _) = run_script(&script, "pycand", "exit 0")?;
+        let want = "src/a.py:1:== -> !=\nsrc/a.py:2:< -> >=\nsrc/a.py:2:and -> or\nsrc/a.py:5:True -> False\nsrc/a.py:6:+ -> -\nsrc/a.py:6:- -> +\nsrc/a.py:8:!= -> ==\nsrc/a.py:8:<= -> >\nsrc/a.py:8:>= -> <\nsrc/a.py:8:> -> <=\nsrc/a.py:8:or -> and\nsrc/a.py:9:False -> True\nsrc/a.py:10:+ -> -\n";
+        assert_eq!((code, out.as_str()), (0, want));
+        Ok(())
+    }
+
+    #[test]
+    fn python_candidates_give_nothing_for_test_files_and_untouched_lines() -> Result<(), String> {
+        let script = format!(
+            "mkdir -p tests\nprintf 'x = a == b\\n' >tests/t.py\nprintf 'x = a == b\\n' >a_test.py\nprintf 'x = 1\\n' >c.py\n{PYTHON_CANDIDATES}"
+        );
+        assert_eq!(run_script(&script, "pynone", "exit 0")?.1, "");
+        Ok(())
+    }
+
     /// Runs the judge on one mutant; the fake cargo answers `--version` with 0 and `mutants` with `body`.
     fn judge(name: &str, body: &str) -> Result<(i32, String), String> {
         let fake = format!("[ \"$2\" = --version ] && exit 0\nprintf '%s\\n' \"$*\" >>\"$KAPEL_TOOL_REPORT\"\n{body}");
@@ -118,6 +176,63 @@ mod tests {
         let text = format!("{out}{report}");
         assert_eq!(code, 69);
         assert!(text.ends_with("missing-tool: cargo-mutants\n"), "{text}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_python_judge_applies_the_swap_and_restores_the_file() -> Result<(), String> {
+        let fake = "[ \"$3\" = --version ] && exit 0\ncat src/a.py >>\"$KAPEL_TOOL_REPORT\"\necho \"$* $PYTHONDONTWRITEBYTECODE\" >>\"$KAPEL_TOOL_REPORT\"\nexit $CODE";
+        let run_with = |code: i32| {
+            let script = format!(
+                "mkdir -p src\nexport CODE={code}\nprintf 'a = 1\\nx = a == b == c\\n' >src/a.py\nKAPEL_MUTANT_PATH=src/a.py KAPEL_MUTANT_LINE=2 KAPEL_MUTANT_CHANGE='== -> !='\n(\n{PYTHON_RUN}\n)\nstatus=$?\ncat src/a.py >>\"$KAPEL_TOOL_REPORT\"\nexit $status"
+            );
+            run_script(&script, &format!("pyrun{code}"), fake)
+        };
+        let seen = "a = 1\nx = a != b == c\n-m pytest -x -q 1\na = 1\nx = a == b == c\n";
+        let (killed, _, report) = run_with(1)?;
+        assert_eq!((killed, report.as_str()), (1, seen));
+        let (survived, _, report) = run_with(0)?;
+        assert_eq!((survived, report.as_str()), (0, seen));
+        Ok(())
+    }
+
+    #[test]
+    fn a_python_judge_swaps_the_spot_the_candidates_list_names() -> Result<(), String> {
+        let cases = [
+            ("for x in a or b:", "or -> and", "for x in a and b:"),
+            ("if a <= b or c < d:", "< -> >=", "if a <= b or c >= d:"),
+            (
+                "def f(x) -> int: return x - 1  # a - b",
+                "- -> +",
+                "def f(x) -> int: return x + 1  # a - b",
+            ),
+            ("s = \"a or b\" + c or d", "or -> and", "s = \"a or b\" + c and d"),
+        ];
+        for (i, (line, change, want)) in cases.iter().enumerate() {
+            let script = format!(
+                "printf '%s\\n' \"$LINE\" >a.py\nKAPEL_MUTANT_PATH=a.py KAPEL_MUTANT_LINE=1 KAPEL_MUTANT_CHANGE='{change}'\n(\n{PYTHON_RUN}\n)\ncat a.py >>\"$KAPEL_TOOL_REPORT\"\nexit 0"
+            );
+            let fake = "[ \"$3\" = --version ] && exit 0\ncat a.py >>\"$KAPEL_TOOL_REPORT\"\nexit 1";
+            let (_, _, report) = run_script(&format!("LINE='{line}'\n{script}"), &format!("pyswap{i}"), fake)?;
+            assert_eq!(report, format!("{want}\n{line}\n"), "{change}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_python_judge_without_the_swap_on_the_line_gives_no_verdict() -> Result<(), String> {
+        let script = "printf 'x = \"a or b\"\\n' >a.py\nKAPEL_MUTANT_PATH=a.py KAPEL_MUTANT_LINE=1 KAPEL_MUTANT_CHANGE='or -> and'\n";
+        let fake = "[ \"$3\" = --version ] && exit 0\nexit 1";
+        assert_eq!(run_script(&format!("{script}{PYTHON_RUN}"), "pynoswap", fake)?.0, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_pytest_gives_exit_69_and_the_report_line() -> Result<(), String> {
+        let (code, out, report) = run_script(PYTHON_RUN, "nopytest", "exit 101")?;
+        assert_eq!(code, 69);
+        assert!(out.starts_with("note: "), "{out}");
+        assert_eq!(report, "missing-tool: pytest\n");
         Ok(())
     }
 

@@ -136,11 +136,20 @@ impl NoticeSource for Live {
     }
 
     fn answer_with_reason(&mut self, id: &str, option: usize, reason: &str) -> Result<(), Refusal> {
-        let index = u32::try_from(option).map_err(|_| Refusal::Invalid)?;
-        let text = reason.to_owned();
+        let Some(Page::Notifications(items)) = self.page(&Query::Notifications) else {
+            return Err(Refusal::Unavailable);
+        };
+        let item = items.iter().find(|item| item.id == id).ok_or(Refusal::NotFound)?;
+        let reason = reason.to_owned();
+        let reply = if kind(item, None).by_digit() {
+            let index = u32::try_from(option).map_err(|_| Refusal::Invalid)?;
+            Reply::Choice { index, text: reason }
+        } else {
+            Reply::No { reason }
+        };
         self.act(&Action::Answer {
             notification: id.to_owned(),
-            reply: Reply::Choice { index, text },
+            reply,
         })
     }
 }
@@ -397,6 +406,55 @@ mod tests {
             },
         };
         assert_eq!(*sent.borrow(), [expected]);
+    }
+
+    fn asks_then_sends(id: &str, kind: NotificationKind, options: &[&str], key: &str, reply: Reply) {
+        let label = "notices.reason_entry_no";
+        let (source, sent) = live(
+            Ok(Page::Notifications(vec![item(id, kind, None, options)])),
+            Ok(Done { seq: None }),
+        );
+        let mut app = App::new(Box::new(source));
+        ctrl(&mut app, 'w');
+        typed(&mut app, key);
+        assert!(render_text(&mut app, 160, 48).contains(&t(label)));
+        typed(&mut app, "  ");
+        press(&mut app, &[KeyCode::Enter]);
+        assert!(sent.borrow().is_empty());
+        typed(&mut app, &format!("{key}too early"));
+        press(&mut app, &[KeyCode::Enter]);
+        let expected = Action::Answer {
+            notification: id.to_owned(),
+            reply,
+        };
+        assert_eq!(*sent.borrow(), [expected]);
+    }
+
+    #[test]
+    fn a_no_on_a_step_item_asks_the_reason() {
+        let reply = Reply::Choice {
+            index: 1,
+            text: "too early".to_owned(),
+        };
+        asks_then_sends("inbox/step/p/7", NotificationKind::Question, &["Yes", "No"], "2", reply);
+    }
+
+    #[test]
+    fn a_no_on_a_release_asks_the_reason() {
+        let reply = Reply::No {
+            reason: "too early".to_owned(),
+        };
+        asks_then_sends("release", NotificationKind::VersionRelease, &[], "n", reply);
+    }
+
+    #[test]
+    fn a_yes_on_a_step_item_sends_at_once() {
+        let step = item("inbox/step/p/7", NotificationKind::Question, None, &["Yes", "No"]);
+        let (source, sent) = live(Ok(Page::Notifications(vec![step])), Ok(Done { seq: None }));
+        let mut app = App::new(Box::new(source));
+        ctrl(&mut app, 'w');
+        typed(&mut app, "1");
+        assert_eq!(sent.borrow().len(), 1);
     }
 
     #[test]

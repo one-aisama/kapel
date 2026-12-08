@@ -2,7 +2,7 @@
 
 use crate::base::draft_in;
 use crate::centeranswer::{Part, check_cut};
-use crate::centerapply::{ApplyError, record_decision};
+use crate::centerapply::{ApplyError, check_folder, record_decision};
 use crate::centercase::Case;
 use crate::fixplan::with_fixes;
 use crate::plan::record_plan_change;
@@ -24,8 +24,10 @@ pub fn apply_safety_net(
     units: &[Part],
 ) -> Result<(), ApplyError> {
     check_cut(units, plan.settings.cut_target_lines).map_err(ApplyError::Refused)?;
+    let folder = check_folder(core, project);
     for (n, unit) in units.iter().enumerate() {
-        crate::checkcmd::startable(&unit.check).map_err(|why| ApplyError::Refused(format!("part {n}: {why}")))?;
+        crate::checkcmd::startable_in(&unit.check, folder.as_deref())
+            .map_err(|why| ApplyError::Refused(format!("part {n}: {why}")))?;
     }
     let path = case.unit.as_str();
     let mut parts = units.to_vec();
