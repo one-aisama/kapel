@@ -58,12 +58,12 @@ pub fn spawn_system_gate(
     commit: String,
     steps: Vec<(Step, bool)>,
 ) -> JoinHandle<Gate> {
-    std::thread::spawn(move || system_gate(&remote, &repo, &unit, &commit, &steps, &AtomicBool::default()))
+    std::thread::spawn(move || system_gate(&remote, &repo, &unit, &commit, &steps, &AtomicBool::default()).0)
 }
 
 /// Runs [`remote_gate`] on a new folder of the device at exactly `commit`, never the folder of the
 /// executor, and removes it again. No steps, or a folder that cannot be made, give no result.
-/// `cancel` stops the gate between steps, as in [`remote_gate`].
+/// `cancel` stops the gate between steps, as in [`remote_gate`]; the names of missing tools come with it.
 pub(crate) fn system_gate(
     remote: &RemoteRepo,
     repo: &Path,
@@ -71,15 +71,20 @@ pub(crate) fn system_gate(
     commit: &str,
     steps: &[(Step, bool)],
     cancel: &AtomicBool,
-) -> Gate {
+) -> (Gate, Vec<String>) {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let planned = || Gate::planned(steps.iter().map(|(step, _)| step.name.as_str()));
+    let planned = || {
+        (
+            Gate::planned(steps.iter().map(|(step, _)| step.name.as_str())),
+            Vec::new(),
+        )
+    };
     if steps.is_empty() {
         return planned();
     }
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
     let name = format!("gate-{unit}-{}-{number}", std::process::id());
-    let gate = match create(remote, repo, &name, commit) {
+    let result = match create(remote, repo, &name, commit) {
         Ok(()) => remote_gate(remote, &remote.folder(&name), steps, cancel),
         Err(error) => {
             eprintln!("kapel: no gate for unit {unit:?}: {error}");
@@ -90,7 +95,7 @@ pub(crate) fn system_gate(
     if let Err(error) = remove(remote, repo, &name) {
         eprintln!("kapel: the gate folder {name:?} stays: {error}");
     }
-    gate
+    result
 }
 
 /// Removes the folder and the judge repository of `name` on the device, and its ref on the core.

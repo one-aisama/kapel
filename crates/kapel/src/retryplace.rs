@@ -63,7 +63,7 @@ pub fn spawn_retry_gate(
             system_gate(&remote, &repo, &unit, &commit, &steps, &cancel)
         }));
         // A panicked gate leaves no steps, which is no result.
-        let mut gate = gate.unwrap_or_else(|_| Gate::planned(Vec::<String>::new()));
+        let (mut gate, missing_tools) = gate.unwrap_or_else(|_| (Gate::planned(Vec::<String>::new()), Vec::new()));
         let wanted = |ask: &MutantAsk| {
             let changed = crate::touched::changed(&ask.repo, &ask.base, &ask.commit);
             ask.pick.skipped(changed.as_deref()).is_none()
@@ -90,7 +90,7 @@ pub fn spawn_retry_gate(
             crashed: Vec::new(),
             limiter_busy: false,
             unstarted: Vec::new(),
-            missing_tools: Vec::new(),
+            missing_tools,
         }
     })
 }
