@@ -142,11 +142,18 @@ pub fn spawn_gate(
 #[derive(Default)]
 pub(crate) struct FromJournal {
     /// The tests out of the gate; `None` unless the setting `flaky_quarantine` is on (R-150).
-    quarantined: Option<Vec<String>>,
+    pub(crate) quarantined: Option<Vec<String>>,
     /// The known red; `None` unless the project is an existing one (R-112).
-    known: Option<KnownRed>,
+    pub(crate) known: Option<KnownRed>,
     /// The known findings of the checks; `None` unless the project is an existing one (R-112).
-    findings: Option<KnownFindings>,
+    pub(crate) findings: Option<KnownFindings>,
+}
+
+impl FromJournal {
+    /// Whether the steps of a gate are judged by it.
+    pub(crate) fn judges(&self) -> bool {
+        self.quarantined.as_ref().is_some_and(|out| !out.is_empty()) || self.known.is_some()
+    }
 }
 
 /// The quarantined tests and the known red of `project`.
@@ -227,8 +234,25 @@ fn judge_known(
     }
 }
 
+/// Judges the steps of the merge gate that ran in `folder` as the unit gate does ([`judge_known`]);
+/// `lint` holds the tracked files and the files the merge changes.
+pub(crate) fn judge_merge(
+    run: &mut GateRun,
+    from: &FromJournal,
+    at: (&Path, &[Step], &Limiter, &Sandbox),
+    lint: Option<(Vec<String>, Option<Vec<String>>)>,
+) {
+    let by = KnownJudge {
+        quarantined: from.quarantined.clone().unwrap_or_default(),
+        known: from.known.clone(),
+        findings: from.findings.clone(),
+        lint,
+    };
+    judge_known(run, &by, at, (None, None), None);
+}
+
 /// The tracked files of the clone in `folder`; none when git cannot tell, so no linter is excused.
-fn tracked_files(folder: &Path) -> Vec<String> {
+pub(crate) fn tracked_files(folder: &Path) -> Vec<String> {
     let listed = core_git(folder, &["ls-files", "-z"]).unwrap_or_default();
     let text = String::from_utf8_lossy(&listed);
     text.split_terminator('\0').map(str::to_owned).collect()

@@ -7,7 +7,10 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 
+use crate::findingsjournal::keeping_output;
 use crate::fullrunjob::record_merge_checked;
+use crate::gatejob::{FromJournal, judge_merge, tracked_files};
+use crate::limiterwait::wait_while_busy;
 use crate::localos::local_os;
 use crate::placer::Placer;
 use crate::remoteclone::RemoteRepo;
@@ -20,7 +23,7 @@ use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_merge::queue::{Check, Entry, Queue};
 use kapel_model::{Role, RunOutcome};
-use kapel_runs::local::{Crashed, GateRun, Limiter, Step};
+use kapel_runs::local::{Crashed, GateRun, Limiter, Step, run_gate_report};
 use kapel_runs::run::Requirements;
 use kapel_runs::sandbox::{BuildDir, Sandbox};
 use kapel_runs::store::ProjectStore;
@@ -50,6 +53,8 @@ pub struct MergeAsk {
     pub prepared: Arc<OnceLock<Option<String>>>,
     /// The trailer lines for the end of the merge commit message, after a blank line (R-151).
     pub trailers: Option<String>,
+    /// The quarantined tests and the known red the local merge gate is judged by (R-112).
+    pub(crate) from_journal: FromJournal,
 }
 
 /// What the thread found; `old` is the commit the merge started from.
@@ -172,7 +177,7 @@ fn check_flagged(
                             };
                             run_split_gate(remote, &job, steps, (limiter, &sandbox), waited)
                         }
-                        None => ask.suites.run_waiting(&ask.folder, steps, limiter, &sandbox, waited),
+                        None => run_local(ask, steps, (limiter, &sandbox, waited), (&old, &new)),
                     },
                     None => unrun(steps, false),
                 };
@@ -200,6 +205,56 @@ fn check_flagged(
     // A failed removal must not hide how the merge ended.
     remove_merge_folder(&ask.repo, &ask.folder).ok();
     checked
+}
+
+/// The local merge gate. A journal with quarantined tests or a known red judges the red steps as the
+/// unit gate does, the files the merge changes being those of the linter (R-112). The steps cannot
+/// reach the git folder of a worktree, so for the kept outputs its `.git` file is a folder meanwhile.
+fn run_local(
+    ask: &MergeAsk,
+    steps: &[Step],
+    (limiter, sandbox, waited): (&Limiter, &Sandbox, &AtomicBool),
+    (old, new): (&str, &str),
+) -> GateRun {
+    let (folder, journal) = (ask.folder.as_path(), &ask.from_journal);
+    let (tracked, changed) = (tracked_files(folder), crate::touched::changed(folder, old, new));
+    let Some(file) = journal.judges().then(|| open_git(folder)).flatten() else {
+        return ask.suites.run_waiting(folder, steps, limiter, sandbox, waited);
+    };
+    let units = folder.parent().unwrap_or(folder);
+    let lint = journal.known.is_some().then_some((tracked, changed));
+    // A busy limiter is waited out whole, the listing, the steps and the steps after an excused one.
+    let judged = || {
+        let mut busy = false;
+        let expanded = ask
+            .suites
+            .expand(steps.to_vec(), folder, units, limiter, sandbox, &mut busy);
+        if busy {
+            return unrun(steps, true);
+        }
+        let kept = keeping_output(expanded);
+        let mut run = run_gate_report(folder, &kept, limiter, sandbox);
+        judge_merge(&mut run, journal, (folder, &kept, limiter, sandbox), lint.clone());
+        run
+    };
+    let run = wait_while_busy(judged, std::thread::sleep, waited);
+    ask.suites.keep_times(folder, units);
+    // The worktree is removed by git, which wants its file back.
+    drop(std::fs::remove_dir_all(folder.join(".git")));
+    drop(std::fs::write(folder.join(".git"), file));
+    run
+}
+
+/// Makes the `.git` file of the worktree `folder` a folder; the text of the file.
+fn open_git(folder: &Path) -> Option<String> {
+    let file = folder.join(".git");
+    let text = std::fs::read_to_string(&file).ok()?;
+    std::fs::remove_file(&file).ok()?;
+    if std::fs::create_dir(&file).is_err() {
+        drop(std::fs::write(&file, &text));
+        return None;
+    }
+    Some(text)
 }
 
 /// The merge commit of `prepared` with the trailer lines of `ask` after a blank line; without
@@ -527,6 +582,7 @@ pub(crate) mod tests {
                 prepared: Arc::default(),
                 suites: Suites::default(),
                 trailers: None,
+                from_journal: Default::default(),
             };
             let step = Step {
                 name: "both".to_owned(),
@@ -705,6 +761,7 @@ pub(crate) mod tests {
                 prepared: Arc::default(),
                 suites: Suites::of(&project, &[]),
                 trailers: None,
+                from_journal: Default::default(),
             };
             let mut limiter = Limiter::default();
             if busy {
@@ -755,6 +812,7 @@ pub(crate) mod tests {
                 prepared: Arc::default(),
                 suites: Suites::default(),
                 trailers: given.clone(),
+                from_journal: Default::default(),
             };
             let Checked::Merged { new, .. } = check(&ask, std::slice::from_ref(&step), &Limiter::default(), None)?
             else {
@@ -786,6 +844,65 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn the_merge_gate_is_green_with_only_known_failures_and_red_with_a_new_one() -> Outcome {
+        let known = kapel_gate::knownred::KnownRed::from_names(&["a".to_owned()]);
+        // The last case answers the step after the excused one busy once: that is a wait, not a lost device.
+        let cases = [
+            ("a", RunOutcome::Green, false),
+            ("a b", RunOutcome::Red, false),
+            ("a", RunOutcome::Green, true),
+        ];
+        for (failing, want, busy) in cases {
+            let temp = Temp::forked("known-red", "unit.rs")?;
+            let ask = MergeAsk {
+                project: "demo".to_owned(),
+                repo: temp.0.join("repo"),
+                folder: temp.0.join("merge"),
+                main_branch: "main".to_owned(),
+                env_version: "1".to_owned(),
+                unit: "U-1".to_owned(),
+                change: temp.git(&["rev-parse", "unit/U-1"])?,
+                code_map: None,
+                base: None,
+                prepared: Arc::default(),
+                suites: Suites::default(),
+                trailers: None,
+                from_journal: FromJournal {
+                    known: Some(known.clone()),
+                    ..FromJournal::default()
+                },
+            };
+            let script = format!("for n in {failing}; do echo \"test-outcome: $n | fail\"; done; exit 1");
+            let step = |name: &str, run: &str| Step {
+                name: name.to_owned(),
+                run: run.to_owned(),
+                heavy: true,
+                timeout_secs: 30,
+            };
+            let steps = vec![step("test", &script), step("after", "test -f unit.rs")];
+            let mut limiter = Limiter::default();
+            if busy {
+                let script = r#"n=$(cat "$0" 2>/dev/null || echo 0); echo $((n + 1)) > "$0"; [ "$n" = 1 ] && exit 78; exec "$@""#;
+                let mark = temp.0.join("asked").display().to_string();
+                limiter.prefix = ["bash", "-c", script, &mark].map(str::to_owned).to_vec();
+            }
+            let ran = spawn_merge(ask, steps, limiter).join();
+            let Ok(Ran {
+                result: Ok(Checked::Merged { gate, .. }),
+                ..
+            }) = ran
+            else {
+                return Err("the merge did not run".into());
+            };
+            assert_eq!(gate.outcome(), want, "{failing}");
+            // The worktree is gone with its git file put back.
+            assert!(!temp.0.join("merge").exists(), "{failing}");
+        }
+        Ok(())
+    }
+
     /// `U-1` merged, and a new unit `U-2` merged on top of that merge, with both checks green.
     fn stacked(label: &str) -> Result<(Temp, Ran, Ran), Box<dyn Error>> {
         let temp = Temp::forked(label, "unit.rs")?;
@@ -806,6 +923,7 @@ pub(crate) mod tests {
             prepared: Arc::default(),
             suites: Suites::default(),
             trailers: None,
+            from_journal: Default::default(),
         };
         let step = Step {
             name: "both".to_owned(),
