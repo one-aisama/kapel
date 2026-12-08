@@ -47,7 +47,7 @@ pub fn script(folder: &str, deps: &str, python: &str) -> String {
 /// device, then `v` for a whole venv and `n` for installed `node_modules`.
 const SESSION: &str = r#"
 M="$V-cache/node/node_modules"; F=$(cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/package.json "$D"/package-lock.json 2>/dev/null | sha256sum);
-if test "$(cat "$V.fp" 2>/dev/null)" != "$F"; then rm -f "$V.fp"; ( INSTALL ) || exit 1; mkdir -p "$(dirname "$V")" && printf %s "$F" > "$V.fp" || exit 1; fi;
+if test "$(cat "$V.fp" 2>/dev/null)" != "$F"; then rm -f "$V.fp"; L=; test -e "$D/uv.lock" || L=1; ( INSTALL ) >&2; R=$?; if test -n "$L"; then rm -f "$D/uv.lock"; fi; test $R = 0 || exit 1; mkdir -p "$(dirname "$V")" && printf %s "$F" > "$V.fp" || exit 1; fi;
 if test -d "$M"; then for n in .git .git/info .git/info/exclude; do test -L "$D/$n" && exit 1; done;
 if ! test -e "$D/node_modules" && ! test -L "$D/node_modules"; then cp -a -- "$M" "$D/node_modules" || { rm -rf "$D/node_modules"; exit 1; }; fi;
 mkdir -p "$D/.git/info" && { grep -qx node_modules "$D/.git/info/exclude" 2>/dev/null || printf '\nnode_modules\n' >> "$D/.git/info/exclude"; } || exit 1; fi;
@@ -228,11 +228,11 @@ mod tests {
             ),
             (
                 "bin/uv",
-                "echo uv >> \"$(dirname \"$0\")/../runs\"; mkdir -p \"$UV_PROJECT_ENVIRONMENT\"",
+                "echo uv >> \"$(dirname \"$0\")/../runs\"; echo Resolved; mkdir -p \"$UV_PROJECT_ENVIRONMENT\"\nwhile [ $# -gt 1 ]; do [ \"$1\" = --project ] && : > \"$2/uv.lock\"; shift; done",
             ),
             (
                 "bin/npm",
-                "echo npm >> \"$(dirname \"$0\")/../runs\"; mkdir -p node_modules/.bin",
+                "echo npm >> \"$(dirname \"$0\")/../runs\"; echo added 3 packages; mkdir -p node_modules/.bin",
             ),
         ];
         for (name, body) in tools {
@@ -279,6 +279,8 @@ mod tests {
         let bins = format!("{venv}/bin:{}/node_modules/.bin:", folder.display());
         assert!(word("PATH").unwrap().starts_with(&bins), "{words:?}");
         assert!(folder.join("node_modules/.bin").is_dir());
+        assert!(!folder.join("uv.lock").exists());
+        assert!(!word("PATH").unwrap().contains("added"), "{words:?}");
         let exclude = std::fs::read_to_string(folder.join(".git/info/exclude")).unwrap();
         assert!(exclude.lines().any(|line| line == "node_modules"));
         assert_eq!(session_words(&remote, folder.to_str().unwrap()), Ok(words));
