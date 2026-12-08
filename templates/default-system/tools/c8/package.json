@@ -1,0 +1,8 @@
+{
+  "name": "kapel-c8",
+  "version": "1.0.0",
+  "private": true,
+  "devDependencies": {
+    "c8": "12.0.0"
+  }
+}

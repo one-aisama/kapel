@@ -33,7 +33,7 @@ use crate::store::ProjectStore;
 use crate::storeuse::StoreLock;
 use crate::toolinstall::add_clippy;
 #[cfg(not(test))]
-use crate::toolinstall::{install_bandit, install_coverage, install_eslint};
+use crate::toolinstall::{install_bandit, install_c8, install_coverage, install_eslint};
 use crate::toolmiss::{REPORT_VAR, TOOL_MISSING_EXIT, read_report};
 use crate::winstep;
 
@@ -524,6 +524,23 @@ fn with_analysers(
             Err(reason) => reasons.push(format!("eslint could not be installed: {reason}")),
         }
     }
+    // The coverage script of a TypeScript project runs the c8 it finds on `PATH` (npx does not look there).
+    if is_node(folder) && !modules.join(".bin/c8").is_file() && on_path("node") && on_path("npm") {
+        match install("c8", &tools, &host, cancel) {
+            Ok(copy) => {
+                let path = std::env::join_paths(
+                    std::iter::once(copy.join("node_modules/.bin")).chain(std::env::split_paths(&host.path)),
+                );
+                if let Ok(path) = path {
+                    sandbox
+                        .vars
+                        .insert("PATH".to_owned(), path.to_string_lossy().into_owned());
+                    sandbox.shown = Some(tools.clone());
+                }
+            }
+            Err(reason) => reasons.push(format!("c8 could not be installed: {reason}")),
+        }
+    }
     reasons
 }
 
@@ -579,6 +596,8 @@ fn install(tool: &str, tools: &Path, host: &Host, cancel: Option<&AtomicBool>) -
     let run = |command: &mut Command, deadline: Instant| (!is_set(cancel)).then(|| finish(command, deadline)).flatten();
     if tool == "eslint" {
         install_eslint(tools, host, deadline, run)
+    } else if tool == "c8" {
+        install_c8(tools, host, deadline, run)
     } else if tool == "coverage" {
         install_coverage(tools, host, deadline, run)
     } else {
@@ -2045,7 +2064,9 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
             let modules = deps.join("fake/node_modules");
             let bin = modules.join(".bin");
             std::fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
-            std::os::unix::fs::symlink("/bin/true", bin.join("eslint")).map_err(|error| error.to_string())?;
+            for name in ["eslint", "c8"] {
+                std::os::unix::fs::symlink("/bin/true", bin.join(name)).map_err(|error| error.to_string())?;
+            }
             Ok(modules)
         });
         let got = run_gate_report(&unit, &steps, &Limiter::default(), &sandbox);
@@ -2322,17 +2343,17 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
         sandbox.host.data_home.clone_from(&data.0);
         INSTALL.set(|tool, _| Err(format!("no {tool}")));
         let got = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
-        let reasons = "bandit could not be installed: no bandit\neslint could not be installed: no eslint";
+        let reasons = "bandit could not be installed: no bandit\neslint could not be installed: no eslint\nc8 could not be installed: no c8";
         assert_eq!(got.prepare_output.as_deref(), Some(reasons));
         INSTALL.set(|tool, tools| {
             let copy = tools.join(tool);
-            let bin = copy.join(if tool == "eslint" { "node_modules/.bin" } else { "bin" });
+            let bin = copy.join(if tool == "bandit" { "bin" } else { "node_modules/.bin" });
             std::fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
             std::os::unix::fs::symlink("/bin/true", bin.join(tool)).map_err(|error| error.to_string())?;
             std::fs::write(copy.join("eslint.config.mjs"), "").map_err(|error| error.to_string())?;
-            Ok(if tool == "eslint" { copy } else { bin })
+            Ok(if tool == "bandit" { bin } else { copy })
         });
-        let run = r#"command -v bandit && "$KAPEL_ESLINT" && test -f "$KAPEL_ESLINT_CONFIG" && ! touch "$KAPEL_ESLINT_CONFIG""#;
+        let run = r#"command -v bandit && command -v c8 && "$KAPEL_ESLINT" && test -f "$KAPEL_ESLINT_CONFIG" && ! touch "$KAPEL_ESLINT_CONFIG""#;
         let got = run_gate_report(&folder.0, &[step(run, false)], &Limiter::default(), &sandbox);
         assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), None));
         std::fs::create_dir_all(folder.0.join("node_modules/.bin"))?;

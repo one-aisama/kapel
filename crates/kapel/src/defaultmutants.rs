@@ -179,6 +179,28 @@ mod tests {
     }
 
     #[test]
+    fn a_c8_on_path_is_called_without_npx() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("kapel-mutants-{}-c8path", std::process::id()));
+        std::fs::create_dir_all(dir.join("bin")).map_err(|x| x.to_string())?;
+        let c8 = "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\necho \"$*\" >>\"$KAPEL_TOOL_REPORT\"\nfor a in \"$@\"; do case $a in --reports-dir=*) d=${a#*=};; esac; done\nmkdir -p \"$d\"\nprintf 'SF:a.ts\\nDA:4,1\\n' >\"$d/lcov.info\"\n";
+        crate::testdir::write_exec(&dir.join("bin/c8"), c8).map_err(|x| x.to_string())?;
+        crate::testdir::write_exec(&dir.join("bin/npx"), "#!/bin/sh\nexit 101\n").map_err(|x| x.to_string())?;
+        crate::testdir::write_exec(&dir.join("bin/npm"), "#!/bin/sh\nexit 0\n").map_err(|x| x.to_string())?;
+        let out = std::process::Command::new("/bin/bash")
+            .args(["-c", TYPESCRIPT_COVERAGE])
+            .current_dir(&dir)
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.join("bin").display()))
+            .env("KAPEL_TOOL_REPORT", dir.join("report"))
+            .output()
+            .map_err(|x| x.to_string())?;
+        let report = std::fs::read_to_string(dir.join("report")).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "a.ts:4\n");
+        assert!(report.starts_with("--reporter=lcovonly "), "{report}");
+        Ok(())
+    }
+
+    #[test]
     fn a_missing_c8_gives_exit_69_and_the_report_line() -> Result<(), String> {
         let (code, out, report) = run_script(TYPESCRIPT_COVERAGE, "noc8", "exit 101")?;
         assert_eq!(code, 69);

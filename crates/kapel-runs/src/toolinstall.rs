@@ -41,6 +41,21 @@ const ESLINT_FILES: [(&str, &str); 3] = [
     ),
 ];
 
+/// The release of `c8` that its `package.json` pins.
+const C8: &str = "12.0.0";
+
+/// The pinned c8 and its locked dependencies with their hashes.
+const C8_FILES: [(&str, &str); 2] = [
+    (
+        "package.json",
+        include_str!("../../../templates/default-system/tools/c8/package.json"),
+    ),
+    (
+        "package-lock.json",
+        include_str!("../../../templates/default-system/tools/c8/package-lock.json"),
+    ),
+];
+
 /// Adds clippy to the toolchain of the project in `folder` if `cargo clippy --version` fails
 /// for it. The pin is read as data and the commands run outside the project, which therefore
 /// names no program for them. `run` and the error are as for [`install_bandit`].
@@ -79,12 +94,42 @@ pub fn install_eslint(
     store_tools_dir: &Path,
     host: &Host,
     deadline: Instant,
+    run: impl FnMut(&mut Command, Instant) -> Option<Output>,
+) -> Result<PathBuf, String> {
+    install_locked(
+        &format!("eslint-{ESLINT}"),
+        &ESLINT_FILES,
+        store_tools_dir,
+        host,
+        deadline,
+        run,
+    )
+}
+
+/// The folder of the pinned c8 under `store_tools_dir`, installed if no complete copy is
+/// there. `run` and the error are as for [`install_bandit`].
+pub fn install_c8(
+    store_tools_dir: &Path,
+    host: &Host,
+    deadline: Instant,
+    run: impl FnMut(&mut Command, Instant) -> Option<Output>,
+) -> Result<PathBuf, String> {
+    install_locked(&format!("c8-{C8}"), &C8_FILES, store_tools_dir, host, deadline, run)
+}
+
+/// Writes `files` into the folder `name` of `store_tools_dir` and runs `npm ci` there.
+fn install_locked(
+    name: &str,
+    files: &[(&str, &str)],
+    store_tools_dir: &Path,
+    host: &Host,
+    deadline: Instant,
     mut run: impl FnMut(&mut Command, Instant) -> Option<Output>,
 ) -> Result<PathBuf, String> {
     if !store_tools_dir.is_absolute() {
         return Err("the tools folder is not an absolute path".to_owned());
     }
-    let copy = store_tools_dir.join(format!("eslint-{ESLINT}"));
+    let copy = store_tools_dir.join(name);
     if copy.is_symlink() {
         return Err(format!("{} is a link", copy.display()));
     }
@@ -97,8 +142,8 @@ pub fn install_eslint(
         fs::remove_dir_all(&copy).map_err(|error| format!("cannot remove a half made copy: {error}"))?;
     }
     fs::create_dir_all(&copy).map_err(|error| format!("cannot make the tools folder: {error}"))?;
-    for (name, text) in ESLINT_FILES {
-        fs::write(copy.join(name), text).map_err(|error| format!("cannot write {name}: {error}"))?;
+    for (file, text) in files {
+        fs::write(copy.join(file), text).map_err(|error| format!("cannot write {file}: {error}"))?;
     }
 
     let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
@@ -510,6 +555,36 @@ mod tests {
         let pinned = format!("\"eslint\": \"{ESLINT}\"");
         assert!(ESLINT_FILES[0].1.contains(&pinned));
         assert_eq!(eslint(&root, 0), (Ok(copy), 0));
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn c8_is_installed_from_the_pinned_lock_with_the_injected_runner() -> std::io::Result<()> {
+        let root = temp("c8");
+        let copy = root.join("c8-12.0.0");
+        let mut args = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let result = install_c8(&root, &Host::from_env(), deadline, |command, _| {
+            args = command
+                .get_args()
+                .skip(3)
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(command.get_current_dir(), Some(copy.as_path()));
+            Some(Output {
+                status: ExitStatus::from_raw(0),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        });
+        assert_eq!(result, Ok(copy.clone()));
+        assert_eq!(args, ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"]);
+        assert!(copy.join("done").is_file());
+        for (name, text) in C8_FILES {
+            assert_eq!(fs::read_to_string(copy.join(name))?, text);
+        }
+        assert!(C8_FILES[0].1.contains(&format!("\"c8\": \"{C8}\"")));
+        assert!(C8_FILES[1].1.contains("\"integrity\": \"sha512-"));
         fs::remove_dir_all(root)
     }
 
