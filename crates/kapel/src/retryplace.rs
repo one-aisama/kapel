@@ -60,7 +60,7 @@ pub fn spawn_retry_gate(
     let steps: Vec<_> = steps.into_iter().map(|step| (step, windows)).collect();
     std::thread::spawn(move || {
         let gate = catch_unwind(AssertUnwindSafe(|| {
-            system_gate(&remote, &repo, &unit, &commit, &steps, &cancel)
+            system_gate(&remote, &repo, &unit, &commit, &steps, (&cancel, None))
         }));
         // A panicked gate leaves no steps, which is no result.
         let (mut gate, missing_tools) = gate.unwrap_or_else(|_| (Gate::planned(Vec::<String>::new()), Vec::new()));

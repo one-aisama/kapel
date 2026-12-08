@@ -47,7 +47,7 @@ pub fn run_step(folder: &Path, mut step: Step, limiter: &Limiter, sandbox: &Sand
 }
 
 /// How much of the end of a judged output is held (R-112).
-const JUDGED_BYTES: u64 = 1024 * 1024;
+pub(crate) const JUDGED_BYTES: u64 = 1024 * 1024;
 
 /// The end of a judged output; when it is cut, only whole lines are handed back.
 pub(crate) fn judged_tail(path: &Path) -> io::Result<String> {
