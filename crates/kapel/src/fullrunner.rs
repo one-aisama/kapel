@@ -946,8 +946,8 @@ mod tests {
     #[test]
     fn a_red_full_run_records_its_red_steps_with_their_commands_and_not_the_green_ones() -> Outcome {
         let two = PROJECT.replace(
-            "gate = [",
-            r#"gate = [{ name = "broken", run = "test ! -f unit.rs", timeout = 60 }, "#,
+            "timeout = 60 }]",
+            r#"timeout = 60 }, { name = "broken", run = "test ! -f unit.rs", timeout = 60 }]"#,
         );
         let (_temp, parts, mut core) = merged("fullrun-red-steps", &two, r#"exec "$@""#)?;
         let mut runner = FullRunner::default();
