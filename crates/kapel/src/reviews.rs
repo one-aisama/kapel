@@ -29,6 +29,8 @@ use kapel_wire::systemgate::required_systems;
 
 use crate::addedrefusal;
 use crate::gatecache::{self, GateInput};
+use crate::gatejob::{quarantined, tracked_files};
+use crate::gatejudge::KnownJudge;
 use crate::gaterun;
 use crate::gatetests;
 use crate::limiterwait::{FIRST_WAIT_SECS, SlotDesk, is_busy};
@@ -394,13 +396,19 @@ impl Pending {
         let steps = steps(ctx.system, unit, touched::applying(checks, self.paths(ctx.repo)));
         let steps = steps.into_iter().map(|(step, _)| step).collect();
         let (repo, commit) = (ctx.repo.to_path_buf(), self.commit.clone());
+        let from = quarantined(events, ctx.project);
+        let lint = from
+            .known
+            .as_ref()
+            .map(|_| (tracked_files(ctx.repo), self.paths(ctx.repo).map(<[String]>::to_vec)));
+        let judge = KnownJudge::of(from, lint);
         self.thread = Some(retryplace::spawn_retry_gate(
             remote,
             repo,
             unit.to_owned(),
             commit,
             steps,
-            self.cancel.clone(),
+            (self.cancel.clone(), judge),
             mutants.as_ref().map(|ask| MutantAsk {
                 base: self.base.clone(),
                 commit: self.commit.clone(),
