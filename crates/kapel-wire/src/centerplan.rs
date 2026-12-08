@@ -20,7 +20,7 @@ pub fn with_cuts(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFil
                 add_wait(&mut view.units, events, event);
             }
             "center_decision" if event.data.as_ref().is_some_and(|d| d["outcome"] == "undepend") => {
-                remove_deps(&mut view.units, events, event);
+                remove_deps(&mut view.units, event);
             }
             "center_decision" => apply(&mut view.units, event),
             "plan_item_added" => add_item(&mut view, event, running.saturating_add(1)),
@@ -151,19 +151,10 @@ fn add_wait(units: &mut [Unit], events: &[Recorded], event: &Event) {
     }
 }
 
-/// Removes from the unit of an undepend decision the dependencies it names (R-031). A unit that was cut
-/// afterwards is no longer in the plan: the dependencies go from the first part of its cut.
-fn remove_deps(units: &mut [Unit], events: &[Recorded], event: &Event) {
+/// Removes from the unit of an undepend decision the dependencies it names (R-031).
+fn remove_deps(units: &mut [Unit], event: &Event) {
     let deps: Option<Vec<String>> = event.data.as_ref().and_then(|d| field(d, "deps"));
-    let cuts = events
-        .iter()
-        .map(Recorded::event)
-        .filter(|e| e.project == event.project);
-    let mut cuts = cuts.filter(|e| e.unit == event.unit && e.data.as_ref().is_some_and(|d| d["outcome"] == "cut"));
-    let first = cuts.find_map(|e| field::<Vec<String>>(e.data.as_ref()?, "ids")?.into_iter().next());
-    let unit = units
-        .iter_mut()
-        .find(|u| Some(&u.id) == event.unit.as_ref() || Some(&u.id) == first.as_ref());
+    let unit = units.iter_mut().find(|u| Some(&u.id) == event.unit.as_ref());
     if let (Some(unit), Some(deps)) = (unit, deps) {
         unit.deps.retain(|dep| !deps.contains(dep));
     }
