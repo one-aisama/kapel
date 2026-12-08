@@ -42,6 +42,11 @@ pub fn tool_setting(tool: &str) -> Option<&'static str> {
     }
 }
 
+/// The value that switches off the setting of a shipped check: the mutants setting has no "off", it says "none".
+pub fn off_value(setting: &str) -> &'static str {
+    if setting == "mutants" { "none" } else { "off" }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,6 +121,7 @@ mod tests {
     fn the_mutation_tools_belong_to_the_mutants_setting() {
         assert_eq!(tool_setting("cargo-mutants"), Some("mutants"));
         assert_eq!(tool_setting("cargo-llvm-cov"), Some("mutants"));
+        assert_eq!((off_value("mutants"), off_value("licence_check")), ("none", "off"));
     }
 
     #[test]
