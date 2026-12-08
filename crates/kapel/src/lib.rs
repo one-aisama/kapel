@@ -32,6 +32,7 @@ pub mod devcard;
 pub mod devcheck;
 pub mod devdesk;
 pub mod devjournal;
+pub mod devlist;
 pub mod devload;
 pub mod devloss;
 pub mod devpool;
