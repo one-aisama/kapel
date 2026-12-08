@@ -46,6 +46,20 @@ pub fn run_step(folder: &Path, mut step: Step, limiter: &Limiter, sandbox: &Sand
     }
 }
 
+/// How much of the end of a judged output is held (R-112).
+const JUDGED_BYTES: u64 = 1024 * 1024;
+
+/// The end of a judged output; when it is cut, only whole lines are handed back.
+pub(crate) fn judged_tail(path: &Path) -> io::Result<String> {
+    // One byte more shows whether the limit falls at the start of a line.
+    let mut text = tail(path, JUDGED_BYTES + 1)?;
+    if path.symlink_metadata()?.len() > JUDGED_BYTES {
+        let whole = text.find('\n').map_or(text.len(), |end| end + 1);
+        text.drain(..whole);
+    }
+    Ok(text)
+}
+
 /// The last `limit` bytes of a regular file; a link could lead out of the sandbox.
 pub(crate) fn tail(path: &Path, limit: u64) -> io::Result<String> {
     if !path.symlink_metadata()?.is_file() {
@@ -98,6 +112,23 @@ mod tests {
         let text = long.output.unwrap_or_default();
         assert_eq!(text.len() as u64, OUTPUT_BYTES);
         assert!(text.ends_with("0end\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_judged_output_is_its_last_megabyte_without_a_cut_line() -> io::Result<()> {
+        let dir = TestDir::new("kapel-stepoutput", "judged")?;
+        let path = dir.join("log");
+        let fill = |bytes: u64| "x".repeat(bytes as usize);
+        // The limit falls inside the first line, then just before a whole line.
+        let rest = fill(JUDGED_BYTES - 8);
+        fs::write(&path, format!("first line\nlast\n{rest}"))?;
+        assert_eq!(judged_tail(&path)?, format!("last\n{rest}"));
+        let rest = fill(JUDGED_BYTES - 6);
+        fs::write(&path, format!("old\nwhole\n{rest}"))?;
+        assert_eq!(judged_tail(&path)?, format!("whole\n{rest}"));
+        fs::write(&path, "short\n")?;
+        assert_eq!(judged_tail(&path)?, "short\n");
         Ok(())
     }
 

@@ -3,7 +3,7 @@
 use crate::findingsjournal::keeping_output;
 use crate::gatejob::SYSTEM_CHECK;
 use crate::projectfiles::ProjectFiles;
-use crate::stepoutput::tail;
+use crate::stepoutput::judged_tail;
 use kapel_gate::steps::outcome_of;
 use kapel_model::outcome::RunOutcome;
 use kapel_runs::local::{GateRun, Limiter, Step, run_gate_telling};
@@ -18,7 +18,7 @@ const NOTE: (usize, usize) = (20, 1500);
 /// Ends the first line of the note of a step that did not run because the run limiter was busy (R-072).
 pub(crate) const LIMITER_BUSY: &str = "no result; the run limiter was busy";
 
-/// The whole output of a red linter part or a red system check (R-112).
+/// The end of the output of a red linter part or a red system check (R-112).
 #[derive(Debug, PartialEq, Eq)]
 pub struct RedOutput {
     /// The id of the check; `None` for the linter part, which no check id can imitate.
@@ -28,7 +28,7 @@ pub struct RedOutput {
 
 /// Runs `step` as the only step of a gate on a fresh clone of `tip` in the folder of `unit`; no exit code is no result.
 /// The tools the step reports as missing are added to `missing`. A step that is not green also gives a note,
-/// and a red step with no missing tool also gives its whole output.
+/// and a red step with no missing tool also gives the end of its output.
 pub(crate) fn run_alone(
     files: &ProjectFiles,
     limiter: &Limiter,
@@ -78,7 +78,7 @@ fn end_of(log: &str) -> String {
     last.chars().skip(skip).collect()
 }
 
-/// [`run_telling`] that gives the outcome and the whole output of the step.
+/// [`run_telling`] that gives the outcome and the end of the output of the step.
 pub(crate) fn run_logged(
     files: &ProjectFiles,
     limiter: &Limiter,
@@ -91,7 +91,7 @@ pub(crate) fn run_logged(
     Ok((outcome, log))
 }
 
-/// Runs `step` on a fresh clone of `tip` and hands back what the gate told and the whole output of the step.
+/// Runs `step` on a fresh clone of `tip` and hands back what the gate told and the end of the output of the step.
 fn run_telling(
     files: &ProjectFiles,
     limiter: &Limiter,
@@ -117,7 +117,7 @@ fn run_telling(
     }
     let steps = keeping_output(vec![step]);
     let run = run_gate_telling(&folder, &steps, limiter, &sandbox, None, None);
-    let log = tail(&folder.join(".git").join("kapel-step-output-0"), u64::MAX);
+    let log = judged_tail(&folder.join(".git").join("kapel-step-output-0"));
     // A failed removal must not change the result of the run.
     drop(std::fs::remove_dir_all(&folder));
     drop(reports.map(std::fs::remove_dir_all));

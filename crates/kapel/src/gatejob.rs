@@ -34,7 +34,7 @@ use crate::mutantlist::ListAsk;
 use crate::mutantpick::MutantPick;
 use crate::mutantrun::{MutantAsk, finding_line, gate_exit, run_in_clone, survived_text};
 use crate::remoteclone::core_git;
-use crate::stepoutput::tail;
+use crate::stepoutput::judged_tail;
 use crate::suite::{Suites, unrun};
 use crate::unitdirs::base_of;
 
@@ -181,9 +181,8 @@ fn judge_known(
 ) {
     let mut at = 0;
     while let Some(step) = run.gate.steps.get_mut(at) {
-        // The whole output: a new failure must not be cut off.
         let output = folder.join(".git").join(format!("kapel-step-output-{at}"));
-        let text = tail(&output, u64::MAX).unwrap_or_default();
+        let text = judged_tail(&output).unwrap_or_default();
         let failing: Vec<String> = parse_outcomes(&text)
             .into_iter()
             .filter_map(|(name, pass)| (!pass).then_some(name))
