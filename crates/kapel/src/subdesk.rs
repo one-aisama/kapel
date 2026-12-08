@@ -130,6 +130,11 @@ pub fn stop_ended(
         host.close(&number);
         let registry = registry_of(core);
         let Some(entry) = registry.get(&number) else { continue };
+        // A session that already finished, failed or dropped takes no end event: it would be a rejected transition.
+        if entry.state.is_some_and(|state| state.is_terminal()) {
+            finished.insert(number);
+            continue;
+        }
         let mut end = created_event(&entry.record, project);
         // Only a working session can finish; one that waits or has not started ends another way.
         end.kind = match entry.state {
@@ -294,6 +299,30 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_subcenter_listed_twice_is_closed_and_ended_once() -> R {
+        let (_dir, mut core, mut driver) = desk("subdesk-done", STARTED)?;
+        turn_until(&mut core, &mut driver, |core| count(core, "session_init") >= 2);
+        let first = owners(&core, "P-1").swap_remove(0);
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let scope = events
+            .filter(|e| e.kind == "subcenter_scope")
+            .find(|e| e.data.as_ref().is_some_and(|d| d["owner"] == json!(first)));
+        let scope = scope.ok_or("no scope")?.clone();
+        core.record(scope)?;
+        let host = crate::host::Host::new()?;
+        let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
+        let mut finished = std::collections::HashSet::new();
+        let reading = kapel_plan::UsageReading { percent: 99 };
+        super::stop_ended(&mut core, "demo", &plan, &host, reading, &mut finished)?;
+        let registry = registry_of(&core);
+        assert_eq!(registry.get(&first).and_then(|e| e.state), Some(SessionState::Finished));
+        assert!(finished.contains(&first));
+        assert_eq!(count(&core, "session_dropped"), 0);
+        assert!(registry.anomalies().is_empty());
         Ok(())
     }
 

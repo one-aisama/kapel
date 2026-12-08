@@ -36808,7 +36808,7 @@ what = """In defaultmutants.rs default_mutants also gives the three TypeScript c
 id = "U-3333"
 item = "P-092"
 title = "The TypeScript mutation tool is installed by prepare and named in missing-tool items of the mutants setting"
-deps = ["U-3332", "U-3328"]
+deps = ["U-3332", "U-3350"]
 files = ["crates/kapel-runs/src/toolinstall.rs", "crates/kapel-env/src/toolneed.rs"]
 size = 80
 check = "cargo test -p kapel-env toolneed"
@@ -36961,3 +36961,61 @@ files = ["crates/kapel-wire/src/fixplan.rs"]
 size = 10
 check = "cargo test -p kapel-wire fixplan"
 what = """In kapel-wire fixplan.rs (line 47) the fix text ends with 'The fix must keep these steps green.'; extend it so the executor is told to run the named red steps first and read their output before changing code (full-run results keep exit codes only, no output). Update the test at fixplan.rs line 164 to expect the new text; it fails before the fix."""
+
+# ---------- units added by a sub-center for item P-057: main is red on Windows: the cache test finds a rejected transition because serve records a session_dropped for a sub-center whose turn already finished (a terminal state)
+
+[[unit]]
+id = "U-3346"
+item = "P-057"
+title = "serve ends only a sub-center that is not yet finished, so the registry sees no rejected transition"
+deps = []
+files = ["crates/kapel/src/subdesk.rs"]
+size = 50
+check = "cargo test -p kapel --lib subdesk"
+what = """In stop_ended (crates/kapel/src/subdesk.rs), when the registry state of the closed sub-center is already terminal (finished, error or dropped), record no end event (a session_dropped on a terminal state is a rejected transition and shows as an anomaly); still close it and mark it finished in the set. Working keeps session_result, a waiting or unstarted one keeps its current event. The existing end of a center session in centerdesk does the same check. Add a test in the subdesk tests: a sub-center whose result is already recorded is closed and the registry anomalies stay empty."""
+
+# ---------- units added by a sub-center for item P-081: planner request: a relative check path that exists but is not executable gets its own refusal reason
+
+[[unit]]
+id = "U-3347"
+item = "P-081"
+title = "A relative check path that exists but is not executable is refused with that reason"
+deps = []
+files = ["crates/kapel-wire/src/checkcmd.rs"]
+size = 30
+check = "cargo test -p kapel-wire checkcmd"
+what = """In checkcmd.rs startable_in, a relative first word whose file exists in the project folder but has no executable bit is refused with: 'The first word `<word>` of the check is a file of the project that is not executable: start it through its interpreter, for example `bash <word> ...`'. A missing file keeps 'no such file in the project'. On Windows nothing changes (known_word there checks is_file only). Update the existing test relative_word_is_looked_up_in_the_project_folder (its mode 0644 case now expects the new reason) and add a test that fails before the fix."""
+
+# ---------- units added by a sub-center for item P-081: center request, planning pass 13 G2: the reason entry in Notifications names what the reason is for
+
+[[unit]]
+id = "U-3348"
+item = "P-081"
+title = "The reason entry in Notifications names what the reason is for"
+deps = []
+files = ["crates/kapel-tui/src/pages/notices.rs", "crates/kapel-tui/src/live/notices.rs", "locales/tui/notices.en.toml", "locales/tui/notices.ru.toml"]
+size = 25
+check = "cargo test -p kapel-tui notices"
+what = """Since the unit that added the reason entry, a no on a template-step item (view retelling, a requirement's view) or on a release opens the reason entry labelled 'reason for switching the check off' (kapel-tui pages/notices.rs line 127; locales/tui/notices.en.toml line 27, notices.ru.toml line 27). Switching a check off keeps that label; a no on a step item or a release asks 'reason for your no': add the en and ru locale lines (locales are the only place for Cyrillic). Tests: a step item and a release show the new label, a tool item the old one (live/notices.rs near lines 395 and 419 assert the old label today and must be updated)."""
+
+# ---------- cut of U-3328 by the center: over size (142 lines) and a review finding: the installed coverage lived in its own venv and could not run the project's tests. U-3328 dropped; its draft is on unit/U-3328.
+
+[[unit]]
+id = "U-3349"
+item = "P-092"
+title = "Prepare installs the pinned coverage into the project's synced Python environment"
+deps = ["U-3327", "U-3323"]
+files = ["crates/kapel-runs/src/toolinstall.rs", "crates/kapel-runs/src/local.rs", "templates/default-system/tools/coverage-requirements.txt"]
+size = 100
+check = "cargo test -p kapel-runs toolinstall"
+what = """The hashed requirements file templates/default-system/tools/coverage-requirements.txt (as in the draft) is installed with hashes required into the project's own synced Python environment during prepare, so one interpreter holds coverage and the project's packages and tests (python -m coverage and python -m pytest work together); no separate venv for coverage and no PATH entry for it. An installer failure gives the missing-tool report line for coverage as bandit does. Tests: with the injected installer the hashed requirements are used against the project's environment; a failing installer is reported; a fake project environment holding a pytest module can import coverage afterwards. Draft: the dropped unit's code is on branch unit/U-3328 (`git show unit/U-3328:<path>`); take only this part."""
+
+[[unit]]
+id = "U-3350"
+item = "P-092"
+title = "Missing mutation tools of Python are items of the mutants setting"
+deps = ["U-3349"]
+files = ["crates/kapel-env/src/toolneed.rs"]
+size = 20
+check = "cargo test -p kapel-env toolneed"
+what = """toolneed.rs tool_setting maps coverage and pytest to the setting mutants. Tests that fail before the fix: tool_setting gives mutants for both names. Draft: the dropped unit's code is on branch unit/U-3328 (`git show unit/U-3328:<path>`); take only this part."""

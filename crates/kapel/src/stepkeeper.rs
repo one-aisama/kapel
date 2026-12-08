@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use kapel_core::core::Core;
@@ -11,7 +12,9 @@ use kapel_model::Role;
 use kapel_project::steplog::progress;
 use kapel_project::template::Step;
 use kapel_runs::local::{LIMITER_BUSY, Limiter};
-use kapel_sessions::Registry;
+use kapel_sessions::{NewEvent, Registry};
+use kapel_wire::word::words_from_events;
+use kapel_word::Verdict;
 use sha2::{Digest, Sha256};
 
 use crate::basereviewrounds::STRUCTURE_FAILED;
@@ -29,15 +32,18 @@ use crate::skeletonrun;
 use crate::stepattempt::Attempt;
 use crate::stepmail::{Creation, owner_words};
 use crate::steprun::{Mirror, Running};
-use crate::structurerun::{notice, rerun};
+use crate::structurerun::{notice, rerun_reviewed};
 use crate::structurestale::stale;
 use crate::viewrebase::ViewRebase;
 use crate::wire_projectcli::raise_item;
-use crate::wire_steps::{StepEnv, waits_for_word};
+use crate::wire_steps::{REVIEW_FAILED, StepEnv, structure_target, waits_for_word};
 use crate::wire_toolmiss::record_missing_tools;
 
 /// How long a failed reviewer run waits before the keeper tries it again.
 const RETRY_PAUSE: Duration = Duration::from_secs(60);
+
+/// What the thread of a structure update gives: the reviewed event or the refusal, and the review session events.
+type Reviewed = (String, Result<Option<Event>, String>, Vec<NewEvent>);
 
 const ALL_DONE: &str = "All template steps are done; building starts.";
 
@@ -56,6 +62,12 @@ pub struct StepKeeper {
     /// The creation session found at the start that no process runs: it is continued once for its mail.
     lost: Option<String>,
     pub(crate) pause: Duration,
+    /// The review of a structure update that runs on its own thread.
+    structure: Option<JoinHandle<Reviewed>>,
+    /// The hash of the structure file text and whether the owner said yes to it at the last review start.
+    asked: Option<(String, bool)>,
+    /// No new review of the structure file starts before this time, after a reviewer run that gave no verdict.
+    structure_at: Option<std::time::Instant>,
 }
 
 impl StepKeeper {
@@ -77,6 +89,9 @@ impl StepKeeper {
             taken_up: false,
             lost: None,
             pause: RETRY_PAUSE,
+            structure: None,
+            asked: None,
+            structure_at: None,
         }
     }
 
@@ -125,6 +140,9 @@ impl StepKeeper {
         let busy = self.running.is_some();
         self.rebase
             .advance(core, project, &self.folder, &self.env, mirror, busy);
+        if let Some(run) = self.structure.take_if(|run| run.is_finished()) {
+            self.structure_returned(core, project, run)?;
+        }
         self.keep_structure(core, project)
     }
 
@@ -174,15 +192,69 @@ impl StepKeeper {
                 session.outbox.push(notice(&stale));
             }
         }
+        // At the round limit the owner's inbox item is open: only his word moves the file on.
+        let waiting = || waits_for_word(&self.folder, core.events_after(0), Step::Structure).is_some();
+        if self.structure.is_some() || self.structure_at.is_some_and(|at| at > std::time::Instant::now()) || waiting() {
+            return Ok(());
+        }
+        // A missing or unreadable structure file only means the session has not written it yet.
+        let Ok((repo, _)) = crate::projectfiles::read_local(&self.folder) else {
+            return Ok(());
+        };
+        let Ok(text) = std::fs::read(repo.join(".kapel/template/structure.toml")) else {
+            return Ok(());
+        };
+        let hash = format!("{:x}", Sha256::digest(text));
+        let target = structure_target(&hash);
+        let yes = words_from_events(core.events_after(0))
+            .iter()
+            .any(|w| w.subject.project == project && w.subject.target == target && w.verdict == Some(Verdict::Yes));
+        let key = (hash.clone(), yes);
+        if self.asked.replace(key.clone()) == Some(key) {
+            return Ok(());
+        }
         let who = Who {
             role: Role::Program,
             session: None,
             env: None,
             model: None,
         };
-        // A missing or unreadable structure file only means the session has not written it yet.
-        if let Ok(Some(event)) = rerun(&self.folder, core.events_after(0), who) {
-            core.record(event).map_err(|error| format!("{error:?}"))?;
+        let (folder, env, events) = (
+            self.folder.clone(),
+            Arc::clone(&self.env),
+            core.events_after(0).to_vec(),
+        );
+        self.structure = Some(std::thread::spawn(move || {
+            let mut journal = Vec::new();
+            (hash, rerun_reviewed(&folder, &events, who, &env, &mut journal), journal)
+        }));
+        Ok(())
+    }
+
+    /// Records what the review thread of a structure update gave; a failed review is one round and is told.
+    fn structure_returned(&mut self, core: &mut Core, project: &str, run: JoinHandle<Reviewed>) -> Result<(), String> {
+        let (hash, result, journal) = run
+            .join()
+            .map_err(|_| "the structure review thread failed".to_string())?;
+        for event in journal {
+            let seq = core.next_seq().map_err(|e| format!("{e:?}"))?;
+            core.append(event_of(event, seq)).map_err(|e| format!("{e:?}"))?;
+        }
+        match result {
+            Ok(Some(event)) => core.record(event).map(drop).map_err(|error| format!("{error:?}"))?,
+            Err(text) if text.starts_with(REVIEW_FAILED) => {
+                Self::record_failed_review(&self.folder, core, project, Step::Structure, &text, Some(&hash))?;
+                raise_item(core, &self.folder, Step::Structure)?;
+                for session in self.sessions.values_mut() {
+                    session.outbox.push(text.clone());
+                }
+            }
+            Err(_) => {
+                // The reviewer gave no verdict: the same text is tried again after a pause.
+                self.asked = None;
+                self.structure_at = Some(std::time::Instant::now() + self.pause);
+            }
+            Ok(None) => {}
         }
         Ok(())
     }
@@ -219,6 +291,7 @@ impl StepKeeper {
         project: &str,
         step: Step,
         review: &str,
+        reviewed: Option<&str>,
     ) -> Result<(), String> {
         let (repo, file) = crate::projectfiles::read_local(folder)?;
         let (name, kind, key) = if step == Step::Structure {
@@ -227,14 +300,15 @@ impl StepKeeper {
         } else {
             (file.requirements, "base_review_failed", "requirements_sha256")
         };
-        let text = std::fs::read(repo.join(name)).map_err(|error| error.to_string())?;
+        let read = || std::fs::read(repo.join(&name)).map(|text| format!("{:x}", Sha256::digest(text)));
+        let sha = reviewed.map_or_else(|| read().map_err(|error| error.to_string()), |sha| Ok(sha.to_owned()))?;
         let who = Who {
             role: Role::Program,
             session: None,
             env: None,
             model: None,
         };
-        let data = serde_json::json!({ key: format!("{:x}", Sha256::digest(text)), "review": review });
+        let data = serde_json::json!({ key: sha, "review": review });
         let event = Event {
             seq: 0,
             kind: kind.into(),
@@ -336,7 +410,7 @@ impl StepKeeper {
                 session.retry(text, project, core.events_after(0), self.pause);
             }
             Some(Attempt::ReviewFailed(text)) => {
-                Self::record_failed_review(&self.folder, core, project, step, &text)?;
+                Self::record_failed_review(&self.folder, core, project, step, &text, None)?;
                 raise_item(core, &self.folder, step)?;
                 session.refused(step, tip, words, text, project, core.events_after(0));
             }
@@ -1045,13 +1119,31 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn a_stale_structure_is_announced_once_and_updated_when_its_file_is_tied() -> Result<(), Box<dyn std::error::Error>>
     {
+        structure_update("pass")
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_structure_update_that_fails_its_review_is_a_round_told_once_and_not_reviewed_again()
+    -> Result<(), Box<dyn std::error::Error>> {
+        structure_update("fail")
+    }
+
+    #[cfg(target_os = "linux")]
+    fn structure_keeper(
+        name: &str,
+        verdict: &str,
+    ) -> Result<(crate::testdir::TestDir, Core, StepKeeper), Box<dyn std::error::Error>> {
         use crate::structurestale::tests::{baseline, setup};
         use crate::viewpending::view_why;
-        let (dir, mut core) = setup("keeper-structure")?;
+        use crate::wire_rebaseline::tests::stand_in;
+        let (dir, mut core) = setup(name)?;
         let host = Host::new()?;
         let mut keeper = StepKeeper::new(dir.to_path_buf(), "claude".into(), Limiter::default());
+        keeper.env = Arc::new(stand_in(&dir, verdict)?);
         keeper.turn_ended("creation-1");
         baseline(&mut core, 2, &view_why("view-1"))?;
         for _ in 0..2 {
@@ -1071,14 +1163,92 @@ mod tests {
         ] {
             std::fs::write(dir.join(name), text)?;
         }
-        keeper.advance(&mut core, "p", &host)?;
-        keeper.advance(&mut core, "p", &host)?;
-        let updated = core
-            .events_after(0)
-            .iter()
-            .filter(|r| r.event().kind == "structure_updated");
-        assert_eq!(updated.count(), 1);
-        assert_eq!(keeper.sessions["creation-1"].outbox.len(), 1);
+        Ok((dir, core, keeper))
+    }
+
+    /// Advances the keeper until `done` holds or a minute has passed, then a few turns more.
+    #[cfg(target_os = "linux")]
+    fn drive(
+        keeper: &mut StepKeeper,
+        core: &mut Core,
+        done: impl Fn(&StepKeeper, &Core) -> bool,
+    ) -> Result<(), String> {
+        let host = Host::new().map_err(|e| format!("{e:?}"))?;
+        let end = std::time::Instant::now() + Duration::from_secs(60);
+        while !done(keeper, core) && std::time::Instant::now() < end {
+            keeper.advance(core, "p", &host)?;
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        keeper.advance(core, "p", &host)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn count(core: &Core, kind: &str) -> usize {
+        core.events_after(0).iter().filter(|r| r.event().kind == kind).count()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn structure_update(verdict: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core, mut keeper) = structure_keeper(&format!("keeper-structure-{verdict}"), verdict)?;
+        drive(&mut keeper, &mut core, |k, _| {
+            k.structure.is_none() && k.asked.is_some()
+        })?;
+        assert_eq!(count(&core, "structure_updated"), usize::from(verdict == "pass"));
+        let outbox = &keeper.sessions["creation-1"].outbox;
+        assert_eq!(outbox.len(), 1 + usize::from(verdict == "fail"));
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_reviewer_that_gives_no_verdict_is_asked_again_about_the_same_text() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core, mut keeper) = structure_keeper("keeper-structure-none", "maybe")?;
+        keeper.pause = Duration::ZERO;
+        drive(&mut keeper, &mut core, |_, c| count(c, "session_created") >= 2)?;
+        assert!(count(&core, "session_created") >= 2);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn at_the_limit_one_item_waits_and_only_the_owners_yes_records_the_structure()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use kapel_word::{OwnerWord, Subject, WordKind};
+        let (dir, mut core, mut keeper) = structure_keeper("keeper-structure-limit", "fail")?;
+        let file = dir.join(".kapel/template/structure.toml");
+        let failed = |n| move |k: &StepKeeper, c: &Core| k.structure.is_none() && count(c, STRUCTURE_FAILED) == n;
+        for round in 1..=4 {
+            drive(&mut keeper, &mut core, failed(round))?;
+            if round < 4 {
+                let text = std::fs::read_to_string(&file)?;
+                std::fs::write(&file, format!("{text}\n# {round}"))?;
+            }
+        }
+        let (target, _) = waits_for_word(&dir, core.events_after(0), Step::Structure).ok_or("no item waits")?;
+        let items = |c: &Core| {
+            let added = c
+                .events_after(0)
+                .iter()
+                .filter(|r| r.event().kind == "inbox_item_added");
+            added
+                .filter(|r| r.event().data.as_ref().is_some_and(|d| d["subject"] == target.as_str()))
+                .count()
+        };
+        assert_eq!(items(&core), 1);
+        let word = |text: &str, seq, verdict| {
+            let subject = Subject {
+                project: "p".into(),
+                target: target.clone(),
+            };
+            OwnerWord::new(WordKind::View, text.into(), subject, seq, Some(verdict), None, None)
+        };
+        kapel_wire::word::record_word(&mut core, &word("no", 2, Verdict::No).map_err(|e| format!("{e:?}"))?)?;
+        drive(&mut keeper, &mut core, |_, _| true)?;
+        assert_eq!(count(&core, "structure_updated"), 0);
+        assert_eq!(items(&core), 1);
+        kapel_wire::word::record_word(&mut core, &word("yes", 3, Verdict::Yes).map_err(|e| format!("{e:?}"))?)?;
+        drive(&mut keeper, &mut core, |_, c| count(c, "structure_updated") == 1)?;
+        assert_eq!(count(&core, "structure_updated"), 1);
         Ok(())
     }
 

@@ -729,7 +729,7 @@
 | `crates/kapel/src/defaultcheck.rs` | Test of the default system as a new project gets it: five groups, a mark on every clause (R-155). |
 | `crates/kapel/src/defaultdata.rs` | Default system rules on language models and personal data, with the reviewer question on models, and the personal data topic (R-158). |
 | `crates/kapel/src/defaultlicence.rs` | The licence check of the default system (R-158): one script, run at the gate and at the release. |
-| `crates/kapel/src/defaultmutants.rs` | The mutation candidates, coverage and judge scripts of the default system for Rust folders. |
+| `crates/kapel/src/defaultmutants.rs` | The mutation candidates, coverage and judge scripts of the default system for Rust and Python folders. |
 | `crates/kapel/src/defaultrel.rs` | Default system content of the release group that is not a setting or a norm (R-159). |
 | `crates/kapel/src/defaultreq.rs` | Default system content of the requirements group: the nine characteristics as topics (R-156). |
 | `crates/kapel/src/defaultsystem.rs` | The content of the default system (R-155): its settings, norms and rules, read from templates/default-system. |
@@ -765,6 +765,7 @@
 | `crates/kapel/src/fullrunner.rs` | The full run on a snapshot of the main branch after merges, run in a thread of the feed (R-078, R-055). |
 | `crates/kapel/src/gatecache.rs` | A unit gate result journaled and reused for the same commit, environment and commands (R-055). |
 | `crates/kapel/src/gatejob.rs` | The gate of a handed-in commit, run in its own thread on a fresh clone (R-053, R-058). |
+| `crates/kapel/src/gatejudge.rs` | The known red judgment of one gate step as one value that can be cloned and sent. |
 | `crates/kapel/src/gatekeep.rs` | Removes the gate folders kept for red runs once a day has passed since their last change. |
 | `crates/kapel/src/gatenotice.rs` | Tells the owner once about each failure of a gate step of a unit, or the Skeleton step, red or no result (R-017, R-058). |
 | `crates/kapel/src/gaterun.rs` | The unit gate of a handed-in commit and the merge gates of units, rollbacks and reverts as entries of the common run list (R-065). |
@@ -838,6 +839,7 @@
 | `crates/kapel/src/remotehandin.rs` | Reads the tip of a remote unit folder in the judge repository (R-058, R-077, R-015). |
 | `crates/kapel/src/remoteharness.rs` | The harness of a remote device: workers are sessions that run over ssh (R-005, R-013, R-057). |
 | `crates/kapel/src/remotelaunch.rs` | The command line of a remote Claude Code session on Linux and Windows, over ssh (R-005, R-013, R-057, R-133). |
+| `crates/kapel/src/remotelists.rs` | The advisory and registry lists of a remote folder's dependencies, kept in the device's project store (R-158, R-077). |
 | `crates/kapel/src/remoteprep.rs` | The preparation of a unit folder on an ssh device, repeatable after a break at any step (R-005, R-061). |
 | `crates/kapel/src/remotepull.rs` | The project tree of an ssh device pulled into a local folder. |
 | `crates/kapel/src/remoteremove.rs` | Look at and removal of the folders of a unit on an ssh device: folder, judge repository, launchers (R-005, R-015, R-077). |

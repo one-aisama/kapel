@@ -1,7 +1,7 @@
 //! The center's mark on a proposed edit; the program applies the small-edit fork to it (R-051).
 
 use crate::base::draft_in;
-use crate::centerapply::ApplyError;
+use crate::centerapply::{ApplyError, check_folder};
 use crate::plan::record_plan_change;
 use crate::settingslog::settings_from_events;
 use kapel_core::core::Core;
@@ -48,7 +48,8 @@ pub fn apply_mark(
             return Err(refused("already closed"));
         }
         if !mark.check.trim().is_empty() {
-            crate::checkcmd::startable(&mark.check).map_err(|why| refused(&why))?;
+            crate::checkcmd::startable_in(&mark.check, check_folder(core, project).as_deref())
+                .map_err(|why| refused(&why))?;
         }
         let settings = settings_from_events(core.events_after(0), project);
         let settings = settings.map_err(|e| ApplyError::Failed(e.to_string()))?;
@@ -101,8 +102,15 @@ mod tests {
     use crate::findings::record_findings;
     use crate::settingslog::change_setting;
     use crate::testdir::TestDir;
+    use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::package::{Package, Version};
+    use kapel_journal::Who;
     use kapel_metrics::settings::Settings;
+    use kapel_model::Role;
     use kapel_plan::parse_plan;
+    use kapel_project::card::ProjectKind;
+    use kapel_project::projectfolders::{DeviceFolder, ProjectFolders, folders_event};
+    use kapel_project::registry::{register_next, registration_event};
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -193,6 +201,64 @@ mod tests {
         let command = mark(9, &["a.rs"], "cargo test -p x");
         let got = apply_mark(&mut core, "web", "s-1", &plan, "U-1-F1", &command);
         assert_eq!(got, Ok(ForkDecision::RunningAtOnce));
+        Ok(())
+    }
+
+    #[test]
+    fn a_relative_check_is_looked_up_in_the_project_folder() -> R {
+        let who = Who {
+            role: Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        };
+        let command = mark(9, &["a.rs"], "./run_tests.sh");
+        for (name, exists) in [("absent", false), ("present", true)] {
+            let (dir, mut core, plan) = journal(name)?;
+            let folder = dir.join("project");
+            std::fs::create_dir_all(&folder)?;
+            if exists {
+                std::fs::write(folder.join("run_tests.sh"), "#!/bin/sh\n")?;
+                #[cfg(unix)]
+                std::fs::set_permissions(
+                    folder.join("run_tests.sh"),
+                    std::os::unix::fs::PermissionsExt::from_mode(0o755),
+                )?;
+            }
+            let element = Element {
+                id: "a".into(),
+                kind: ElementKind::Guard,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text: "x".into(),
+            };
+            let package = Package {
+                version: Version(1),
+                elements: vec![element],
+                docs: vec![],
+            };
+            let reg = register_next(&[], "web", ProjectKind::Existing, &package).map_err(|e| format!("{e:?}"))?;
+            core.record(registration_event(&reg, who.clone())?)?;
+            let primary = DeviceFolder {
+                device: "local".into(),
+                folder: folder.to_string_lossy().into_owned(),
+            };
+            let folders = ProjectFolders {
+                primary,
+                others: vec![],
+            };
+            core.record(folders_event("web", who.clone(), &folders).map_err(|e| format!("{e:?}"))?)?;
+            let got = apply_mark(&mut core, "web", "s-1", &plan, "U-1-F1", &command);
+            if exists {
+                assert_eq!(got, Ok(ForkDecision::RunningAtOnce));
+            } else {
+                assert!(
+                    matches!(&got, Err(ApplyError::Refused(r)) if r.contains("no such file in the project")),
+                    "{got:?}"
+                );
+            }
+        }
         Ok(())
     }
 

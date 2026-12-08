@@ -15,7 +15,6 @@ use kapel_model::outcome::RunOutcome;
 use kapel_project::card::ProjectKind;
 use kapel_project::registry::registry;
 use kapel_project::skeleton::{Part, Skeleton, SkeletonProblem};
-use kapel_project::skeletongate::derive_gate;
 use kapel_runs::local::{Limiter, Step};
 use kapel_wire::knownredlog::{known_red, record_known_red};
 use kapel_wire::plan::plan_change_event;
@@ -124,13 +123,14 @@ fn record_names(core: &mut Core, name: &str, wave: &Value, tip: &str, names: &[S
 /// The key of the Skeleton step event that holds what [`record_step_event`] records as known red.
 pub(crate) const STEP_RED: &str = "known_red";
 
-/// For an existing project with no skeleton problem but red tests: when the tests name what fails, under a red or a
-/// green exit, counts the tests part as passed and gives the known red for the step event (R-112).
+/// For an existing project with no skeleton problem but red tests: when the output of the tests part, handed over
+/// from the run of the skeleton, names what fails, under a red or a green exit, counts the tests part as passed and
+/// gives the known red for the step event (R-112). Nothing runs a second time.
 pub(crate) fn excuse_tests(
     files: &ProjectFiles,
-    limiter: &Limiter,
     events: &[Recorded],
     skeleton: &mut Skeleton,
+    (tip, log): (&str, Option<&str>),
 ) -> Result<Option<Value>, String> {
     let existing = registry(events)
         .iter()
@@ -139,25 +139,12 @@ pub(crate) fn excuse_tests(
     if !existing || skeleton.problems().iter().any(other) {
         return Ok(None);
     }
-    let Some(tests) = &mut skeleton.tests else {
+    let (Some(tests), Some(log)) = (&mut skeleton.tests, log) else {
         return Ok(None);
     };
-    let text = std::fs::read_to_string(files.repo.join(".kapel/template/skeleton.toml")).map_err(|e| e.to_string())?;
-    let derived = derive_gate(&text).map_err(|e| format!("{e:?}"))?;
-    let test = derived.iter().find(|step| step.name == "test").ok_or("no test step")?;
-    let step = Step {
-        name: test.name.clone(),
-        run: test.run.clone(),
-        heavy: test.heavy,
-        timeout_secs: test.timeout,
-    };
-    let branch = &files.file.main_branch;
-    let tip = main_tip(&files.repo, branch).ok_or_else(|| format!("no tip of branch {branch}"))?;
-    // The step keeps only the end of an output, so the tests run again for all their names.
-    let (outcome, log) = run_logged(files, limiter, &tip, "known-red", step)?;
-    let failed = parse_outcomes(&log).into_iter().filter(|(_, pass)| !pass);
+    let failed = parse_outcomes(log).into_iter().filter(|(_, pass)| !pass);
     let names: BTreeSet<String> = failed.map(|(failing, _)| failing).collect();
-    if outcome == RunOutcome::NoResult || names.is_empty() {
+    if names.is_empty() {
         return Ok(None);
     }
     tests.outcome = Some(RunOutcome::Green);
@@ -262,6 +249,36 @@ mod tests {
                 assert_eq!(drafts.count(), usize::from(recorded), "{tag}");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_tests_of_an_existing_project_run_once_at_the_skeleton_step() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir::new("known-red-once")?;
+        // The name of the failing test is the name of the folder the run happened in, so it tells which run was read.
+        let tests = "echo \"test-outcome: $(basename \"$PWD\") | fail\"; exit 1";
+        commit_skeleton(&dir.0, ["true", "true", tests])?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register_in(&mut core, &dir.0, ProjectKind::Existing)?;
+        let created = json!({"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}});
+        core.record(serde_json::from_value(created)?)?;
+        let who = Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        };
+        for step in Template::all().into_iter().take_while(|s| *s != Template::Skeleton) {
+            core.record(step_event("demo", step, who.clone()))?;
+        }
+        let env = StepEnv {
+            claude: "claude".into(),
+            limiter: Limiter::default(),
+            review_timeout: Duration::from_secs(1),
+        };
+        let event = record_step(&dir.0, core.events_after(0), who, Template::Skeleton, &env)?;
+        let red = event.data.as_ref().map(|data| data[STEP_RED]["names"].to_string());
+        assert!(red.is_some_and(|names| names.contains("skeleton-tests")), "{event:?}");
         Ok(())
     }
 }

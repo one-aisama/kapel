@@ -8,6 +8,7 @@ use crate::keyplace::{key_dir, place_keys};
 use crate::placer::lacks;
 use crate::projectkeys::read_values;
 use crate::remoteclone::RemoteRepo;
+use crate::remotedeps;
 use crate::remoteenv;
 use crate::remotefiles::RemoteFiles;
 use crate::remotelaunch::{KeyEnv, linux_launch_keyed, login_launcher_text_keyed, windows_launch, windows_upload_all};
@@ -207,6 +208,15 @@ pub(crate) fn launch_remote(
             let device = job_remote.device.id.as_str();
             job_notes.add("project_keys_placed", json!({ "device": device, "names": keys.names }));
         }
+        // A failed install does not stop the session: it starts as today and the reason goes to the error output.
+        let words = if launcher.is_some() {
+            Vec::new()
+        } else {
+            remotedeps::session_words(&job_remote, &folder).unwrap_or_else(|reason| {
+                eprintln!("kapel: session dependencies: {reason}");
+                Vec::new()
+            })
+        };
         let target = &job_remote.device.target;
         windows_upload_all(target, &files)?;
         match launcher {
@@ -218,6 +228,7 @@ pub(crate) fn launch_remote(
                 &flags,
                 login.as_deref(),
                 key_env.as_ref(),
+                &words,
             )),
         }
     });
@@ -439,6 +450,37 @@ mod tests {
             assert!(seen.contains(text), "{text}: {seen}");
         }
         assert_eq!(harness.base("U-1").map(|base| base.len()), Some(40));
+        Ok(())
+    }
+
+    #[test]
+    fn an_executor_on_a_linux_device_starts_with_the_prepared_venv_and_a_failed_install_starts_as_today() -> Outcome {
+        // The stand-in ssh logs each script; the session install answers a whole venv, or fails.
+        let ssh = |install: &str| {
+            format!(
+                "for last; do :; done\nprintf '%s\\n' \"$last\" >> \"$0.log\"\n\
+                 case \"$last\" in *'$V.fp'*) {install} ;; *) exec sh -c \"$last\" ;; esac"
+            )
+        };
+        let launched = |name: &str, install: &str| -> Result<String, Box<dyn std::error::Error>> {
+            let (fixture, mut harness) = setup_over(name, &ssh(install))?;
+            let started = executor(&mut harness)?;
+            harness.launch(&started)?;
+            seen(&fixture)?;
+            Ok(std::fs::read_to_string(fixture.0.join("ssh.log")).unwrap_or_default())
+        };
+        let log = launched("deps-ok", "echo /usr/bin; echo v")?;
+        for word in [
+            "export VIRTUAL_ENV=",
+            "proj-a.deps/U-1",
+            "/bin:/usr/bin",
+            "export PATH=",
+        ] {
+            assert!(log.contains(word), "{word}: {log}");
+        }
+        let log = launched("deps-failed", "exit 1")?;
+        assert!(!log.contains("export VIRTUAL_ENV"), "{log}");
+        assert!(log.contains("exec "), "{log}");
         Ok(())
     }
 

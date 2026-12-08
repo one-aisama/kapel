@@ -33,6 +33,9 @@ pub fn startable_in(check: &str, project_folder: Option<&Path>) -> Result<(), St
         };
         return match known_word(&folder.join(word).to_string_lossy()) {
             true => Ok(()),
+            false if folder.join(word).is_file() => Err(format!(
+                "The first word `{word}` of the check is a file of the project that is not executable: start it through its interpreter, for example `bash {word} ...`"
+            )),
             false => Err(format!(
                 "The first word `{word}` of the check: no such file in the project."
             )),
@@ -238,7 +241,7 @@ mod tests {
         std::fs::write(&script, "#!/bin/sh\n")?;
         let folder = Some(&*dir.join(""));
         let err = startable_in("./run_tests.sh", folder).unwrap_err();
-        assert!(err.contains("no such file in the project"));
+        assert!(err.contains("is a file of the project that is not executable"));
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
         assert!(startable_in("./run_tests.sh", folder).is_ok());
         let err = startable_in("./missing.sh", folder).unwrap_err();
@@ -248,6 +251,20 @@ mod tests {
         let absolute = script.to_string_lossy().into_owned();
         assert!(startable_in(&absolute, Some(Path::new("/nonexistent"))).is_ok());
         assert!(startable_in("/nonexistent/x.sh", folder).is_err());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_executable_file_is_refused_with_the_interpreter_hint() -> std::io::Result<()> {
+        use crate::testdir::TestDir;
+        let dir = TestDir::new("checkcmd", "not-executable")?;
+        std::fs::write(dir.join("check.sh"), "echo hi\n")?;
+        let folder = Some(&*dir.join(""));
+        let err = startable_in("./check.sh --all", folder).unwrap_err();
+        assert!(err.contains("`./check.sh` of the check is a file of the project that is not executable"));
+        assert!(err.contains("for example `bash ./check.sh ...`"));
+        assert!(!err.contains("no such file"));
         Ok(())
     }
 }

@@ -1,6 +1,12 @@
 //! The shell script that installs the Python dependencies of a project on a remote Linux device (R-077, R-110).
 
-use kapel_device::quote_sh;
+use std::time::Duration;
+
+use kapel_device::sshrun;
+use kapel_device::{linux_script, quote_sh};
+
+use crate::remoteclone::RemoteRepo;
+use crate::remoterun::deps_folder;
 
 /// The install, outside the sandbox and from `/`. `$D` is the project folder, `$V` the venv folder.
 /// Links among the manifests are refused, as is a requirements line that is not a plain
@@ -33,6 +39,59 @@ pub fn script(folder: &str, deps: &str, python: &str) -> String {
         NODE.replace('\n', " "),
         INSTALL.replace('\n', " ")
     )
+}
+
+/// What the session script does around [`script`]: it runs the install only when the manifests
+/// differ from those of the last good install (`$V.fp`), then puts the Node copy into the folder
+/// (only when nothing is there) and keeps it out of the commits. It prints the `PATH` of the
+/// device, then `v` for a whole venv and `n` for installed `node_modules`.
+const SESSION: &str = r#"
+for f in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/package.json "$D"/package-lock.json; do if test -L "$f" || { test -e "$f" && ! test -f "$f"; }; then exit 1; fi; done;
+M="$V-cache/node/node_modules"; F=$(cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/package.json "$D"/package-lock.json 2>/dev/null | sha256sum);
+if test "$(cat "$V.fp" 2>/dev/null)" != "$F"; then rm -f "$V.fp"; L=; test -e "$D/uv.lock" || L=1; ( INSTALL ) >&2; R=$?; if test -n "$L"; then rm -f "$D/uv.lock"; fi; test $R = 0 || exit 1; mkdir -p "$(dirname "$V")" && printf %s "$F" > "$V.fp" || exit 1; fi;
+if test -d "$M"; then for n in .git .git/info .git/info/exclude; do test -L "$D/$n" && exit 1; done;
+if ! test -e "$D/node_modules" && ! test -L "$D/node_modules"; then cp -a -- "$M" "$D/node_modules" || { rm -rf "$D/node_modules"; exit 1; }; fi;
+mkdir -p "$D/.git/info" && { grep -qx node_modules "$D/.git/info/exclude" 2>/dev/null || printf '\nnode_modules\n' >> "$D/.git/info/exclude"; } || exit 1; fi;
+printf '%s\n' "$PATH"; test -f "$V/done" && echo v; test -d "$M" && echo n; exit 0"#;
+
+/// Installs, or reuses by fingerprint, the dependencies of the unit `folder` in the project store
+/// of the device and returns the variables a session there gets: `PATH` with the venv first,
+/// `VIRTUAL_ENV`, `UV_PROJECT_ENVIRONMENT`, `UV_NO_SYNC`, and `node_modules/.bin` on `PATH`
+/// (R-077, R-057). Nothing declared gives none. It blocks for the install: call it off the core's turn.
+pub fn session_words(remote: &RemoteRepo, folder: &str) -> Result<Vec<(String, String)>, String> {
+    let venv = deps_folder(remote, folder);
+    let install = script(folder, &venv, "/usr/bin/python3");
+    let text = SESSION.replace('\n', " ").replace("INSTALL", &install);
+    let text = format!("cd / && D={}; V={}; {text}", quote_sh(folder), quote_sh(&venv));
+    let limit = Duration::from_secs(900 + 1800 + 600);
+    let done = sshrun::run(&remote.device.target, &linux_script(&text), b"", limit).map_err(|e| e.to_string())?;
+    if done.code != 0 {
+        return Err(format!(
+            "the session dependencies could not be prepared: {}",
+            done.stderr
+        ));
+    }
+    let out = String::from_utf8_lossy(&done.stdout);
+    let mut lines = out.lines();
+    let path = lines.next().unwrap_or_default();
+    let marks: Vec<_> = lines.collect();
+    let (mut vars, mut front, mut back) = (Vec::new(), Vec::new(), String::new());
+    if marks.contains(&"v") {
+        front.push(format!("{venv}/bin"));
+        for name in ["VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"] {
+            vars.push((name.to_owned(), venv.clone()));
+        }
+        vars.push(("UV_NO_SYNC".to_owned(), "1".to_owned()));
+    }
+    if marks.contains(&"n") {
+        // Behind the device's own entries: the folder is writable by the agent.
+        back = format!(":{folder}/node_modules/.bin");
+    }
+    if !front.is_empty() || !back.is_empty() {
+        front.push(path.to_owned());
+        vars.push(("PATH".to_owned(), format!("{}{back}", front.join(":"))));
+    }
+    Ok(vars)
 }
 
 #[cfg(test)]
@@ -157,5 +216,95 @@ mod tests {
     #[test]
     fn a_linked_lock_file_is_refused() {
         assert!(npm_run(false, true).is_none());
+    }
+
+    /// A remote of a stand-in ssh that runs the command in the local sh, with stand-ins `uv` and
+    /// `npm` in front on `PATH`; each run of them adds a line to `runs`. The device root is `dir`.
+    fn device(dir: &std::path::Path) -> RemoteRepo {
+        use kapel_device::sshconfig::SshDevice;
+        use kapel_device::{DeviceId, Kind, SshTarget};
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let tools = [
+            (
+                "ssh",
+                "for last; do :; done\nHOME=\"$(dirname \"$0\")\" PATH=\"$(dirname \"$0\")/bin:$PATH\" exec sh -c \"$last\"",
+            ),
+            (
+                "bin/uv",
+                "echo uv >> \"$(dirname \"$0\")/../runs\"; echo Resolved; mkdir -p \"$UV_PROJECT_ENVIRONMENT\"\nwhile [ $# -gt 1 ]; do [ \"$1\" = --project ] && : > \"$2/uv.lock\"; shift; done",
+            ),
+            (
+                "bin/npm",
+                "echo npm >> \"$(dirname \"$0\")/../runs\"; echo added 3 packages; mkdir -p node_modules/.bin",
+            ),
+        ];
+        for (name, body) in tools {
+            std::fs::write(dir.join(name), format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let target = SshTarget::new("builder", "host.example", dir.join("key"), None).unwrap();
+        RemoteRepo {
+            device: SshDevice {
+                id: DeviceId::new("dev-a").unwrap(),
+                target: target.with_program(dir.join("ssh").to_str().unwrap()),
+                root: dir.to_str().unwrap().into(),
+                projects: vec!["proj-a".into()],
+                env_version: "0.1".into(),
+                kind: Kind::Own,
+                limiter: vec![],
+                busy_code: 78,
+            },
+            os: kapel_device::Os::Linux,
+            project: "proj-a".into(),
+        }
+    }
+
+    #[test]
+    fn declared_dependencies_give_the_words_a_copy_and_an_exclude_and_are_reused() {
+        let dir = std::env::temp_dir().join(format!("kapel-remotedeps-session-{}", std::process::id()));
+        let remote = device(&dir);
+        let folder = dir.join("unit");
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        assert_eq!(session_words(&remote, folder.to_str().unwrap()), Ok(Vec::new()));
+        std::fs::write(folder.join("pyproject.toml"), "[project]\n").unwrap();
+        std::fs::write(folder.join("package.json"), "{}").unwrap();
+        let words = session_words(&remote, folder.to_str().unwrap()).unwrap();
+        let word = |name: &str| {
+            words
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+        };
+        let venv = deps_folder(&remote, folder.to_str().unwrap());
+        assert_eq!(word("VIRTUAL_ENV"), Some(venv.clone()));
+        assert_eq!(word("UV_PROJECT_ENVIRONMENT"), Some(venv.clone()));
+        assert_eq!(word("UV_NO_SYNC"), Some("1".into()));
+        let bins = format!("{venv}/bin:");
+        assert!(word("PATH").unwrap().starts_with(&bins), "{words:?}");
+        assert!(
+            word("PATH")
+                .unwrap()
+                .ends_with(&format!(":{}/node_modules/.bin", folder.display())),
+            "{words:?}"
+        );
+        assert!(folder.join("node_modules/.bin").is_dir());
+        assert!(!folder.join("uv.lock").exists());
+        assert!(!word("PATH").unwrap().contains("added"), "{words:?}");
+        let exclude = std::fs::read_to_string(folder.join(".git/info/exclude")).unwrap();
+        assert!(exclude.lines().any(|line| line == "node_modules"));
+        assert_eq!(session_words(&remote, folder.to_str().unwrap()), Ok(words));
+        assert_eq!(std::fs::read_to_string(dir.join("runs")).unwrap(), "npm\nuv\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_linked_manifest_is_refused_without_reading_it() {
+        let dir = std::env::temp_dir().join(format!("kapel-remotedeps-linked-{}", std::process::id()));
+        let remote = device(&dir);
+        let folder = dir.join("unit");
+        std::fs::create_dir_all(&folder).unwrap();
+        symlink("/dev/zero", folder.join("pyproject.toml")).unwrap();
+        assert!(session_words(&remote, folder.to_str().unwrap()).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

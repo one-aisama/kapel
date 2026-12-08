@@ -11,8 +11,7 @@ use kapel_env::declared::Value;
 use kapel_gate::knownfindings::KnownFindings;
 use kapel_gate::knownred::KnownRed;
 use kapel_gate::place::{Finding, Place};
-use kapel_gate::steps::{StepResult, outcome_of};
-use kapel_gate::testoutcome::parse_outcomes;
+use kapel_gate::steps::StepResult;
 use kapel_journal::Recorded;
 use kapel_model::RunOutcome;
 use kapel_project::card::ProjectKind;
@@ -28,6 +27,7 @@ use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use kapel_wire::unitclone::create_unit_folder;
 
 use crate::findingsjournal::{self, CheckFindings, Told};
+use crate::gatejudge::KnownJudge;
 use crate::judgechecks;
 use crate::mutantlist::BUSY;
 use crate::mutantlist::ListAsk;
@@ -173,39 +173,21 @@ pub(crate) fn quarantined(events: &[Recorded], project: &str) -> FromJournal {
 /// exits 0 and names a new failing test turns red, and the steps after it do not count.
 fn judge_known(
     run: &mut GateRun,
-    (quarantined, known, findings): (&[String], Option<&KnownRed>, Option<&KnownFindings>),
+    judge: &KnownJudge,
     (folder, steps, limiter, sandbox): (&Path, &[Step], &Limiter, &Sandbox),
     (stop, started): (Option<&AtomicBool>, Option<&Sender<String>>),
     told: Option<(&Sender<Told>, &str, &str)>,
-    lint: Option<(&[String], Option<&[String]>)>,
 ) {
     let mut at = 0;
     while let Some(step) = run.gate.steps.get_mut(at) {
         let output = folder.join(".git").join(format!("kapel-step-output-{at}"));
         let text = judged_tail(&output).unwrap_or_default();
-        let failing: Vec<String> = parse_outcomes(&text)
-            .into_iter()
-            .filter_map(|(name, pass)| (!pass).then_some(name))
-            .collect();
         let passed = step.exit == Some(0);
-        if passed && failing.is_empty() {
-            at += 1;
-            continue;
-        }
-        let system = findings.zip(step.name.strip_prefix(SYSTEM_CHECK));
-        let lint = lint.filter(|_| step.name == "lint");
-        let unjudged = failing.is_empty() && system.is_none() && lint.is_none();
-        if !passed && (outcome_of(step.exit) != RunOutcome::Red || unjudged) {
-            return;
-        }
-        let tests = || judgechecks::judge_tests((quarantined, known), &step.name, &failing);
-        // A red system check is judged by its findings, whatever tests it names.
-        let judged = match (system, lint) {
-            (Some((list, id)), _) if !passed => judgechecks::judge(list, &step.name, id, &text),
-            (_, Some((tracked, changed))) if !passed => judgechecks::judge_lint(&text, tracked, changed),
-            _ => Some(tests()),
-        };
-        let Some((green, check, note)) = judged else {
+        let Some((green, check, note)) = judge.judge(&step.name, step.exit, &text) else {
+            if passed {
+                at += 1;
+                continue;
+            }
             return;
         };
         if let Some((to, unit, commit)) = told {
@@ -216,13 +198,15 @@ fn judge_known(
                 check: check.to_owned(),
                 findings: vec![Finding {
                     place: Place::Unknown,
-                    text: note,
+                    text: note.clone(),
                 }],
             })));
         }
         if !green {
             if passed {
                 judgechecks::fail_at(run, folder, at);
+                // The journal and the owner notice read the end of the step from its output.
+                judgechecks::add_line(&output, &note);
             }
             return;
         }
@@ -331,11 +315,16 @@ pub(crate) fn spawn_gate_telling(
         let mut run = run_gate_telling(&folder, &steps, &limiter, &sandbox, stop, started);
         if judged {
             let (known, checks) = (from_journal.known.as_ref(), from_journal.findings.as_ref());
-            let by = (out.as_slice(), known, checks);
+            let lint = tracked.map(|tracked| (tracked, changed.clone()));
+            let by = KnownJudge {
+                quarantined: out,
+                known: known.cloned(),
+                findings: checks.cloned(),
+                lint,
+            };
             let at = (folder.as_path(), steps.as_slice(), &limiter, &sandbox);
             let told = findings.as_ref().map(|to| (to, unit.as_str(), commit.as_str()));
-            let lint = tracked.as_deref().map(|tracked| (tracked, changed.as_deref()));
-            judge_known(&mut run, by, at, (stop, started), told, lint);
+            judge_known(&mut run, &by, at, (stop, started), told);
         }
         suites.keep_times(&folder, &units);
         if let Some(to) = &findings {
@@ -1164,7 +1153,11 @@ mod tests {
             let mut run = unrun(&steps, false);
             run.gate.steps[0].exit = exit;
             let at = (folder.as_path(), &steps[..], &Limiter::default(), &Sandbox::default());
-            judge_known(&mut run, (&[], Some(&known), None), at, (None, None), None, None);
+            let by = KnownJudge {
+                known: Some(known.clone()),
+                ..KnownJudge::default()
+            };
+            judge_known(&mut run, &by, at, (None, None), None);
             assert_eq!(run.gate.steps[0].exit, exit);
         }
         Ok(())
@@ -1214,6 +1207,11 @@ mod tests {
         .into_iter()
         .flat_map(|case| [(1, case.clone()), (0, case)])
         {
+            // A step that exits 0 and names a new failing test is told as such (R-112).
+            let note = match code {
+                0 => note.replace("new failures", "exit 0, red: new failing test"),
+                _ => note,
+            };
             let script = format!("for n in {failing}; do echo \"test-outcome: $n | fail\"; done; exit {code}");
             let (to, from) = std::sync::mpsc::channel();
             let thread = spawn_gate_telling(
@@ -1250,13 +1248,25 @@ mod tests {
                     other => journal.sender().send(other).map_err(|_| "no journal")?,
                 }
             }
-            assert_eq!(notes, [(check.to_owned(), note)]);
-            // A red step of a unit is a case of the center: the owner hears of none.
+            assert_eq!(notes, [(check.to_owned(), note.clone())]);
+            // A red step of a unit is a case of the center: the owner hears none.
             let mut core = kapel_core::core::Core::open(&temp.0.join(format!("{code}-{failing}.jsonl")))?;
             journal.record(&mut core, "demo");
             let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
             let told: Vec<_> = waiting.iter().filter_map(|one| one.id.split('/').nth(3)).collect();
             assert!(told.is_empty(), "{failing}, exit {code}: {told:?}");
+            // The journal tells the real exit 0 of such a step, with the text naming the test.
+            let ended = core
+                .events_after(0)
+                .iter()
+                .map(|one| one.event())
+                .find(|one| one.kind == "gate_step_output");
+            if code == 0 && exits == red {
+                let data = ended.and_then(|one| one.data.as_ref()).ok_or("no gate_step_output")?;
+                assert_eq!(data["exit"], 0, "{failing}");
+                let text = data["output"].as_str().unwrap_or_default();
+                assert!(text.contains(&note), "{text}");
+            }
         }
         Ok(())
     }

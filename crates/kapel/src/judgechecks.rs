@@ -37,15 +37,15 @@ pub(crate) fn judge_lint(
 /// known red. With it the check the note is told under, and the note.
 pub(crate) fn judge_tests(
     (quarantined, known): (&[String], Option<&KnownRed>),
-    step: &str,
+    (step, passed): (&str, bool),
     failing: &[String],
 ) -> (bool, &'static str, String) {
     let mut new = known.map_or_else(|| failing.to_vec(), |list| list.new_failures(failing));
     new.retain(|name| !quarantined.contains(name));
-    let (what, names) = if new.is_empty() {
-        ("only quarantined or known failures", failing)
-    } else {
-        ("new failures", new.as_slice())
+    let (what, names) = match (new.is_empty(), passed) {
+        (true, _) => ("only quarantined or known failures", failing),
+        (false, true) => ("exit 0, red: new failing test", new.as_slice()),
+        (false, false) => ("new failures", new.as_slice()),
     };
     let excused = new.is_empty() && failing.iter().any(|name| quarantined.contains(name));
     // Without a known red list the judgment is the quarantine's alone.
@@ -73,6 +73,20 @@ pub(crate) fn fail_at(run: &mut GateRun, folder: &Path, at: usize) {
     run.crashed.clear();
     run.unstarted.clear();
     run.limiter_busy = false;
+}
+
+/// Whether the last line of `tail` is the note of a step that exited 0 and was turned red (R-112).
+pub(crate) fn red_under_exit_0(tail: &str) -> bool {
+    let line = tail.lines().rev().find(|line| !line.trim().is_empty());
+    line.is_some_and(|line| line.contains(": exit 0, red: new failing test: "))
+}
+
+/// Adds the line `text` to the kept output at `path`; a step that left none gets one.
+pub(crate) fn add_line(path: &Path, text: &str) {
+    use std::io::Write;
+    let file = std::fs::OpenOptions::new().append(true).create(true).open(path);
+    // Without the line the end is told by the output alone.
+    drop(file.and_then(|mut file| writeln!(file, "\n{text}")));
 }
 
 fn line_of(finding: &Finding) -> String {

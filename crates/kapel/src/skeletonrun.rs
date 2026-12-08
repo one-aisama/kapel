@@ -28,7 +28,7 @@ pub struct RedOutput {
 
 /// Runs `step` as the only step of a gate on a fresh clone of `tip` in the folder of `unit`; no exit code is no result.
 /// The tools the step reports as missing are added to `missing`. A step that is not green also gives a note,
-/// and a red step with no missing tool also gives the end of its output.
+/// and a step that ran to an outcome, with no missing tool, also gives the end of its output (green or red).
 pub(crate) fn run_alone(
     files: &ProjectFiles,
     limiter: &Limiter,
@@ -58,7 +58,7 @@ pub(crate) fn run_alone(
     };
     let word = match outcome {
         _ if busy => LIMITER_BUSY,
-        RunOutcome::Green => return (outcome, None, None),
+        RunOutcome::Green => return (outcome, None, (!tool_missing).then_some(log)),
         RunOutcome::Red => "red",
         _ => "no result",
     };
@@ -66,8 +66,8 @@ pub(crate) fn run_alone(
     let why = why.iter().filter(|_| !busy);
     let why: String = why.map(|text| format!("; {}", text.trim_end())).collect();
     let note = format!("{name}: {word}{why}\n{}", end_of(&log));
-    let red = outcome == RunOutcome::Red && !busy && !tool_missing;
-    (outcome, Some(note), red.then_some(log))
+    let kept = outcome != RunOutcome::NoResult && !busy && !tool_missing;
+    (outcome, Some(note), kept.then_some(log))
 }
 
 /// The last lines of `log`, within the size of a note.
@@ -148,6 +148,7 @@ pub(crate) fn failed_checks(
         let (outcome, note, output) = run_alone(files, limiter, tip, unit, step, missing);
         notes.extend(note);
         let id = check.id.clone();
+        let output = output.filter(|_| outcome == RunOutcome::Red);
         red.extend(output.map(|output| RedOutput {
             check: Some(id),
             output,
