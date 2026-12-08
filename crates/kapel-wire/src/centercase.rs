@@ -981,7 +981,7 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-2','U-3']},
             let facts = case_prompt(core.events_after(0), "kapel", &plan, &case, &[], "/code");
             let want = format!("Unit U-1 waits for {dep}, which is dropped or deferred");
             assert!(facts.contains(&want), "{facts}");
-            assert!(facts.contains("withdraw, cut or ask"), "{facts}");
+            assert!(facts.contains("undepend first"), "{facts}");
             let mut decided = draft_in("kapel", "center_decision", Role::Center, Some("U-1"), json!({}));
             decided.cause = Some(seq);
             core.record(decided)?;

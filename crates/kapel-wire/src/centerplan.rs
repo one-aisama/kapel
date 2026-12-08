@@ -20,7 +20,7 @@ pub fn with_cuts(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFil
                 add_wait(&mut view.units, events, event);
             }
             "center_decision" if event.data.as_ref().is_some_and(|d| d["outcome"] == "undepend") => {
-                remove_deps(&mut view.units, event);
+                remove_deps(&mut view.units, events, event);
             }
             "center_decision" => apply(&mut view.units, event),
             "plan_item_added" => add_item(&mut view, event, running.saturating_add(1)),
@@ -151,10 +151,19 @@ fn add_wait(units: &mut [Unit], events: &[Recorded], event: &Event) {
     }
 }
 
-/// Removes from the unit of an undepend decision the dependencies it names (R-031).
-fn remove_deps(units: &mut [Unit], event: &Event) {
+/// Removes from the unit of an undepend decision the dependencies it names (R-031). A unit that was cut
+/// afterwards is no longer in the plan: the dependencies go from the first part of its cut.
+fn remove_deps(units: &mut [Unit], events: &[Recorded], event: &Event) {
     let deps: Option<Vec<String>> = event.data.as_ref().and_then(|d| field(d, "deps"));
-    let unit = units.iter_mut().find(|u| Some(&u.id) == event.unit.as_ref());
+    let cuts = events
+        .iter()
+        .map(Recorded::event)
+        .filter(|e| e.project == event.project);
+    let mut cuts = cuts.filter(|e| e.unit == event.unit && e.data.as_ref().is_some_and(|d| d["outcome"] == "cut"));
+    let first = cuts.find_map(|e| field::<Vec<String>>(e.data.as_ref()?, "ids")?.into_iter().next());
+    let unit = units
+        .iter_mut()
+        .find(|u| Some(&u.id) == event.unit.as_ref() || Some(&u.id) == first.as_ref());
     if let (Some(unit), Some(deps)) = (unit, deps) {
         unit.deps.retain(|dep| !deps.contains(dep));
     }
@@ -452,6 +461,26 @@ mod tests {
         assert_eq!(shape(&view), cut_fix);
         assert_eq!(shape(&with_fixes(&base, core.events_after(0), "kapel")), cut_fix);
         assert_eq!(with_fixes(&view, core.events_after(0), "kapel"), view, "applying twice");
+        Ok(())
+    }
+
+    #[test]
+    fn an_undepend_takes_the_dependency_out_of_the_first_part_of_a_later_cut() -> R {
+        let dir = TestDir::new("centerplan", "undepend")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let undepend = json!({"outcome": "undepend", "deps": ["A"]});
+        core.record(draft_in("kapel", "center_decision", Role::Center, Some("C"), undepend))?;
+        let part = json!({"title": "p", "what": "do", "files": ["a.rs"], "size": 5, "check": "c"});
+        let cut = json!({"outcome": "cut", "ids": ["C1", "C2"], "parts": [part.clone(), part]});
+        core.record(draft_in("kapel", "center_decision", Role::Center, Some("C"), cut))?;
+        let events = core.events_after(0);
+        let view = with_cuts(&plan()?, events, "kapel");
+        assert_eq!(shape(&view), ["A:", "B:A", "C1:B", "C2:C1"]);
+        assert_eq!(
+            shape(&with_cuts(&view, events, "kapel")),
+            shape(&view),
+            "applying twice"
+        );
         Ok(())
     }
 
