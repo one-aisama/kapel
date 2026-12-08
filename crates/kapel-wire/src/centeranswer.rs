@@ -1,7 +1,7 @@
 //! The final text of a center session, parsed into its decision (R-043).
 
 use crate::editfork::Mark;
-use kapel_plan::Settings;
+use kapel_plan::{ChangeKind, Settings};
 use kapel_word::PlanChange;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -20,7 +20,7 @@ A part may also state needs, a string holding a JSON object with the fields os, 
 DECISION: cut
 {"reason":"two things in one unit","parts":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"},{"title":"wiring","what":"call the parser","files":["src/lib.rs"],"size":40,"check":"cargo test"}]}
 
-Only for a case of kind uncomposed, which accepts only compose or ask, and for a case of kind declined_version, which accepts compose or answer: compose the units of the plan item (for a declined version, of its correction), 1 or more, each with the fields of a part of a cut:
+Only for a case of kind uncomposed, which accepts only compose or ask, and for a case of kind declined_version, which accepts compose or answer: compose the units of the plan item (for a declined version, of its correction), 1 or more, each with the fields of a part of a cut, and optionally "kind" (fix, feature or breaking), the kind of change of the unit; left out, the unit takes the strongest kind of the other units of its plan item:
 DECISION: compose
 {"units":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"}]}
 
@@ -102,6 +102,9 @@ pub struct Part {
     /// What a run of the part needs, as a JSON object text (R-065).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<String>,
+    /// The kind of change, for a composed unit; left out, the unit takes the kind of its plan item (R-151).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ChangeKind>,
 }
 
 /// What the center decided about a unit that waits for it.
@@ -417,6 +420,7 @@ mod tests {
             size,
             check: "cargo test".to_string(),
             needs: None,
+            kind: None,
         }
     }
 

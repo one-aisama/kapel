@@ -3,7 +3,7 @@
 use crate::centeranswer::Part;
 use crate::owneritems::with_items;
 use kapel_journal::{Event, Recorded};
-use kapel_plan::{CutKind, Item, PlanFile, Unit};
+use kapel_plan::{ChangeKind, CutKind, Item, PlanFile, Unit};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -105,7 +105,18 @@ fn apply(units: &mut Vec<Unit>, event: &Event) {
     };
     if compose {
         let at = units.len();
-        units.splice(at.., chain(subject, Vec::new(), &ids, parts));
+        let named = parts.iter().filter_map(|p| p.kind);
+        let strongest = units
+            .iter()
+            .filter(|u| u.item == *subject)
+            .filter_map(|u| u.kind)
+            .chain(named)
+            .max_by_key(strength);
+        let mut made = chain(subject, Vec::new(), &ids, parts);
+        for unit in &mut made {
+            unit.kind = unit.kind.or(strongest);
+        }
+        units.splice(at.., made);
         return;
     }
     let Some(at) = units.iter().position(|u| u.id == *subject) else {
@@ -171,6 +182,15 @@ fn placed_fix(units: &[Unit], events: &[Recorded], project: &str, unit: &str) ->
     found.map(|u| u.id.clone())
 }
 
+/// The order of the kinds of change: breaking above feature above fix (R-151).
+fn strength(kind: &ChangeKind) -> u8 {
+    match kind {
+        ChangeKind::Fix => 0,
+        ChangeKind::Feature => 1,
+        ChangeKind::Breaking => 2,
+    }
+}
+
 /// The units of the parts, each after the one before it; the first has `deps`.
 fn chain(item: &str, mut deps: Vec<String>, ids: &[String], parts: Vec<Part>) -> Vec<Unit> {
     let units = ids.iter().zip(parts).enumerate().map(|(i, (id, part))| Unit {
@@ -186,7 +206,7 @@ fn chain(item: &str, mut deps: Vec<String>, ids: &[String], parts: Vec<Part>) ->
         contract: None,
         size_limit: None,
         needs: part.needs,
-        kind: None,
+        kind: part.kind,
         change: None,
         change_group: None,
     });
@@ -214,7 +234,7 @@ mod tests {
     use kapel_core::core::Core;
     use kapel_metrics::settings::Settings;
     use kapel_model::{Role, UnitStatus};
-    use kapel_plan::{ChangeGroup, ChangeKind, UsageReading, parse_plan};
+    use kapel_plan::{ChangeGroup, UsageReading, parse_plan};
     use serde_json::json;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -331,6 +351,33 @@ mod tests {
         assert!(view.units[3..].iter().all(|u| u.item == "Q"));
         assert_eq!(with_cuts(&view, core.events_after(0), "kapel"), view, "applying twice");
         assert_eq!(with_cuts(&plan()?, core.events_after(0), "other"), plan()?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_composed_unit_takes_its_own_kind_or_the_strongest_of_its_item() -> R {
+        let dir = TestDir::new("centerplan", "composekind")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let part = json!({"title": "t", "what": "do", "files": ["a.rs"], "size": 5, "check": "c"});
+        let named =
+            |kind| json!({"title": "t", "what": "do", "files": ["a.rs"], "size": 5, "check": "c", "kind": kind});
+        let mut base = plan()?;
+        base.units[0].kind = Some(ChangeKind::Feature);
+        base.units[1].kind = Some(ChangeKind::Breaking);
+        let composes = [
+            ("P", ["P-1", "P-2"], [part.clone(), named("fix")]),
+            ("Q", ["Q-1", "Q-2"], [part.clone(), named("fix")]),
+            ("R", ["R-1", "R-2"], [named("breaking"), part.clone()]),
+            ("S", ["S-1", "S-2"], [part.clone(), part]),
+        ];
+        for (item, ids, parts) in composes {
+            let data = json!({"outcome": "compose", "item": item, "ids": ids, "parts": parts});
+            core.record(draft_in("kapel", "center_decision", Role::Center, Some("A"), data))?;
+        }
+        let view = with_cuts(&base, core.events_after(0), "kapel");
+        let kinds: Vec<_> = view.units[3..].iter().map(|u| u.kind).collect();
+        let (fix, breaking) = (Some(ChangeKind::Fix), Some(ChangeKind::Breaking));
+        assert_eq!(kinds, [breaking, fix, fix, fix, breaking, breaking, None, None]);
         Ok(())
     }
 
