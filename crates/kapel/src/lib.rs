@@ -22,6 +22,7 @@ pub mod deadruns;
 mod defaultcheck;
 mod defaultdata;
 mod defaultlicence;
+pub mod defaultmutants;
 mod defaultrel;
 mod defaultreq;
 pub mod defaultsystem;
