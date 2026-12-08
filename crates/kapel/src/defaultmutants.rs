@@ -12,6 +12,9 @@ pub const RUST_COVERAGE: &str = include_str!("../../../templates/default-system/
 /// The script that prints one path:line per covered line of a Python folder.
 pub const PYTHON_COVERAGE: &str = include_str!("../../../templates/default-system/mutants/python_coverage.sh");
 
+/// The script that prints one path:line per covered line of a TypeScript or JavaScript folder.
+pub const TYPESCRIPT_COVERAGE: &str = include_str!("../../../templates/default-system/mutants/typescript_coverage.sh");
+
 /// The script that prints one path:line:change per simple operator swap in a Python folder.
 pub const PYTHON_CANDIDATES: &str = include_str!("../../../templates/default-system/mutants/python_candidates.sh");
 
@@ -72,6 +75,7 @@ mod tests {
             .map_err(|x| x.to_string())?;
         crate::testdir::write_exec(&dir.join("bin/coverage"), &format!("#!/bin/sh\n{body}\n"))
             .map_err(|x| x.to_string())?;
+        crate::testdir::write_exec(&dir.join("bin/npx"), &format!("#!/bin/sh\n{body}\n")).map_err(|x| x.to_string())?;
         let out = std::process::Command::new("/bin/bash")
             .args(["-c", script])
             .current_dir(&dir)
@@ -144,6 +148,32 @@ mod tests {
         assert_eq!(code, 69);
         assert!(out.starts_with("note: "), "{out}");
         assert_eq!(report, "missing-tool: coverage\n");
+        Ok(())
+    }
+
+    #[test]
+    fn typescript_coverage_lists_covered_lines_of_own_non_test_files() -> Result<(), String> {
+        let lcov = "SF:%s/src/a.ts\\nDA:1,3\\nDA:2,0\\nDA:5,1\\nend_of_record\\nSF:b.jsx\\nDA:9,2\\nend_of_record\\nSF:src/a.test.ts\\nDA:1,1\\nend_of_record\\nSF:x.spec.js\\nDA:1,1\\nend_of_record\\nSF:__tests__/c.ts\\nDA:1,1\\nend_of_record\\nSF:node_modules/m/i.js\\nDA:1,1\\nend_of_record\\nSF:/usr/lib/y.js\\nDA:1,1\\nend_of_record\\nSF:d.css\\nDA:1,1\\nend_of_record\\n";
+        let body = format!(
+            "[ \"$1\" = --no-install ] && [ \"$3\" = --version ] && exit 0\necho \"$*\" >>\"$KAPEL_TOOL_REPORT\"\nfor a in \"$@\"; do case $a in --reports-dir=*) d=${{a#*=}};; esac; done\nmkdir -p \"$d\"\nprintf '{lcov}' \"$PWD\" >\"$d/lcov.info\"\nexit 3"
+        );
+        let (code, out, report) = run_script(TYPESCRIPT_COVERAGE, "tscover", &body)?;
+        assert_eq!((code, out.as_str()), (0, "src/a.ts:1\nsrc/a.ts:5\nb.jsx:9\n"));
+        let call = report.trim_end();
+        assert!(
+            call.starts_with("--no-install c8 --reporter=lcovonly --reports-dir="),
+            "{report}"
+        );
+        assert!(call.ends_with(" npm test"), "{report}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_c8_gives_exit_69_and_the_report_line() -> Result<(), String> {
+        let (code, out, report) = run_script(TYPESCRIPT_COVERAGE, "noc8", "exit 101")?;
+        assert_eq!(code, 69);
+        assert!(out.starts_with("note: "), "{out}");
+        assert_eq!(report, "missing-tool: c8\n");
         Ok(())
     }
 
