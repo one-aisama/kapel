@@ -87,7 +87,7 @@ fn calls(dir: &Dir) -> String {
 fn each_sign_of_life_is_exactly_one_ssh_call() -> R {
     let dir = Dir::new("count")?;
     let mut alive = SshAlive {
-        devices: parse_ssh_devices(&config(&dir, COUNTED)?)?,
+        devices: parse_ssh_devices(&config(&dir, COUNTED)?)?.into(),
     };
     assert!(alive.alive("dev-a"));
     assert_eq!(calls(&dir), format!("{SIGN}\n"));
@@ -100,7 +100,7 @@ fn each_sign_of_life_is_exactly_one_ssh_call() -> R {
 fn an_unreachable_device_is_not_alive() -> R {
     let dir = Dir::new("lost")?;
     let mut alive = SshAlive {
-        devices: parse_ssh_devices(&config(&dir, "#!/bin/sh\nexit 255")?)?,
+        devices: parse_ssh_devices(&config(&dir, "#!/bin/sh\nexit 255")?)?.into(),
     };
     assert!(!alive.alive("dev-a"));
     assert!(!alive.job("dev-a").ok_or("no job")?());

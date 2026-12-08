@@ -100,7 +100,7 @@ fn served(core: &mut Core, root: &Path, config: &str) -> R<Vec<Driver>> {
         let driver = build_driver(core, options)?;
         assert!(driver.places());
         let ssh = SshAlive {
-            devices: parse_ssh_devices(config)?,
+            devices: parse_ssh_devices(config)?.into(),
         };
         // No meter: the load of the machine that runs the test must not decide where the runs go.
         let desk = DeviceDesk::open(core, name, Box::new(FleetAlive { ssh }))?;

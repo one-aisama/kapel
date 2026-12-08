@@ -1258,21 +1258,12 @@ mod tests {
                 }
             }
             assert_eq!(notes, [(check.to_owned(), note.clone())]);
-            // The owner hears of the red step alone, not of the steps after it.
+            // A red step of a unit is a case of the center: the owner hears none.
             let mut core = kapel_core::core::Core::open(&temp.0.join(format!("{code}-{failing}.jsonl")))?;
             journal.record(&mut core, "demo");
             let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
             let told: Vec<_> = waiting.iter().filter_map(|one| one.id.split('/').nth(3)).collect();
-            let want: &[&str] = if exits == red { &["test"] } else { &[] };
-            assert_eq!(told, want, "{failing}, exit {code}");
-            let said = waiting
-                .iter()
-                .any(|one| one.title.contains("exit 0, red: new failing test"));
-            assert_eq!(said, code == 0 && exits == red, "{failing}, exit {code}");
-            if code == 0 && exits == red {
-                let first = waiting.first().ok_or("no waiting item")?;
-                assert!(first.title.starts_with("Gate red"), "{}", first.title);
-            }
+            assert!(told.is_empty(), "{failing}, exit {code}: {told:?}");
             // The journal tells the real exit 0 of such a step, with the text naming the test.
             let ended = core
                 .events_after(0)

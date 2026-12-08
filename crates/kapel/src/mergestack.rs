@@ -19,7 +19,7 @@ use kapel_wire::buildloop::Signal;
 use kapel_wire::declaredvalue::effective_settings;
 use kapel_wire::fullrun::fold;
 use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
-use kapel_wire::mergerun::still_stops_move;
+use kapel_wire::mergerun::{finish_move, still_stops_move};
 use kapel_wire::mergewindow::window_size;
 use kapel_wire::settingslog::settings_from_events;
 use kapel_word::{InboxItem, InboxKind};
@@ -90,6 +90,8 @@ impl MergeStack {
     /// signals of a settled merge, its unit still looks queued (R-041).
     pub(crate) fn step(&mut self, core: &mut Core, parts: &FeedParts, held: &mut HashSet<String>) -> Vec<Signal> {
         if !self.swept {
+            // Before any notice about the checkout is made or read (R-118).
+            finish_left_move(core, parts);
             self.notice = left_notice(core, parts);
             self.swept = noted(gaterun::end_left_merges(core, &parts.project.name)).is_some();
         }
@@ -243,6 +245,22 @@ pub(crate) fn withdraw_notice(core: &mut Core, name: &str) {
     if is_waiting(core, &notice_id(name)) {
         let reason = "the checkout of main stops no merge any more";
         noted(record_withdrawal(core, name, &notice_id(name), reason));
+    }
+}
+
+/// Finishes the latest journaled move of main that stopped before its checkout followed (R-118).
+fn finish_left_move(core: &Core, parts: &FeedParts) {
+    let name = &parts.project.name;
+    let mut events = core.events_after(0).iter().rev().map(Recorded::event);
+    let started = events.find(|e| e.project == *name && e.kind == "main_move_started");
+    let Some(data) = started.and_then(|e| e.data.as_ref()) else {
+        return;
+    };
+    let (Some(old), Some(new)) = (data["old"].as_str(), data["new"].as_str()) else {
+        return;
+    };
+    if let Err(error) = finish_move(&parts.repo, &parts.project.main_branch, old, new) {
+        eprintln!("kapel: the left move of main cannot be finished: {error}");
     }
 }
 
@@ -442,6 +460,37 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(matches!(signals[..], [Signal::Merged { .. }]) && held.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn the_first_step_finishes_a_half_done_move_of_main_and_takes_its_notice_back() -> Result<(), Box<dyn Error>> {
+        let temp = Temp::forked("stack-half-move", "unit.rs")?;
+        let project = "name = \"demo\"\nplan = \"p\"\nrequirements = \"r\"\nmain_branch = \"main\"\n\
+            units_folder = \"u\"\nrequired_systems = [\"linux\"]\nenv_version = \"1\"\n\
+            roles.executor = { model = \"a\", effort = \"medium\" }\nroles.reviewer = { model = \"b\", effort = \"high\" }";
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        };
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let old = temp.git(&["rev-parse", "main"])?;
+        let new = temp.git(&["rev-parse", "unit/U-1"])?;
+        let moved = json!({"units": ["U-1"], "old": &old, "new": &new});
+        write(&mut core, program_event(&parts, "main_move_started", "U-1", moved));
+        temp.git(&["update-ref", "refs/heads/main", &new, &old])?;
+        // The notice an earlier start made about the checkout that did not follow.
+        let blocked = json!({"files": ["unit.rs"]});
+        note(&mut core, &parts, "merge_blocked", "U-1", blocked);
+        tell(&mut core, "demo", &["unit.rs".to_owned()]);
+        MergeStack::default().step(&mut core, &parts, &mut HashSet::new());
+        assert_eq!(temp.git(&["status", "--porcelain", "--untracked-files=no"])?, "");
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
         Ok(())
     }
 

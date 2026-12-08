@@ -139,7 +139,7 @@ fn a_line_lost_with_its_device_is_retried_on_the_other_device() -> R {
     let local = DeviceId::new("local").map_err(|e| e.to_string())?;
     core.record(device_event("device_confirmed", &local, serde_json::json!({})))?;
     let ssh = SshAlive {
-        devices: parse_ssh_devices(&config)?,
+        devices: parse_ssh_devices(&config)?.into(),
     };
     let desk = DeviceDesk::open(&mut core, "sample", Box::new(FleetAlive { ssh }))?;
     let mut driver = driver.with_desk(desk.with_meter(Box::new(LocalFull)));

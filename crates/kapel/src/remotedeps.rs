@@ -1,0 +1,302 @@
+//! The shell script that installs the Python dependencies of a project on a remote Linux device (R-077, R-110).
+
+use std::time::Duration;
+
+use kapel_device::sshrun;
+use kapel_device::{linux_script, quote_sh};
+
+use crate::remoteclone::RemoteRepo;
+use crate::remoterun::deps_folder;
+
+/// The install, outside the sandbox and from `/`. `$D` is the project folder, `$V` the venv folder.
+/// Links among the manifests are refused, as is a requirements line that is not a plain
+/// requirement (an option other than `--hash`, a URL or a path). Only prebuilt packages are
+/// taken and the project is never installed, so none of its code runs. `$V/done` marks a whole venv.
+const INSTALL: &str = r#"
+rm -rf "$V"; set --; for n in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt; do test -L "$n" && exit 1; done;
+for f in "$D"/requirements*.txt; do test -f "$f" || continue; set -- "$@" -r "$f";
+LC_ALL=C grep -Eq '[^ -~[:blank:]]|[$]' "$f" && exit 1;
+sed -E 's/(^|[[:space:]])#.*/ /; s/--hash=[^[:space:]\\]+//g; s/\\$//' "$f" | grep -Eq '(^|[[:space:]])-|/|@|:|\\|^[[:space:]]*[.]' && exit 1; done;
+if test -f "$D/pyproject.toml" && command -v uv >/dev/null; then F=; test -f "$D/uv.lock" && F=--frozen;
+UV_PROJECT_ENVIRONMENT="$V" UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-config sync --python "$P" --project "$D" --no-build --no-install-workspace --no-python-downloads --all-groups --all-extras --link-mode copy $F || exit 1;
+elif test $# -gt 0; then timeout -k 5 900 "$P" -I -m venv "$V" && timeout -k 5 900 "$V/bin/python" -I -m pip --isolated install --only-binary=:all: --no-cache-dir --disable-pip-version-check "$@" || exit 1;
+else exit 0; fi; touch "$V/done""#;
+
+/// The install of the Node dependencies, with the flags of `npmdeps` and from `/`. The two
+/// manifests are copied to `$N`, which is also npm's home, so no `.npmrc` of the project is read.
+const NODE: &str = r#"
+N="$V-cache/node"; rm -rf "$N"; if test -f "$D/package.json"; then for n in package.json package-lock.json; do test -L "$D/$n" && exit 1; done;
+mkdir -p "$N" && cp "$D/package.json" "$N/" || exit 1; X=install; test -f "$D/package-lock.json" && cp "$D/package-lock.json" "$N/" && X=ci;
+(cd "$N" && HOME="$N" timeout -k 5 900 npm $X --ignore-scripts --no-audit --no-fund --allow-git=none --allow-directory=none) || exit 1; fi;"#;
+
+/// The script for the project in `folder` with its venv in `deps`, made by the interpreter `python`.
+pub fn script(folder: &str, deps: &str, python: &str) -> String {
+    format!(
+        "D={}; V={}; P={};{}{}",
+        quote_sh(folder),
+        quote_sh(deps),
+        quote_sh(python),
+        NODE.replace('\n', " "),
+        INSTALL.replace('\n', " ")
+    )
+}
+
+/// What the session script does around [`script`]: it runs the install only when the manifests
+/// differ from those of the last good install (`$V.fp`), then puts the Node copy into the folder
+/// (only when nothing is there) and keeps it out of the commits. It prints the `PATH` of the
+/// device, then `v` for a whole venv and `n` for installed `node_modules`.
+const SESSION: &str = r#"
+for f in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/package.json "$D"/package-lock.json; do if test -L "$f" || { test -e "$f" && ! test -f "$f"; }; then exit 1; fi; done;
+M="$V-cache/node/node_modules"; F=$(cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/package.json "$D"/package-lock.json 2>/dev/null | sha256sum);
+if test "$(cat "$V.fp" 2>/dev/null)" != "$F"; then rm -f "$V.fp"; L=; test -e "$D/uv.lock" || L=1; ( INSTALL ) >&2; R=$?; if test -n "$L"; then rm -f "$D/uv.lock"; fi; test $R = 0 || exit 1; mkdir -p "$(dirname "$V")" && printf %s "$F" > "$V.fp" || exit 1; fi;
+if test -d "$M"; then for n in .git .git/info .git/info/exclude; do test -L "$D/$n" && exit 1; done;
+if ! test -e "$D/node_modules" && ! test -L "$D/node_modules"; then cp -a -- "$M" "$D/node_modules" || { rm -rf "$D/node_modules"; exit 1; }; fi;
+mkdir -p "$D/.git/info" && { grep -qx node_modules "$D/.git/info/exclude" 2>/dev/null || printf '\nnode_modules\n' >> "$D/.git/info/exclude"; } || exit 1; fi;
+printf '%s\n' "$PATH"; test -f "$V/done" && echo v; test -d "$M" && echo n; exit 0"#;
+
+/// Installs, or reuses by fingerprint, the dependencies of the unit `folder` in the project store
+/// of the device and returns the variables a session there gets: `PATH` with the venv first,
+/// `VIRTUAL_ENV`, `UV_PROJECT_ENVIRONMENT`, `UV_NO_SYNC`, and `node_modules/.bin` on `PATH`
+/// (R-077, R-057). Nothing declared gives none. It blocks for the install: call it off the core's turn.
+pub fn session_words(remote: &RemoteRepo, folder: &str) -> Result<Vec<(String, String)>, String> {
+    let venv = deps_folder(remote, folder);
+    let install = script(folder, &venv, "/usr/bin/python3");
+    let text = SESSION.replace('\n', " ").replace("INSTALL", &install);
+    let text = format!("cd / && D={}; V={}; {text}", quote_sh(folder), quote_sh(&venv));
+    let limit = Duration::from_secs(900 + 1800 + 600);
+    let done = sshrun::run(&remote.device.target, &linux_script(&text), b"", limit).map_err(|e| e.to_string())?;
+    if done.code != 0 {
+        return Err(format!(
+            "the session dependencies could not be prepared: {}",
+            done.stderr
+        ));
+    }
+    let out = String::from_utf8_lossy(&done.stdout);
+    let mut lines = out.lines();
+    let path = lines.next().unwrap_or_default();
+    let marks: Vec<_> = lines.collect();
+    let (mut vars, mut front) = (Vec::new(), Vec::new());
+    if marks.contains(&"v") {
+        front.push(format!("{venv}/bin"));
+        for name in ["VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"] {
+            vars.push((name.to_owned(), venv.clone()));
+        }
+        vars.push(("UV_NO_SYNC".to_owned(), "1".to_owned()));
+    }
+    if marks.contains(&"n") {
+        front.push(format!("{folder}/node_modules/.bin"));
+    }
+    if !front.is_empty() {
+        vars.push(("PATH".to_owned(), format!("{}:{path}", front.join(":"))));
+    }
+    Ok(vars)
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// What a stand-in interpreter recorded for the install of a project whose requirements file
+    /// `name` holds `lines` (and with a link `link` to a file): `None` if it was never reached.
+    fn reaches_python(name: &str, lines: &str, link: Option<&str>) -> Option<String> {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("kapel-remotedeps-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::write(dir.join(name), lines).unwrap();
+        let python = dir.join("bin/python3");
+        let made = "if [ \"$3\" = venv ]; then mkdir -p \"$4/bin\"; cp \"$0\" \"$4/bin/python\"; fi\nprintf '[%s]' \"$@\" >> \"$M\"\n";
+        std::fs::write(&python, format!("#!/bin/sh\n{made}")).unwrap();
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if let Some(link) = link {
+            symlink("/etc/hostname", dir.join(link)).unwrap();
+        }
+        let deps = dir.join("deps");
+        let script = script(dir.to_str().unwrap(), deps.to_str().unwrap(), python.to_str().unwrap());
+        let mut run = std::process::Command::new("sh");
+        run.args(["-c", &script])
+            .env("PATH", "/usr/bin:/bin")
+            .env("M", dir.join("made"));
+        run.status().unwrap();
+        let reached = std::fs::read_to_string(dir.join("made")).ok();
+        std::fs::remove_dir_all(&dir).unwrap();
+        reached
+    }
+
+    #[test]
+    fn plain_requirements_reach_the_install() {
+        let plain =
+            "# note: https://x.test\nrequests==2.0 ; python_version >= '3.9' \\\n    --hash=sha256:ab\nnumpy~=1.2\n";
+        assert!(reaches_python("requirements.txt", plain, None).is_some());
+    }
+
+    #[test]
+    fn options_urls_paths_and_links_are_refused() {
+        for bad in [
+            "-e .\n",
+            "--index-url x\n",
+            "a --pre\n",
+            "a @ https://x.test/a.whl\n",
+            "./a\n",
+            "sub/a\n",
+            "-r other.txt\n",
+            "a==1 --hash=sha256:0#x --no-binary evil\n",
+            "a\x1c--no-binary evil\n",
+            "a${VAR}\n",
+        ] {
+            assert!(reaches_python("requirements.txt", bad, None).is_none(), "{bad}");
+        }
+        assert!(reaches_python("requirements.txt", "demo==1\n", Some("uv.lock")).is_none());
+        assert!(reaches_python("requirements.txt", "demo==1\n", Some("requirements-dev.txt")).is_none());
+    }
+
+    #[test]
+    fn a_file_name_with_a_space_stays_one_argument() {
+        let log = reaches_python("requirements x.txt", "demo==1\n", None).unwrap();
+        assert!(log.contains("[-r][") && log.contains("/requirements x.txt]"), "{log}");
+    }
+
+    #[test]
+    fn the_install_takes_only_prebuilt_packages_and_never_the_project() {
+        let script = script("/p", "/d", "/usr/bin/python3");
+        assert!(script.starts_with("D='/p'; V='/d'; P='/usr/bin/python3';"));
+        assert!(script.contains("--only-binary=:all:") && script.contains("--python \"$P\""));
+        assert!(script.contains("--no-build --no-install-workspace"), "{script}");
+    }
+
+    /// What a stand-in npm recorded for the install of a project that holds `package.json` and,
+    /// if `lock`, a lock file; `None` if npm never ran.
+    fn npm_run(lock: bool, link: bool) -> Option<String> {
+        let dir = std::env::temp_dir().join(format!("kapel-remotedeps-node-{}-{lock}{link}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::write(dir.join("package.json"), "{}").unwrap();
+        if lock {
+            std::fs::write(dir.join("package-lock.json"), "{}").unwrap();
+        }
+        if link {
+            symlink("/etc/hostname", dir.join("package-lock.json")).unwrap();
+        }
+        let npm = dir.join("bin/npm");
+        std::fs::write(
+            &npm,
+            "#!/bin/sh\nprintf '[%s]' \"$@\" >> \"$M\"; printf '{%s}' \"$HOME\" >> \"$M\"; mkdir node_modules\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let script = script(
+            dir.to_str().unwrap(),
+            dir.join("deps").to_str().unwrap(),
+            "/usr/bin/python3",
+        );
+        let mut run = std::process::Command::new("sh");
+        let path = format!("{}:/usr/bin:/bin", dir.join("bin").display());
+        run.args(["-c", &script]).env("PATH", path).env("M", dir.join("made"));
+        run.status().unwrap();
+        let made = std::fs::read_to_string(dir.join("made")).ok();
+        let modules = dir.join("deps-cache/node/node_modules").is_dir();
+        assert_eq!(modules, made.is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+        made
+    }
+
+    #[test]
+    fn the_node_install_runs_npm_with_the_flags_in_a_copy_that_is_its_home() {
+        let flags = "[--ignore-scripts][--no-audit][--no-fund][--allow-git=none][--allow-directory=none]";
+        let with_lock = npm_run(true, false).unwrap();
+        assert!(with_lock.starts_with(&format!("[ci]{flags}{{")), "{with_lock}");
+        assert!(with_lock.contains("deps-cache/node}"), "{with_lock}");
+        assert!(npm_run(false, false).unwrap().starts_with("[install]"));
+    }
+
+    #[test]
+    fn a_linked_lock_file_is_refused() {
+        assert!(npm_run(false, true).is_none());
+    }
+
+    /// A remote of a stand-in ssh that runs the command in the local sh, with stand-ins `uv` and
+    /// `npm` in front on `PATH`; each run of them adds a line to `runs`. The device root is `dir`.
+    fn device(dir: &std::path::Path) -> RemoteRepo {
+        use kapel_device::sshconfig::SshDevice;
+        use kapel_device::{DeviceId, Kind, SshTarget};
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let tools = [
+            (
+                "ssh",
+                "for last; do :; done\nHOME=\"$(dirname \"$0\")\" PATH=\"$(dirname \"$0\")/bin:$PATH\" exec sh -c \"$last\"",
+            ),
+            (
+                "bin/uv",
+                "echo uv >> \"$(dirname \"$0\")/../runs\"; echo Resolved; mkdir -p \"$UV_PROJECT_ENVIRONMENT\"\nwhile [ $# -gt 1 ]; do [ \"$1\" = --project ] && : > \"$2/uv.lock\"; shift; done",
+            ),
+            (
+                "bin/npm",
+                "echo npm >> \"$(dirname \"$0\")/../runs\"; echo added 3 packages; mkdir -p node_modules/.bin",
+            ),
+        ];
+        for (name, body) in tools {
+            std::fs::write(dir.join(name), format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let target = SshTarget::new("builder", "host.example", dir.join("key"), None).unwrap();
+        RemoteRepo {
+            device: SshDevice {
+                id: DeviceId::new("dev-a").unwrap(),
+                target: target.with_program(dir.join("ssh").to_str().unwrap()),
+                root: dir.to_str().unwrap().into(),
+                projects: vec!["proj-a".into()],
+                env_version: "0.1".into(),
+                kind: Kind::Own,
+                limiter: vec![],
+                busy_code: 78,
+            },
+            os: kapel_device::Os::Linux,
+            project: "proj-a".into(),
+        }
+    }
+
+    #[test]
+    fn declared_dependencies_give_the_words_a_copy_and_an_exclude_and_are_reused() {
+        let dir = std::env::temp_dir().join(format!("kapel-remotedeps-session-{}", std::process::id()));
+        let remote = device(&dir);
+        let folder = dir.join("unit");
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        assert_eq!(session_words(&remote, folder.to_str().unwrap()), Ok(Vec::new()));
+        std::fs::write(folder.join("pyproject.toml"), "[project]\n").unwrap();
+        std::fs::write(folder.join("package.json"), "{}").unwrap();
+        let words = session_words(&remote, folder.to_str().unwrap()).unwrap();
+        let word = |name: &str| {
+            words
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+        };
+        let venv = deps_folder(&remote, folder.to_str().unwrap());
+        assert_eq!(word("VIRTUAL_ENV"), Some(venv.clone()));
+        assert_eq!(word("UV_PROJECT_ENVIRONMENT"), Some(venv.clone()));
+        assert_eq!(word("UV_NO_SYNC"), Some("1".into()));
+        let bins = format!("{venv}/bin:{}/node_modules/.bin:", folder.display());
+        assert!(word("PATH").unwrap().starts_with(&bins), "{words:?}");
+        assert!(folder.join("node_modules/.bin").is_dir());
+        assert!(!folder.join("uv.lock").exists());
+        assert!(!word("PATH").unwrap().contains("added"), "{words:?}");
+        let exclude = std::fs::read_to_string(folder.join(".git/info/exclude")).unwrap();
+        assert!(exclude.lines().any(|line| line == "node_modules"));
+        assert_eq!(session_words(&remote, folder.to_str().unwrap()), Ok(words));
+        assert_eq!(std::fs::read_to_string(dir.join("runs")).unwrap(), "npm\nuv\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_linked_manifest_is_refused_without_reading_it() {
+        let dir = std::env::temp_dir().join(format!("kapel-remotedeps-linked-{}", std::process::id()));
+        let remote = device(&dir);
+        let folder = dir.join("unit");
+        std::fs::create_dir_all(&folder).unwrap();
+        symlink("/dev/zero", folder.join("pyproject.toml")).unwrap();
+        assert!(session_words(&remote, folder.to_str().unwrap()).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -1,6 +1,7 @@
 //! The live hook of the pages over the session host: owner answers and closes reach the sessions (R-125, R-139).
 
 use crate::adoptfolder::adopt_unregistered;
+use crate::devlist::DeviceList;
 use crate::devload::MeasuredLoads;
 use crate::host::{Host, Launching};
 use crate::ownersession::{OwnerProject, continue_owner, launch_owner};
@@ -139,6 +140,8 @@ pub struct HostLive {
     newcomer: Option<Newcomer>,
     /// The ssh devices of the local config.
     ssh_devices: Vec<SshDevice>,
+    /// The device lists of the drivers this was built from; a device connected from the window joins each.
+    driver_lists: Vec<DeviceList>,
     /// Where the feed of the run reads what to stop; without it the processes are closed at once.
     stops: Option<OwnerStops>,
     /// What a creation session starts with; without it a new project gets none.
@@ -163,6 +166,7 @@ impl HostLive {
             further: Vec::new(),
             newcomer: None,
             ssh_devices: Vec::new(),
+            driver_lists: Vec::new(),
             stops: None,
             creation: None,
             outside: None,
@@ -192,6 +196,12 @@ impl HostLive {
     }
 
     /// Hands the sessions and units an archive stops to the feed of the run (R-134).
+    /// Adds the device list of a running driver, which a device connected from the window joins.
+    pub fn with_driver_list(mut self, list: DeviceList) -> HostLive {
+        self.driver_lists.push(list);
+        self
+    }
+
     pub fn with_stops(mut self, stops: OwnerStops) -> HostLive {
         self.stops = Some(stops);
         self
@@ -402,6 +412,9 @@ impl Live for HostLive {
             return Err(Refusal::Unavailable("no device connector here".to_string()));
         };
         let (seq, device) = window.connect(core, draft).map_err(Refusal::Refused)?;
+        for list in &self.driver_lists {
+            list.push(device.clone());
+        }
         self.ssh_devices.push(device);
         Ok(seq)
     }
@@ -1680,6 +1693,40 @@ mod tests {
             matches!(seen.as_slice(), [Seen::Answered, Seen::Line(Incoming::Other(echo))]
             if echo.to_string().contains("Plain"))
         );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_device_connected_from_the_window_joins_the_list_of_a_driver() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::remoteconnect::tests::{CLAUDE_LINE, Stand};
+        use crate::windowdevice::WindowDevices;
+
+        let host = Arc::new(Host::new()?);
+        let (done, waited) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let stand = Stand::new("pageswindow", CLAUDE_LINE);
+            let mut core = stand.journal();
+            let list = DeviceList::default();
+            let mut live = HostLive::new(host).with_driver_list(list.clone());
+            live.window = Some(WindowDevices {
+                file: stand.0.join("config.toml"),
+                home: stand.0.clone(),
+                ssh: stand.0.join("ssh").to_str().map(String::from),
+            });
+            let draft = DeviceDraft {
+                name: "dev-a".into(),
+                address: "host.example".into(),
+                user: "builder".into(),
+                key_path: "~/test-key".into(),
+                work_folder: "/work".into(),
+            };
+            let connected = live.connect_device(&mut core, &draft);
+            drop(done.send((connected, list.find("dev-a").is_some(), live.ssh_devices.len())));
+        });
+        let (connected, in_driver, own) = waited.recv_timeout(Duration::from_secs(120))?;
+        assert!(connected.is_ok(), "{connected:?}");
+        assert!(in_driver && own == 1);
         Ok(())
     }
 }

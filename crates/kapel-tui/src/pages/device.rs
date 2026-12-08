@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::data::Refusal;
 use crate::data::devices::{DeviceInfo, Presence};
 use crate::data::processes::{Job, JobState};
-use crate::draw::rows::{Align, Row, Table, blank, c, cs, head, info, kv, kv_styled, text};
+use crate::draw::rows::{Align, Row, Table, blank, c, cs, head, info, item, kv, kv_styled, text};
 use crate::draw::view::{View, hints};
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
@@ -155,6 +155,67 @@ fn change_places(app: &mut App, name: &str, up: bool) {
     }
 }
 
+/// The names of the projects the owner has.
+fn project_names(app: &App) -> Vec<String> {
+    app.source.projects().into_iter().map(|p| p.name).collect()
+}
+
+/// Opens the list of the projects with the admitted ones marked.
+fn open_chooser(app: &mut App, name: &str) {
+    let devices = app.source.devices();
+    let marked = devices.iter().find(|d| d.name == name).map(|d| d.projects.clone());
+    if let Some(w) = app.win_mut() {
+        w.peek = true;
+        w.sel = 0;
+        w.open = marked.unwrap_or_default().into_iter().collect();
+    }
+}
+
+/// Marks or unmarks the project under the cursor.
+fn toggle(app: &mut App, sel: usize) {
+    let name = project_names(app).into_iter().nth(sel);
+    if let (Some(name), Some(w)) = (name, app.win_mut())
+        && !w.open.remove(&name)
+    {
+        w.open.insert(name);
+    }
+}
+
+/// Sends the marked projects as the admission of the device and closes the list.
+fn admit(app: &mut App, win: &Win, name: &str) {
+    let chosen: Vec<String> = project_names(app)
+        .into_iter()
+        .filter(|p| win.open.contains(p))
+        .collect();
+    match app.source.admit_device(name, &chosen) {
+        Ok(()) => app.say(t("connect.admitted")),
+        Err(_) => app.say(t("connect.admit_refused")),
+    }
+    if let Some(w) = app.win_mut() {
+        w.peek = false;
+    }
+}
+
+/// The list of the projects with a mark before each name.
+fn chooser_view(app: &App, win: &Win) -> View {
+    let mut rows = vec![head(t("connect.head_choose"))];
+    for name in project_names(app) {
+        let mark = if win.open.contains(&name) { "[x]" } else { "[ ]" };
+        rows.push(item(vec![c(format!("{mark} {name}"))]));
+    }
+    let (mark, send, back) = (t("connect.hint_mark"), t("connect.hint_admit"), t("connect.hint_back"));
+    View {
+        rows,
+        hints: hints(&[
+            ("↑↓", &t("connect.hint_select")),
+            ("Space", &mark),
+            ("Enter", &send),
+            ("Esc", &back),
+        ]),
+        ..View::default()
+    }
+}
+
 /// The page.
 pub struct Device;
 
@@ -173,6 +234,9 @@ impl PageImpl for Device {
         let Some(device) = app.source.devices().into_iter().find(|d| d.name == *name) else {
             return View::default();
         };
+        if win.peek {
+            return chooser_view(app, win);
+        }
         let mut rows = detail_rows(&device);
         rows.extend(job_rows(&app.source.jobs(), name));
         let scroll = t("connect.hint_scroll");
@@ -180,7 +244,8 @@ impl PageImpl for Device {
         let reconnect = t("connect.hint_reconnect");
         let back = t("connect.hint_back");
         let places = t("connect.hint_places");
-        let mut keys: Vec<(&str, &str)> = vec![("↑↓", &scroll), ("+/-", &places), ("v", &withdraw)];
+        let choose = t("connect.hint_choose");
+        let mut keys: Vec<(&str, &str)> = vec![("↑↓", &scroll), ("+/-", &places), ("p", &choose), ("v", &withdraw)];
         if device.withdrawn {
             keys.push(("r", &reconnect));
         }
@@ -192,8 +257,16 @@ impl PageImpl for Device {
         }
     }
 
+    fn enter(&self, app: &mut App, win: &Win) {
+        if let (Page::Device(name), true) = (&win.page, win.peek) {
+            admit(app, win, name);
+        }
+    }
+
     fn action(&self, app: &mut App, win: &Win, key: char) {
         match &win.page {
+            Page::Device(_) if win.peek && key == ' ' => toggle(app, win.sel),
+            Page::Device(name) if !win.peek && key == 'p' => open_chooser(app, name),
             Page::Device(name) if key == 'v' => withdraw(app, name),
             Page::Device(name) if key == 'r' => reconnect(app, name),
             Page::Device(name) if key == '+' || key == '-' => change_places(app, name, key == '+'),
@@ -320,6 +393,22 @@ mod tests {
         press(&mut app, &[KeyCode::Char('-'), KeyCode::Char('-')]);
         assert_eq!(slots(&app), Some(1));
         assert_eq!(app.toast, Some(fill("connect.places_set", &[("places", "1")])));
+    }
+
+    #[test]
+    fn marking_a_project_and_confirming_admits_the_chosen_names() {
+        let mut app = sample_app();
+        app.go(Page::Device("laptop-windows".to_owned()));
+        let admitted = |app: &App| app.source.devices().remove(2).projects;
+        let names = project_names(&app);
+        press(&mut app, &[KeyCode::Char('p'), KeyCode::Down, KeyCode::Char(' ')]);
+        press(&mut app, &[KeyCode::Down, KeyCode::Char(' ')]);
+        press(&mut app, &[KeyCode::Enter]);
+        assert_eq!(admitted(&app), [names[2].clone()]);
+        assert_eq!(app.toast, Some(t("connect.admitted")));
+        assert!(app.win().is_some_and(|w| !w.peek));
+        let shown = texts(&app, "laptop-windows");
+        assert_eq!(shown[9], [t("connect.device_projects"), names[2].clone()]);
     }
 
     #[test]

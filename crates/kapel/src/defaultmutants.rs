@@ -1,4 +1,7 @@
-//! The mutation candidates, coverage and judge scripts of the default system for Rust folders.
+//! The mutation candidates, coverage and judge scripts of the default system for Rust and Python folders.
+
+use kapel_project::fastchecks::Mutants;
+use std::path::Path;
 
 /// The script that prints one path:line:change per proposed mutant.
 pub const RUST_CANDIDATES: &str = include_str!("../../../templates/default-system/mutants/rust_candidates.sh");
@@ -6,8 +9,28 @@ pub const RUST_CANDIDATES: &str = include_str!("../../../templates/default-syste
 /// The script that prints one path:line per covered line.
 pub const RUST_COVERAGE: &str = include_str!("../../../templates/default-system/mutants/rust_coverage.sh");
 
+/// The script that prints one path:line per covered line of a Python folder.
+pub const PYTHON_COVERAGE: &str = include_str!("../../../templates/default-system/mutants/python_coverage.sh");
+
+/// The script that prints one path:line:change per simple operator swap in a Python folder.
+pub const PYTHON_CANDIDATES: &str = include_str!("../../../templates/default-system/mutants/python_candidates.sh");
+
 /// The script that judges one mutant: non-zero when the tests caught it, 0 when it survived.
 pub const RUST_RUN: &str = include_str!("../../../templates/default-system/mutants/rust_run.sh");
+
+/// The commands for a folder with a `Cargo.toml`, each running a shipped script through bash; `None` for any other folder.
+pub fn default_mutants(folder: &Path) -> Option<Mutants> {
+    if !folder.join("Cargo.toml").is_file() {
+        return None;
+    }
+    let command = |script: &str| format!("bash -c '{}'", script.replace('\'', "'\\''"));
+    Some(Mutants {
+        coverage: command(RUST_COVERAGE),
+        candidates: command(RUST_CANDIDATES),
+        run: command(RUST_RUN),
+        timeout: 1800,
+    })
+}
 
 #[cfg(all(test, unix))]
 mod tests {
@@ -23,6 +46,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kapel-mutants-{}-{name}", std::process::id()));
         std::fs::create_dir_all(dir.join("bin")).map_err(|x| x.to_string())?;
         crate::testdir::write_exec(&dir.join("bin/cargo"), &format!("#!/bin/sh\n{body}\n"))
+            .map_err(|x| x.to_string())?;
+        crate::testdir::write_exec(&dir.join("bin/coverage"), &format!("#!/bin/sh\n{body}\n"))
             .map_err(|x| x.to_string())?;
         let out = std::process::Command::new("/bin/bash")
             .args(["-c", script])
@@ -75,6 +100,51 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn python_coverage_lists_covered_lines_of_own_non_test_files() -> Result<(), String> {
+        let lcov = "SF:%s/src/a.py\\nDA:1,3\\nDA:2,0\\nDA:5,1\\nend_of_record\\nSF:b.py\\nDA:9,2\\nend_of_record\\nSF:tests/test_a.py\\nDA:1,1\\nend_of_record\\nSF:src/a_test.py\\nDA:1,1\\nend_of_record\\nSF:conftest.py\\nDA:1,1\\nend_of_record\\nSF:.venv/lib/x.py\\nDA:1,1\\nend_of_record\\nSF:/usr/lib/y.py\\nDA:1,1\\nend_of_record\\n";
+        let body = format!(
+            "[ \"$1\" = --version ] && exit 0\necho \"$*\" >>\"$KAPEL_TOOL_REPORT\"\n[ \"$1\" = run ] && : >\"$COVERAGE_FILE\"\n[ \"$1\" = lcov ] && [ -e \"$COVERAGE_FILE\" ] && printf '{lcov}' \"$PWD\" >\"$3\"\nexit 0"
+        );
+        let (code, out, report) = run_script(PYTHON_COVERAGE, "pycover", &body)?;
+        assert_eq!((code, out.as_str()), (0, "src/a.py:1\nsrc/a.py:5\nb.py:9\n"));
+        let calls: Vec<&str> = report.lines().collect();
+        assert_eq!(calls.len(), 2, "{report}");
+        assert_eq!(calls[0], "run --source=. -m pytest -q");
+        assert!(calls[1].starts_with("lcov -o "), "{report}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_coverage_gives_exit_69_and_the_report_line() -> Result<(), String> {
+        let (code, out, report) = run_script(PYTHON_COVERAGE, "nopycov", "exit 101")?;
+        assert_eq!(code, 69);
+        assert!(out.starts_with("note: "), "{out}");
+        assert_eq!(report, "missing-tool: coverage\n");
+        Ok(())
+    }
+
+    #[test]
+    fn python_candidates_list_each_swap_once_with_its_line() -> Result<(), String> {
+        let a = "x = a == b\\nif a < b and c:\\n    y = 1\\nz = \"==\"  # a != b\\nok = True\\nn = a + 1 - 2\\nf(x) -> int\\nif a != b or c <= d or e >= f or g > h:\\n    return False\\nm = a + b + c\\n";
+        let script = format!(
+            "mkdir -p src tests\nprintf '{a}' >src/a.py\nprintf 'x = a == b\\n' >tests/t.py\nprintf 'x = a == b\\n' >test_b.py\n{PYTHON_CANDIDATES}"
+        );
+        let (code, out, _) = run_script(&script, "pycand", "exit 0")?;
+        let want = "src/a.py:1:== -> !=\nsrc/a.py:2:< -> >=\nsrc/a.py:2:and -> or\nsrc/a.py:5:True -> False\nsrc/a.py:6:+ -> -\nsrc/a.py:6:- -> +\nsrc/a.py:8:!= -> ==\nsrc/a.py:8:<= -> >\nsrc/a.py:8:>= -> <\nsrc/a.py:8:> -> <=\nsrc/a.py:8:or -> and\nsrc/a.py:9:False -> True\nsrc/a.py:10:+ -> -\n";
+        assert_eq!((code, out.as_str()), (0, want));
+        Ok(())
+    }
+
+    #[test]
+    fn python_candidates_give_nothing_for_test_files_and_untouched_lines() -> Result<(), String> {
+        let script = format!(
+            "mkdir -p tests\nprintf 'x = a == b\\n' >tests/t.py\nprintf 'x = a == b\\n' >a_test.py\nprintf 'x = 1\\n' >c.py\n{PYTHON_CANDIDATES}"
+        );
+        assert_eq!(run_script(&script, "pynone", "exit 0")?.1, "");
+        Ok(())
+    }
+
     /// Runs the judge on one mutant; the fake cargo answers `--version` with 0 and `mutants` with `body`.
     fn judge(name: &str, body: &str) -> Result<(i32, String), String> {
         let fake = format!("[ \"$2\" = --version ] && exit 0\nprintf '%s\\n' \"$*\" >>\"$KAPEL_TOOL_REPORT\"\n{body}");
@@ -101,6 +171,35 @@ mod tests {
         let text = format!("{out}{report}");
         assert_eq!(code, 69);
         assert!(text.ends_with("missing-tool: cargo-mutants\n"), "{text}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_cargo_folder_gives_the_three_quoted_commands() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("kapel-defmut-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        std::fs::write(dir.join("Cargo.toml"), "").map_err(|x| x.to_string())?;
+        let found = default_mutants(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        let mutants = found.ok_or("no commands")?;
+        for (command, script) in [
+            (&mutants.coverage, RUST_COVERAGE),
+            (&mutants.candidates, RUST_CANDIDATES),
+            (&mutants.run, RUST_RUN),
+        ] {
+            assert_eq!(command, &format!("bash -c '{}'", script.replace('\'', "'\\''")));
+        }
+        assert_eq!(mutants.timeout, 1800);
+        Ok(())
+    }
+
+    #[test]
+    fn an_empty_folder_gives_none() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("kapel-defmut-none-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let found = default_mutants(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(found.is_none());
         Ok(())
     }
 }

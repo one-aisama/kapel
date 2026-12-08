@@ -22,7 +22,7 @@ const BUSY_WAIT_MS: u64 = 30 * 60 * 1000;
 
 /// Raises the notification of this failure of `step` of `subject`, unless the journal ever held it,
 /// answered or withdrawn since or not. `tail` must already be free of secrets. A busy run limiter is
-/// told only after [`BUSY_WAIT_MS`], once for each wait.
+/// told only after [`BUSY_WAIT_MS`], once for each wait. A red step of a unit raises nothing.
 pub(crate) fn tell(core: &mut Core, project: &str, subject: &str, step: &str, exit: Option<i32>, tail: &str) {
     let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     let now = u64::try_from(since.as_millis()).unwrap_or(u64::MAX);
@@ -33,7 +33,10 @@ pub(crate) fn tell(core: &mut Core, project: &str, subject: &str, step: &str, ex
 fn tell_at(core: &mut Core, (project, subject, step): (&str, &str, &str), exit: Option<i32>, tail: &str, now_ms: u64) {
     let red_at_0 = exit == Some(0) && crate::judgechecks::red_under_exit_0(tail);
     let ended = match outcome_of(exit) {
+        // A red step of a unit is a case of the center; only the Skeleton step is the owner's.
+        RunOutcome::Red if subject != "skeleton" => return,
         RunOutcome::Red => "Gate red",
+        _ if red_at_0 && subject != "skeleton" => return,
         _ if red_at_0 => "Gate red",
         _ => "Gate has no result",
     };
@@ -252,6 +255,27 @@ mod tests {
     }
 
     #[test]
+    fn a_red_unit_step_raises_nothing_but_the_owner_cases_do() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "owner-only")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let waiting = |core: &Core| waiting_from_events(core.events_after(0)).len();
+        tell(&mut core, "demo", "U-1", "test", Some(1), "boom");
+        assert_eq!(waiting(&core), 0);
+        tell(&mut core, "demo", "skeleton", "Skeleton", Some(1), "boom");
+        assert_eq!(waiting(&core), 1);
+        tell(
+            &mut core,
+            "demo",
+            "U-1",
+            "test",
+            None,
+            &format!("{NOT_STARTED}tool missing"),
+        );
+        assert_eq!(waiting(&core), 2);
+        Ok(())
+    }
+
+    #[test]
     fn two_red_ends_of_one_step_give_one_notification_with_the_tail() -> R {
         let dir = TestDir::new("kapel-gatenotice", "red")?;
         let pairs = vec![("api_key".to_owned(), "s3cr3t-value".to_owned())];
@@ -266,14 +290,20 @@ mod tests {
         let output = "first\n2\n3\n4\n5\n6\n7\n8\nkey s3cr3t-value\nlast\n";
         std::fs::write(dir.join(name), output)?;
         for commit in ["abc", "def"] {
-            tell_ends(&journal.sender(), ("U-1", commit), &dir, (&gate(Some(1)), &[]), false);
+            tell_ends(
+                &journal.sender(),
+                ("skeleton", commit),
+                &dir,
+                (&gate(Some(1)), &[]),
+                false,
+            );
             journal.record(&mut core, "demo");
         }
         let waiting = waiting_from_events(core.events_after(0));
         assert_eq!(waiting.len(), 1);
-        assert!(waiting[0].id.starts_with("gate/demo/U-1/test/"));
+        assert!(waiting[0].id.starts_with("gate/demo/skeleton/test/"));
         let title = &waiting[0].title;
-        assert!(title.starts_with("Gate red: U-1, step test\n3\n"), "{title}");
+        assert!(title.starts_with("Gate red: skeleton, step test\n3\n"), "{title}");
         assert!(title.contains("secret:api_key") && title.ends_with("\nlast"));
         assert!(!title.contains("s3cr3t-value"));
         Ok(())
@@ -294,7 +324,7 @@ mod tests {
             ("another error after 7s", 4),
             ("error in abc123 after 0.5s", 4),
         ] {
-            tell(&mut core, "demo", "U-1", "test", Some(1), output);
+            tell(&mut core, "demo", "skeleton", "test", Some(1), output);
             assert_eq!(waiting_from_events(core.events_after(0)).len(), told, "{output}");
         }
         Ok(())
@@ -306,7 +336,7 @@ mod tests {
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         for time in ["7s", "1234.567s"] {
             let output = format!("{}after {time}", "word ".repeat(200));
-            tell(&mut core, "demo", "U-1", "test", Some(1), &output);
+            tell(&mut core, "demo", "skeleton", "test", Some(1), &output);
         }
         assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
         Ok(())
@@ -472,15 +502,21 @@ mod tests {
         // First no output file at all, then a folder in its place.
         let mut stopped = gate(Some(1));
         stopped.steps.extend(Gate::planned(["later"]).steps);
-        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&stopped, &[]), false);
+        tell_ends(&journal.sender(), ("skeleton", "abc"), &dir, (&stopped, &[]), false);
         std::fs::create_dir_all(dir.join(".git").join("kapel-step-output-0"))?;
-        tell_ends(&journal.sender(), ("U-2", "abc"), &dir, (&gate(Some(1)), &[]), false);
+        tell_ends(
+            &journal.sender(),
+            ("skeleton", "def"),
+            &dir,
+            (&gate(Some(1)), &[]),
+            false,
+        );
         journal.record(&mut core, "demo");
         let waiting = waiting_from_events(core.events_after(0));
         let mut titles: Vec<&str> = waiting.iter().map(|item| item.title.as_str()).collect();
         titles.sort_unstable();
         let told = |unit| format!("Gate red: {unit}, step test\nthe output of the step could not be read");
-        assert_eq!(titles, [told("U-1"), told("U-2")]);
+        assert_eq!(titles, [told("skeleton")]);
         let events = core.events_after(0).iter().map(|recorded| recorded.event());
         assert_eq!(events.filter(|event| event.kind == "gate_step_output").count(), 2);
         Ok(())
@@ -491,7 +527,7 @@ mod tests {
         let dir = TestDir::new("kapel-gatenotice", "cleared")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         for unit in ["U-1", "U-2", "U-3", "skeleton"] {
-            tell(&mut core, "demo", unit, "test", Some(1), "boom");
+            tell(&mut core, "demo", unit, "test", None, "boom");
         }
         let mut green = crate::recover::program_event("demo", "gate_result", Some("U-1"));
         green.data = Some(serde_json::json!({"outcome": "green", "failed_steps": []}));
@@ -508,7 +544,7 @@ mod tests {
             assert_eq!(ids.len(), 2, "{ids:?}");
             assert!(ids[0].starts_with("gate/demo/U-2/") && ids[1].starts_with("gate/demo/skeleton/"));
         }
-        tell(&mut core, "demo", "U-1", "test", Some(1), "boom");
+        tell(&mut core, "demo", "U-1", "test", None, "boom");
         assert_eq!(waiting_from_events(core.events_after(0)).len(), 2);
         Ok(())
     }
@@ -518,7 +554,7 @@ mod tests {
         let dir = TestDir::new("kapel-gatenotice", "skeleton-done")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         for unit in ["U-2", "skeleton"] {
-            tell(&mut core, "demo", unit, "test", Some(1), "boom");
+            tell(&mut core, "demo", unit, "test", None, "boom");
         }
         let mut other = crate::recover::program_event("other", "project_step_done", None);
         other.data = Some(serde_json::json!({"step": "skeleton"}));

@@ -90,7 +90,7 @@ pub fn desk_alive(driver: &Driver) -> Box<dyn Alive + Send> {
     if !driver.places() {
         return Box::new(LocalAlive);
     }
-    let devices = driver.ssh_devices().to_vec();
+    let devices = driver.device_list();
     Box::new(FleetAlive {
         ssh: SshAlive { devices },
     })
@@ -145,6 +145,15 @@ esac"#;
         core.record(kapel_wire::device::device_event("device_added", &id, card))?;
         let mut alive = desk_alive(&build_driver(&mut core, options())?);
         assert!(alive.alive("local") && alive.alive("dev-a"));
+        // A device added to the driver's list after the desk was built is known to the desk's probe.
+        let driver = build_driver(&mut core, options())?;
+        let mut alive = desk_alive(&driver);
+        let mut late = driver.device_list().find("dev-a").ok_or("dev-a is not in the list")?;
+        late.id = kapel_device::DeviceId::new("late").map_err(|error| format!("{error:?}"))?;
+        assert!(alive.job("late").is_none());
+        driver.device_list().push(late);
+        assert!(alive.job("late").is_some());
+        let mut alive = desk_alive(&build_driver(&mut core, options())?);
         std::fs::write(stand.0.join("gone"), "")?;
         assert!(alive.alive("local") && !alive.alive("dev-a"));
         std::fs::remove_file(stand.0.join("gone"))?;

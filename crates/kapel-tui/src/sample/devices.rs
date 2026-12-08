@@ -142,6 +142,12 @@ impl DeviceSource for Sample {
         Ok(())
     }
 
+    fn admit_device(&mut self, device: &str, projects: &[String]) -> Result<(), Refusal> {
+        let found = self.devices.devices.iter_mut().find(|d| d.name == device);
+        found.ok_or(Refusal::NotFound)?.projects = projects.to_vec();
+        Ok(())
+    }
+
     /// The sample finds the same on every draft, with one program missing.
     fn check_device(&self, _draft: &DeviceDraft) -> Result<DeviceCheck, Refusal> {
         Ok(DeviceCheck {
@@ -224,6 +230,15 @@ mod tests {
         assert_eq!(sample.set_places("laptop-windows", 3), Ok(()));
         assert_eq!(sample.devices()[2].slots, Some(3));
         assert_eq!(sample.set_places("unknown", 3), Err(Refusal::NotFound));
+    }
+
+    #[test]
+    fn admit_stores_the_projects_of_a_device() {
+        let mut sample = Sample::default();
+        let projects = ["kapel".to_owned()];
+        assert_eq!(sample.admit_device("laptop-windows", &projects), Ok(()));
+        assert_eq!(sample.devices()[2].projects, projects);
+        assert_eq!(sample.admit_device("unknown", &projects), Err(Refusal::NotFound));
     }
 
     #[test]

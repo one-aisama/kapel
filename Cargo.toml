@@ -6,7 +6,7 @@ members = ["crates/*"]
 edition = "2024"
 authors = ["one.dyor"]
 rust-version = "1.95"
-license = "UNLICENSED"
+license = "MIT"
 publish = false
 
 # Mechanical code rules live here, not in text (frame 12: "from probabilistic to hard"); the gate runs clippy with
