@@ -21,16 +21,34 @@ pub const RUST_RUN: &str = include_str!("../../../templates/default-system/mutan
 /// The script that judges one Python mutant: non-zero when the tests caught it, 0 when it survived.
 pub const PYTHON_RUN: &str = include_str!("../../../templates/default-system/mutants/python_run.sh");
 
-/// The commands for a folder with a `Cargo.toml`, each running a shipped script through bash; `None` for any other folder.
+/// Whether the folder holds a Python manifest: `pyproject.toml`, `setup.py`, `setup.cfg` or a regular `requirements*.txt`.
+fn has_python_manifest(folder: &Path) -> bool {
+    let named = ["pyproject.toml", "setup.py", "setup.cfg"]
+        .iter()
+        .any(|x| folder.join(x).is_file());
+    named
+        || std::fs::read_dir(folder).is_ok_and(|entries| {
+            entries.flatten().any(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.starts_with("requirements") && name.ends_with(".txt") && e.path().is_file()
+            })
+        })
+}
+
+/// The commands for a folder with a `Cargo.toml`, or else with a Python manifest, each running a shipped script through bash; `None` for any other folder.
 pub fn default_mutants(folder: &Path) -> Option<Mutants> {
-    if !folder.join("Cargo.toml").is_file() {
+    let scripts = if folder.join("Cargo.toml").is_file() {
+        [RUST_COVERAGE, RUST_CANDIDATES, RUST_RUN]
+    } else if has_python_manifest(folder) {
+        [PYTHON_COVERAGE, PYTHON_CANDIDATES, PYTHON_RUN]
+    } else {
         return None;
-    }
+    };
     let command = |script: &str| format!("bash -c '{}'", script.replace('\'', "'\\''"));
     Some(Mutants {
-        coverage: command(RUST_COVERAGE),
-        candidates: command(RUST_CANDIDATES),
-        run: command(RUST_RUN),
+        coverage: command(scripts[0]),
+        candidates: command(scripts[1]),
+        run: command(scripts[2]),
         timeout: 1800,
     })
 }
@@ -252,6 +270,46 @@ mod tests {
             assert_eq!(command, &format!("bash -c '{}'", script.replace('\'', "'\\''")));
         }
         assert_eq!(mutants.timeout, 1800);
+        Ok(())
+    }
+
+    /// The default commands of a fresh folder holding the named files.
+    fn commands_for(name: &str, files: &[&str]) -> Result<Option<Mutants>, String> {
+        let dir = std::env::temp_dir().join(format!("kapel-defmut-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        for file in files {
+            std::fs::write(dir.join(file), "").map_err(|x| x.to_string())?;
+        }
+        let found = default_mutants(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(found)
+    }
+
+    #[test]
+    fn each_python_manifest_gives_the_python_commands() -> Result<(), String> {
+        for (i, file) in ["pyproject.toml", "setup.py", "setup.cfg", "requirements-dev.txt"]
+            .iter()
+            .enumerate()
+        {
+            let mutants = commands_for(&format!("py{i}"), &[file])?.ok_or("no commands")?;
+            assert_eq!(
+                mutants.coverage,
+                format!("bash -c '{}'", PYTHON_COVERAGE.replace('\'', "'\\''"))
+            );
+            assert_eq!(
+                mutants.candidates,
+                format!("bash -c '{}'", PYTHON_CANDIDATES.replace('\'', "'\\''"))
+            );
+            assert_eq!(mutants.run, format!("bash -c '{}'", PYTHON_RUN.replace('\'', "'\\''")));
+            assert_eq!(mutants.timeout, 1800);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_cargo_toml_beside_a_python_manifest_keeps_the_rust_commands() -> Result<(), String> {
+        let mutants = commands_for("both", &["Cargo.toml", "pyproject.toml"])?.ok_or("no commands")?;
+        assert_eq!(mutants.run, format!("bash -c '{}'", RUST_RUN.replace('\'', "'\\''")));
         Ok(())
     }
 
