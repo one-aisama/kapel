@@ -848,7 +848,13 @@ pub(crate) mod tests {
     #[test]
     fn the_merge_gate_is_green_with_only_known_failures_and_red_with_a_new_one() -> Outcome {
         let known = kapel_gate::knownred::KnownRed::from_names(&["a".to_owned()]);
-        for (failing, want) in [("a", RunOutcome::Green), ("a b", RunOutcome::Red)] {
+        // The last case answers the step after the excused one busy once: that is a wait, not a lost device.
+        let cases = [
+            ("a", RunOutcome::Green, false),
+            ("a b", RunOutcome::Red, false),
+            ("a", RunOutcome::Green, true),
+        ];
+        for (failing, want, busy) in cases {
             let temp = Temp::forked("known-red", "unit.rs")?;
             let ask = MergeAsk {
                 project: "demo".to_owned(),
@@ -872,11 +878,17 @@ pub(crate) mod tests {
             let step = |name: &str, run: &str| Step {
                 name: name.to_owned(),
                 run: run.to_owned(),
-                heavy: false,
+                heavy: true,
                 timeout_secs: 30,
             };
             let steps = vec![step("test", &script), step("after", "test -f unit.rs")];
-            let ran = spawn_merge(ask, steps, Limiter::default()).join();
+            let mut limiter = Limiter::default();
+            if busy {
+                let script = r#"n=$(cat "$0" 2>/dev/null || echo 0); echo $((n + 1)) > "$0"; [ "$n" = 1 ] && exit 78; exec "$@""#;
+                let mark = temp.0.join("asked").display().to_string();
+                limiter.prefix = ["bash", "-c", script, &mark].map(str::to_owned).to_vec();
+            }
+            let ran = spawn_merge(ask, steps, limiter).join();
             let Ok(Ran {
                 result: Ok(Checked::Merged { gate, .. }),
                 ..
@@ -888,57 +900,6 @@ pub(crate) mod tests {
             // The worktree is gone with its git file put back.
             assert!(!temp.0.join("merge").exists(), "{failing}");
         }
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_busy_step_after_an_excused_one_is_waited_for_in_the_merge_gate() -> Outcome {
-        let temp = Temp::forked("known-red-busy", "unit.rs")?;
-        let ask = MergeAsk {
-            project: "demo".to_owned(),
-            repo: temp.0.join("repo"),
-            folder: temp.0.join("merge"),
-            main_branch: "main".to_owned(),
-            env_version: "1".to_owned(),
-            unit: "U-1".to_owned(),
-            change: temp.git(&["rev-parse", "unit/U-1"])?,
-            code_map: None,
-            base: None,
-            prepared: Arc::default(),
-            suites: Suites::default(),
-            trailers: None,
-            from_journal: FromJournal {
-                known: Some(kapel_gate::knownred::KnownRed::from_names(&["a".to_owned()])),
-                ..FromJournal::default()
-            },
-        };
-        let step = |name: &str, run: &str| Step {
-            name: name.to_owned(),
-            run: run.to_owned(),
-            heavy: true,
-            timeout_secs: 30,
-        };
-        let steps = vec![
-            step("test", "echo 'test-outcome: a | fail'; exit 1"),
-            step("lint", "true"),
-        ];
-        // The second heavy run, the lint step after the excused test, is answered busy once.
-        let script =
-            r#"n=$(cat "$0" 2>/dev/null || echo 0); echo $((n + 1)) > "$0"; [ "$n" = 1 ] && exit 78; exec "$@""#;
-        let mark = temp.0.join("asked").display().to_string();
-        let prefix = ["bash", "-c", script, &mark].map(str::to_owned).to_vec();
-        let limiter = Limiter {
-            prefix,
-            ..Limiter::default()
-        };
-        let ran = spawn_merge(ask, steps, limiter)
-            .join()
-            .map_err(|_| "the merge thread panicked")?;
-        let Checked::Merged { gate, .. } = ran.result? else {
-            return Err("expected a merge".into());
-        };
-        assert_eq!(gate.outcome(), RunOutcome::Green);
         Ok(())
     }
 
