@@ -37043,3 +37043,15 @@ files = ["crates/kapel-runs/src/toolinstall.rs", "crates/kapel-runs/src/local.rs
 size = 100
 check = "cargo test -p kapel-runs toolinstall"
 what = """The hashed requirements file templates/default-system/tools/coverage-requirements.txt (as in the draft) is installed with hashes required into the project's own synced Python environment during prepare, so one interpreter holds coverage and the project's packages and tests (python -m coverage and python -m pytest work together); no separate venv for coverage and no PATH entry for it. An installer failure gives the missing-tool report line for coverage as bandit does. Tests: with the injected installer the hashed requirements are used against the project's environment; a failing installer is reported; a fake project environment holding a pytest module can import coverage afterwards. Review finding to fix: the install must really hold the environment lock while it runs: keep the opened lock file alive until the install command returns (do not let the File drop right after lock()), and prefer the deadline-bounded try_lock loop of pyuv claim to a blocking lock with no deadline. Test: while the injected runner runs, the lock file cannot be locked by another handle (try_lock fails), as the pyuv test does. Draft: the code of this part is on branch unit/U-3349 (`git show unit/U-3349:<path>`); take it and fix this finding."""
+
+# ---------- units added by a sub-center for item P-083: main red on Windows: the test a_register_against_a_running_core_is_recorded_once_and_the_project_is_served sent its command when the socket file existed but a keyed connect still failed on Windows, so the register ran locally; U-2776 brought the helper against_core
+
+[[unit]]
+id = "U-3353"
+item = "P-083"
+title = "against_core waits until the stand-in core accepts a keyed connection"
+deps = []
+files = ["crates/kapel/src/serve.rs"]
+size = 15
+check = "cargo test -p kapel --lib serve::tests"
+what = """In crates/kapel/src/serve.rs, test helper against_core: after the loop that waits for the socket file, wait (until the same deadline, pausing `every`) until kapel_core::channel::connect(&socket) succeeds, dropping that probe stream, and only then run command. On Windows the socket file exists before its access-key file is readable, so a command sent at once found no core and registered locally (the reply was the local card text instead of the running-core text). No product code changes; the existing tests that use against_core stay as they are."""
