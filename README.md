@@ -8,14 +8,15 @@ It is not an agent and not an environment: it has no harness of its own. Claude 
 
 ## Status
 
-Early. The core library crates exist: `kapel-model` (states and roles), `kapel-journal` (append-only event journal), `kapel-claude` (the Claude Code stream and session). There is no runnable application yet.
+In active development, not ready for use yet. The program `kapel` (a core and its terminal interface) builds and its tests pass on every merge, but the full path on a real project - from a new project through units, gates, review and merges to working commands - is still being checked end to end. Kapel is itself being built by the process it describes (see below).
 
 ## Layout
 
-- `crates/` - the Rust workspace (`kapel-model`, `kapel-journal`, `kapel-claude`, `kapel` — the program).
+- `crates/` - the Rust workspace: `kapel` (the program: core and command line), `kapel-tui` (terminal interface), and library crates for the plan, journal, gates, merges, runs, sessions, devices, projects, requirements, metrics and the Claude Code stream (each crate's `Cargo.toml` says what it holds).
 - `plan/plan.toml` - the build plan: items and units.
-- `docs/` - structure, requirements, notes on the Claude Code stream, the generated code map.
-- `tools/` - bootstrap tools (`bm`, `bmboot`, `req_check.py`) that play Kapel's roles until it exists.
+- `docs/` - structure, requirements and decisions, notes on the Claude Code stream, the generated code map.
+- `templates/` - the default work system and the code rules.
+- `tools/` - bootstrap tools (`bm`, `bmboot`, `req_check.py`) that play Kapel's roles until it builds itself.
 - `config/` - example local configuration.
 - `locales/` - translations.
 
@@ -57,4 +58,4 @@ Created by one.dyor.
 
 ## License
 
-Not chosen yet.
+MIT, see [LICENSE](LICENSE).
