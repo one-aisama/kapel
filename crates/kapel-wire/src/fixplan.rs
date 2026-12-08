@@ -44,7 +44,9 @@ pub fn with_fixes(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFi
             what.push_str(&format!("\nRed step {}: {}", step.name, step.run));
         }
         if !red.is_empty() {
-            what.push_str("\nThe fix must keep these steps green.");
+            what.push_str(
+                "\nRun these red steps first and read their output before changing code (the full-run results keep exit codes only, no output). The fix must keep these steps green.",
+            );
         }
         let title = format!("Fix: {}", old.title);
         let id = fix.to_string();
@@ -161,7 +163,9 @@ mod tests {
         let view = with_fixes(&plan()?, core.events_after(0), "kapel");
         let what = |id: &str| view.units.iter().find(|u| u.id == id).map(|u| u.what.clone());
         let rolled = "w The change of B was rolled back after a red full run: redo it without breaking that run.";
-        let with = format!("{rolled}\nRed step tests: cargo test\nThe fix must keep these steps green.");
+        let with = format!(
+            "{rolled}\nRed step tests: cargo test\nRun these red steps first and read their output before changing code (the full-run results keep exit codes only, no output). The fix must keep these steps green."
+        );
         assert_eq!(what("B-fix"), Some(with));
         let old = "w The change of C was rolled back after a red full run: redo it without breaking that run.";
         assert_eq!(what("C-fix").as_deref(), Some(old));

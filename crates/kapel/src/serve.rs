@@ -6,6 +6,7 @@ use crate::devbeat::{Alive, SshAlive};
 use crate::devcheck::check_local_device;
 use crate::devdesk::DeviceDesk;
 use crate::devjournal::record_local_check;
+use crate::devlist::DeviceList;
 use crate::devload::Meters;
 use crate::drive::{Driver, share_stops};
 use crate::feed::{FeedParts, LocalFeed};
@@ -343,7 +344,7 @@ fn with_device_desk(
     (sessions, packages): (Option<&str>, Option<FleetPackages>),
 ) -> Result<Driver, String> {
     let desk = DeviceDesk::open(core, name, alive).map_err(named("the device desk"))?;
-    let devices = driver.ssh_devices().to_vec();
+    let devices = DeviceList::from(driver.ssh_devices().to_vec());
     let check = || {
         Box::new(Rechecker {
             devices: devices.clone(),

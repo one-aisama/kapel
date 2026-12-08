@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::devcheck::check_local_device;
 use crate::devjournal::card_data;
+use crate::devlist::DeviceList;
 use crate::devreturn::{Recheck, RecheckJob};
 use crate::localconfig::{local_config_text, local_pin};
 use crate::remoteconnect::judge;
@@ -17,7 +18,8 @@ const STEP: Duration = Duration::from_secs(60);
 
 /// Checks the ssh devices of the local config and the local device again.
 pub struct Rechecker {
-    pub devices: Vec<SshDevice>,
+    /// Read at every check, so a device connected after the start is found.
+    pub devices: DeviceList,
     pub claude: String,
     pub project: String,
     /// The text of the local config: its pin judges a returned ssh device.
@@ -29,8 +31,8 @@ impl Recheck for Rechecker {
         if card.id.as_str() == "local" {
             return Some(self.local());
         }
-        let device = self.devices.iter().find(|device| device.id == card.id)?;
-        over_ssh(device, card, &self.config)
+        let device = self.devices.find(card.id.as_str())?;
+        over_ssh(&device, card, &self.config)
     }
 
     /// R-010: an ssh device is probed off the core's turn.
@@ -38,7 +40,7 @@ impl Recheck for Rechecker {
         if card.id.as_str() == "local" {
             return None;
         }
-        let device = self.devices.iter().find(|device| device.id == card.id)?.clone();
+        let device = self.devices.find(card.id.as_str())?;
         let (card, config) = (card.clone(), self.config.clone());
         Some(Box::new(move || over_ssh(&device, &card, &config)))
     }
@@ -102,7 +104,7 @@ esac"#;
 
     /// What the check of device `a` says over the stand-in ssh when its card records `memory` MiB and the local
     /// config starts with the lines `pin`.
-    fn recheck_with(name: &str, memory: u64, pin: &str) -> Option<Result<Value, String>> {
+    fn recheck_with(name: &str, memory: u64, pin: &str, late: bool) -> Option<Result<Value, String>> {
         let folder = std::env::temp_dir().join(format!("kapel-recheck-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let ssh = folder.join("ssh");
@@ -123,12 +125,21 @@ esac"#;
              [device.processor]\ncores = 4\nmodel = 'cpu-x'\n[device.programs]\n\
              claude = '2.1.0'\ngit = '1.0'\nbwrap = '1.0'\nsocat = '1.0'\n"
         );
+        let all = parse_ssh_devices(&config).unwrap();
+        let devices = if late {
+            DeviceList::default()
+        } else {
+            DeviceList::from(all.clone())
+        };
         let mut check = Rechecker {
-            devices: parse_ssh_devices(&config).unwrap(),
+            devices: devices.clone(),
             claude: "claude".to_string(),
             project: "p".to_string(),
             config,
         };
+        if late {
+            devices.push(all[0].clone());
+        }
         let said = check.recheck(&parse_devices(&card).unwrap()[0]);
         std::fs::remove_dir_all(&folder).unwrap();
         said
@@ -136,7 +147,7 @@ esac"#;
 
     #[test]
     fn a_device_that_reports_as_recorded_passes() {
-        let data = recheck_with("same", 8192, "").unwrap().unwrap();
+        let data = recheck_with("same", 8192, "", false).unwrap().unwrap();
         assert_eq!((&data["memory_mib"], &data["cores"]), (&8192.into(), &4.into()));
         assert_eq!(
             (&data["os"], &data["programs"]["claude"]),
@@ -146,13 +157,13 @@ esac"#;
 
     #[test]
     fn a_device_that_reports_less_memory_than_its_card_is_refused() {
-        let said = recheck_with("less", 16384, "");
+        let said = recheck_with("less", 16384, "", false);
         assert_eq!(said, Some(Err("memory_overstated".to_string())));
     }
 
     #[test]
     fn a_claude_equal_to_the_configured_pin_passes() {
-        let data = recheck_with("pinned", 8192, "claude_version = '2.1.0'")
+        let data = recheck_with("pinned", 8192, "claude_version = '2.1.0'", false)
             .unwrap()
             .unwrap();
         assert_eq!(data["programs"]["claude"], "2.1.0");
@@ -160,7 +171,13 @@ esac"#;
 
     #[test]
     fn a_claude_other_than_the_configured_pin_is_refused() {
-        let said = recheck_with("unpinned", 8192, "claude_version = '2.0.0'");
+        let said = recheck_with("unpinned", 8192, "claude_version = '2.0.0'", false);
         assert_eq!(said, Some(Err("claude_version_not_pinned".to_string())));
+    }
+
+    #[test]
+    fn a_device_pushed_after_the_start_is_rechecked() {
+        let data = recheck_with("late", 8192, "", true).unwrap().unwrap();
+        assert_eq!(data["memory_mib"], 8192);
     }
 }
