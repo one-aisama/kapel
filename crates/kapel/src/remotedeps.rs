@@ -224,7 +224,7 @@ mod tests {
         let tools = [
             (
                 "ssh",
-                "for last; do :; done\nPATH=\"$(dirname \"$0\")/bin:$PATH\" exec sh -c \"$last\"",
+                "for last; do :; done\nHOME=\"$(dirname \"$0\")\" PATH=\"$(dirname \"$0\")/bin:$PATH\" exec sh -c \"$last\"",
             ),
             (
                 "bin/uv",
