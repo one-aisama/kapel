@@ -36711,3 +36711,105 @@ files = ["crates/kapel-env/src/toolneed.rs", "crates/kapel/src/wire_toolmiss.rs"
 size = 50
 check = "cargo test -p kapel-env toolneed"
 what = """In kapel-env toolneed.rs tool_setting maps cargo-mutants and cargo-llvm-cov to the setting mutants, so a missing mutation tool is a missing-tool item like any other tool and its answer is switching the setting off. In wire_toolmiss.rs the notice for them names the tool and the setting. Tests that fail before the fix: tool_setting gives mutants for both names; the notice of one of them says which tool is missing."""
+
+# ---------- units added by a sub-center for item P-092: SC-150: planner gap on planning pass 10 point 3: Python and TypeScript mutation commands
+
+[[unit]]
+id = "U-3324"
+item = "P-092"
+title = "Mutation coverage script for Python in the default system"
+deps = ["U-3320"]
+files = ["templates/default-system/mutants/python_coverage.sh", "crates/kapel/src/defaultmutants.rs"]
+size = 80
+check = "cargo test -p kapel defaultmutants"
+what = """New template templates/default-system/mutants/python_coverage.sh, included and tested in defaultmutants.rs. It runs the project's tests under coverage.py (coverage run -m pytest) and prints one path:line per covered line of the project's own non-test .py files, paths relative to the folder (from coverage json or lcov output). A missing tool is noted, 'missing-tool: <name>' is appended to the file in KAPEL_TOOL_REPORT and the exit is 69, as the Rust scripts do. Check the tool's flags in its own help before writing the script. Tests with a fake tool on the path, as the Rust script tests do; each fails before the fix. Tool name: coverage."""
+
+[[unit]]
+id = "U-3325"
+item = "P-092"
+title = "Mutation candidates script for Python in the default system"
+deps = ["U-3324"]
+files = ["templates/default-system/mutants/python_candidates.sh", "crates/kapel/src/defaultmutants.rs"]
+size = 90
+check = "cargo test -p kapel defaultmutants"
+what = """New template templates/default-system/mutants/python_candidates.sh, included and tested in defaultmutants.rs. It prints one path:line:change per simple operator swap on a line of the project's own non-test .py files, no tool needed: == and !=, < and >=, > and <=, and and or, True and False, + and -; the change text names the swap (for example '== -> !='). Lines with comments or strings holding the operator are skipped when the operator is inside a quote. Tests: each swap listed once with its line; test files and untouched lines give nothing."""
+
+[[unit]]
+id = "U-3326"
+item = "P-092"
+title = "Mutation judge script for Python in the default system"
+deps = ["U-3325"]
+files = ["templates/default-system/mutants/python_run.sh", "crates/kapel/src/defaultmutants.rs"]
+size = 90
+check = "cargo test -p kapel defaultmutants"
+what = """New template templates/default-system/mutants/python_run.sh, included and tested in defaultmutants.rs. It applies the one mutant given in KAPEL_MUTANT_PATH, KAPEL_MUTANT_LINE and KAPEL_MUTANT_CHANGE (the first occurrence of the swap on that line), runs the project's tests (python -m pytest -x -q), restores the file whatever the result, and exits non-zero when the tests failed (killed) and 0 when they passed (survived). A missing tool is noted, 'missing-tool: <name>' is appended to the file in KAPEL_TOOL_REPORT and the exit is 69, as the Rust scripts do. Check the tool's flags in its own help before writing the script. Tests with a fake tool on the path, as the Rust script tests do; each fails before the fix. Tool name: pytest."""
+
+[[unit]]
+id = "U-3327"
+item = "P-092"
+title = "default_mutants gives the Python commands for a folder with a Python manifest"
+deps = ["U-3326", "U-3321"]
+files = ["crates/kapel/src/defaultmutants.rs"]
+size = 50
+check = "cargo test -p kapel defaultmutants"
+what = """In defaultmutants.rs default_mutants also gives the three Python commands (the shipped scripts run through bash, as for Rust, timeout 1800) for a folder with pyproject.toml, setup.py, setup.cfg or a regular requirements*.txt, and no Cargo.toml; a folder with a Cargo.toml keeps the Rust commands. Tests that fail before the fix: each manifest gives the commands; a Cargo.toml plus pyproject.toml folder gives the Rust ones; an empty folder gives None."""
+
+[[unit]]
+id = "U-3328"
+item = "P-092"
+title = "The Python mutation tools are installed by prepare and named in missing-tool items of the mutants setting"
+deps = ["U-3327", "U-3323"]
+files = ["crates/kapel-runs/src/toolinstall.rs", "crates/kapel-env/src/toolneed.rs", "templates/default-system/tools/coverage-requirements.txt"]
+size = 80
+check = "cargo test -p kapel-env toolneed"
+what = """The prepare step installs coverage (coverage.py) pinned by file hashes into the project store as it does bandit (toolinstall.rs, a requirements file under templates/default-system/tools), and toolneed.rs tool_setting maps coverage and pytest to the setting mutants. Tests that fail before the fix: the install runs with the injected installer and the hashed requirements; tool_setting gives mutants for both names."""
+
+[[unit]]
+id = "U-3329"
+item = "P-092"
+title = "Mutation coverage script for TypeScript in the default system"
+deps = ["U-3327"]
+files = ["templates/default-system/mutants/typescript_coverage.sh", "crates/kapel/src/defaultmutants.rs"]
+size = 80
+check = "cargo test -p kapel defaultmutants"
+what = """New template templates/default-system/mutants/typescript_coverage.sh, included and tested in defaultmutants.rs. It runs the project's tests under c8 (npx c8 with the lcov reporter, the project's own test script) and prints one path:line per covered line of the project's own non-test .ts, .tsx, .js and .jsx files, paths relative to the folder. A missing tool is noted, 'missing-tool: <name>' is appended to the file in KAPEL_TOOL_REPORT and the exit is 69, as the Rust scripts do. Check the tool's flags in its own help before writing the script. Tests with a fake tool on the path, as the Rust script tests do; each fails before the fix. Tool name: c8."""
+
+[[unit]]
+id = "U-3330"
+item = "P-092"
+title = "Mutation candidates script for TypeScript in the default system"
+deps = ["U-3329"]
+files = ["templates/default-system/mutants/typescript_candidates.sh", "crates/kapel/src/defaultmutants.rs"]
+size = 90
+check = "cargo test -p kapel defaultmutants"
+what = """New template templates/default-system/mutants/typescript_candidates.sh, included and tested in defaultmutants.rs. It prints one path:line:change per simple operator swap on a line of the project's own non-test .ts, .tsx, .js and .jsx files, no tool needed: === and !==, < and >=, > and <=, && and ||, true and false, + and -. Operators inside quotes are skipped. Tests: each swap listed once with its line; test files and untouched lines give nothing."""
+
+[[unit]]
+id = "U-3331"
+item = "P-092"
+title = "Mutation judge script for TypeScript in the default system"
+deps = ["U-3330"]
+files = ["templates/default-system/mutants/typescript_run.sh", "crates/kapel/src/defaultmutants.rs"]
+size = 90
+check = "cargo test -p kapel defaultmutants"
+what = """New template templates/default-system/mutants/typescript_run.sh, included and tested in defaultmutants.rs. It applies the one mutant given in KAPEL_MUTANT_PATH, KAPEL_MUTANT_LINE and KAPEL_MUTANT_CHANGE (the first occurrence of the swap on that line), runs the project's test script (npm test), restores the file whatever the result, and exits non-zero when the tests failed (killed) and 0 when they passed (survived). A missing tool is noted, 'missing-tool: <name>' is appended to the file in KAPEL_TOOL_REPORT and the exit is 69, as the Rust scripts do. Check the tool's flags in its own help before writing the script. Tests with a fake tool on the path, as the Rust script tests do; each fails before the fix. Tool name: npm."""
+
+[[unit]]
+id = "U-3332"
+item = "P-092"
+title = "default_mutants gives the TypeScript commands for a folder with package.json"
+deps = ["U-3331", "U-3327"]
+files = ["crates/kapel/src/defaultmutants.rs"]
+size = 50
+check = "cargo test -p kapel defaultmutants"
+what = """In defaultmutants.rs default_mutants also gives the three TypeScript commands (as for Rust, timeout 1800) for a folder with a package.json and no Cargo.toml and no Python manifest. Tests that fail before the fix: a package.json folder gives the commands; a folder with a Python manifest keeps the Python ones."""
+
+[[unit]]
+id = "U-3333"
+item = "P-092"
+title = "The TypeScript mutation tool is installed by prepare and named in missing-tool items of the mutants setting"
+deps = ["U-3332", "U-3328"]
+files = ["crates/kapel-runs/src/toolinstall.rs", "crates/kapel-env/src/toolneed.rs"]
+size = 80
+check = "cargo test -p kapel-env toolneed"
+what = """The prepare step installs c8 pinned into the project store by npm with an integrity-locked lock, as it does eslint (toolinstall.rs), and toolneed.rs tool_setting maps c8 to the setting mutants. Tests that fail before the fix: the install runs with the injected installer and the pinned lock; tool_setting gives mutants for c8."""
