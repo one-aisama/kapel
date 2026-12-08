@@ -37168,3 +37168,15 @@ files = ["crates/kapel/src/steprun.rs", "crates/kapel/src/newcomerssh.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """Where the template steps pull the device tree into the core folder (steprun.rs, with remotepull.rs) and where the core folder of an ssh-created project is seeded (newcomerssh.rs): when fetch_history gives a tip for the device folder, the core's main branch starts at that tip (the core folder's checkout is that commit) and the tree is not copied over it; with None the copy of the tree stays as now. Tests: an existing repository on a device keeps its commit ids in the core's main; a plain folder is copied as before. Write a test that fails before the change. Another sub-center changes newcomerssh.rs at the same time: keep the change small."""
+
+# ---------- cut of U-3333 by the center: review: the installed c8 was unreachable for the coverage script. U-3333 dropped; its draft is on unit/U-3333.
+
+[[unit]]
+id = "U-3364"
+item = "P-092"
+title = "The TypeScript mutation tool is installed by prepare and named in missing-tool items of the mutants setting"
+deps = ["U-3332", "U-3350"]
+files = ["crates/kapel-env/src/toolneed.rs", "crates/kapel-runs/src/toolinstall.rs", "crates/kapel/src/defaultmutants.rs", "templates/default-system/mutants/typescript_coverage.sh"]
+size = 100
+check = "cargo test -p kapel-env toolneed"
+what = """The prepare step installs c8 pinned into the project store by npm with an integrity-locked lock, as it does eslint (toolinstall.rs), and toolneed.rs tool_setting maps c8 to the setting mutants. Tests that fail before the fix: the install runs with the injected installer and the pinned lock; tool_setting gives mutants for c8. Review finding to fix: the shipped coverage script ran `npx --no-install c8`, which never finds a c8 that only sits on PATH (npx looks at the local package bins, node_modules/.bin and the prefix bin, not PATH), so the installed c8 was never used. Make templates/default-system/mutants/typescript_coverage.sh run c8 directly when `command -v c8` finds it and fall back to `npx --no-install c8` otherwise; correct the comment in local.rs that says npx finds it on PATH. Add a test in defaultmutants.rs where a c8 is on PATH, none is in node_modules/.bin, and the script still calls it. Draft: the code of this part is on branch unit/U-3333 (`git show unit/U-3333:<path>`); take it and fix this finding."""
