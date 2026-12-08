@@ -101,7 +101,7 @@ fn served(tag: &str) -> R<(Dir, Core, Driver)> {
         devices: devices.clone().into(),
     };
     let check = Rechecker {
-        devices,
+        devices: devices.into(),
         claude: "claude".into(),
         project: "sample".into(),
         config,
