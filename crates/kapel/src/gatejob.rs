@@ -1257,7 +1257,7 @@ mod tests {
                     other => journal.sender().send(other).map_err(|_| "no journal")?,
                 }
             }
-            assert_eq!(notes, [(check.to_owned(), note)]);
+            assert_eq!(notes, [(check.to_owned(), note.clone())]);
             // The owner hears of the red step alone, not of the steps after it.
             let mut core = kapel_core::core::Core::open(&temp.0.join(format!("{code}-{failing}.jsonl")))?;
             journal.record(&mut core, "demo");
@@ -1269,6 +1269,18 @@ mod tests {
                 .iter()
                 .any(|one| one.title.contains("exit 0, red: new failing test"));
             assert_eq!(said, code == 0 && exits == red, "{failing}, exit {code}");
+            // The journal tells the real exit 0 of such a step, with the text naming the test.
+            let ended = core
+                .events_after(0)
+                .iter()
+                .map(|one| one.event())
+                .find(|one| one.kind == "gate_step_output");
+            if code == 0 && exits == red {
+                let data = ended.and_then(|one| one.data.as_ref()).ok_or("no gate_step_output")?;
+                assert_eq!(data["exit"], 0, "{failing}");
+                let text = data["output"].as_str().unwrap_or_default();
+                assert!(text.contains(&note), "{text}");
+            }
         }
         Ok(())
     }

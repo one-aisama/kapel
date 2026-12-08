@@ -31,8 +31,10 @@ pub(crate) fn tell(core: &mut Core, project: &str, subject: &str, step: &str, ex
 
 /// [`tell`] at the time `now_ms`.
 fn tell_at(core: &mut Core, (project, subject, step): (&str, &str, &str), exit: Option<i32>, tail: &str, now_ms: u64) {
+    let red_at_0 = exit == Some(0) && crate::judgechecks::red_under_exit_0(tail);
     let ended = match outcome_of(exit) {
         RunOutcome::Red => "Gate red",
+        _ if red_at_0 => "Gate red",
         _ => "Gate has no result",
     };
     let mark = if exit.is_none() && is_busy(tail) {

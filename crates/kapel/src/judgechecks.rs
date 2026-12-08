@@ -75,6 +75,12 @@ pub(crate) fn fail_at(run: &mut GateRun, folder: &Path, at: usize) {
     run.limiter_busy = false;
 }
 
+/// Whether the last line of `tail` is the note of a step that exited 0 and was turned red (R-112).
+pub(crate) fn red_under_exit_0(tail: &str) -> bool {
+    let line = tail.lines().rev().find(|line| !line.trim().is_empty());
+    line.is_some_and(|line| line.contains(": exit 0, red: new failing test: "))
+}
+
 /// Adds the line `text` to the kept output at `path`; a step that left none gets one.
 pub(crate) fn add_line(path: &Path, text: &str) {
     use std::io::Write;
