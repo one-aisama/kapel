@@ -130,6 +130,7 @@ pub mod remotefiles;
 pub mod remotehandin;
 pub mod remoteharness;
 pub mod remotelaunch;
+pub mod remotelists;
 mod remoteprep;
 pub mod remotepull;
 pub mod remoteremove;
