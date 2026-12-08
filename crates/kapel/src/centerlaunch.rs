@@ -24,7 +24,7 @@ use kapel_sessions::{CodeTools, NewSession, Notes, Permissions, SessionRecord, S
 use kapel_sessions::{PermRule, PlanTools, SessionBrief, SessionExtras, brief_of, gift_args};
 use kapel_sessions::{center_rules, guard_main, start_center};
 use kapel_wire::centercase::{Case, CaseKind};
-use kapel_wire::centerfacts::case_prompt;
+use kapel_wire::centerfacts::{NO_SHELL, case_prompt};
 use kapel_wire::centerplan::with_cuts;
 use kapel_wire::rolemodel::system_role_models;
 use kapel_wire::systemgift::{started_version, system_gift};
@@ -116,6 +116,7 @@ pub fn launch_research(
     std::fs::create_dir_all(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
     let mut request = center_request(parts, events, number, &folder)?;
     request.session.started_by = Some(main);
+    let prompt = format!("{prompt}\n\n{NO_SHELL}");
     host_center(parts, events, request, "", prompt, None)
 }
 
@@ -491,6 +492,35 @@ roles.reviewer = { model = "model-b", effort = "high" }
         assert_eq!(record.started_by.as_deref(), Some("center-1"));
         assert_eq!(record.role, Role::Center);
         assert!(parts.units.join("research-1").is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn a_research_prompt_says_it_has_no_shell() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-researchshell-{}", std::process::id())));
+        drop(std::fs::remove_dir_all(&dir.0));
+        std::fs::create_dir_all(&dir.0)?;
+        let seen_file = dir.0.join("prompt.seen");
+        let script = format!("read\nread-note\tYou have no shell\t{}\n", seen_file.display());
+        let claude = install(&dir.0, "claude", &script)?;
+        let parts = CenterParts {
+            repo: dir.0.join("repo"),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(PROJECT)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
+            requirements: String::new(),
+            claude: claude.to_string_lossy().into_owned(),
+            host: Arc::new(Host::new()?),
+            pin: None,
+        };
+        launch_research(&parts, &[], "research-2".into(), "center-1".into(), "look".into())?;
+        let deadline = Instant::now() + LIMIT;
+        while !seen_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let seen = std::fs::read_to_string(&seen_file)?;
+        assert!(seen.contains(NO_SHELL), "{seen}");
+        assert!(seen.find("look") < seen.find(NO_SHELL), "{seen}");
         Ok(())
     }
 }
