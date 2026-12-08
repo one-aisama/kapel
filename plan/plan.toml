@@ -36949,3 +36949,15 @@ files = ["crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/centerco
 size = 60
 check = "cargo test -p kapel-wire centerapply"
 what = """The center-apply paths (centerapply.rs, centercompose.rs, centersafety.rs, centercutapply.rs, editfork.rs) call checkcmd::startable_in with the project's local folder instead of startable, so a relative check word such as ./gradlew is looked up in the project's folder; thread the folder (Option, None when the project has no local folder) through their entry points from the existing callers. Tests that fail before the fix: a center apply of a unit with check ./run_tests.sh is accepted when the file exists in the project folder, refused with 'no such file in the project' when it does not."""
+
+# ---------- units added by a sub-center for item P-081: center request: SC-164 note, fix unit text tells the executor to run the red steps first
+
+[[unit]]
+id = "U-3345"
+item = "P-081"
+title = "A fix unit tells its executor to run the red steps first"
+deps = []
+files = ["crates/kapel-wire/src/fixplan.rs"]
+size = 10
+check = "cargo test -p kapel-wire fixplan"
+what = """In kapel-wire fixplan.rs (line 47) the fix text ends with 'The fix must keep these steps green.'; extend it so the executor is told to run the named red steps first and read their output before changing code (full-run results keep exit codes only, no output). Update the test at fixplan.rs line 164 to expect the new text; it fails before the fix."""
