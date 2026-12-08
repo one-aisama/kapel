@@ -396,12 +396,7 @@ impl Pending {
         let steps = steps(ctx.system, unit, touched::applying(checks, self.paths(ctx.repo)));
         let steps = steps.into_iter().map(|(step, _)| step).collect();
         let (repo, commit) = (ctx.repo.to_path_buf(), self.commit.clone());
-        let from = quarantined(events, ctx.project);
-        let lint = from
-            .known
-            .as_ref()
-            .map(|_| (tracked_files(ctx.repo), self.paths(ctx.repo).map(<[String]>::to_vec)));
-        let judge = KnownJudge::of(from, lint);
+        let judge = self.judge(events, ctx);
         self.thread = Some(retryplace::spawn_retry_gate(
             remote,
             repo,
@@ -419,6 +414,16 @@ impl Pending {
         ));
         self.started = None;
         Ok(())
+    }
+
+    /// The known red judgment of the gate of this unit on a device, as the unit gate has it (R-112).
+    fn judge(&self, events: &[Recorded], ctx: &ReviewCtx) -> Option<KnownJudge> {
+        let from = quarantined(events, ctx.project);
+        let lint = from
+            .known
+            .as_ref()
+            .map(|_| (tracked_files(ctx.repo), self.paths(ctx.repo).map(<[String]>::to_vec)));
+        KnownJudge::of(from, lint)
     }
 
     /// The Gated signal once gate and answer are both there; an error ends the review without one.
@@ -538,7 +543,14 @@ impl Pending {
             let changed = self.paths(ctx.repo);
             let steps = |system| steps(system, unit, touched::applying(checks.clone(), changed));
             let required = required.systems();
-            if !others.ready(core, ctx, unit, &self.commit, required, ctx.system, &steps) {
+            let judge = self.judge(core.events_after(0), ctx);
+            if !others.ready(
+                core,
+                ctx,
+                (unit, &self.commit),
+                (required, ctx.system),
+                (&steps, judge.as_ref()),
+            ) {
                 return Ok(None);
             }
         }

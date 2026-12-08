@@ -20,6 +20,7 @@ use kapel_wire::systemgate::{record_system_mark, system_store};
 use kapel_word::{InboxItem, InboxKind};
 use serde_json::json;
 
+use crate::gatejudge::KnownJudge;
 use crate::recover::program_event;
 use crate::remoteclone::RemoteRepo;
 use crate::reviews::ReviewCtx;
@@ -28,6 +29,9 @@ use crate::systemwait::{ask_for_system, is_waiting, withdraw_system_wait};
 
 /// The journal kind of one more try of a gate with no result.
 const RETRIED: &str = "system_gate_retried";
+
+/// The steps of a system, each with its mark for Windows.
+type StepsOf<'a> = &'a dyn Fn(Os) -> Vec<(Step, bool)>;
 
 /// The gate of one system under one environment key.
 struct Gating {
@@ -76,24 +80,19 @@ impl OtherSystems {
     /// True once every required system but `local` has its mark of `commit` under the environment
     /// key `ctx.env_version`; until then it starts the missing gates, runs again those with no
     /// result while retries are left, records the others that ended,
-    /// and asks the owner for a device that is missing. `steps` gives the steps of a system.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the hand-in, the systems and the steps are all separate inputs"
-    )]
-    pub fn ready(
+    /// and asks the owner for a device that is missing. `steps` gives the steps of a system, and
+    /// `judge` excuses the known red of a step as the unit gate does (R-112).
+    pub(crate) fn ready(
         &mut self,
         core: &mut Core,
         ctx: &ReviewCtx,
-        unit: &str,
-        commit: &str,
-        required: &[Os],
-        local: Os,
-        steps: &dyn Fn(Os) -> Vec<(Step, bool)>,
+        (unit, commit): (&str, &str),
+        (required, local): (&[Os], Os),
+        (steps, judge): (StepsOf<'_>, Option<&KnownJudge>),
     ) -> bool {
         let mut all = true;
         for &system in required.iter().filter(|&&system| system != local) {
-            match self.collect(core, ctx, (unit, commit), system, steps) {
+            match self.collect(core, ctx, (unit, commit), system, (steps, judge)) {
                 Ok(marked) => all &= marked,
                 Err(error) => {
                     eprintln!("kapel: no gate mark of another system for unit {unit:?}: {error}");
@@ -111,7 +110,7 @@ impl OtherSystems {
         ctx: &ReviewCtx,
         (unit, commit): (&str, &str),
         system: Os,
-        steps: &dyn Fn(Os) -> Vec<(Step, bool)>,
+        (steps, judge): (StepsOf<'_>, Option<&KnownJudge>),
     ) -> Result<bool, CoreError> {
         // Ahead of the stored mark: the step may be added while the refused commit is still handed in.
         let refusal = refusal_id(ctx.project, unit, system);
@@ -160,7 +159,7 @@ impl OtherSystems {
         };
         withdraw_system_wait(core, ctx.project, unit, system)?;
         let (repo, commit) = (ctx.repo.to_path_buf(), commit.to_owned());
-        let thread = spawn_system_gate(remote, repo, unit.to_owned(), commit, planned);
+        let thread = spawn_system_gate(remote, repo, unit.to_owned(), commit, planned, judge.cloned());
         gates.push(Gating {
             system,
             fingerprint,
@@ -333,14 +332,32 @@ mod tests {
             }
             if lost {
                 core.fail_journal_for_tests("disk full");
-                others.ready(&mut core, &ctx, "U-1", &commit, &required, Os::Windows, &steps);
+                others.ready(
+                    &mut core,
+                    &ctx,
+                    ("U-1", &commit),
+                    (&required, Os::Windows),
+                    (&steps, None),
+                );
                 core.retry_journal()?;
                 assert!(!marked(&core), "{run}");
             }
-            others.ready(&mut core, &ctx, "U-1", &commit, &required, Os::Windows, &steps);
+            others.ready(
+                &mut core,
+                &ctx,
+                ("U-1", &commit),
+                (&required, Os::Windows),
+                (&steps, None),
+            );
             assert!(started.elapsed() < Duration::from_secs(60), "no mark");
         }
-        let ready = others.ready(&mut core, &ctx, "U-1", &commit, &required, Os::Windows, &steps);
+        let ready = others.ready(
+            &mut core,
+            &ctx,
+            ("U-1", &commit),
+            (&required, Os::Windows),
+            (&steps, None),
+        );
         assert_eq!(ready, expected != RunOutcome::NoResult, "{run}");
         assert_eq!(spawned.get(), runs, "{run}");
         let events = core.events_after(0).iter().map(|recorded| recorded.event());
@@ -376,9 +393,13 @@ mod tests {
             system: Os::Linux,
         };
         for _ in 0..3 {
-            let ready = others.ready(&mut core, &ctx, "U-1", &commit, &[Os::Windows], Os::Linux, &|_| {
-                Vec::new()
-            });
+            let ready = others.ready(
+                &mut core,
+                &ctx,
+                ("U-1", &commit),
+                (&[Os::Windows], Os::Linux),
+                (&|_| Vec::new(), None),
+            );
             assert!(ready);
         }
         let mut events = core.events_after(0).iter().map(Recorded::event);
@@ -419,7 +440,13 @@ mod tests {
             vec![(step, false)]
         };
         for commit in ["abc", "abc", "def", "def"] {
-            assert!(others.ready(&mut core, &ctx, "U-1", commit, &[Os::Linux], Os::Windows, &none));
+            assert!(others.ready(
+                &mut core,
+                &ctx,
+                ("U-1", commit),
+                (&[Os::Linux], Os::Windows),
+                (&none, None)
+            ));
         }
         let count = |core: &Core, kind: &str| core.events_after(0).iter().filter(|r| r.event().kind == kind).count();
         let events = core.events_after(0).iter().map(Recorded::event);
@@ -432,7 +459,13 @@ mod tests {
         assert_eq!(count(&core, "inbox_item_withdrawn"), 0);
         // The step is added while the refused commit keeps its mark, then more passes follow.
         for _ in 0..2 {
-            assert!(others.ready(&mut core, &ctx, "U-1", "def", &[Os::Linux], Os::Windows, &step));
+            assert!(others.ready(
+                &mut core,
+                &ctx,
+                ("U-1", "def"),
+                (&[Os::Linux], Os::Windows),
+                (&step, None)
+            ));
         }
         assert_eq!(count(&core, "inbox_item_withdrawn"), 1);
         assert!(!is_waiting(&core, &refusal_id("proj-a", "U-1", Os::Linux)));
@@ -466,13 +499,73 @@ mod tests {
             vec![(step, false)]
         };
         let started = Instant::now();
-        while !others.ready(&mut core, &ctx, "U-1", &commit, &[Os::Linux], Os::Windows, &steps) {
+        while !others.ready(
+            &mut core,
+            &ctx,
+            ("U-1", &commit),
+            (&[Os::Linux], Os::Windows),
+            (&steps, None),
+        ) {
             assert!(started.elapsed() < Duration::from_secs(60), "no green mark");
             std::thread::sleep(Duration::from_millis(20));
         }
         let events = core.events_after(0).iter().map(Recorded::event);
         let retried: Vec<_> = events.filter(|e| e.kind == RETRIED).map(|e| e.data.clone()).collect();
         assert_eq!(retried, [Some(json!({"system": "linux", "try": 1, "device": "dev-b"}))]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_gate_of_another_system_is_judged_by_the_known_red() -> Result<(), Box<dyn std::error::Error>> {
+        let known = KnownJudge {
+            known: Some(kapel_gate::knownred::KnownRed::from_names(&["a".to_owned()])),
+            ..KnownJudge::default()
+        };
+        for (number, (judge, want)) in [(Some(known), RunOutcome::Green), (None, RunOutcome::Red)]
+            .into_iter()
+            .enumerate()
+        {
+            let fixture = Fixture::new(&format!("othersystems-judged-{number}"), LOCAL_SH);
+            let (commit, repo) = (fixture.commit(), fixture.0.join("repo"));
+            let mut core = Core::open(&fixture.0.join("j.jsonl"))?;
+            let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
+            let mut others = OtherSystems::new(fleet);
+            let ctx = ReviewCtx {
+                repo: &repo,
+                project: "proj-a",
+                env_version: "env-1",
+                system: Os::Windows,
+            };
+            let steps = |_| {
+                let run = "echo 'test-outcome: a | fail'; false".into();
+                let step = Step {
+                    name: "test".into(),
+                    run,
+                    heavy: false,
+                    timeout_secs: 60,
+                };
+                vec![(step, false)]
+            };
+            let started = Instant::now();
+            let required = ([Os::Linux].as_slice(), Os::Windows);
+            while !others.ready(&mut core, &ctx, ("U-1", &commit), required, (&steps, judge.as_ref())) {
+                if core
+                    .events_after(0)
+                    .iter()
+                    .any(|r| r.event().kind == "system_gate_result")
+                {
+                    break;
+                }
+                assert!(started.elapsed() < Duration::from_secs(60), "no mark");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let store = system_store(core.events_after(0))?;
+            let fingerprint = Fingerprint::of(&commit, "env-1");
+            let RunDecision::Reuse(mark) = store.decide(Os::Linux, &fingerprint) else {
+                return Err("no mark".into());
+            };
+            assert_eq!(mark.outcome(), want, "{number}");
+        }
         Ok(())
     }
 

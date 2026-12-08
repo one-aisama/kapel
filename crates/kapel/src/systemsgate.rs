@@ -52,14 +52,16 @@ pub fn steps_for(
 }
 
 /// Runs [`system_gate`] in a thread of its own.
-pub fn spawn_system_gate(
+pub(crate) fn spawn_system_gate(
     remote: Arc<RemoteRepo>,
     repo: PathBuf,
     unit: String,
     commit: String,
     steps: Vec<(Step, bool)>,
+    judge: Option<KnownJudge>,
 ) -> JoinHandle<Gate> {
-    std::thread::spawn(move || system_gate(&remote, &repo, &unit, &commit, &steps, (&AtomicBool::default(), None)).0)
+    let cancel = AtomicBool::default();
+    std::thread::spawn(move || system_gate(&remote, &repo, &unit, &commit, &steps, (&cancel, judge.as_ref())).0)
 }
 
 /// Runs [`remote_gate`] on a new folder of the device at exactly `commit`, never the folder of the
@@ -172,6 +174,7 @@ mod tests {
                 "U-1".into(),
                 commit.clone(),
                 vec![(step, false)],
+                None,
             );
             let gate = thread.join().map_err(|_| "the gate thread failed")?;
             assert_eq!(gate.outcome(), expected, "{run}");
