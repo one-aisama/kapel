@@ -89,6 +89,10 @@ if [ -n "$(find . -name setup.py -type f -not -path '*/target/*' -not -path '*/.
   [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse-dependencies" >>"$KAPEL_TOOL_REPORT"
   exit 69
 fi
+unread_result() {
+  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse-dependencies" >>"$KAPEL_TOOL_REPORT"
+  exit 69
+}
 if [ -z "$(find . \( -name Cargo.lock -o -name uv.lock -o -name package-lock.json -o -name 'requirements*.txt' \) -type f -not -path '*/target/*' -not -path '*/.git/*')" ]; then
   manifests=0
   unchecked=''
@@ -99,12 +103,20 @@ if [ -z "$(find . \( -name Cargo.lock -o -name uv.lock -o -name package-lock.jso
   [ "$manifests" -gt 0 ] || nothing_to_analyse
   unchecked=$(printf '%s' "$unchecked" | sed '/^$/d' | sort -u | paste -sd ' ' -)
   if [ -n "$unchecked" ]; then
-    echo "note: 0 packages checked: no lock file, unchecked: $unchecked"
+    echo "note: 0 packages checked: no lock file prepared, unchecked: $unchecked"
+    unread_result
   else
     echo "note: 0 packages checked: no third-party dependency in $manifests manifest(s)"
   fi
   exit 0
 fi
+# A lock file git does not track was resolved by the gate prepare: it is judged like any other.
+while IFS= read -r -d '' file; do
+  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || break
+  git ls-files --error-unmatch -- "$file" >/dev/null 2>&1 && continue
+  echo 'note: unlocked: versions as prepared by the gate'
+  break
+done < <(find . \( -name Cargo.lock -o -name uv.lock -o -name package-lock.json \) -type f -not -path '*/target/*' -not -path '*/.git/*' -not -path '*/node_modules/*' -print0 | sort -z)
 # Only lock files of version 2 or 3, written line by line, list the node_modules entries: the others cannot be read.
 unread=0
 while IFS= read -r -d '' file; do
@@ -112,10 +124,6 @@ while IFS= read -r -d '' file; do
   echo "note: $file has no list of node_modules entries, its packages were not checked"
   unread=1
 done < <(find . -name package-lock.json -type f -not -path '*/target/*' -not -path '*/.git/*' -print0 | sort -z)
-unread_result() {
-  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse-dependencies" >>"$KAPEL_TOOL_REPORT"
-  exit 69
-}
 if [ -z "$list" ]; then
   while IFS= read -r -d '' file; do
     [ -f "$file" ] || continue

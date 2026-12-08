@@ -545,6 +545,12 @@ mod tests {
         "note: ./package-lock.json has no list of node_modules entries, its packages were not checked\n";
 
     #[cfg(unix)]
+    const MISSING: &str = "missing-tool: nothing-to-analyse-dependencies\n";
+
+    #[cfg(unix)]
+    const UNLOCKED: &str = "note: unlocked: versions as prepared by the gate\n";
+
+    #[cfg(unix)]
     fn audit(name: &str, file: &str, content: &str, list: Option<&str>, level: &str) -> Result<(i32, String), String> {
         use std::process::Command;
         let dir = std::env::temp_dir().join(format!("kapel-audit-{}-{name}", std::process::id()));
@@ -552,6 +558,13 @@ mod tests {
         let script = dir.join("check.sh");
         std::fs::write(&script, CHECKS[2].3).map_err(|x| x.to_string())?;
         std::fs::write(dir.join(file), content).map_err(|x| x.to_string())?;
+        if name.starts_with("git") {
+            let git = |args: &[&str]| Command::new("git").args(args).current_dir(&dir).output();
+            git(&["init", "-q"]).map_err(|x| x.to_string())?;
+            if name == "git-kept" {
+                git(&["add", file]).map_err(|x| x.to_string())?;
+            }
+        }
         if name.starts_with("beside") {
             std::fs::write(dir.join("setup.py"), "raise SystemExit(1)\n").map_err(|x| x.to_string())?;
         }
@@ -655,6 +668,13 @@ mod tests {
         std::fs::write(&script, CHECKS[4].3).map_err(|x| x.to_string())?;
         let lock = "[[package]]\nname = \"old\"\nversion = \"1.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"fresh\"\nversion = \"2.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"gone\"\nversion = \"3.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"mine\"\nversion = \"0.1.0\"\n";
         std::fs::write(dir.join("Cargo.lock"), lock).map_err(|x| x.to_string())?;
+        if name.starts_with("git") {
+            let git = |args: &[&str]| Command::new("git").args(args).current_dir(&dir).output();
+            git(&["init", "-q"]).map_err(|x| x.to_string())?;
+            if name == "git-kept" {
+                git(&["add", "Cargo.lock"]).map_err(|x| x.to_string())?;
+            }
+        }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|x| x.to_string())?
@@ -785,6 +805,33 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_lock_git_does_not_track_is_judged_and_says_it_was_prepared_by_the_gate() -> Result<(), String> {
+        let lock = "[[package]]\nname = \"tiny\"\nversion = \"0.2.0\"\nsource = \"registry+x\"\n";
+        let list = Some("tiny|0.2.0|high|TEST-1\n");
+        let (code, out) = audit("git-new", "Cargo.lock", lock, list, "high")?;
+        let finding = "finding: ./Cargo.lock:2 | tiny 0.2.0 is in advisory TEST-1\n";
+        assert_eq!((code, out), (1, format!("{UNLOCKED}{finding}")));
+        let (code, out) = audit("git-kept", "Cargo.lock", lock, list, "high")?;
+        assert_eq!((code, out.as_str()), (1, finding));
+        let (code, out) = audit("git-clean", "Cargo.lock", lock, Some(""), "high")?;
+        assert_eq!((code, out), (0, format!("{UNLOCKED}note: 1 packages checked\n")));
+        let (code, out) = age("git-new", Some("x"), None)?;
+        assert_eq!(code, 1);
+        assert!(
+            out.starts_with(UNLOCKED) && out.contains("fresh 2.0.0 is newer"),
+            "{out}"
+        );
+        let (code, out) = age("git-kept", Some("x"), None)?;
+        assert_eq!(code, 1);
+        assert!(
+            !out.contains("unlocked") && out.contains("fresh 2.0.0 is newer"),
+            "{out}"
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_dependency_check_with_nothing_to_read_gives_no_result_and_says_why() -> Result<(), String> {
         let note = "note: nothing to analyse: no Cargo.lock, uv.lock, package-lock.json or requirements*.txt";
         let nothing = (69, format!("{note}\nmissing-tool: nothing-to-analyse-dependencies\n"));
@@ -829,20 +876,20 @@ mod tests {
                 "a",
             ),
         ] {
-            let want = format!("note: 0 packages checked: no lock file, unchecked: {names}\n");
-            assert_eq!(audit(name, file, text, None, "high")?, (0, want), "{name}");
+            let want = format!("note: 0 packages checked: no lock file prepared, unchecked: {names}\n{MISSING}");
+            assert_eq!(audit(name, file, text, None, "high")?, (69, want), "{name}");
         }
-        let want = "note: 0 packages checked: no lock file, unchecked: pytest\n";
-        assert_eq!(age("manifest", Some("<manifest>"), None)?, (0, want.to_string()));
+        let want = format!("note: 0 packages checked: no lock file prepared, unchecked: pytest\n{MISSING}");
+        assert_eq!(age("manifest", Some("<manifest>"), None)?, (69, want));
         let only = "note: dependencies declared only in setup.py\nmissing-tool: nothing-to-analyse-dependencies\n";
         let only = (69, only.to_string());
         assert_eq!(audit("setup-py", "setup.py", "x\n", None, "high")?, only);
         assert_eq!(age("setup-py", Some("<setup>"), None)?, only);
-        let want = "note: 0 packages checked: no lock file, unchecked: flask uvicorn\n";
-        assert_eq!(age("setup-cfg", Some("<setup-cfg>"), None)?, (0, want.to_string()));
+        let want = format!("note: 0 packages checked: no lock file prepared, unchecked: flask uvicorn\n{MISSING}");
+        assert_eq!(age("setup-cfg", Some("<setup-cfg>"), None)?, (69, want));
         let inline = "[options]\ninstall_requires = requests==2\n";
-        let want = "note: 0 packages checked: no lock file, unchecked: requests\n";
-        assert_eq!(audit("cfg", "setup.cfg", inline, None, "high")?, (0, want.to_string()));
+        let want = format!("note: 0 packages checked: no lock file prepared, unchecked: requests\n{MISSING}");
+        assert_eq!(audit("cfg", "setup.cfg", inline, None, "high")?, (69, want));
         for (name, file, text) in [
             (
                 "beside-build",
