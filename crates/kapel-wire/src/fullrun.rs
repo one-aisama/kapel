@@ -310,7 +310,10 @@ mod tests {
         record(&mut core, "unit_rolled_back", Some("U-2"), json!({"snapshot": null}))?;
         record(&mut core, "fix_unit_needed", Some("U-2"), json!({"fix": "U-2-fix"}))?;
         let events = core.events_after(0);
-        assert_eq!(red_steps_of_fix(events, "kapel", "U-1-fix"), [step.clone()]);
+        assert_eq!(
+            red_steps_of_fix(events, "kapel", "U-1-fix"),
+            std::slice::from_ref(&step)
+        );
         assert_eq!(red_steps_of_fix(events, "kapel", "U-1-fix-b"), [step]);
         assert!(red_steps_of_fix(events, "kapel", "U-1-fixes").is_empty());
         assert!(red_steps_of_fix(events, "kapel", "U-9-fix").is_empty());
