@@ -194,8 +194,8 @@ pub(crate) fn tell(
 /// Sends the end of the output of each step of `gate` that ended red or with no result, kept in the
 /// clone `folder`; a step that did not start has the text of the limiter in place of the output, and
 /// one whose kept output is no regular file that can be read has [`UNREADABLE`], unless the gate was
-/// `cancelled` and the step has no result. A step with no
-/// result and no output after the first one that is not green is taken as never run and not sent.
+/// `cancelled` and the step has no result. A step with no result and no output after the first one
+/// that is not green is taken as never run and not sent.
 pub(crate) fn tell_ends(
     to: &Sender<Told>,
     (unit, commit): (&str, &str),
