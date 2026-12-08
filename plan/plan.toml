@@ -36898,3 +36898,32 @@ files = ["crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/mergeapply.rs"
 size = 20
 check = "cargo test -p kapel-wire"
 what = """Give-out refuses a check whose first word is not a program on the device (U-3314), and on Windows `true` is not one, so the tests that give out a unit from a fixture plan or a fixture cut fail there. In the test fixtures of kapel-wire (gated, mergeapply, batchstart, handin, outcomeview) and of the kapel crate (drive), replace the check `true` of the units given out by `cargo test`, a program on both systems; the checks are never run by these tests. Change nothing else, and do not touch the checkcmd tests."""
+
+# Item added by a sub-center for the center: SC-166: the owner's no reaches the work
+[[item]]
+id = "P-105"
+title = "The owner's no on a retelling, a step item or a release carries his reason to the work"
+parent = ["R-023", "R-026", "R-081"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-105: SC-166: the owner's no reaches the work
+
+[[unit]]
+id = "U-3341"
+item = "P-105"
+title = "View step: a no on the retelling is told to the creation session and the retelling is not asked again"
+deps = []
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/stepkeeper.rs"]
+size = 90
+check = "cargo test -p kapel wire_steps"
+what = """R-023, R-026. Today waits_for_word (crates/kapel/src/wire_steps.rs) judges the View step with a yes appended, so after the owner's no the step still waits and stepkeeper raises a new item for the same target. Add a helper in wire_steps.rs that finds the latest View word of the project on the current retelling target (Retelling::target) and returns its reason when its verdict is No. In record_step_journaled the ViewConfirmation branch returns Err("step <label> refused: the owner said no to this retelling: <reason>. Ask the owner what is wrong, then write a changed .kapel/template/retelling.toml") before recording when that helper says no; in waits_for_word the ViewConfirmation branch returns None in that case. A changed retelling has a new target and is asked as before. Tests, failing before: (a) in wire_steps.rs tests, after a View no with reason on the target waits_for_word gives None and record_step gives the error text above with the reason; after the retelling text changes (new target) waits_for_word gives the target again; (b) a stepkeeper.rs test: after the item is raised and the owner's no is journaled, a further turn raises no second item (count of inbox_item_added stays 1) and the attempt is Refused. Update the existing test view_and_stack_need_the_owner_word_from_the_journal: for the View step a no no longer fails with CheckFailed but with the refusal text."""
+
+[[unit]]
+id = "U-3342"
+item = "P-105"
+title = "Notifications: a no on a template-step item or a release asks for the owner's reason"
+deps = []
+files = ["crates/kapel-tui/src/pages/notices.rs", "crates/kapel-tui/src/live/notices.rs", "crates/kapel-tui/src/data/notices.rs"]
+size = 100
+check = "cargo test -p kapel-tui notices"
+what = """R-081, R-026. Today '2 No' on a step item sends Choice{index 1, text "No"} (recorded as No reason "No") and 'n' on a release sends No{reason "no"}. In crates/kapel-tui/src/pages/notices.rs add a helper reason_option(&Notice) -> Option<usize>: the index of the option that needs a reason: SWITCH_OFF for an item whose id starts with inbox/tool/ (as today), the option labelled No for an item whose id starts with step/, option 1 (the n key) for NoticeKind::Release. The key handler opens the reason entry (Edit kind Remark, label notices.reason_entry, win.open = the id) when the chosen option is that option, and commit_edit sends the typed reason through answer_with_reason using the same helper; a blank reason sends nothing and the item stays open. In crates/kapel-tui/src/live/notices.rs answer_with_reason looks the item up: for an item answered by digit it sends Reply::Choice{index, text: reason} as today (the pages layer records a Choice index 1 on a step item as No with that reason); for a release or other yes/no item it sends Reply::No{reason}. crates/kapel-tui/src/data/notices.rs only needs the doc of answer_with_reason updated if its meaning changes. Tests, failing before, in live/notices.rs tests next to switching_a_check_off_asks_the_reason: a step/ item '2' opens the entry, blank sends nothing, a typed reason sends Choice{index 1, text reason}; a release 'n' opens the entry, blank sends nothing, a typed reason sends No{reason}; a step item '1' (Yes) still sends at once."""
