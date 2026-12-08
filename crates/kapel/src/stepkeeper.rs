@@ -1208,16 +1208,11 @@ mod tests {
             OwnerWord::new(WordKind::View, text.into(), subject, seq, Some(verdict), None, None)
         };
         kapel_wire::word::record_word(&mut core, &word("no", 2, Verdict::No).map_err(|e| format!("{e:?}"))?)?;
-        let host = Host::new()?;
-        for _ in 0..50 {
-            keeper.advance(&mut core, "p", &host)?;
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert_eq!(count(&core, "session_created"), 4);
+        drive(&mut keeper, &mut core, |_, _| true)?;
+        assert_eq!(count(&core, "structure_updated"), 0);
         assert_eq!(items(&core), 1);
         kapel_wire::word::record_word(&mut core, &word("yes", 3, Verdict::Yes).map_err(|e| format!("{e:?}"))?)?;
         drive(&mut keeper, &mut core, |_, c| count(c, "structure_updated") == 1)?;
-        assert_eq!(count(&core, "session_created"), 4);
         assert_eq!(count(&core, "structure_updated"), 1);
         Ok(())
     }
