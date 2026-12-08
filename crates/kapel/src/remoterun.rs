@@ -85,14 +85,20 @@ fn run_step_noting(remote: &RemoteRepo, folder: &str, step: &Step, missing: &mut
 /// cannot be read.
 fn read_back(remote: &RemoteRepo, report: &str) -> Vec<String> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let script = format!("head -c {REPORT_BYTES} -- {report} 2>/dev/null");
+    // Only a plain file: the step could have put a link or a pipe there.
+    let script = format!(
+        "test -f {report} && test ! -L {report} && head -c {REPORT_BYTES} -- {report} 2>/dev/null; rm -f {report}"
+    );
     let limit = Duration::from_secs(SHORT_SECS);
     let Ok(done) = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit) else {
         return Vec::new();
     };
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
     let local = std::env::temp_dir().join(format!("kapel-report-{}-{number}", std::process::id()));
-    let names = std::fs::write(&local, done.stdout).map(|()| read_report(&local));
+    let written = std::fs::OpenOptions::new().write(true).create_new(true).open(&local);
+    let names = written
+        .and_then(|mut file| std::io::Write::write_all(&mut file, &done.stdout))
+        .map(|()| read_report(&local));
     drop(std::fs::remove_file(&local));
     names.unwrap_or_default()
 }
@@ -490,6 +496,25 @@ mod tests {
         let (_, none) = remote_gate(
             &remote(&dir, "/home/u", &probe("true")),
             folder,
+            &steps,
+            &AtomicBool::default(),
+        );
+        assert!(none.is_empty(), "{none:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_report_that_is_a_link_or_not_a_plain_file_gives_no_names() {
+        let dir = temp("link");
+        let probe = format!(
+            "case \"$last\" in *mkdir*) exit 0;; *'head -c'*) case \"$last\" in *'test -f'*'test ! -L'*) exit 1;; esac; cat '{}/rep';; *pipefail*) exit {TOOL_MISSING_EXIT};; esac; exit 0",
+            dir.display()
+        );
+        std::fs::write(dir.join("rep"), "missing-tool: uv\n").unwrap();
+        let steps = [(step(false, 60), false)];
+        let (_, none) = remote_gate(
+            &remote(&dir, "/home/u", &probe),
+            "/srv/root/proj-a/U-1",
             &steps,
             &AtomicBool::default(),
         );
