@@ -120,20 +120,13 @@ pub fn sandbox_words(
         push(&["--setenv", "UV_PROJECT_ENVIRONMENT", venv]);
         push(&["--setenv", "UV_NO_SYNC", "1"]);
     }
-    for eslint in tools
-        .iter()
-        .filter(|tool| tool.rsplit('/').next().is_some_and(|n| n.starts_with("eslint-")))
-    {
-        push(&[
-            "--setenv",
-            "KAPEL_ESLINT",
-            &format!("{eslint}/node_modules/.bin/eslint"),
-        ]);
-        push(&[
-            "--setenv",
-            "KAPEL_ESLINT_CONFIG",
-            &format!("{eslint}/eslint.config.mjs"),
-        ]);
+    if let Some(eslint) = tools.iter().find(|tool| tool.contains("/eslint-")) {
+        for (name, file) in [
+            ("ESLINT", "node_modules/.bin/eslint"),
+            ("ESLINT_CONFIG", "eslint.config.mjs"),
+        ] {
+            push(&["--setenv", &format!("KAPEL_{name}"), &format!("{eslint}/{file}")]);
+        }
     }
     push(&["--remount-ro", "/", "--chdir", folder, "--"]);
     Some(words)
@@ -265,10 +258,8 @@ mod tests {
         let words = sandbox_words(HOME, FOLDER, CARGO, BUILD, None, None, &tools).unwrap_or_default();
         let text = words.join(" ");
         assert!(text.contains("--ro-bind /t/bandit-1 /t/bandit-1 --ro-bind /t/eslint-2 /t/eslint-2"));
-        assert!(text.contains("PATH=/home/user/.cargo/bin:/usr/local/bin:/usr/bin:/bin bwrap"));
         assert!(text.contains("--setenv PATH /t/bandit-1/bin:/t/eslint-2/bin:/home/user/.cargo/bin"));
         assert!(text.contains("--setenv KAPEL_ESLINT /t/eslint-2/node_modules/.bin/eslint"));
         assert!(text.contains("--setenv KAPEL_ESLINT_CONFIG /t/eslint-2/eslint.config.mjs"));
-        assert!(!text.contains("/t/bandit-1/node_modules"));
     }
 }

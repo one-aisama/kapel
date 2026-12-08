@@ -14,7 +14,7 @@ use kapel_runs::toolmiss::{REPORT_VAR, TOOL_MISSING_EXIT, read_report};
 use crate::remoteclone::RemoteRepo;
 use crate::remotedeps::script;
 use crate::remotesandbox::sandbox_words;
-use crate::remotetools::{self, BANDIT_DIR, BANDIT_DONE, ESLINT_DIR, ESLINT_DONE};
+use crate::remotetools::{self, BANDIT_DIR, DONE, ESLINT_DIR};
 
 /// How long the home question and the probe may take.
 const SHORT_SECS: u64 = 120;
@@ -52,7 +52,7 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
     // After the home a newline starts the marks: `v` for a venv made whole, `n` for node_modules,
     // `b` and `e` for the installed bandit and eslint.
     let home = ask(&format!(
-        r#"printf %s "$HOME"; test -f {}/done && printf '\nv'; test -d {} && printf '\nn'; test -f {}/{BANDIT_DONE} && printf '\nb'; test -f {}/{ESLINT_DONE} && printf '\ne'"#,
+        r#"printf %s "$HOME"; test -f {}/done && printf '\nv'; test -d {} && printf '\nn'; test -f {}/{DONE} && printf '\nb'; test -f {}/{DONE} && printf '\ne'"#,
         quote_sh(&deps),
         quote_sh(&modules),
         quote_sh(&bandit),
