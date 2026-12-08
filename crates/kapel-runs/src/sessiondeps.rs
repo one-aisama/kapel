@@ -13,7 +13,7 @@ use crate::prepare::finish;
 use crate::pylist;
 use crate::store::ProjectStore;
 
-/// The limit of both installs together.
+/// The time limit of both installs together.
 const TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Installs what `folder` declares into the store of `project` and returns the variables a
