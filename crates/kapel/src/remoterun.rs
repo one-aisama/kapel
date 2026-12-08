@@ -9,6 +9,7 @@ use kapel_gate::steps::{Gate, outcome_of};
 use kapel_model::RunOutcome;
 use kapel_project::localproject::launcher_unfit;
 use kapel_runs::local::Step;
+use kapel_runs::toolmiss::TOOL_MISSING_EXIT;
 
 use crate::remoteclone::RemoteRepo;
 use crate::remotesandbox::sandbox_words;
@@ -40,6 +41,11 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
 /// Exit code of one step run in `folder` on the device; `None` is no result (R-064). A heavy step
 /// goes through the limiter of the device; the connection is cut a little after the step's limit.
 pub fn run_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i32> {
+    run_step_noting(remote, folder, step, &mut false)
+}
+
+/// [`run_step`], and `missing` tells that the step ended with the missing-tool code (R-064).
+fn run_step_noting(remote: &RemoteRepo, folder: &str, step: &Step, missing: &mut bool) -> Option<i32> {
     if step.timeout_secs == 0 {
         return None;
     }
@@ -61,8 +67,9 @@ pub fn run_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i32> {
         .ok()?
         .code;
     let busy = !limiter.is_empty() && code == remote.device.busy_code;
+    *missing = !busy && code == TOOL_MISSING_EXIT;
     // 124 is a timeout, 128+N a signal, 255 a lost connection.
-    (!matches!(code, 124 | 129..=192 | 255) && !busy).then_some(code)
+    (!matches!(code, 124 | TOOL_MISSING_EXIT | 129..=192 | 255) && !busy).then_some(code)
 }
 
 /// One prepare of a cargo project in `folder`, outside the sandbox and the limiter (R-077): the
@@ -120,12 +127,13 @@ pub fn remote_gate(remote: &RemoteRepo, folder: &str, steps: &[(Step, bool)], ca
         if cancel.load(Ordering::Relaxed) {
             break;
         }
+        let mut missing = false;
         result.exit = match (windows, marked) {
-            (false, _) => run_step(remote, folder, step),
+            (false, _) => run_step_noting(remote, folder, step, &mut missing),
             (true, true) => run_windows_step(remote, folder, step),
             (true, false) => None,
         };
-        if outcome_of(result.exit) != RunOutcome::Green {
+        if outcome_of(result.exit) != RunOutcome::Green && !missing {
             break;
         }
     }
@@ -255,6 +263,21 @@ mod tests {
         for code in [124, 137, 255] {
             assert_eq!(run_step(&ending(&dir, code), folder, &step(false, 60)), None, "{code}");
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_missing_tool_code_is_no_result_and_the_later_step_runs() {
+        let dir = temp("missing");
+        let folder = "/srv/root/proj-a/U-1";
+        let probe = format!("case \"$last\" in *pipefail*) exit {TOOL_MISSING_EXIT};; esac; exit 0");
+        let remote = remote(&dir, "/home/u", &probe);
+        assert_eq!(run_step(&remote, folder, &step(false, 60)), None);
+        let steps = [(step(false, 60), false), (step(false, 60), false)];
+        let gate = remote_gate(&remote, folder, &steps, &AtomicBool::default());
+        assert_eq!(gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>(), [None, None]);
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert_eq!(log.lines().filter(|line| line.contains("echo it")).count(), 3, "{log}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
