@@ -455,6 +455,26 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn an_undepend_takes_the_dependency_out_of_the_first_part_of_a_later_cut() -> R {
+        let dir = TestDir::new("centerplan", "undepend")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let undepend = json!({"outcome": "undepend", "deps": ["A"]});
+        core.record(draft_in("kapel", "center_decision", Role::Center, Some("C"), undepend))?;
+        let part = json!({"title": "p", "what": "do", "files": ["a.rs"], "size": 5, "check": "c"});
+        let cut = json!({"outcome": "cut", "ids": ["C1", "C2"], "parts": [part.clone(), part]});
+        core.record(draft_in("kapel", "center_decision", Role::Center, Some("C"), cut))?;
+        let events = core.events_after(0);
+        let view = with_cuts(&plan()?, events, "kapel");
+        assert_eq!(shape(&view), ["A:", "B:A", "C1:B", "C2:C1"]);
+        assert_eq!(
+            shape(&with_cuts(&view, events, "kapel")),
+            shape(&view),
+            "applying twice"
+        );
+        Ok(())
+    }
+
     /// One `Next` step of the build loop on the view of the plan from the journal.
     fn next_on_view(core: &mut Core, base: &PlanFile) -> R<Vec<StepOutcome>> {
         let requirements = ["R-1".to_string()];

@@ -981,7 +981,7 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-2','U-3']},
             let facts = case_prompt(core.events_after(0), "kapel", &plan, &case, &[], "/code");
             let want = format!("Unit U-1 waits for {dep}, which is dropped or deferred");
             assert!(facts.contains(&want), "{facts}");
-            assert!(facts.contains("withdraw, cut or ask"), "{facts}");
+            assert!(facts.contains("undepend first"), "{facts}");
             let mut decided = draft_in("kapel", "center_decision", Role::Center, Some("U-1"), json!({}));
             decided.cause = Some(seq);
             core.record(decided)?;
@@ -998,6 +998,33 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-2','U-3']},
         let late = json!({"item": "Q", "outcome": "defer"});
         note(&mut core, "item_outcome", "kapel", "", late)?;
         assert!(found(&core).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_behind_a_dropped_unit_is_ready_after_the_undepend_and_no_second_case_opens() -> R {
+        let (_dir, mut core) = journal("undepend-ready")?;
+        let text = "wave=1
+unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-2']},\
+{id='U-2',item='P',title='t',what='w',files=[],size=1}]";
+        let plan = parse_plan(text).map_err(|e| format!("{e:?}"))?;
+        moves(&mut core, "U-1", &[InList])?;
+        let gone = json!({"status": UnitStatus::Dropped});
+        note(&mut core, STATUS_KIND, "kapel", "U-2", gone)?;
+        let open = open_cases(core.events_after(0), "kapel", &plan);
+        assert_eq!(open.len(), 1);
+        let ready = |core: &Core| {
+            let view = with_cuts(&plan, core.events_after(0), "kapel");
+            let listed = crate::pick::statuses(core, "kapel");
+            let ready = kapel_plan::ready_units(&view, &listed);
+            ready.iter().map(|id| id.to_string()).collect::<Vec<_>>()
+        };
+        assert!(ready(&core).is_empty());
+        let deps = ["U-2".to_string()];
+        crate::centerwait::apply_undepend(&mut core, "kapel", "s-1", &plan, &open[0], &deps, "gone")
+            .map_err(|e| format!("{e:?}"))?;
+        assert_eq!(ready(&core), ["U-1"]);
+        assert!(open_cases(core.events_after(0), "kapel", &plan).is_empty());
         Ok(())
     }
 
