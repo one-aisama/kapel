@@ -36985,3 +36985,15 @@ files = ["crates/kapel-wire/src/checkcmd.rs"]
 size = 30
 check = "cargo test -p kapel-wire checkcmd"
 what = """In checkcmd.rs startable_in, a relative first word whose file exists in the project folder but has no executable bit is refused with: 'The first word `<word>` of the check is a file of the project that is not executable: start it through its interpreter, for example `bash <word> ...`'. A missing file keeps 'no such file in the project'. On Windows nothing changes (known_word there checks is_file only). Update the existing test relative_word_is_looked_up_in_the_project_folder (its mode 0644 case now expects the new reason) and add a test that fails before the fix."""
+
+# ---------- units added by a sub-center for item P-081: center request, planning pass 13 G2: the reason entry in Notifications names what the reason is for
+
+[[unit]]
+id = "U-3348"
+item = "P-081"
+title = "The reason entry in Notifications names what the reason is for"
+deps = []
+files = ["crates/kapel-tui/src/pages/notices.rs", "crates/kapel-tui/src/live/notices.rs", "locales/tui/notices.en.toml", "locales/tui/notices.ru.toml"]
+size = 25
+check = "cargo test -p kapel-tui notices"
+what = """Since the unit that added the reason entry, a no on a template-step item (view retelling, a requirement's view) or on a release opens the reason entry labelled 'reason for switching the check off' (kapel-tui pages/notices.rs line 127; locales/tui/notices.en.toml line 27, notices.ru.toml line 27). Switching a check off keeps that label; a no on a step item or a release asks 'reason for your no': add the en and ru locale lines (locales are the only place for Cyrillic). Tests: a step item and a release show the new label, a tool item the old one (live/notices.rs near lines 395 and 419 assert the old label today and must be updated)."""
