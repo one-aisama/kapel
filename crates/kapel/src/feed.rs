@@ -1,7 +1,7 @@
 //! The feed of a local run: session lines become journal events and loop signals (R-007, R-015, R-039, R-058).
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -10,6 +10,7 @@ use kapel_core::core::Core;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_plan::{PlanFile, UsageReading};
+use kapel_project::fastchecks::Mutants;
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{Limiter, Step};
 use kapel_sessions::{RejectReason, map_incoming, rejected_event};
@@ -26,6 +27,7 @@ use serde_json::{Value, json};
 use crate::batchanswer;
 use crate::centerdesk::CenterDesk;
 use crate::commandcreation::start_command_creation;
+use crate::defaultmutants::default_mutants;
 use crate::drive::Feed;
 use crate::fastdesk::FastDesk;
 use crate::findingsjournal::FindingsJournal;
@@ -616,21 +618,21 @@ impl Feed for LocalFeed {
             &parts.project.name,
             &parts.project.sensitive_paths,
         );
-        self.reviews
-            .set_mutants(parts.project.mutants.clone().map(|commands| MutantAsk {
-                list: ListAsk {
-                    project: parts.project.name.clone(),
-                    limiter: parts.limiter.clone(),
-                    timeout: commands.timeout,
-                },
-                repo: parts.repo.clone(),
-                folder: parts.units.clone(),
-                base: String::new(),
-                commit: String::new(),
-                commands,
-                store: PathBuf::new(),
-                pick: pick.clone(),
-            }));
+        let mutants = mutants_of(parts.project.mutants.as_ref(), &parts.repo, &pick);
+        self.reviews.set_mutants(mutants.clone().map(|commands| MutantAsk {
+            list: ListAsk {
+                project: parts.project.name.clone(),
+                limiter: parts.limiter.clone(),
+                timeout: commands.timeout,
+            },
+            repo: parts.repo.clone(),
+            folder: parts.units.clone(),
+            base: String::new(),
+            commit: String::new(),
+            commands,
+            store: PathBuf::new(),
+            pick: pick.clone(),
+        }));
         let planned = parts.plan.units.iter();
         let needs = planned.map(|u| (u.id.clone(), needs_from(u.needs.as_deref())));
         self.reviews.set_needs(needs.collect());
@@ -657,7 +659,7 @@ impl Feed for LocalFeed {
                 let project = parts.project.name.clone();
                 let (started, suites) = (Some(started), Suites::of(&parts.project, events));
                 let findings = Some(self.findings.sender());
-                let mutants = parts.project.mutants.clone();
+                let mutants = mutants.clone();
                 let quarantined = quarantined(events, &parts.project.name);
                 spawn_gate_telling(
                     repo,
@@ -722,6 +724,12 @@ impl Feed for LocalFeed {
             desk.replan(plan);
         }
     }
+}
+
+/// The project's `[mutants]` table, else the default commands of its folder unless the setting says none.
+fn mutants_of(table: Option<&Mutants>, folder: &Path, pick: &MutantPick) -> Option<Mutants> {
+    let table = table.cloned();
+    table.or_else(|| default_mutants(folder).filter(|_| pick.value != "none"))
 }
 
 fn context(parts: &FeedParts) -> ReviewCtx<'_> {
@@ -853,6 +861,35 @@ mod tests {
         fn drop(&mut self) {
             drop(std::fs::remove_dir_all(&self.0));
         }
+    }
+
+    fn picked(value: &str) -> MutantPick {
+        MutantPick {
+            value: value.to_owned(),
+            sensitive: vec!["auth".to_owned()],
+            declared: true,
+        }
+    }
+
+    #[test]
+    fn a_project_without_a_table_gets_the_default_commands_unless_the_setting_is_none()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-mutants-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        assert_eq!(mutants_of(None, &dir.0, &picked("sensitive_paths")), None);
+        std::fs::write(dir.0.join("Cargo.toml"), "")?;
+        let given = mutants_of(None, &dir.0, &picked("sensitive_paths"));
+        assert_eq!(given, default_mutants(&dir.0));
+        assert!(given.is_some());
+        assert_eq!(mutants_of(None, &dir.0, &picked("none")), None);
+        let own = Mutants {
+            coverage: "c".to_owned(),
+            candidates: "l".to_owned(),
+            run: "r".to_owned(),
+            timeout: 5,
+        };
+        assert_eq!(mutants_of(Some(&own), &dir.0, &picked("none")), Some(own));
+        Ok(())
     }
 
     #[test]
