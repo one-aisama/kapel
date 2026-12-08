@@ -1,4 +1,5 @@
 # Prints one path:line:change per proposed mutant of the Rust folder it runs in.
+# The folder is the one the script runs in; paths are relative to it.
 # Needs cargo-mutants; when it is missing the script notes it, reports the tool and exits 69.
 if ! list=$(cargo mutants --list 2>/dev/null); then
   echo "note: cargo-mutants is missing, no mutants were proposed"
