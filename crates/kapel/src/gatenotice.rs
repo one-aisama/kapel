@@ -81,7 +81,7 @@ fn last_of<'a>(core: &'a Core, id: &str) -> Option<&'a str> {
 }
 
 /// Withdraws the waiting gate items of the units of `project` that, after the item was added, got a
-/// green gate result or became merged, done or dropped; the Skeleton items stay.
+/// green gate result or became merged, done or dropped, and the Skeleton items once the Skeleton step is done.
 pub(crate) fn withdraw_cleared(core: &mut Core, project: &str) {
     let head = format!("gate/{project}/");
     let mut items = waiting_from_events(core.events_after(0));
@@ -94,9 +94,13 @@ pub(crate) fn withdraw_cleared(core: &mut Core, project: &str) {
             .rposition(|e| e.kind == "inbox_item_added" && e.data.as_ref().is_some_and(|d| d["id"] == item.id));
         let later = events.iter().skip(added.map_or(usize::MAX, |at| at + 1));
         let cleared = later
-            .filter(|e| e.project == project && e.unit.as_deref() == Some(unit))
+            .filter(|e| e.project == project && (e.unit.as_deref() == Some(unit) || unit == "skeleton"))
             .find_map(|e| {
                 let data = e.data.as_ref()?;
+                if unit == "skeleton" {
+                    return (e.kind == "project_step_done" && data["step"] == "skeleton")
+                        .then_some("the Skeleton step is done");
+                }
                 match (e.kind.as_str(), data["outcome"].as_str(), data["status"].as_str()) {
                     ("gate_result", Some("green"), _) => Some("the gate of the unit passed"),
                     ("status", _, Some("done" | "merged")) => Some("the unit is merged"),
@@ -104,7 +108,7 @@ pub(crate) fn withdraw_cleared(core: &mut Core, project: &str) {
                     _ => None,
                 }
             });
-        let Some(reason) = cleared.filter(|_| unit != "skeleton") else {
+        let Some(reason) = cleared else {
             continue;
         };
         if let Err(error) = record_withdrawal(core, project, &item.id, reason) {
@@ -504,6 +508,33 @@ mod tests {
         }
         tell(&mut core, "demo", "U-1", "test", Some(1), "boom");
         assert_eq!(waiting_from_events(core.events_after(0)).len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_done_skeleton_step_withdraws_the_skeleton_notices_only() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "skeleton-done")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for unit in ["U-2", "skeleton"] {
+            tell(&mut core, "demo", unit, "test", Some(1), "boom");
+        }
+        let mut other = crate::recover::program_event("other", "project_step_done", None);
+        other.data = Some(serde_json::json!({"step": "skeleton"}));
+        core.record(other)?;
+        withdraw_cleared(&mut core, "demo");
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 2);
+        let mut done = crate::recover::program_event("demo", "project_step_done", None);
+        done.data = Some(serde_json::json!({"step": "skeleton"}));
+        core.record(done)?;
+        for _ in 0..2 {
+            withdraw_cleared(&mut core, "demo");
+            let ids: Vec<_> = waiting_from_events(core.events_after(0))
+                .into_iter()
+                .map(|w| w.id)
+                .collect();
+            assert_eq!(ids.len(), 1, "{ids:?}");
+            assert!(ids[0].starts_with("gate/demo/U-2/"));
+        }
         Ok(())
     }
 }
