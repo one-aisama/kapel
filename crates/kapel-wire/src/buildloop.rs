@@ -270,7 +270,7 @@ pub fn step(
     let mut outcomes = review_waiting(core, ctx.plan, ctx.project, executor)?;
     // Only a `Next` looks for idle units: any other signal may be the movement of one.
     if matches!(signal, Signal::Next) {
-        core.batch(|core| stick_idle(core, ctx.project))?;
+        core.batch(|core| stick_idle(core, ctx.project, ctx.now_ms))?;
     }
     match signal {
         Signal::Next => {
@@ -385,14 +385,11 @@ pub fn step(
     Ok(outcomes)
 }
 
-/// Moves each idle running unit to Stuck, the facts for the analysis journaled first (R-119). The clock is the
-/// journal's own: the time of its latest event. A unit that waits by design is left: one with no open run, one
-/// whose hand-in waits for its review or gate, and one the owner is asked about.
-fn stick_idle(core: &mut Core, project: &str) -> Result<(), LoopError> {
+/// Moves each running unit idle at `now` (ms) to Stuck, the facts for the analysis journaled first (R-119).
+/// A unit that waits by design is left: one with no open run, one whose hand-in waits for its review or gate,
+/// and one the owner is asked about.
+pub fn stick_idle(core: &mut Core, project: &str, now: u64) -> Result<(), LoopError> {
     let events = core.events_after(0);
-    let Some(now) = events.last().map(Recorded::at_ms) else {
-        return Ok(());
-    };
     let minutes = settings_from_events(events, project)?
         .get("no_movement_minutes")
         .unwrap_or(60);
@@ -693,11 +690,11 @@ pub(crate) mod tests {
     #[test]
     fn a_unit_idle_over_the_threshold_is_stuck_with_facts_for_the_center() -> Result<(), Box<dyn std::error::Error>> {
         for (minutes, before, idle) in [
-            (61, "", false),
-            (0, "", true),
-            (0, "handed_in", false),
-            (0, "asked", false),
-            (0, "no_run", false),
+            (29, "", false),
+            (31, "", true),
+            (31, "handed_in", false),
+            (31, "asked", false),
+            (31, "no_run", false),
         ] {
             let dir = TestDir::new("buildloop", &format!("idle{minutes}{before}"))?;
             let mut core = Core::open(&dir.join("j.jsonl"))?;
@@ -713,6 +710,7 @@ pub(crate) mod tests {
                 inputs: &inputs,
                 settings: &Settings::default(),
                 running_subcenters: &[],
+                now_ms: 0,
             };
             let reading = UsageReading { percent: 10 };
             step(&mut core, &ctx, &mut StandIn(None), reading, Signal::Next).map_err(|e| format!("{e:?}"))?;
@@ -730,18 +728,22 @@ pub(crate) mod tests {
                 let (run, device) = open_run(core.events_after(0), "demo", "U-1").ok_or("no run")?;
                 record_run_finished(&mut core, "demo", run, "U-1", Some(&device), RunOutcome::NoResult)?;
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
             let mut settings = Settings::default();
             change_setting(
                 &mut core,
                 &mut settings,
                 "demo",
                 "no_movement_minutes",
-                minutes,
+                30,
                 "owner",
                 "w",
                 1,
             )?;
+            let quiet_since = core.events_after(0).last().map(Recorded::at_ms).ok_or("empty")?;
+            let ctx = LoopContext {
+                now_ms: quiet_since + minutes * 60_000,
+                ..ctx
+            };
             step(&mut core, &ctx, &mut StandIn(None), reading, Signal::Next).map_err(|e| format!("{e:?}"))?;
             let events = core.events_after(0);
             let kinds = |kind: &str| events.iter().filter(|r| r.event().kind == kind).count();
@@ -780,6 +782,7 @@ pub(crate) mod tests {
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         let mut send = |signal: Signal| {
             let reading = UsageReading { percent: 10 };
@@ -817,6 +820,7 @@ pub(crate) mod tests {
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         let mut next = || {
             let reading = UsageReading { percent: 10 };
@@ -868,6 +872,7 @@ pub(crate) mod tests {
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         let reading = UsageReading { percent: 99 };
         let done = step(&mut core, &ctx, &mut StandIn(None), reading, Signal::Next);
@@ -902,6 +907,7 @@ pub(crate) mod tests {
                 inputs: &inputs,
                 settings: &Settings::default(),
                 running_subcenters: &[],
+                now_ms: 0,
             };
             let send = |core: &mut Core, signal| {
                 let reading = UsageReading { percent: 10 };
@@ -989,6 +995,7 @@ pub(crate) mod tests {
                 inputs: &inputs,
                 settings: &Settings::default(),
                 running_subcenters: &[],
+                now_ms: 0,
             };
             let send = |core: &mut Core, signal| {
                 let reading = UsageReading { percent: 10 };
@@ -1077,6 +1084,7 @@ pub(crate) mod tests {
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         let send = |core: &mut Core, signal| {
             let reading = UsageReading { percent: 10 };
@@ -1183,6 +1191,7 @@ pub(crate) mod tests {
                 inputs: &inputs,
                 settings: &Settings::default(),
                 running_subcenters: &[],
+                now_ms: 0,
             };
             let send = |core: &mut Core, percent, signal| {
                 let done = step(core, &ctx, &mut StandIn(None), UsageReading { percent }, signal);
@@ -1302,6 +1311,7 @@ pub(crate) mod tests {
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         let proof = MoveProof {
             merged: true,
@@ -1379,6 +1389,7 @@ pub(crate) mod tests {
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         let who = |role| Who {
             role,
@@ -1564,6 +1575,7 @@ pub(crate) mod tests {
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         register_demo(&mut core)?;
         merge_first(&mut core, &ctx)?;
@@ -1605,6 +1617,7 @@ pub(crate) mod tests {
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         let refused = |core: &mut Core, signal| {
             let recorded = core.events_after(0).len();
@@ -1690,6 +1703,7 @@ pub(crate) mod tests {
                 inputs: &inputs,
                 settings: &settings,
                 running_subcenters: &[],
+                now_ms: 0,
             };
             register_demo(&mut core)?;
             send(&mut core, &ctx, Signal::Next)?;

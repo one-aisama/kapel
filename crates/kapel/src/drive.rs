@@ -25,7 +25,7 @@ use kapel_model::UnitStatus;
 use kapel_plan::{PlanFile, UsageDecision, UsageReading};
 use kapel_project::archiveeffects::gives_out;
 use kapel_project::steplog::progress;
-use kapel_wire::buildloop::{LoopError, Signal, StepOutcome, step};
+use kapel_wire::buildloop::{LoopError, Signal, StepOutcome, step, stick_idle};
 use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
 use kapel_wire::linestart::{Executor, LineStart, open_run, start_waiting};
@@ -281,7 +281,9 @@ pub struct Driver {
     cleaner: Option<Cleaner>,
     /// Set only by [`Driver::with_remover`]; without it no unit folder is removed.
     remover: Option<Remover>,
-    /// The seconds handed to the remover; the system clock unless [`Driver::with_clock`] set another.
+    /// When the idle units were last looked for, in the clock's seconds.
+    idle_checked: u64,
+    /// The seconds handed to the remover and the loop; the system clock unless [`Driver::with_clock`] set another.
     clock: Box<dyn Fn() -> u64 + Send>,
     /// Set only by [`Driver::with_env_check`]; without it `inputs.env_version_checked` stays as built.
     env: Option<EnvGate>,
@@ -345,6 +347,7 @@ impl Driver {
             feed,
             journal: JournalGate::default(),
             unchanged: None,
+            idle_checked: 0,
             cleaner: None,
             remover: None,
             clock: Box::new(system_secs),
@@ -401,7 +404,7 @@ impl Driver {
         self
     }
 
-    /// Sets the clock, in seconds, whose time the remover is ticked with; the system clock by default (R-063).
+    /// Sets the clock, in seconds, whose time the remover and the loop get; the system clock by default (R-063).
     pub fn with_clock(mut self, clock: impl Fn() -> u64 + Send + 'static) -> Self {
         self.clock = Box::new(clock);
         self
@@ -705,6 +708,7 @@ impl Driver {
             inputs: &self.inputs,
             settings: &self.settings,
             running_subcenters: &self.running_subcenters,
+            now_ms: (self.clock)().saturating_mul(1000),
         };
         if let Some(versions) = &self.card_versions {
             versions.follow(core.events_after(0), &self.project);
@@ -726,11 +730,19 @@ impl Driver {
             eprintln!("kapel serve: an item status is not recorded: {e}");
         }
         let seen = |core: &Core| Some((last_seq(core), reading, self.inputs.base_tip.clone()));
+        let now = (self.clock)();
         if !held && self.unchanged != seen(core) {
+            self.idle_checked = now;
             let next = step(core, &ctx, executor, reading, Signal::Next);
             let started_nothing = next.as_ref().is_ok_and(|outcomes| !outcomes.iter().any(is_start));
             self.unchanged = seen(core).filter(|_| started_nothing);
             results.push(next);
+        } else if now.saturating_sub(self.idle_checked) >= 60 {
+            // A quiet journal asks for no `Next`, yet its units age (R-119).
+            self.idle_checked = now;
+            if let Err(e) = core.batch(|core| stick_idle(core, &self.project, ctx.now_ms)) {
+                results.push(Err(e));
+            }
         }
         if results.iter().flatten().flatten().any(is_refused_subcenter) {
             self.refused_at = Some(last_seq(core));
@@ -893,6 +905,38 @@ mod tests {
         fn base_tip(&mut self) -> Option<String> {
             self.0.pop_front().flatten().map(String::from)
         }
+    }
+
+    #[test]
+    fn a_silent_unit_is_stuck_though_the_journal_stays_quiet() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-idle-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let later = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let ahead = later.clone();
+        let mut driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Script([Some(10); 3].into(), Vec::new())),
+        )
+        .with_clock(move || system_secs() + ahead.load(Ordering::SeqCst));
+        driver.turn(&mut core);
+        driver.turn(&mut core);
+        let status = |core: &Core| State::from_events(core.events_after(0)).status_in("demo", "U-1");
+        assert_eq!(status(&core), Some(UnitStatus::Running));
+        later.store(61 * 60, Ordering::SeqCst);
+        driver.turn(&mut core);
+        assert_eq!(status(&core), Some(UnitStatus::Stuck));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

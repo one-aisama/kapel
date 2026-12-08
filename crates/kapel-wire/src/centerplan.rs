@@ -458,6 +458,7 @@ mod tests {
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         let reading = UsageReading { percent: 10 };
         step(core, &ctx, &mut StandIn(None), reading, Signal::Next).map_err(|e| format!("{e:?}").into())

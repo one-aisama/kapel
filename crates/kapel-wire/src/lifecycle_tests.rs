@@ -69,6 +69,7 @@ fn an_archive_stops_the_project_and_keeps_it_readable_until_the_return() -> Fall
         inputs: &inputs,
         settings: &Settings::default(),
         running_subcenters: &[],
+        now_ms: 0,
     };
     let next = |core: &mut Core| -> Fallible<Vec<StepOutcome>> {
         let reading = UsageReading { percent: 10 };

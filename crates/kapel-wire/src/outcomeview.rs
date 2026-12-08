@@ -101,6 +101,7 @@ unit = [{ id = "U-1", item = "P-1", title = "One", files = ["a.rs"], size = 50, 
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         let outcome = |core: &mut Core, outcome| {
             let ask = OutcomeAsk {

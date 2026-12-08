@@ -919,6 +919,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         let outcomes = accept_hand_in(&mut core, &ctx, &mut executor, "S-1", "U-001".into(), "c1".into())
             .map_err(|e| format!("{e:?}"))?;

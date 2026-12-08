@@ -111,6 +111,7 @@ fn two_dependent_units_go_from_give_out_to_done_without_the_center() -> R {
         inputs: &inputs,
         settings: &Settings::default(),
         running_subcenters: &[],
+        now_ms: 0,
     };
     let mut send = |signal| {
         let reading = UsageReading { percent: 10 };
