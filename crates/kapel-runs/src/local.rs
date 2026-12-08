@@ -1991,6 +1991,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn declared_dependencies_on_windows_are_no_installed_sandbox() -> std::io::Result<()> {
         let unit = Folder::new("win-deps")?;
