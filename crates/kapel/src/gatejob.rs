@@ -341,7 +341,8 @@ pub(crate) fn spawn_gate_telling(
         suites.keep_times(&folder, &units);
         if let Some(to) = &findings {
             let of = (unit.as_str(), commit.as_str());
-            findingsjournal::tell_ends(to, of, &folder, (&run.gate, &run.unstarted));
+            let stopped = cancel.load(Ordering::SeqCst);
+            findingsjournal::tell_ends(to, of, &folder, (&run.gate, &run.unstarted), stopped);
             findingsjournal::tell_outcomes(to, of, &folder, &run.gate);
             findingsjournal::tell(to, of, &folder, &run.gate, &limiter, &sandbox);
         }

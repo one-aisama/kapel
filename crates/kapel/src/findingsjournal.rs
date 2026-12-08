@@ -193,13 +193,15 @@ pub(crate) fn tell(
 
 /// Sends the end of the output of each step of `gate` that ended red or with no result, kept in the
 /// clone `folder`; a step that did not start has the text of the limiter in place of the output, and
-/// one whose kept output is no regular file that can be read has [`UNREADABLE`]. A step with no
+/// one whose kept output is no regular file that can be read has [`UNREADABLE`], unless the gate was
+/// `cancelled` and the step has no result. A step with no
 /// result and no output after the first one that is not green is taken as never run and not sent.
 pub(crate) fn tell_ends(
     to: &Sender<Told>,
     (unit, commit): (&str, &str),
     folder: &Path,
     (gate, unstarted): (&Gate, &[Unstarted]),
+    cancelled: bool,
 ) {
     let first = gate.steps.iter().position(|step| step.exit != Some(0));
     for (index, step) in gate.steps.iter().enumerate().filter(|(_, step)| step.exit != Some(0)) {
@@ -212,6 +214,8 @@ pub(crate) fn tell_ends(
                 Ok(tail) => tail,
                 // The gate stopped before this step: it is planned only.
                 Err(_) if step.exit.is_none() && first != Some(index) => continue,
+                // A cancelled gate keeps no output of the step it stopped.
+                Err(_) if step.exit.is_none() && cancelled => continue,
                 Err(_) => UNREADABLE.to_owned(),
             },
         };
@@ -379,7 +383,7 @@ mod tests {
             vec![step("fmt", "echo fine"), step("unit check", "echo fine")],
         ] {
             let gate = run_gate_report(&dir, &keeping_output(steps), &Limiter::default(), &Sandbox::default()).gate;
-            tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate, &[]));
+            tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate, &[]), false);
         }
         journal.record(&mut core, "demo");
         let events = core.events_after(0).iter().map(|recorded| recorded.event());
@@ -393,6 +397,32 @@ mod tests {
         assert!(text.ends_with("0end\n"));
         let second = ended[1].data.clone().unwrap_or_default();
         assert_eq!(second, json!({"step": "unit check", "exit": null, "output": "cut\n"}));
+        Ok(())
+    }
+
+    #[test]
+    fn a_cancelled_gate_tells_no_step_without_result_but_a_red_one() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-findings", "cancelled")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let journal = FindingsJournal::default();
+        let step = |name: &str, exit| StepResult {
+            name: name.to_owned(),
+            exit,
+        };
+        std::fs::create_dir(dir.join(".git"))?;
+        std::fs::write(dir.join(output_of(cfg!(windows), 0)), "boom\n")?;
+        let gate = Gate {
+            steps: vec![step("fmt", Some(1)), step("test", None)],
+        };
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate, &[]), true);
+        journal.record(&mut core, "demo");
+        let events = core.events_after(0).iter().map(|recorded| recorded.event());
+        let ended: Vec<_> = events.filter(|event| event.kind == "gate_step_output").collect();
+        assert_eq!(ended.len(), 1);
+        assert_eq!(
+            ended[0].data,
+            Some(json!({"step": "fmt", "exit": 1, "output": "boom\n"}))
+        );
         Ok(())
     }
 
@@ -411,7 +441,7 @@ mod tests {
             step: "test".to_owned(),
             text: "limiter: no scope\n".to_owned(),
         };
-        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate, &[missed]));
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate, &[missed]), false);
         journal.record(&mut core, "demo");
         let events = core.events_after(0).iter().map(|recorded| recorded.event());
         let ended: Vec<_> = events.filter(|event| event.kind == "gate_step_output").collect();
@@ -443,7 +473,13 @@ mod tests {
         };
         let run = run_gate_report(&dir, &keeping_output(vec![step]), &limiter, &Sandbox::default());
         assert_eq!(run.gate.outcome(), RunOutcome::NoResult);
-        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&run.gate, &run.unstarted));
+        tell_ends(
+            &journal.sender(),
+            ("U-1", "abc"),
+            &dir,
+            (&run.gate, &run.unstarted),
+            false,
+        );
         journal.record(&mut core, "demo");
         let events = core.events_after(0).iter().map(|recorded| recorded.event());
         let ended: Vec<_> = events.filter(|event| event.kind == "gate_step_output").collect();
