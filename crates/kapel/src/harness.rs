@@ -387,6 +387,7 @@ impl LocalHarness {
                 let job = sessionenv::job(
                     folder.to_path_buf(),
                     parts.project.name.clone(),
+                    parts.host.connection_dir(record.connection.as_deref()),
                     parts.claude.clone(),
                     args,
                 );
