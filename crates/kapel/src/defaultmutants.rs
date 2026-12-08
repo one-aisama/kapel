@@ -18,6 +18,9 @@ pub const PYTHON_CANDIDATES: &str = include_str!("../../../templates/default-sys
 /// The script that judges one mutant: non-zero when the tests caught it, 0 when it survived.
 pub const RUST_RUN: &str = include_str!("../../../templates/default-system/mutants/rust_run.sh");
 
+/// The script that judges one Python mutant: non-zero when the tests caught it, 0 when it survived.
+pub const PYTHON_RUN: &str = include_str!("../../../templates/default-system/mutants/python_run.sh");
+
 /// The commands for a folder with a `Cargo.toml`, each running a shipped script through bash; `None` for any other folder.
 pub fn default_mutants(folder: &Path) -> Option<Mutants> {
     if !folder.join("Cargo.toml").is_file() {
@@ -46,6 +49,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kapel-mutants-{}-{name}", std::process::id()));
         std::fs::create_dir_all(dir.join("bin")).map_err(|x| x.to_string())?;
         crate::testdir::write_exec(&dir.join("bin/cargo"), &format!("#!/bin/sh\n{body}\n"))
+            .map_err(|x| x.to_string())?;
+        crate::testdir::write_exec(&dir.join("bin/python"), &format!("#!/bin/sh\n{body}\n"))
             .map_err(|x| x.to_string())?;
         crate::testdir::write_exec(&dir.join("bin/coverage"), &format!("#!/bin/sh\n{body}\n"))
             .map_err(|x| x.to_string())?;
@@ -171,6 +176,32 @@ mod tests {
         let text = format!("{out}{report}");
         assert_eq!(code, 69);
         assert!(text.ends_with("missing-tool: cargo-mutants\n"), "{text}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_python_judge_applies_the_swap_and_restores_the_file() -> Result<(), String> {
+        let fake = "[ \"$3\" = --version ] && exit 0\ncat src/a.py >>\"$KAPEL_TOOL_REPORT\"\necho \"$*\" >>\"$KAPEL_TOOL_REPORT\"\nexit $CODE";
+        let run_with = |code: i32| {
+            let script = format!(
+                "mkdir -p src\nexport CODE={code}\nprintf 'a = 1\\nx = a == b == c\\n' >src/a.py\nKAPEL_MUTANT_PATH=src/a.py KAPEL_MUTANT_LINE=2 KAPEL_MUTANT_CHANGE='== -> !='\n(\n{PYTHON_RUN}\n)\nstatus=$?\ncat src/a.py >>\"$KAPEL_TOOL_REPORT\"\nexit $status"
+            );
+            run_script(&script, &format!("pyrun{code}"), fake)
+        };
+        let seen = "a = 1\nx = a != b == c\n-m pytest -x -q\na = 1\nx = a == b == c\n";
+        let (killed, _, report) = run_with(1)?;
+        assert_eq!((killed, report.as_str()), (1, seen));
+        let (survived, _, report) = run_with(0)?;
+        assert_eq!((survived, report.as_str()), (0, seen));
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_pytest_gives_exit_69_and_the_report_line() -> Result<(), String> {
+        let (code, out, report) = run_script(PYTHON_RUN, "nopytest", "exit 101")?;
+        assert_eq!(code, 69);
+        assert!(out.starts_with("note: "), "{out}");
+        assert_eq!(report, "missing-tool: pytest\n");
         Ok(())
     }
 
