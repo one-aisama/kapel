@@ -36813,3 +36813,22 @@ files = ["crates/kapel-runs/src/toolinstall.rs", "crates/kapel-env/src/toolneed.
 size = 80
 check = "cargo test -p kapel-env toolneed"
 what = """The prepare step installs c8 pinned into the project store by npm with an integrity-locked lock, as it does eslint (toolinstall.rs), and toolneed.rs tool_setting maps c8 to the setting mutants. Tests that fail before the fix: the install runs with the injected installer and the pinned lock; tool_setting gives mutants for c8."""
+
+# Item added by a sub-center for the center: SC-164: planning pass 11 G3, the declined-version case facts offer compose
+[[item]]
+id = "P-104"
+title = "The declined-version case facts match what the center may do"
+parent = ["R-081"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-104: SC-164: planning pass 11 G3, the declined-version case facts offer compose
+
+[[unit]]
+id = "U-3334"
+item = "P-104"
+title = "The declined-version case facts offer compose of the correction, or answer"
+deps = []
+files = ["crates/kapel-wire/src/centerfacts.rs"]
+size = 20
+check = "cargo test -p kapel-wire centerfacts"
+what = """R-081. In crates/kapel-wire/src/centerfacts.rs, declined_part tells the center that the case accepts only DECISION: answer, but the code also accepts compose for it (centerreply.rs gives apply_correction, centerapply.rs adds a 'Correct version' unit with the version as parent). Change the facts text to offer compose of the correction, or answer. Test, written first so it fails before: the facts of a declined-version case name compose and answer, and no longer say that only answer is accepted."""
