@@ -33,7 +33,7 @@ use crate::store::ProjectStore;
 use crate::storeuse::StoreLock;
 use crate::toolinstall::add_clippy;
 #[cfg(not(test))]
-use crate::toolinstall::{install_bandit, install_eslint};
+use crate::toolinstall::{install_bandit, install_coverage, install_eslint};
 use crate::toolmiss::{REPORT_VAR, TOOL_MISSING_EXIT, read_report};
 use crate::winstep;
 
@@ -242,7 +242,7 @@ pub fn run_gate_telling(
     let store = in_use.as_ref().map(|(store, _lock)| store);
     mark_build(sandbox, store);
     let ready = prepared(folder, sandbox, store).and_then(|()| {
-        with_dependencies(folder, sandbox, store, cancel).map_err(|reason| Unprepared {
+        with_dependencies(folder, sandbox, store, cancel, cfg!(windows)).map_err(|reason| Unprepared {
             red: None,
             output: Some(reason),
         })
@@ -306,8 +306,14 @@ fn with_dependencies(
     sandbox: &Sandbox,
     store: Option<&ProjectStore>,
     cancel: Option<&AtomicBool>,
+    windows: bool,
 ) -> Result<Sandbox, String> {
     let mut own = sandbox.clone();
+    // There is no Windows prepare yet: a step there would run without its dependencies (R-110).
+    let declared = !matches!(fingerprint(folder), Ok(None)) || declares_npm(folder);
+    if windows && sandbox.prepare.contains(&Prepare::Dependencies) && declared {
+        return Err("project dependencies are not installed on Windows".to_owned());
+    }
     let wanted = cfg!(target_os = "linux") && sandbox.prepare.contains(&Prepare::Dependencies) && !is_set(cancel);
     let python = wanted && own.venv.is_none() && may_install() && !matches!(fingerprint(folder), Ok(None));
     let node = wanted && own.node_modules.is_none() && declares_npm(folder);
@@ -491,6 +497,11 @@ fn with_analysers(
             Err(reason) => reasons.push(format!("bandit could not be installed: {reason}")),
         }
     }
+    // The project's own synced environment holds it: one interpreter for coverage and the tests.
+    let env = sandbox.venv.clone().filter(|_| is_python(folder));
+    if let Err(reason) = env.map_or(Ok(PathBuf::new()), |venv| install("coverage", &venv, &host, cancel)) {
+        reasons.push(format!("coverage could not be installed: {reason}"));
+    }
     // The installed `node_modules` take the place of a missing or empty folder only.
     let place = folder.join("node_modules");
     let empty = fs::read_dir(&place).map_or(true, |mut entries| entries.next().is_none());
@@ -560,7 +571,7 @@ fn run_clippy(command: &mut Command, _: Instant) -> Option<Output> {
     CLIPPY.get()(command)
 }
 
-/// [`install_bandit`] or [`install_eslint`], as `tool` names, over the network, until the time
+/// [`install_bandit`], [`install_coverage`] (`tools` is then the environment) or [`install_eslint`], as `tool` names, over the network, until the time
 /// limit of a prepare or a cancel.
 #[cfg(not(test))]
 fn install(tool: &str, tools: &Path, host: &Host, cancel: Option<&AtomicBool>) -> Result<PathBuf, String> {
@@ -568,6 +579,8 @@ fn install(tool: &str, tools: &Path, host: &Host, cancel: Option<&AtomicBool>) -
     let run = |command: &mut Command, deadline: Instant| (!is_set(cancel)).then(|| finish(command, deadline)).flatten();
     if tool == "eslint" {
         install_eslint(tools, host, deadline, run)
+    } else if tool == "coverage" {
+        install_coverage(tools, host, deadline, run)
     } else {
         install_bandit(tools, host, deadline, run)
     }
@@ -1987,6 +2000,27 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn declared_dependencies_on_windows_are_no_installed_sandbox() -> std::io::Result<()> {
+        let unit = Folder::new("win-deps")?;
+        let sandbox = Sandbox::default();
+        let ask = |windows| with_dependencies(&unit.0, &sandbox, None, None, windows);
+        assert!(ask(true).is_ok());
+        for (name, text) in [
+            ("package.json", r#"{"dependencies":{"a":"1"}}"#),
+            ("requirements.txt", "a\n"),
+        ] {
+            std::fs::write(unit.0.join(name), text)?;
+            assert_eq!(
+                ask(true).err().as_deref(),
+                Some("project dependencies are not installed on Windows")
+            );
+            std::fs::remove_file(unit.0.join(name))?;
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn the_steps_use_the_installed_node_modules() -> std::io::Result<()> {
         let (units, data) = (Folder::new("npm")?, Folder::new("npm-data")?);
         let unit = units.0.join("U-1");
@@ -2249,6 +2283,26 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
         let got = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
         let reason = "bandit could not be installed: no bandit";
         assert_eq!(got.prepare_output.as_deref(), Some(reason));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_coverage_install_into_the_project_environment_is_reported() -> std::io::Result<()> {
+        let (folder, data) = (Folder::new("coverage")?, Folder::new("coverage-data")?);
+        std::fs::write(folder.0.join("requirements.txt"), "")?;
+        let mut sandbox = Sandbox::default();
+        sandbox.host.path = "/usr/bin:/bin".into();
+        sandbox.host.data_home.clone_from(&data.0);
+        std::fs::create_dir(data.0.join("venv"))?;
+        sandbox.venv = Some(data.0.join("venv"));
+        INSTALL.set(|tool, env| Err(format!("no {tool} in {}", env.display())));
+        let got = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
+        let reason = format!(
+            "coverage could not be installed: no coverage in {}",
+            data.0.join("venv").display()
+        );
+        assert!(got.prepare_output.is_some_and(|text| text.ends_with(&reason)));
         Ok(())
     }
 

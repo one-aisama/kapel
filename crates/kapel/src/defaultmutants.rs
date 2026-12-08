@@ -12,8 +12,15 @@ pub const RUST_COVERAGE: &str = include_str!("../../../templates/default-system/
 /// The script that prints one path:line per covered line of a Python folder.
 pub const PYTHON_COVERAGE: &str = include_str!("../../../templates/default-system/mutants/python_coverage.sh");
 
+/// The script that prints one path:line per covered line of a TypeScript or JavaScript folder.
+pub const TYPESCRIPT_COVERAGE: &str = include_str!("../../../templates/default-system/mutants/typescript_coverage.sh");
+
 /// The script that prints one path:line:change per simple operator swap in a Python folder.
 pub const PYTHON_CANDIDATES: &str = include_str!("../../../templates/default-system/mutants/python_candidates.sh");
+
+/// The script that prints one path:line:change per simple operator swap in a TypeScript or JavaScript folder.
+pub const TYPESCRIPT_CANDIDATES: &str =
+    include_str!("../../../templates/default-system/mutants/typescript_candidates.sh");
 
 /// The script that judges one mutant: non-zero when the tests caught it, 0 when it survived.
 pub const RUST_RUN: &str = include_str!("../../../templates/default-system/mutants/rust_run.sh");
@@ -21,16 +28,34 @@ pub const RUST_RUN: &str = include_str!("../../../templates/default-system/mutan
 /// The script that judges one Python mutant: non-zero when the tests caught it, 0 when it survived.
 pub const PYTHON_RUN: &str = include_str!("../../../templates/default-system/mutants/python_run.sh");
 
-/// The commands for a folder with a `Cargo.toml`, each running a shipped script through bash; `None` for any other folder.
+/// Whether the folder holds a Python manifest: `pyproject.toml`, `setup.py`, `setup.cfg` or a regular `requirements*.txt`.
+fn has_python_manifest(folder: &Path) -> bool {
+    let named = ["pyproject.toml", "setup.py", "setup.cfg"]
+        .iter()
+        .any(|x| folder.join(x).is_file());
+    named
+        || std::fs::read_dir(folder).is_ok_and(|entries| {
+            entries.flatten().any(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.starts_with("requirements") && name.ends_with(".txt") && e.path().is_file()
+            })
+        })
+}
+
+/// The commands for a folder with a `Cargo.toml`, or else with a Python manifest, each running a shipped script through bash; `None` for any other folder.
 pub fn default_mutants(folder: &Path) -> Option<Mutants> {
-    if !folder.join("Cargo.toml").is_file() {
+    let scripts = if folder.join("Cargo.toml").is_file() {
+        [RUST_COVERAGE, RUST_CANDIDATES, RUST_RUN]
+    } else if has_python_manifest(folder) {
+        [PYTHON_COVERAGE, PYTHON_CANDIDATES, PYTHON_RUN]
+    } else {
         return None;
-    }
+    };
     let command = |script: &str| format!("bash -c '{}'", script.replace('\'', "'\\''"));
     Some(Mutants {
-        coverage: command(RUST_COVERAGE),
-        candidates: command(RUST_CANDIDATES),
-        run: command(RUST_RUN),
+        coverage: command(scripts[0]),
+        candidates: command(scripts[1]),
+        run: command(scripts[2]),
         timeout: 1800,
     })
 }
@@ -54,6 +79,7 @@ mod tests {
             .map_err(|x| x.to_string())?;
         crate::testdir::write_exec(&dir.join("bin/coverage"), &format!("#!/bin/sh\n{body}\n"))
             .map_err(|x| x.to_string())?;
+        crate::testdir::write_exec(&dir.join("bin/npx"), &format!("#!/bin/sh\n{body}\n")).map_err(|x| x.to_string())?;
         let out = std::process::Command::new("/bin/bash")
             .args(["-c", script])
             .current_dir(&dir)
@@ -130,6 +156,32 @@ mod tests {
     }
 
     #[test]
+    fn typescript_coverage_lists_covered_lines_of_own_non_test_files() -> Result<(), String> {
+        let lcov = "SF:%s/src/a.ts\\nDA:1,3\\nDA:2,0\\nDA:5,1\\nend_of_record\\nSF:b.jsx\\nDA:9,2\\nend_of_record\\nSF:src/a.test.ts\\nDA:1,1\\nend_of_record\\nSF:x.spec.js\\nDA:1,1\\nend_of_record\\nSF:__tests__/c.ts\\nDA:1,1\\nend_of_record\\nSF:node_modules/m/i.js\\nDA:1,1\\nend_of_record\\nSF:/usr/lib/y.js\\nDA:1,1\\nend_of_record\\nSF:d.css\\nDA:1,1\\nend_of_record\\n";
+        let body = format!(
+            "[ \"$1\" = --no-install ] && [ \"$3\" = --version ] && exit 0\necho \"$*\" >>\"$KAPEL_TOOL_REPORT\"\nfor a in \"$@\"; do case $a in --reports-dir=*) d=${{a#*=}};; esac; done\nmkdir -p \"$d\"\nprintf '{lcov}' \"$PWD\" >\"$d/lcov.info\"\nexit 3"
+        );
+        let (code, out, report) = run_script(TYPESCRIPT_COVERAGE, "tscover", &body)?;
+        assert_eq!((code, out.as_str()), (0, "src/a.ts:1\nsrc/a.ts:5\nb.jsx:9\n"));
+        let call = report.trim_end();
+        assert!(
+            call.starts_with("--no-install c8 --reporter=lcovonly --reports-dir="),
+            "{report}"
+        );
+        assert!(call.ends_with(" npm test"), "{report}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_c8_gives_exit_69_and_the_report_line() -> Result<(), String> {
+        let (code, out, report) = run_script(TYPESCRIPT_COVERAGE, "noc8", "exit 101")?;
+        assert_eq!(code, 69);
+        assert!(out.starts_with("note: "), "{out}");
+        assert_eq!(report, "missing-tool: c8\n");
+        Ok(())
+    }
+
+    #[test]
     fn python_candidates_list_each_swap_once_with_its_line() -> Result<(), String> {
         let a = "x = a == b\\nif a < b and c:\\n    y = 1\\nz = \"==\"  # a != b\\nok = True\\nn = a + 1 - 2\\nf(x) -> int\\nif a != b or c <= d or e >= f or g > h:\\n    return False\\nm = a + b + c\\n";
         let script = format!(
@@ -147,6 +199,35 @@ mod tests {
             "mkdir -p tests\nprintf 'x = a == b\\n' >tests/t.py\nprintf 'x = a == b\\n' >a_test.py\nprintf 'x = 1\\n' >c.py\n{PYTHON_CANDIDATES}"
         );
         assert_eq!(run_script(&script, "pynone", "exit 0")?.1, "");
+        Ok(())
+    }
+
+    #[test]
+    fn typescript_candidates_list_each_swap_once_with_its_line() -> Result<(), String> {
+        let a = "x = a === b;\\nif (a < b && c) {}\\nconst s = \"===\" + `a > b`; // a !== b\\nok = true;\\nconst f = (x) => x + 1 - 2;\\nif (a !== b || c >= d) y++;\\nif (a > b) m = a + b + c;\\nif (n <= 0) f = false;\\n";
+        let script = format!(
+            "mkdir -p src tests node_modules/m\nprintf '{a}' >src/a.ts\nprintf 'x = a === b;\\n' >tests/t.js\nprintf 'x = a === b;\\n' >b.spec.ts\nprintf 'x = a === b;\\n' >node_modules/m/i.js\n{TYPESCRIPT_CANDIDATES}"
+        );
+        let (code, out, _) = run_script(&script, "tscand", "exit 0")?;
+        let want = "src/a.ts:1:=== -> !==\nsrc/a.ts:2:< -> >=\nsrc/a.ts:2:&& -> ||\nsrc/a.ts:3:+ -> -\nsrc/a.ts:4:true -> false\nsrc/a.ts:5:+ -> -\nsrc/a.ts:5:- -> +\nsrc/a.ts:6:!== -> ===\nsrc/a.ts:6:>= -> <\nsrc/a.ts:6:|| -> &&\nsrc/a.ts:7:> -> <=\nsrc/a.ts:7:+ -> -\nsrc/a.ts:8:<= -> >\nsrc/a.ts:8:false -> true\n";
+        assert_eq!((code, out.as_str()), (0, want));
+        Ok(())
+    }
+
+    #[test]
+    fn typescript_candidates_give_nothing_for_test_files_and_untouched_lines() -> Result<(), String> {
+        let script = format!(
+            "mkdir -p __tests__\nprintf 'x = a === b;\\n' >__tests__/t.ts\nprintf 'x = a === b;\\n' >a.test.js\nprintf 'x = 1;\\n' >c.jsx\n{TYPESCRIPT_CANDIDATES}"
+        );
+        assert_eq!(run_script(&script, "tsnone", "exit 0")?.1, "");
+        Ok(())
+    }
+
+    #[test]
+    fn typescript_candidates_skip_generics_jsx_and_jsdoc() -> Result<(), String> {
+        let a = "const m: Map<string, number> = new Map();\\nconst [s, t] = useState<boolean>(x);\\nconst e = <div data-testid=\"a\" className={c}>hi</div>;\\n/**\\n * a + b - c < d\\n */\\n/* a - b */ ok = 1;\\nif (a < b) y = 1;\\n";
+        let script = format!("mkdir -p src\nprintf '{a}' >src/g.tsx\n{TYPESCRIPT_CANDIDATES}");
+        assert_eq!(run_script(&script, "tsskip", "exit 0")?.1, "src/g.tsx:8:< -> >=\n");
         Ok(())
     }
 
@@ -252,6 +333,46 @@ mod tests {
             assert_eq!(command, &format!("bash -c '{}'", script.replace('\'', "'\\''")));
         }
         assert_eq!(mutants.timeout, 1800);
+        Ok(())
+    }
+
+    /// The default commands of a fresh folder holding the named files.
+    fn commands_for(name: &str, files: &[&str]) -> Result<Option<Mutants>, String> {
+        let dir = std::env::temp_dir().join(format!("kapel-defmut-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        for file in files {
+            std::fs::write(dir.join(file), "").map_err(|x| x.to_string())?;
+        }
+        let found = default_mutants(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(found)
+    }
+
+    #[test]
+    fn each_python_manifest_gives_the_python_commands() -> Result<(), String> {
+        for (i, file) in ["pyproject.toml", "setup.py", "setup.cfg", "requirements-dev.txt"]
+            .iter()
+            .enumerate()
+        {
+            let mutants = commands_for(&format!("py{i}"), &[file])?.ok_or("no commands")?;
+            assert_eq!(
+                mutants.coverage,
+                format!("bash -c '{}'", PYTHON_COVERAGE.replace('\'', "'\\''"))
+            );
+            assert_eq!(
+                mutants.candidates,
+                format!("bash -c '{}'", PYTHON_CANDIDATES.replace('\'', "'\\''"))
+            );
+            assert_eq!(mutants.run, format!("bash -c '{}'", PYTHON_RUN.replace('\'', "'\\''")));
+            assert_eq!(mutants.timeout, 1800);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_cargo_toml_beside_a_python_manifest_keeps_the_rust_commands() -> Result<(), String> {
+        let mutants = commands_for("both", &["Cargo.toml", "pyproject.toml"])?.ok_or("no commands")?;
+        assert_eq!(mutants.run, format!("bash -c '{}'", RUST_RUN.replace('\'', "'\\''")));
         Ok(())
     }
 

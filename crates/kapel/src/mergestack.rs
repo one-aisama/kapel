@@ -305,6 +305,7 @@ fn start(
         prepared: Arc::clone(&prepared),
         suites: Suites::of(&parts.project, events),
         trailers: trailers_of(parts, events, &unit),
+        from_journal: crate::gatejob::quarantined(events, &parts.project.name),
     };
     let waited = Arc::new(AtomicBool::new(false));
     let steps = steps_of_change(parts, &unit, events, changed.as_deref());

@@ -28,7 +28,8 @@ use kapel_wire::unitclone::create_unit_folder;
 use serde_json::json;
 
 use crate::feed::{FeedParts, program_event};
-use crate::fullrunjob::{commit_reverts, full_steps, reused, spawn_full_run};
+use crate::fullrunjob::{commit_reverts, full_steps, reused, spawn_judged_run};
+use crate::gatejob::quarantined;
 use crate::gaterun;
 use crate::localos::local_os;
 use crate::mergejob::{Checked, MergeAsk, Ran, Settled, merge_sandbox};
@@ -375,6 +376,7 @@ impl FullRunner {
             prepared: Default::default(),
             suites: Suites::of(&parts.project, core.events_after(0)),
             trailers: None,
+            from_journal: quarantined(core.events_after(0), &parts.project.name),
         };
         let device = device_name(place.as_deref());
         let run = noted(gaterun::begin_revert(core, &parts.project.name, &unit, device));
@@ -501,17 +503,11 @@ fn start(
             };
             spawn_remote_try(remote, ask, steps, limiter, flag, suites)
         }
-        None => spawn_full_run(
-            repo,
-            folder,
-            head.clone(),
-            Vec::new(),
-            steps,
-            limiter,
-            project,
-            flag,
-            suites,
-        ),
+        None => {
+            let journal = quarantined(core.events_after(0), &project);
+            let job = (repo, folder, head.clone(), Vec::new());
+            spawn_judged_run(job, steps, limiter, project, flag, (suites, journal))
+        }
     };
     Going {
         number,

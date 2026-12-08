@@ -211,6 +211,7 @@ mod tests {
             prepared: Default::default(),
             suites: Default::default(),
             trailers: None,
+            from_journal: Default::default(),
         };
         let step = Step {
             name: "gone".to_owned(),

@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use crate::host::Host;
 use crate::prepare::isolated;
+use crate::pyuv::system_python;
 use crate::toolchain::read_pin;
 
 /// The release 1.9.4 of `bandit` on the Python package index.
@@ -14,6 +15,9 @@ const BANDIT: &str = "1.9.4";
 
 /// Bandit and its dependencies, each pinned by the hashes of its files.
 const REQUIREMENTS: &str = include_str!("../../../templates/default-system/tools/bandit-requirements.txt");
+
+/// Coverage and its dependencies, each pinned by the hashes of its files.
+const COVERAGE_REQUIREMENTS: &str = include_str!("../../../templates/default-system/tools/coverage-requirements.txt");
 
 /// Written last: a copy without it is half made or was installed without hashes.
 const DONE: &str = "done-hashed";
@@ -111,6 +115,74 @@ pub fn install_eslint(
 
     fs::write(done, "").map_err(|error| format!("cannot mark the copy done: {error}"))?;
     Ok(copy)
+}
+
+/// Installs the pinned coverage with hashes required into the site-packages of the synced
+/// Python environment `venv`, so that one interpreter holds it beside the project's packages;
+/// the bin folder of `venv`. The environment's own interpreter never runs: a trusted `uv` or
+/// system Python writes into it, under the lock of its sync. `run` and the error are as for
+/// [`install_bandit`].
+pub fn install_coverage(
+    venv: &Path,
+    host: &Host,
+    deadline: Instant,
+    mut run: impl FnMut(&mut Command, Instant) -> Option<Output>,
+) -> Result<PathBuf, String> {
+    if !venv.is_absolute() {
+        return Err("the environment is not an absolute path".to_owned());
+    }
+    // The version is read as data from the config of the environment.
+    let config = fs::read_to_string(venv.join("pyvenv.cfg")).map_err(|error| format!("no pyvenv.cfg: {error}"))?;
+    let version = config
+        .lines()
+        .find_map(|line| line.strip_prefix("version")?.split_once('='));
+    let version = version.ok_or("pyvenv.cfg names no version")?.1.trim();
+    let minor: Vec<_> = version.split('.').take(2).collect();
+    let site = venv.join(format!("lib/python{}/site-packages", minor.join(".")));
+    // Held until return: concurrent gates of the project do not write into one environment.
+    let held = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(venv.with_extension("lock"))
+        .map_err(|error| format!("cannot lock the environment: {error}"))?;
+    while held.try_lock().is_err() {
+        if Instant::now() >= deadline {
+            return Err("no time left: another install holds the lock".to_owned());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let requirements = venv.with_extension("coverage-requirements");
+    // Removed first, so that a link in its place is not written through.
+    let _ = fs::remove_file(&requirements);
+    fs::write(&requirements, COVERAGE_REQUIREMENTS)
+        .map_err(|error| format!("cannot write the requirements: {error}"))?;
+    let uv = std::env::split_paths(&host.path).any(|path| path.join("uv").is_file());
+    let program = if uv { "uv" } else { system_python().unwrap_or("python3") };
+    let mut command = isolated(program, host, deadline, None).ok_or("no time left for the install")?;
+    if uv {
+        command.args([
+            "--no-config",
+            "pip",
+            "install",
+            "--python",
+            system_python().unwrap_or("python3"),
+        ]);
+        command.env("UV_CACHE_DIR", venv.with_file_name("uv-cache"));
+    } else {
+        command.args(["-I", "-m", "pip", "--isolated", "install", "--no-cache-dir"]);
+    }
+    command
+        .arg("--target")
+        .arg(&site)
+        .args(["--upgrade", "--require-hashes", "-r"])
+        .arg(&requirements);
+    let output = run(&mut command, deadline).ok_or_else(|| format!("{program} gave no result"))?;
+    if output.status.success() {
+        Ok(venv.join("bin"))
+    } else {
+        Err(format!("{program} install failed: {}", output.status))
+    }
 }
 
 /// The bin folder of the pinned bandit under `store_tools_dir`, installed if no complete copy
@@ -240,6 +312,73 @@ mod tests {
             })
         });
         (result, seen)
+    }
+
+    /// Installs coverage into a fake environment `venv` with a runner that exits `code`; the runner
+    /// puts a fake `coverage` module into the `--target` its command names. Returns the result and
+    /// the command line.
+    fn coverage_line(venv: &Path, host: &Host, code: i32) -> (Result<PathBuf, String>, String) {
+        let mut line = String::new();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let result = install_coverage(venv, host, deadline, |command, _| {
+            let args: Vec<_> = command
+                .get_args()
+                .skip(2)
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            assert!(fs::File::open(venv.with_extension("lock")).ok()?.try_lock().is_err());
+            let target = args
+                .iter()
+                .position(|arg| arg == "--target")
+                .and_then(|at| args.get(at + 1))?;
+            fs::write(Path::new(target).join("coverage.py"), "").ok()?;
+            line = args.join(" ");
+            Some(Output {
+                status: ExitStatus::from_raw(code << 8),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        });
+        (result, line)
+    }
+
+    #[test]
+    fn coverage_goes_hashed_into_the_project_environment_beside_pytest() -> std::io::Result<()> {
+        let root = temp("coverage");
+        let (venv, other) = (root.join("venv"), root.join("other"));
+        let site = venv.join("lib/python3.12/site-packages");
+        fs::create_dir_all(&site)?;
+        fs::create_dir_all(&other)?;
+        fs::write(venv.join("pyvenv.cfg"), "home = /usr/bin\nversion = 3.12.3\n")?;
+        fs::write(site.join("pytest.py"), "")?;
+        let mut host = Host::from_env();
+        host.path = "/nonexistent".into();
+        let (result, line) = coverage_line(&venv, &host, 0);
+        assert_eq!(result, Ok(venv.join("bin")));
+        let requirements = root.join("venv.coverage-requirements");
+        assert_eq!(fs::read_to_string(&requirements)?, COVERAGE_REQUIREMENTS);
+        let tail = format!(
+            "--target {} --upgrade --require-hashes -r {}",
+            site.display(),
+            requirements.display()
+        );
+        assert!(
+            line.ends_with(&tail) && !line.contains(&venv.join("bin/python").to_string_lossy().into_owned()),
+            "{line}"
+        );
+        let import = |folder: &Path| {
+            let code = "import sys; sys.path.append(sys.argv[1]); import pytest, coverage";
+            Command::new("python3").args(["-I", "-c", code]).arg(folder).status()
+        };
+        assert!(import(&site)?.success() && !import(&other)?.success());
+        fs::create_dir_all(root.join("bin"))?;
+        fs::write(root.join("bin/uv"), "")?;
+        host.path = root.join("bin").into();
+        let uv = coverage_line(&venv, &host, 0).1;
+        assert!(uv.contains("uv --no-config pip install --python /usr"), "{uv}");
+        let failed = coverage_line(&venv, &host, 1).0;
+        assert!(failed.is_err_and(|reason| reason.contains("install failed")));
+        fs::remove_dir_all(root)
     }
 
     fn temp(test: &str) -> PathBuf {

@@ -1257,6 +1257,9 @@ unclear = []
         while !socket.exists() && Instant::now() < deadline {
             std::thread::sleep(every);
         }
+        while kapel_core::channel::connect(&socket).is_err() && Instant::now() < deadline {
+            std::thread::sleep(every);
+        }
         let said = command(&journal, &socket);
         let count = || {
             let all = kapel_journal::read_all(&journal).map(|all| all.events);
