@@ -36832,3 +36832,45 @@ files = ["crates/kapel-wire/src/centerfacts.rs"]
 size = 20
 check = "cargo test -p kapel-wire centerfacts"
 what = """R-081. In crates/kapel-wire/src/centerfacts.rs, declined_part tells the center that the case accepts only DECISION: answer, but the code also accepts compose for it (centerreply.rs gives apply_correction, centerapply.rs adds a 'Correct version' unit with the version as parent). Change the facts text to offer compose of the correction, or answer. Test, written first so it fails before: the facts of a declined-version case name compose and answer, and no longer say that only answer is accepted."""
+
+# ---------- units added by a sub-center for item P-099: SC-165: security checks on ssh devices (remote prepare, lists, tools, missing tool)
+
+[[unit]]
+id = "U-3335"
+item = "P-099"
+title = "A remote gate step that exits 69 gives no result"
+deps = []
+files = ["crates/kapel/src/remoterun.rs"]
+size = 25
+check = "cargo test -p kapel remoterun"
+what = """In remoterun.rs run_step, an exit of the missing-tool code (69, TOOL_MISSING_EXIT of kapel-runs toolmiss) is no result, like 124, 129-192, 255 and busy, as the local runner maps it (R-064, R-077). The later steps still run, as in the local gate. Test first: a stand-in ssh whose step ends with 69 gives None from run_step and a gate whose later step still runs; it fails before the fix because 69 is red."""
+
+[[unit]]
+id = "U-3336"
+item = "P-099"
+title = "A remote gate step's missing tool reaches the missing-tool item"
+deps = ["U-3335"]
+files = ["crates/kapel/src/remoterun.rs", "crates/kapel/src/systemsgate.rs", "crates/kapel/src/retryplace.rs"]
+size = 90
+check = "cargo test -p kapel remoterun"
+what = """A remote step gets KAPEL_TOOL_REPORT naming a report file in the gate folder's build area on the device (inside the sandbox write area); after a step that exits 69 the report is read back over the connection (limited size) with read_report parsing as the local runner does, and the tool names reach record_unit_missing_tools as local runs do (reviews.rs), also for placed merge gates (retryplace.rs run_split_gate) through the result the callers already carry. Tests first: a stand-in ssh that writes the report and exits 69 gives the tool names to the caller; a step with no report gives none (R-064, R-077, decision: A missing check tool)."""
+
+[[unit]]
+id = "U-3337"
+item = "P-099"
+title = "The remote Linux prepare puts the advisory and registry lists into the device's project store"
+deps = ["U-3335"]
+files = ["crates/kapel/src/remotelists.rs", "crates/kapel/src/remoterun.rs", "crates/kapel/src/remotesandbox.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel remotelists"
+what = """New module remotelists.rs: the gate's remote prepare (outside the sandbox, network allowed, no project code run) makes the advisory and registry lists of the folder's dependencies on the device (fetched there by https, or the core's kept lists copied there, using the same list formats as kapel-runs listfetch and listkeep), keeps them in the device's project store, and the steps get KAPEL_ADVISORY_LIST and KAPEL_REGISTRY_LIST (and KAPEL_REGISTRY_LIST_KEPT for a kept registry list) with the sandbox showing the list folder read-only (remotesandbox.rs). With no usable list (decision: a failed fetch uses the kept list if at most 7 days old, else the checks give no result with the reason) the variable stays unset so the check gives no result. Tests first (cargo test -p kapel remotelists): a stand-in ssh sees the list files made and the variables set; with none usable the variables stay unset."""
+
+[[unit]]
+id = "U-3338"
+item = "P-099"
+title = "The remote Linux prepare installs the stack's pinned check tools into the device's project store"
+deps = ["U-3335", "U-3155", "U-3210"]
+files = ["crates/kapel/src/remotetools.rs", "crates/kapel/src/remoterun.rs", "crates/kapel/src/remotesandbox.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel remotetools"
+what = """New module remotetools.rs: the gate's remote prepare installs the pinned check tools of the stack (bandit in a venv built from the device's python3 under /usr, by file hashes; eslint with the default system's security rules, when node and npm are present) into the device's project store, as kapel-runs toolinstall does locally, only when the tool is not on the host path; the steps get the venv on PATH and KAPEL_ESLINT and KAPEL_ESLINT_CONFIG; remotesandbox.rs shows the tool folders read-only. If install fails the step stays no result with the tool named through the missing-tool path (R-158, decision: A missing check tool). Tests first (cargo test -p kapel remotetools): a stand-in ssh sees the install commands with hashes and the variables set. If over size, cut per tool (bandit, eslint)."""
