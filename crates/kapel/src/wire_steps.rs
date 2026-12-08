@@ -33,7 +33,7 @@ use kapel_reqs::doc::{self, Heading};
 use kapel_reqs::{form, recovered, tracegate};
 use kapel_runs::local::Limiter;
 use kapel_sessions::NewEvent;
-use kapel_wire::checkcmd::startable;
+use kapel_wire::checkcmd::startable_in;
 use kapel_wire::declaredvalue::effective_settings;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::reqtopics::uncovered_topics;
@@ -515,7 +515,7 @@ pub(crate) fn record_step_journaled(
                 .iter()
                 .filter(|unit| !unit.check.is_empty())
                 .filter_map(|unit| {
-                    let why = startable(&unit.check).err()?;
+                    let why = startable_in(&unit.check, Some(&files.repo)).err()?;
                     Some(format!("unit {}: {why}", unit.id))
                 })
                 .collect();

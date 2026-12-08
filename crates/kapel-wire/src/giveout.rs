@@ -16,6 +16,7 @@ use kapel_project::card::ProjectKind;
 use kapel_project::projectfolders::project_folders;
 use kapel_project::registry::registry;
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 /// What the plan cannot know when a unit is given out.
 #[derive(Debug, Clone, Default)]
@@ -124,7 +125,11 @@ pub fn give_out_next(
         .iter()
         .find(|u| u.id == unit_id)
         .map_or("", |u| u.check.as_str());
-    if let Err(reason) = crate::checkcmd::startable(check) {
+    let local = project_folders(project, core.events_after(0)).map(|folders| folders.primary);
+    let folder = local
+        .filter(|primary| primary.device == "local")
+        .map(|primary| PathBuf::from(primary.folder));
+    if let Err(reason) = crate::checkcmd::startable_in(check, folder.as_deref()) {
         let kind = RefusalKind::Condition(Condition::Check);
         return Err(GiveOutError::Refused(vec![Refusal { kind, reason }]));
     }
