@@ -2,7 +2,7 @@
 
 use crate::base::draft_in;
 use crate::declaredvalue::effective_settings;
-use crate::inbox::record_item;
+use crate::inbox::{record_item, record_withdrawal, waiting_from_events};
 use crate::release::{ReplayError, replay_releases};
 use kapel_core::core::{Core, CoreError};
 use kapel_env::declared::Value as Setting;
@@ -136,6 +136,7 @@ pub fn publish_version(core: &mut Core, project: &str, commit: &str, kinds: &[Ki
 /// Gives the green snapshot of `commit` the next version, grown by the setting `version_rule` and the `kinds`
 /// of the units in the snapshot, and asks the owner about its release. With the setting `changelog` on, the
 /// event data keeps the text of `entries` under `changelog`; off keeps no key.
+/// Older waiting release items of the project are withdrawn as superseded.
 /// The publish event and the waiting item are written together; a refusal records nothing.
 pub fn publish_version_noted(
     core: &mut Core,
@@ -166,7 +167,16 @@ pub fn publish_version_noted(
     let subject = version.to_string();
     let item = InboxItem::new(&id, project, InboxKind::VersionRelease, &title, &subject);
     let item = item.map_err(VersionsError::Inbox)?;
+    let older: Vec<String> = waiting_from_events(events)
+        .into_iter()
+        .filter(|w| w.project == project && w.kind == "version_release")
+        .map(|w| w.id)
+        .collect();
+    let reason = format!("superseded by {version}");
     core.batch(|core| {
+        for id in &older {
+            record_withdrawal(core, project, id, &reason)?;
+        }
         core.record(event)?;
         record_item(core, &item)
     })?;
@@ -276,7 +286,7 @@ mod tests {
     type R = Result<(), Box<dyn std::error::Error>>;
 
     #[test]
-    fn two_publishes_are_in_the_fast_channel_after_reopen_with_two_waiting_items() -> R {
+    fn two_publishes_are_in_the_fast_channel_after_reopen_with_the_newer_item_waiting() -> R {
         let dir = TestDir::new("versions", "two")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let first = publish_version(&mut core, "p", "aaa", &[])?;
@@ -293,9 +303,15 @@ mod tests {
         assert_eq!(snapshots, [1, 2]);
         let waiting = waiting_from_events(core.events_after(0));
         let ids: Vec<&str> = waiting.iter().map(|w| w.id.as_str()).collect();
-        assert_eq!(ids, ["version-p-0.1.0", "version-p-0.1.1"]);
+        assert_eq!(ids, ["version-p-0.1.1"]);
         assert!(waiting.iter().all(|w| w.kind == "version_release"));
-        assert!(waiting[1].title.contains("0.1.1"));
+        assert!(waiting[0].title.contains("0.1.1"));
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let gone = events
+            .filter(|e| e.kind == "inbox_item_withdrawn")
+            .filter_map(|e| e.data.as_ref());
+        let reasons: Vec<&Value> = gone.filter_map(|d| d.get("reason")).collect();
+        assert_eq!(reasons, ["superseded by 0.1.1"]);
         let events = core.events_after(0).iter().map(Recorded::event);
         let items = events.filter(|e| e.kind == "inbox_item_added");
         let subjects: Vec<&Value> = items.filter_map(|e| e.data.as_ref()?.get("subject")).collect();
