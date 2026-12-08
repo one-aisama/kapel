@@ -103,7 +103,7 @@ impl StepKeeper {
         if let Some(run) = self.running.take_if(|run| run.is_finished()) {
             self.returned(core, project, run)?;
         }
-        if self.running.is_none() {
+        if self.running.is_none() && !self.rebase.pulling() {
             let words = owner_words(project, core.events_after(0));
             let now = std::time::Instant::now();
             let ready = |s: &Creation| s.due || words > s.words || s.retry_at.is_some_and(|at| at <= now);
@@ -122,7 +122,9 @@ impl StepKeeper {
         }
         let number = self.sessions.keys().max().cloned().unwrap_or_default();
         let mirror = self.mirror(core.events_after(0), &number);
-        self.rebase.advance(core, project, &self.folder, &self.env, mirror);
+        let busy = self.running.is_some();
+        self.rebase
+            .advance(core, project, &self.folder, &self.env, mirror, busy);
         self.keep_structure(core, project)
     }
 
@@ -700,8 +702,12 @@ mod tests {
             keeper.advance(&mut core, "demo", &host)?;
             std::thread::sleep(Duration::from_millis(20));
         }
-        let last = entries("demo", core.events_after(0)).pop().map(|e| e.number);
-        assert_eq!(last, Some(2));
+        let last = entries("demo", core.events_after(0)).pop();
+        assert_eq!(last.as_ref().map(|e| e.number), Some(2));
+        let sha = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(format!("{text}\n")));
+        assert_eq!(last.map(|e| e.sha), Some(sha));
+        let head = crate::remoteclone::core_git(&dir.0, &["show", "HEAD:requirements.md"])?;
+        assert_eq!(String::from_utf8(head)?, format!("{text}\n"));
         Ok(())
     }
 

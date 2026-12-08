@@ -31,6 +31,8 @@ pub struct ViewRebase {
     pulled: Option<String>,
     /// A pull failed: no new try until a turn end.
     blocked: bool,
+    /// The pull and commit of the creation folder, in a thread of its own.
+    pulling: Option<(String, JoinHandle<Result<(), String>>)>,
 }
 
 impl ViewRebase {
@@ -39,8 +41,21 @@ impl ViewRebase {
         (self.pulled, self.blocked) = (None, false);
     }
 
+    /// Whether the creation folder is being pulled.
+    pub fn pulling(&self) -> bool {
+        self.pulling.is_some()
+    }
+
     /// Joins a finished review and records its outcome, or starts one for the pending view or a committed edit; never waits for a review.
-    pub fn advance(&mut self, core: &mut Core, project: &str, folder: &Path, env: &Arc<StepEnv>, mirror: Mirror) {
+    pub fn advance(
+        &mut self,
+        core: &mut Core,
+        project: &str,
+        folder: &Path,
+        env: &Arc<StepEnv>,
+        mirror: Mirror,
+        busy: bool,
+    ) {
         if let Some(handle) = self.running.take_if(|handle| handle.is_finished()) {
             match handle.join() {
                 Ok(Ok(made)) => {
@@ -69,16 +84,27 @@ impl ViewRebase {
         if let (Some(view), Some((remote, from))) = (&view, mirror)
             && self.pulled.as_ref() != Some(&view.id)
         {
-            if self.blocked {
+            if let Some((id, handle)) = self.pulling.take_if(|(_, handle)| handle.is_finished()) {
+                match handle.join() {
+                    Ok(Ok(())) => self.pulled = Some(id),
+                    Ok(Err(error)) => {
+                        eprintln!("re-baseline: pull from the device failed: {error}");
+                        self.blocked = true;
+                    }
+                    Err(_) => self.blocked = true,
+                }
                 return;
             }
-            let pulled = pull_tree(&remote, &from, folder).and_then(|()| commit_folder(folder, &events).map(drop));
-            if let Err(error) = pulled {
-                eprintln!("re-baseline: pull from the device failed: {error}");
-                self.blocked = true;
+            // The step attempt's own pull works on the same folder: never both at once.
+            if self.blocked || busy || self.pulling.is_some() {
                 return;
             }
-            self.pulled = Some(view.id.clone());
+            let (id, folder, events) = (view.id.clone(), folder.to_path_buf(), events.clone());
+            let handle = thread::spawn(move || {
+                pull_tree(&remote, &from, &folder).and_then(|()| commit_folder(&folder, &events).map(drop))
+            });
+            self.pulling = Some((id, handle));
+            return;
         }
         let Ok(files) = load_project_or(folder, |name| from_journal(&events, name)) else {
             return;
@@ -157,7 +183,7 @@ mod tests {
     fn settle(desk: &mut ViewRebase, core: &mut Core, dir: &Dir, env: &Arc<StepEnv>) {
         let end = Instant::now() + Duration::from_secs(2);
         while Instant::now() < end {
-            desk.advance(core, "demo", &dir.0, env, None);
+            desk.advance(core, "demo", &dir.0, env, None, false);
             if desk.running.is_none() {
                 break;
             }
