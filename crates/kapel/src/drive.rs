@@ -1259,8 +1259,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kapel-drive-cut-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
-        let part =
-            |id: &str| serde_json::json!({"title": id, "what": "w", "files": ["a.rs"], "size": 5, "check": "true"});
+        let part = |id: &str| serde_json::json!({"title": id, "what": "w", "files": ["a.rs"], "size": 5, "check": "cargo test"});
         let data = serde_json::json!({"outcome": "cut", "ids": ["U-1a", "U-1b"], "parts": [part("a"), part("b")]});
         let event = serde_json::json!({"seq": 0, "kind": "center_decision", "project": "demo",
             "who": {"role": "center"}, "unit": "U-1", "data": data});

@@ -203,8 +203,8 @@ mod tests {
     }
 
     const PLAN: &str = "wave = 1\nitem = [{ id = \"P-1\", title = \"t\", parent = [\"R-1\"], wave = 1 }]\n\
-        unit = [{ id = \"U-1\", item = \"P-1\", title = \"t\", files = [\"a.rs\"], size = 50, check = \"true\", what = \"w\", deps = [] }, \
-        { id = \"U-2\", item = \"P-1\", title = \"t\", files = [\"b.rs\"], size = 50, check = \"true\", what = \"w\", deps = [\"U-1\"] }]";
+        unit = [{ id = \"U-1\", item = \"P-1\", title = \"t\", files = [\"a.rs\"], size = 50, check = \"cargo test\", what = \"w\", deps = [] }, \
+        { id = \"U-2\", item = \"P-1\", title = \"t\", files = [\"b.rs\"], size = 50, check = \"cargo test\", what = \"w\", deps = [\"U-1\"] }]";
 
     type Outcome = (
         Result<Vec<(String, bool)>, MoveRecordError>,

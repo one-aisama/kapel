@@ -99,7 +99,7 @@ mod tests {
     const PLAN: &str = r#"
         wave = 1
         item = [{ id = "P-1", title = "t", parent = ["R-1"], wave = 1 }]
-        unit = [{ id = "U-1", item = "P-1", title = "t", files = ["a.rs"], size = 50, check = "true", what = "w" }]
+        unit = [{ id = "U-1", item = "P-1", title = "t", files = ["a.rs"], size = 50, check = "cargo test", what = "w" }]
     "#;
 
     /// Counts the reviewer calls; its executor session works in the given folder.
