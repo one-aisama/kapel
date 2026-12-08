@@ -17,7 +17,7 @@ use kapel_runs::local::{GateRun, Limiter, Step};
 use kapel_runs::run::{RunId, RunKind};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::fullrun::{
-    FullRuns, RedStep, fold, full_run_no_result, snapshot_green, snapshot_red, snapshot_red_steps, snapshot_taken,
+    FullRuns, RedStep, fold, full_run_no_result, snapshot_green, snapshot_red_steps, snapshot_taken,
     snapshot_unreproduced,
 };
 use kapel_wire::mergerun::still_stops_move;
@@ -703,6 +703,7 @@ mod tests {
     use crate::mergejob::tests::Temp;
     use crate::runmirror::RunMirror;
     use kapel_journal::state::STATUS_KIND;
+    use kapel_wire::fullrun::snapshot_red;
     use kapel_wire::inbox::waiting_from_events;
     use std::time::Duration;
 
