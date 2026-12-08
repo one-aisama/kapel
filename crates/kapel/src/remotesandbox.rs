@@ -115,6 +115,19 @@ pub fn sandbox_words(
     Some(words)
 }
 
+/// `words` with the list folder `dir` shown read-only and `vars` set, before the closing words.
+/// `None` if `dir` is refused.
+pub fn list_words(mut words: Vec<String>, dir: &str, vars: &[(String, String)]) -> Option<Vec<String>> {
+    parts(dir)?;
+    let closing = words.split_off(words.len().checked_sub(5)?);
+    words.extend(["--ro-bind", dir, dir].map(String::from));
+    for (name, value) in vars {
+        words.extend(["--setenv", name, value].map(String::from));
+    }
+    words.extend(closing);
+    Some(words)
+}
+
 /// The names of an absolute path; `None` for a relative path, the root or a `..`.
 fn parts(path: &str) -> Option<Vec<&str>> {
     let names = path.strip_prefix('/')?.split('/');

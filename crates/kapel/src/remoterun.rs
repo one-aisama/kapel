@@ -13,7 +13,8 @@ use kapel_runs::toolmiss::{REPORT_VAR, TOOL_MISSING_EXIT, read_report};
 
 use crate::remoteclone::RemoteRepo;
 use crate::remotedeps::script;
-use crate::remotesandbox::sandbox_words;
+use crate::remotelists::{drop_lists, gate_dir, make_lists};
+use crate::remotesandbox::{list_words, sandbox_words};
 
 /// How long the home question and the probe may take.
 const SHORT_SECS: u64 = 120;
@@ -32,8 +33,9 @@ fn modules_folder(remote: &RemoteRepo, folder: &str) -> String {
 }
 
 /// The quoted sandbox words to put before a command run in `folder` on the device. `None` if
-/// the device cannot be asked or the sandbox does not work: a step never runs unsandboxed.
-pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
+/// the device cannot be asked or the sandbox does not work: a step never runs unsandboxed. The list
+/// folder is shown read-only and the list variables set when `lists` has any.
+pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str, lists: &[(String, String)]) -> Option<String> {
     let ask = |script: &str| -> Option<SshOutput> {
         let limit = Duration::from_secs(SHORT_SECS);
         sshrun::run(&remote.device.target, &linux_script(script), b"", limit).ok()
@@ -55,6 +57,10 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
     );
     let (cargo, build) = (format!("{root}/{project}.cargo"), format!("{root}/{project}.build"));
     let wrap = sandbox_words(home, folder, &cargo, &build, venv, modules)?;
+    let wrap = match gate_dir(lists) {
+        Some(dir) => list_words(wrap, dir, lists)?,
+        None => wrap,
+    };
     let wrap = wrap.iter().map(|word| quote_sh(word)).collect::<Vec<_>>().join(" ");
     let make = format!("mkdir -p {} {}", quote_sh(&cargo), quote_sh(&build));
     let probe = ask(&format!(
@@ -67,16 +73,22 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
 /// Exit code of one step run in `folder` on the device; `None` is no result (R-064). A heavy step
 /// goes through the limiter of the device; the connection is cut a little after the step's limit.
 pub fn run_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i32> {
-    run_step_noting(remote, folder, step, &mut None)
+    run_step_noting(remote, folder, step, &[], &mut None)
 }
 
 /// [`run_step`], and `missing` is `Some` with the tool names of the report file of the step when
 /// it ended with the missing-tool code (R-064).
-fn run_step_noting(remote: &RemoteRepo, folder: &str, step: &Step, missing: &mut Option<Vec<String>>) -> Option<i32> {
+fn run_step_noting(
+    remote: &RemoteRepo,
+    folder: &str,
+    step: &Step,
+    lists: &[(String, String)],
+    missing: &mut Option<Vec<String>>,
+) -> Option<i32> {
     if step.timeout_secs == 0 {
         return None;
     }
-    let wrap = sandbox_prefix(remote, folder)?;
+    let wrap = sandbox_prefix(remote, folder, lists)?;
     let limiter = if step.heavy {
         remote.device.limiter.as_slice()
     } else {
@@ -212,13 +224,19 @@ pub fn remote_gate(
         eprintln!("kapel: no result of the gate in {folder:?}: {reason}");
         return (gate, tools);
     }
+    // Made outside the sandbox with the network, after the prepare, before any step.
+    let lists = if windows || cancel.load(Ordering::Relaxed) {
+        Vec::new()
+    } else {
+        make_lists(remote, folder, cancel)
+    };
     for (result, (step, marked)) in gate.steps.iter_mut().zip(steps) {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
         let mut missing = None;
         result.exit = match (windows, marked) {
-            (false, _) => run_step_noting(remote, folder, step, &mut missing),
+            (false, _) => run_step_noting(remote, folder, step, &lists, &mut missing),
             (true, true) => run_windows_step(remote, folder, step),
             (true, false) => None,
         };
@@ -228,6 +246,7 @@ pub fn remote_gate(
             break;
         }
     }
+    drop_lists(remote, &lists);
     tools.sort();
     tools.dedup();
     (gate, tools)
@@ -235,7 +254,7 @@ pub fn remote_gate(
 
 #[cfg(test)]
 #[cfg(unix)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use kapel_device::sshconfig::SshDevice;
     use kapel_device::{DeviceId, Kind, Os, SshTarget};
@@ -243,7 +262,7 @@ mod tests {
 
     /// The remote of a stand-in ssh that answers by the content of the command: the home question
     /// gets `home`, any other command is logged and ends with `probe`.
-    fn remote(dir: &Path, home: &str, probe: &str) -> RemoteRepo {
+    pub(crate) fn remote(dir: &Path, home: &str, probe: &str) -> RemoteRepo {
         let script = format!(
             "for last; do :; done; case \"$last\" in *printf*) printf %s '{home}';; *) printf '%s\\n' \"$last\" >> '{0}/log'; {probe};; esac",
             dir.display()
@@ -275,7 +294,7 @@ mod tests {
         }
     }
 
-    fn temp(name: &str) -> std::path::PathBuf {
+    pub(crate) fn temp(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("kapel-remoterun-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -284,7 +303,7 @@ mod tests {
     #[test]
     fn a_good_sandbox_gives_the_quoted_words() {
         let dir = temp("good");
-        let prefix = sandbox_prefix(&remote(&dir, "/home/u", "exit 0"), "/srv/root/proj-a/U-1").unwrap();
+        let prefix = sandbox_prefix(&remote(&dir, "/home/u", "exit 0"), "/srv/root/proj-a/U-1", &[]).unwrap();
         assert!(prefix.starts_with("'env' '-i' "), "{prefix}");
         assert!(prefix.ends_with(" '--'"), "{prefix}");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -294,7 +313,7 @@ mod tests {
     fn a_failing_probe_gives_none() {
         let dir = temp("probe");
         assert_eq!(
-            sandbox_prefix(&remote(&dir, "/home/u", "exit 1"), "/srv/root/proj-a/U-1"),
+            sandbox_prefix(&remote(&dir, "/home/u", "exit 1"), "/srv/root/proj-a/U-1", &[]),
             None
         );
         std::fs::remove_dir_all(&dir).unwrap();
@@ -304,18 +323,18 @@ mod tests {
     fn a_lost_connection_gives_none() {
         let dir = temp("lost");
         assert_eq!(
-            sandbox_prefix(&remote(&dir, "/home/u", "exit 255"), "/srv/root/proj-a/U-1"),
+            sandbox_prefix(&remote(&dir, "/home/u", "exit 255"), "/srv/root/proj-a/U-1", &[]),
             None
         );
         let lost = remote(&dir, "", "exit 0");
-        assert_eq!(sandbox_prefix(&lost, "/srv/root/proj-a/U-1"), None);
+        assert_eq!(sandbox_prefix(&lost, "/srv/root/proj-a/U-1", &[]), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn the_probe_is_the_only_command_sent_after_the_home_question() {
         let dir = temp("order");
-        sandbox_prefix(&remote(&dir, "/home/u", "exit 0"), "/srv/root/proj-a/U-1");
+        sandbox_prefix(&remote(&dir, "/home/u", "exit 0"), "/srv/root/proj-a/U-1", &[]);
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
         assert_eq!(log.lines().count(), 1, "{log}");
         assert!(log.contains("timeout -k 5 30 ") && log.contains("mkdir -p"), "{log}");
@@ -606,7 +625,7 @@ mod tests {
         assert_eq!(gate.outcome(), RunOutcome::NoResult);
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
         assert!(log.contains("V=") && log.contains("/srv/root/proj-a.deps/U-1"), "{log}");
-        let prefix = sandbox_prefix(&remote(&dir, "/home/u\nvn", "exit 0"), "/srv/root/proj-a/U-1").unwrap();
+        let prefix = sandbox_prefix(&remote(&dir, "/home/u\nvn", "exit 0"), "/srv/root/proj-a/U-1", &[]).unwrap();
         assert!(
             prefix.contains("'/srv/root/proj-a.deps/U-1' '/srv/root/proj-a.deps/U-1'"),
             "{prefix}"
