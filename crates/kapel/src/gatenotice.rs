@@ -10,7 +10,7 @@ use kapel_gate::steps::outcome_of;
 use kapel_gate::testoutcome::parse_outcomes;
 use kapel_model::RunOutcome;
 use kapel_runs::local::LIMITER_BUSY;
-use kapel_wire::inbox::record_item;
+use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
 use kapel_word::{InboxItem, InboxKind};
 
 use crate::findingsjournal::NOT_STARTED;
@@ -78,6 +78,39 @@ fn last_of<'a>(core: &'a Core, id: &str) -> Option<&'a str> {
         (data[key] == id).then_some(event.kind.as_str())
     });
     kinds.next()
+}
+
+/// Withdraws the waiting gate items of the units of `project` that, after the item was added, got a
+/// green gate result or became merged, done or dropped; the Skeleton items stay.
+pub(crate) fn withdraw_cleared(core: &mut Core, project: &str) {
+    let head = format!("gate/{project}/");
+    let mut items = waiting_from_events(core.events_after(0));
+    items.retain(|w| w.project == project && w.id.starts_with(&head));
+    for item in items {
+        let unit = item.id[head.len()..].split('/').next().unwrap_or_default();
+        let events: Vec<_> = core.events_after(0).iter().map(|recorded| recorded.event()).collect();
+        let added = events
+            .iter()
+            .rposition(|e| e.kind == "inbox_item_added" && e.data.as_ref().is_some_and(|d| d["id"] == item.id));
+        let later = events.iter().skip(added.map_or(usize::MAX, |at| at + 1));
+        let cleared = later
+            .filter(|e| e.project == project && e.unit.as_deref() == Some(unit))
+            .find_map(|e| {
+                let data = e.data.as_ref()?;
+                match (e.kind.as_str(), data["outcome"].as_str(), data["status"].as_str()) {
+                    ("gate_result", Some("green"), _) => Some("the gate of the unit passed"),
+                    ("status", _, Some("done" | "merged")) => Some("the unit is merged"),
+                    ("status", _, Some("dropped")) => Some("the unit is dropped"),
+                    _ => None,
+                }
+            });
+        let Some(reason) = cleared.filter(|_| unit != "skeleton") else {
+            continue;
+        };
+        if let Err(error) = record_withdrawal(core, project, &item.id, reason) {
+            eprintln!("kapel: a gate notification of {unit} is not withdrawn: {error}");
+        }
+    }
 }
 
 fn add(core: &mut Core, project: &str, id: &str, title: &str, subject: &str) {
@@ -444,6 +477,33 @@ mod tests {
         assert_eq!(titles, [told("U-1"), told("U-2")]);
         let events = core.events_after(0).iter().map(|recorded| recorded.event());
         assert_eq!(events.filter(|event| event.kind == "gate_step_output").count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_green_gate_or_an_end_withdraws_the_notices_of_its_unit_only() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "cleared")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for unit in ["U-1", "U-2", "U-3", "skeleton"] {
+            tell(&mut core, "demo", unit, "test", Some(1), "boom");
+        }
+        let mut green = crate::recover::program_event("demo", "gate_result", Some("U-1"));
+        green.data = Some(serde_json::json!({"outcome": "green", "failed_steps": []}));
+        core.record(green)?;
+        let mut dropped = crate::recover::program_event("demo", "status", Some("U-3"));
+        dropped.data = Some(serde_json::json!({"status": "dropped"}));
+        core.record(dropped)?;
+        for _ in 0..2 {
+            withdraw_cleared(&mut core, "demo");
+            let ids: Vec<_> = waiting_from_events(core.events_after(0))
+                .into_iter()
+                .map(|w| w.id)
+                .collect();
+            assert_eq!(ids.len(), 2, "{ids:?}");
+            assert!(ids[0].starts_with("gate/demo/U-2/") && ids[1].starts_with("gate/demo/skeleton/"));
+        }
+        tell(&mut core, "demo", "U-1", "test", Some(1), "boom");
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 2);
         Ok(())
     }
 }
