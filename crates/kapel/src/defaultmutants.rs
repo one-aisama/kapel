@@ -181,18 +181,49 @@ mod tests {
 
     #[test]
     fn a_python_judge_applies_the_swap_and_restores_the_file() -> Result<(), String> {
-        let fake = "[ \"$3\" = --version ] && exit 0\ncat src/a.py >>\"$KAPEL_TOOL_REPORT\"\necho \"$*\" >>\"$KAPEL_TOOL_REPORT\"\nexit $CODE";
+        let fake = "[ \"$3\" = --version ] && exit 0\ncat src/a.py >>\"$KAPEL_TOOL_REPORT\"\necho \"$* $PYTHONDONTWRITEBYTECODE\" >>\"$KAPEL_TOOL_REPORT\"\nexit $CODE";
         let run_with = |code: i32| {
             let script = format!(
                 "mkdir -p src\nexport CODE={code}\nprintf 'a = 1\\nx = a == b == c\\n' >src/a.py\nKAPEL_MUTANT_PATH=src/a.py KAPEL_MUTANT_LINE=2 KAPEL_MUTANT_CHANGE='== -> !='\n(\n{PYTHON_RUN}\n)\nstatus=$?\ncat src/a.py >>\"$KAPEL_TOOL_REPORT\"\nexit $status"
             );
             run_script(&script, &format!("pyrun{code}"), fake)
         };
-        let seen = "a = 1\nx = a != b == c\n-m pytest -x -q\na = 1\nx = a == b == c\n";
+        let seen = "a = 1\nx = a != b == c\n-m pytest -x -q 1\na = 1\nx = a == b == c\n";
         let (killed, _, report) = run_with(1)?;
         assert_eq!((killed, report.as_str()), (1, seen));
         let (survived, _, report) = run_with(0)?;
         assert_eq!((survived, report.as_str()), (0, seen));
+        Ok(())
+    }
+
+    #[test]
+    fn a_python_judge_swaps_the_spot_the_candidates_list_names() -> Result<(), String> {
+        let cases = [
+            ("for x in a or b:", "or -> and", "for x in a and b:"),
+            ("if a <= b or c < d:", "< -> >=", "if a <= b or c >= d:"),
+            (
+                "def f(x) -> int: return x - 1  # a - b",
+                "- -> +",
+                "def f(x) -> int: return x + 1  # a - b",
+            ),
+            ("s = \"a or b\" + c or d", "or -> and", "s = \"a or b\" + c and d"),
+        ];
+        for (i, (line, change, want)) in cases.iter().enumerate() {
+            let script = format!(
+                "printf '%s\\n' \"$LINE\" >a.py\nKAPEL_MUTANT_PATH=a.py KAPEL_MUTANT_LINE=1 KAPEL_MUTANT_CHANGE='{change}'\n(\n{PYTHON_RUN}\n)\ncat a.py >>\"$KAPEL_TOOL_REPORT\"\nexit 0"
+            );
+            let fake = "[ \"$3\" = --version ] && exit 0\ncat a.py >>\"$KAPEL_TOOL_REPORT\"\nexit 1";
+            let (_, _, report) = run_script(&format!("LINE='{line}'\n{script}"), &format!("pyswap{i}"), fake)?;
+            assert_eq!(report, format!("{want}\n{line}\n"), "{change}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_python_judge_without_the_swap_on_the_line_gives_no_verdict() -> Result<(), String> {
+        let script = "printf 'x = \"a or b\"\\n' >a.py\nKAPEL_MUTANT_PATH=a.py KAPEL_MUTANT_LINE=1 KAPEL_MUTANT_CHANGE='or -> and'\n";
+        let fake = "[ \"$3\" = --version ] && exit 0\nexit 1";
+        assert_eq!(run_script(&format!("{script}{PYTHON_RUN}"), "pynoswap", fake)?.0, 2);
         Ok(())
     }
 
