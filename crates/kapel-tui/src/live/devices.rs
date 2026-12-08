@@ -251,6 +251,12 @@ impl DeviceSource for Live {
         self.act(&Action::SetDevicePlaces { device, places })
     }
 
+    fn admit_device(&mut self, name: &str, projects: &[String]) -> Result<(), Refusal> {
+        let device = name.to_owned();
+        let projects = projects.to_vec();
+        self.act(&Action::AdmitDevice { device, projects })
+    }
+
     fn check_device(&self, draft: &DeviceDraft) -> Result<DeviceCheck, Refusal> {
         let query = Query::CheckDevice { draft: linked(draft) };
         match self.link.borrow_mut().page(&query) {
@@ -471,6 +477,15 @@ mod tests {
         assert_eq!(source.reconnect_device("a"), Ok(()));
         let device = "a".to_owned();
         assert_eq!(*sent.borrow(), [Action::ReconnectDevice { device }]);
+    }
+
+    #[test]
+    fn an_admission_is_sent() {
+        let (mut source, sent) = live(Ok(Page::Devices(Vec::new())), Ok(Done { seq: None }));
+        let projects = vec!["p".to_owned()];
+        assert_eq!(source.admit_device("a", &projects), Ok(()));
+        let device = "a".to_owned();
+        assert_eq!(*sent.borrow(), [Action::AdmitDevice { device, projects }]);
     }
 
     #[test]
