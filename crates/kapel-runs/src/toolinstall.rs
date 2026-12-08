@@ -133,15 +133,10 @@ pub fn install_coverage(
     }
     // The version is read as data from the config of the environment.
     let config = fs::read_to_string(venv.join("pyvenv.cfg")).map_err(|error| format!("no pyvenv.cfg: {error}"))?;
-    let version = config.lines().find_map(|line| {
-        line.strip_prefix("version")?
-            .split_once('=')?
-            .1
-            .trim()
-            .to_owned()
-            .into()
-    });
-    let version = version.ok_or("pyvenv.cfg names no version")?;
+    let version = config
+        .lines()
+        .find_map(|line| line.strip_prefix("version")?.split_once('='));
+    let version = version.ok_or("pyvenv.cfg names no version")?.1.trim();
     let minor: Vec<_> = version.split('.').take(2).collect();
     let site = venv.join(format!("lib/python{}/site-packages", minor.join(".")));
     // Held until return: concurrent gates of the project do not write into one environment.
