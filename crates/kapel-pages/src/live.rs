@@ -56,6 +56,10 @@ pub trait Live: Send {
     fn connect_device(&mut self, _core: &mut Core, _draft: &DeviceDraft) -> Result<u64, Refusal> {
         Err(Refusal::Unavailable("no device connector here".to_string()))
     }
+    /// Sets the projects the device is available to, with no restart (R-061).
+    fn admit_device(&mut self, _core: &mut Core, _device: &str, _projects: &[String]) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable("no device admission here".to_string()))
+    }
     /// Looks at the local device again, so programs installed since the start are seen.
     fn recheck_local(&mut self, _core: &mut Core) {}
     /// Told after the login folder of a connection is recorded, so a running host can learn it.

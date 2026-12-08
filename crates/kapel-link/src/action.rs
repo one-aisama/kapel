@@ -78,6 +78,11 @@ pub enum Action {
     ConnectDevice {
         draft: DeviceDraft,
     },
+    /// The owner sets the projects the device is available to (R-061).
+    AdmitDevice {
+        device: String,
+        projects: Vec<String>,
+    },
     WithdrawDevice {
         device: String,
     },
@@ -314,6 +319,10 @@ mod tests {
                     key_path: s(),
                     work_folder: s(),
                 },
+            },
+            Action::AdmitDevice {
+                device: s(),
+                projects: vec![s(), s()],
             },
             Action::WithdrawDevice { device: s() },
             Action::ReconnectDevice { device: s() },
