@@ -98,10 +98,10 @@ fn give_lock(copy: &Path, folder: &Path, missing: bool) {
     if !missing {
         return;
     }
-    if let Ok(Some(lock)) = read(&copy.join("package-lock.json")) {
-        if let Ok(mut file) = File::create_new(folder.join("package-lock.json")) {
-            let _ = file.write_all(&lock);
-        }
+    if let Ok(Some(lock)) = read(&copy.join("package-lock.json"))
+        && let Ok(mut file) = File::create_new(folder.join("package-lock.json"))
+    {
+        let _ = file.write_all(&lock);
     }
 }
 
