@@ -58,6 +58,7 @@ pub mod fullrunjob;
 pub mod fullrunner;
 pub mod gatecache;
 pub mod gatejob;
+mod gatejudge;
 pub mod gatekeep;
 mod gatenotice;
 pub mod gaterun;

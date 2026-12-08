@@ -1,0 +1,80 @@
+//! The known red judgment of one gate step as one value that can be cloned and sent.
+
+use kapel_gate::knownfindings::KnownFindings;
+use kapel_gate::knownred::KnownRed;
+use kapel_gate::steps::outcome_of;
+use kapel_gate::testoutcome::parse_outcomes;
+use kapel_model::RunOutcome;
+
+use crate::gatejob::SYSTEM_CHECK;
+use crate::judgechecks;
+
+/// What excuses the red of a step: quarantined tests (R-150), known red and known findings (R-112),
+/// and for the linter the tracked files and the files the unit changes (`None` when unknown).
+#[derive(Clone, Default)]
+pub(crate) struct KnownJudge {
+    pub(crate) quarantined: Vec<String>,
+    pub(crate) known: Option<KnownRed>,
+    pub(crate) findings: Option<KnownFindings>,
+    pub(crate) lint: Option<(Vec<String>, Option<Vec<String>>)>,
+}
+
+impl KnownJudge {
+    /// Whether the step `step` that ended with `exit` and wrote `output` is green, with the check
+    /// and the note; `None` when it needs no judgment (it passed and names no failing test) or
+    /// cannot be judged, so a red step stays red.
+    pub(crate) fn judge(&self, step: &str, exit: Option<i32>, output: &str) -> Option<(bool, &'static str, String)> {
+        let failing: Vec<String> = parse_outcomes(output)
+            .into_iter()
+            .filter_map(|(name, pass)| (!pass).then_some(name))
+            .collect();
+        let passed = exit == Some(0);
+        if passed && failing.is_empty() {
+            return None;
+        }
+        let system = self.findings.as_ref().zip(step.strip_prefix(SYSTEM_CHECK));
+        let lint = self.lint.as_ref().filter(|_| step == "lint");
+        let unjudged = failing.is_empty() && system.is_none() && lint.is_none();
+        if !passed && (outcome_of(exit) != RunOutcome::Red || unjudged) {
+            return None;
+        }
+        match (system, lint) {
+            (Some((list, id)), _) if !passed => judgechecks::judge(list, step, id, output),
+            (_, Some((tracked, changed))) if !passed => judgechecks::judge_lint(output, tracked, changed.as_deref()),
+            _ => Some(judgechecks::judge_tests(
+                (&self.quarantined, self.known.as_ref()),
+                (step, passed),
+                &failing,
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn judge() -> KnownJudge {
+        KnownJudge {
+            known: Some(KnownRed::from_names(&["a".to_owned()])),
+            ..KnownJudge::default()
+        }
+    }
+
+    #[test]
+    fn a_known_failure_is_green_and_a_new_one_is_red_also_under_exit_0() {
+        let known = judge().judge("test", Some(1), "test-outcome: a | fail\n");
+        assert_eq!(known.map(|one| one.0), Some(true));
+        let new = judge().judge("test", Some(1), "test-outcome: b | fail\n");
+        assert_eq!(new.map(|one| one.0), Some(false));
+        let zero = judge().judge("test", Some(0), "test-outcome: b | fail\n");
+        assert_eq!(zero.map(|one| one.0), Some(false));
+    }
+
+    #[test]
+    fn a_red_step_that_cannot_be_judged_stays_unjudged() {
+        assert_eq!(judge().judge("test", Some(101), "error: no test ran\n"), None);
+        assert_eq!(judge().judge("test", None, "test-outcome: a | fail\n"), None);
+        assert_eq!(judge().judge("test", Some(0), "all fine\n"), None);
+    }
+}
