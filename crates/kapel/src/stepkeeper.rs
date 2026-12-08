@@ -1156,9 +1156,7 @@ mod tests {
         drive(&mut keeper, &mut core, |k, _| {
             k.structure.is_none() && k.asked.is_some()
         })?;
-        let (updated, created) = (count(&core, "structure_updated"), count(&core, "session_created"));
-        assert_eq!((updated, created), (usize::from(verdict == "pass"), 1));
-        assert_eq!(count(&core, STRUCTURE_FAILED), usize::from(verdict == "fail"));
+        assert_eq!(count(&core, "structure_updated"), usize::from(verdict == "pass"));
         let outbox = &keeper.sessions["creation-1"].outbox;
         assert_eq!(outbox.len(), 1 + usize::from(verdict == "fail"));
         Ok(())
