@@ -59,7 +59,7 @@ typescript_stack() {
   # A file name stands on its own line, above the indented rows of its findings.
   rows=$(printf '%s\n' "${out//"$PWD/"/}" | sed -nE -e '/^[^[:space:]]/{' -e h -e d -e '}' \
     -e 's/^ +([0-9]+):[0-9]+ +(error|warning) +(.*)$/\1 \3/' -e t\ row -e d -e :row \
-    -e 's/  +[^ ]+$//' -e G -e 's/^([0-9]+) (.*)\n(.*)$/finding: \3:\1 | \2/p')
+    -e 's/^([0-9]+) (.*[^ ])  +([^ ]+)$/\1 [\3] \2/' -e G -e 's/^([0-9]+) (.*)\n(.*)$/finding: \3:\1 | \2/p')
   [ -z "$rows" ] || printf '%s\n' "$rows"
   [ "$code" -ne 0 ] || return 0
   found=1
