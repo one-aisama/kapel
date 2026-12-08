@@ -405,6 +405,7 @@ fn record_skeleton_end(core: &mut Core, project: &str, exit: Option<i32>, text: 
 mod tests {
     use super::*;
     use crate::wire_steps::tests::Dir;
+    use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 
     /// Ends a turn of the session, advances until no attempt runs and gives the next step.
     fn turn(keeper: &mut StepKeeper, core: &mut Core, host: &Host) -> Result<Option<Step>, String> {
@@ -436,6 +437,42 @@ mod tests {
         let events = core.events_after(0).iter();
         let items = events.filter(|r| r.event().kind == "inbox_item_added");
         assert_eq!(items.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_no_on_the_retelling_is_told_to_the_session_and_raises_no_second_item() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = Dir::new("keeper-no")?;
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
+        let mut seeded = kapel_journal::read_all(&dir.0.join("journal.jsonl"))?.events;
+        core.record(seeded.remove(0).event().clone())?;
+        // The journal is outside the commits, so that the main tip stays the same.
+        std::fs::write(dir.0.join(".gitignore"), "*.jsonl\n")?;
+        let host = Host::new()?;
+        let mut keeper = StepKeeper::new(dir.0.clone(), "claude".into(), Limiter::default());
+        let items = |core: &Core| {
+            core.events_after(0)
+                .iter()
+                .filter(|r| r.event().kind == "inbox_item_added")
+                .count()
+        };
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::ViewConfirmation));
+        assert_eq!(items(&core), 1);
+        let (target, _) =
+            waits_for_word(&dir.0, core.events_after(0), Step::ViewConfirmation).ok_or("no item waits")?;
+        let subject = Subject {
+            project: "demo".into(),
+            target,
+        };
+        let reason = Some("too vague".into());
+        let no = OwnerWord::new(WordKind::View, "no".into(), subject, 2, Some(Verdict::No), reason, None)
+            .map_err(|e| format!("{e:?}"))?;
+        kapel_wire::word::record_word(&mut core, &no)?;
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::ViewConfirmation));
+        assert_eq!(items(&core), 1);
+        assert!(keeper.sessions["creation-1"].refused.is_some());
         Ok(())
     }
 
