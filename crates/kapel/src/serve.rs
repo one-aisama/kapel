@@ -34,6 +34,7 @@ use kapel_core::core::Core;
 use kapel_core::pages::Pages;
 use kapel_device::parse_ssh_devices;
 use kapel_journal::Who;
+use kapel_metrics::settings::Settings;
 use kapel_model::Role;
 use kapel_pages::backend::Backend;
 use kapel_pages::live::NoLive;
@@ -50,7 +51,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const LIST: &str = "required_systems";
 
@@ -392,6 +393,27 @@ pub fn build_with(
     build_hosted(core, options, probed, remote, None)
 }
 
+/// The watch of the plan file in the primary folder when that folder is on the pinned ssh device (R-142, R-098),
+/// asked at the sign-of-life interval of the device pool.
+fn device_plan_watch(
+    core: &Core,
+    project: &str,
+    remote: Option<&Arc<RemoteRepo>>,
+    plan: &str,
+    settings: &Settings,
+) -> Option<PlanWatch> {
+    let remote = remote?;
+    let primary = kapel_project::projectfolders::project_folders(project, core.events_after(0))?.primary;
+    if primary.device != remote.device.id.as_str() {
+        return None;
+    }
+    let secs = settings
+        .get("device_probe_secs")
+        .or_else(|| Settings::default_of("device_probe_secs"))?;
+    let path = format!("{}/{plan}", primary.folder.trim_end_matches('/'));
+    Some(PlanWatch::device(remote.clone(), path, Duration::from_secs(secs)))
+}
+
 /// [`build_with`]; with the `host` of a driver that has recovered, the new one runs on it and recovers nothing.
 /// A local driver of a new project whose template has a next step reads the project anew after the last (R-109).
 fn build_hosted(
@@ -410,7 +432,7 @@ fn build_hosted(
     } = options;
     // Before the files are loaded, so that an edit made while loading is seen as a change.
     let (repo, local) = read_local(&project)?;
-    let watch = PlanWatch::new(repo.join(local.plan));
+    let watch = PlanWatch::new(repo.join(&local.plan));
     let (files, rebuilt) = read_project(core, &project)?;
     let ProjectFiles {
         repo,
@@ -474,6 +496,7 @@ fn build_hosted(
         pin: pin.clone(),
     };
     let remote = remote.map(Arc::new);
+    let watch = device_plan_watch(core, &name, remote.as_ref(), &local.plan, &settings).unwrap_or(watch);
     // A pinned driver's keeper first pulls the creation session folder of its device (R-109).
     let keeper = match &remote {
         Some(remote) => StepKeeper::new_remote(project.clone(), claude.clone(), limiter.clone(), remote.clone()),
@@ -653,7 +676,7 @@ pub(crate) mod tests {
     use super::*;
     use kapel_model::UnitStatus;
     use kapel_project::template::Step;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -807,6 +830,52 @@ what = "w"
             project: "proj-a".into(),
         };
         Ok((remote, calls.into()))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_ssh_primary_project_reads_an_edit_of_the_device_plan_file_without_a_restart() -> Outcome {
+        let (dir, repo) = sample("device-plan")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        register_demo(&mut core, "dev-a", Path::new("/far/demo"))?;
+        let mut settings = settings_from_events(core.events_after(0), "demo")?;
+        let secs = kapel_wire::settingslog::change_setting;
+        secs(
+            &mut core,
+            &mut settings,
+            "demo",
+            "device_probe_secs",
+            1,
+            "owner",
+            "test",
+            1,
+        )?;
+        let stand = crate::remoteclone::tests::Fixture::new("device-plan", r#"cat "$0.plan""#);
+        let plan = stand.0.join("ssh.plan");
+        std::fs::write(&plan, PLAN)?;
+        let options = ServeOptions {
+            project: repo.clone(),
+            config_text: String::new(),
+            claude: "claude".into(),
+        };
+        let mut driver = build_with(&mut core, options, None, Some(stand.remote()))?;
+        let changes = |core: &Core| {
+            let events = core.events_after(0).iter();
+            events.filter(|r| r.event().kind == "plan_change").count()
+        };
+        driver.turn(&mut core);
+        let before = changes(&core);
+        // The core's copy is never read: only the device's file is edited.
+        std::fs::write(
+            &plan,
+            format!(
+                "{PLAN}\n[[unit]]\nid = \"U-2\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = [\"b.rs\"]\nsize = 50\ncheck = \"cargo test\"\nwhat = \"w\"\n"
+            ),
+        )?;
+        std::thread::sleep(Duration::from_millis(1100));
+        driver.turn(&mut core);
+        assert_eq!(changes(&core), before + 1);
+        Ok(())
     }
 
     #[test]
