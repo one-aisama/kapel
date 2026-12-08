@@ -18,6 +18,10 @@ pub const TYPESCRIPT_COVERAGE: &str = include_str!("../../../templates/default-s
 /// The script that prints one path:line:change per simple operator swap in a Python folder.
 pub const PYTHON_CANDIDATES: &str = include_str!("../../../templates/default-system/mutants/python_candidates.sh");
 
+/// The script that prints one path:line:change per simple operator swap in a TypeScript or JavaScript folder.
+pub const TYPESCRIPT_CANDIDATES: &str =
+    include_str!("../../../templates/default-system/mutants/typescript_candidates.sh");
+
 /// The script that judges one mutant: non-zero when the tests caught it, 0 when it survived.
 pub const RUST_RUN: &str = include_str!("../../../templates/default-system/mutants/rust_run.sh");
 
@@ -195,6 +199,35 @@ mod tests {
             "mkdir -p tests\nprintf 'x = a == b\\n' >tests/t.py\nprintf 'x = a == b\\n' >a_test.py\nprintf 'x = 1\\n' >c.py\n{PYTHON_CANDIDATES}"
         );
         assert_eq!(run_script(&script, "pynone", "exit 0")?.1, "");
+        Ok(())
+    }
+
+    #[test]
+    fn typescript_candidates_list_each_swap_once_with_its_line() -> Result<(), String> {
+        let a = "x = a === b;\\nif (a < b && c) {}\\nconst s = \"===\" + `a > b`; // a !== b\\nok = true;\\nconst f = (x) => x + 1 - 2;\\nif (a !== b || c >= d) y++;\\nif (a > b) m = a + b + c;\\nif (n <= 0) f = false;\\n";
+        let script = format!(
+            "mkdir -p src tests node_modules/m\nprintf '{a}' >src/a.ts\nprintf 'x = a === b;\\n' >tests/t.js\nprintf 'x = a === b;\\n' >b.spec.ts\nprintf 'x = a === b;\\n' >node_modules/m/i.js\n{TYPESCRIPT_CANDIDATES}"
+        );
+        let (code, out, _) = run_script(&script, "tscand", "exit 0")?;
+        let want = "src/a.ts:1:=== -> !==\nsrc/a.ts:2:< -> >=\nsrc/a.ts:2:&& -> ||\nsrc/a.ts:3:+ -> -\nsrc/a.ts:4:true -> false\nsrc/a.ts:5:+ -> -\nsrc/a.ts:5:- -> +\nsrc/a.ts:6:!== -> ===\nsrc/a.ts:6:>= -> <\nsrc/a.ts:6:|| -> &&\nsrc/a.ts:7:> -> <=\nsrc/a.ts:7:+ -> -\nsrc/a.ts:8:<= -> >\nsrc/a.ts:8:false -> true\n";
+        assert_eq!((code, out.as_str()), (0, want));
+        Ok(())
+    }
+
+    #[test]
+    fn typescript_candidates_give_nothing_for_test_files_and_untouched_lines() -> Result<(), String> {
+        let script = format!(
+            "mkdir -p __tests__\nprintf 'x = a === b;\\n' >__tests__/t.ts\nprintf 'x = a === b;\\n' >a.test.js\nprintf 'x = 1;\\n' >c.jsx\n{TYPESCRIPT_CANDIDATES}"
+        );
+        assert_eq!(run_script(&script, "tsnone", "exit 0")?.1, "");
+        Ok(())
+    }
+
+    #[test]
+    fn typescript_candidates_skip_generics_jsx_and_jsdoc() -> Result<(), String> {
+        let a = "const m: Map<string, number> = new Map();\\nconst [s, t] = useState<boolean>(x);\\nconst e = <div data-testid=\"a\" className={c}>hi</div>;\\n/**\\n * a + b - c < d\\n */\\n/* a - b */ ok = 1;\\nif (a < b) y = 1;\\n";
+        let script = format!("mkdir -p src\nprintf '{a}' >src/g.tsx\n{TYPESCRIPT_CANDIDATES}");
+        assert_eq!(run_script(&script, "tsskip", "exit 0")?.1, "src/g.tsx:8:< -> >=\n");
         Ok(())
     }
 
