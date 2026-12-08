@@ -1,13 +1,19 @@
 //! The Structure step run again after a new baseline: its event and the notice for the creation session (R-028, R-046).
 
+use crate::basereviewrounds::structure_failed_rounds;
 use crate::projectfiles::load_project_or;
 use crate::structurestale::{Stale, stale};
-use crate::wire_steps::evidence_file;
+use crate::wire_basereview::{review_journaled, structure_ask};
+use crate::wire_steps::{REVIEW_FAILED, StepEnv, evidence_file, structure_target};
 use kapel_journal::{Event, Recorded, Who};
 use kapel_project::steplog::step_event;
 use kapel_project::structure::Structure;
 use kapel_project::template::Step;
+use kapel_sessions::NewEvent;
 use kapel_wire::planrebuild::from_journal;
+use kapel_wire::word::words_from_events;
+use kapel_word::Verdict;
+use sha2::{Digest, Sha256};
 use std::path::Path;
 
 /// The kind of the event that says the structure follows a baseline.
@@ -32,6 +38,54 @@ pub fn rerun(project_dir: &Path, events: &[Recorded], who: Who) -> Result<Option
     }))
 }
 
+/// Like `rerun`, but the event comes only after a fresh review of the structure file or the owner's yes on its hash;
+/// the events of the review session are pushed onto `journal`, and a refusal carries the reasons.
+pub fn rerun_reviewed(
+    project_dir: &Path,
+    events: &[Recorded],
+    who: Who,
+    env: &StepEnv,
+    journal: &mut Vec<NewEvent>,
+) -> Result<Option<Event>, String> {
+    let Some(mut event) = rerun(project_dir, events, who)? else {
+        return Ok(None);
+    };
+    let files = load_project_or(project_dir, |name| from_journal(events, name))?;
+    let project = files.file.name.as_str();
+    let text = std::fs::read_to_string(files.repo.join(".kapel/template/structure.toml")).map_err(|e| e.to_string())?;
+    let target = structure_target(&format!("{:x}", Sha256::digest(&text)));
+    let accepted = words_from_events(events)
+        .iter()
+        .any(|w| w.subject.project == project && w.subject.target == target && w.verdict == Some(Verdict::Yes));
+    let (passed, review) = if accepted {
+        let failed = structure_failed_rounds(events, project);
+        (true, format!("accepted by the owner after {failed} failed rounds"))
+    } else {
+        let role = &files.file.roles.reviewer;
+        let session = crate::sessionnumbers::next_name("review", events);
+        let model = (role.model.as_str(), role.effort);
+        let ask = structure_ask(&files.requirements, &text);
+        review_journaled(
+            &env.claude,
+            &files.repo,
+            &session,
+            project,
+            model,
+            events,
+            &ask,
+            env.review_timeout,
+            journal,
+        )?
+    };
+    if !passed {
+        return Err(format!("{REVIEW_FAILED}structure update refused: {review}"));
+    }
+    if let Some(data) = event.data.as_mut().and_then(serde_json::Value::as_object_mut) {
+        data.insert("review".into(), review.into());
+    }
+    Ok(Some(event))
+}
+
 /// Tells the creation session what to redo: the changed requirements and the baseline to tie the diagrams to.
 pub fn notice(stale: &Stale) -> String {
     let ids: Vec<String> = stale.requirements.iter().map(|id| format!("R-{id:03}")).collect();
@@ -52,6 +106,7 @@ mod tests {
     use super::*;
     use crate::structurestale::tests::{baseline, setup};
     use crate::viewpending::view_why;
+    use kapel_project::steplog::step_event;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -102,6 +157,39 @@ mod tests {
         core.record(event)?;
         assert_eq!(rerun(&dir, core.events_after(0), who())?, None);
         assert_eq!(stale("p", core.events_after(0)), None);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_reviewed_form_refuses_with_reasons_or_gives_the_event_and_the_session_and_resets_the_rounds() -> R {
+        use crate::basereviewrounds::{STRUCTURE_FAILED, structure_failed_rounds};
+        use crate::wire_rebaseline::tests::stand_in;
+        let (dir, mut core) = setup("reviewed")?;
+        baseline(&mut core, 2, &view_why("view-1"))?;
+        write(&dir, 2)?;
+        let failed = Event {
+            kind: STRUCTURE_FAILED.into(),
+            ..step_event("p", Step::Structure, who())
+        };
+        core.record(failed)?;
+        for verdict in ["fail", "pass"] {
+            let env = stand_in(&dir, verdict)?;
+            let mut journal = Vec::new();
+            let result = rerun_reviewed(&dir, core.events_after(0), who(), &env, &mut journal);
+            let kinds: Vec<_> = journal.iter().map(|e| e.kind.as_str()).collect();
+            assert_eq!(kinds, ["session_created", "session_init", "session_result"]);
+            match result {
+                Ok(event) => {
+                    let event = event.ok_or("event")?;
+                    assert_eq!((verdict, event.kind.as_str()), ("pass", KIND));
+                    assert_eq!(structure_failed_rounds(core.events_after(0), "p"), 1);
+                    core.record(event)?;
+                }
+                Err(error) => assert!(verdict == "fail" && error.starts_with(REVIEW_FAILED), "{error}"),
+            }
+        }
+        assert_eq!(structure_failed_rounds(core.events_after(0), "p"), 0);
         Ok(())
     }
 }
