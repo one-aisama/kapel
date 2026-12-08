@@ -1,5 +1,6 @@
 //! Decides whether a unit's check is a command the core can start (R-058, R-051).
 
+use std::path::Path;
 #[cfg(unix)]
 use std::process::Command;
 
@@ -7,6 +8,12 @@ use std::process::Command;
 /// first command word (after leading `VAR=value` assignments and `(`, `{`, `!`) is a bash builtin, keyword, function or
 /// program on the PATH, or (with a slash) an existing executable file.
 pub fn startable(check: &str) -> Result<(), String> {
+    startable_in(check, None)
+}
+
+/// Like [`startable`], but a first word with a slash that is not absolute is looked up in `project_folder`; with no
+/// local folder such a word is accepted and the gate judges it.
+pub fn startable_in(check: &str, project_folder: Option<&Path>) -> Result<(), String> {
     if check.trim().is_empty() {
         return Err("A check must be a command, but this check is blank.".to_string());
     }
@@ -20,6 +27,17 @@ pub fn startable(check: &str) -> Result<(), String> {
         }
     }
     let word = first_word(check);
+    if word.contains('/') && !Path::new(word).is_absolute() {
+        let Some(folder) = project_folder else {
+            return Ok(());
+        };
+        return match known_word(&folder.join(word).to_string_lossy()) {
+            true => Ok(()),
+            false => Err(format!(
+                "The first word `{word}` of the check: no such file in the project."
+            )),
+        };
+    }
     if known_word(word) {
         return Ok(());
     }
@@ -207,6 +225,29 @@ mod tests {
         assert!(startable(&path).is_err());
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
         assert!(startable(&path).is_ok());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn relative_word_is_looked_up_in_the_project_folder() -> std::io::Result<()> {
+        use crate::testdir::TestDir;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("checkcmd", "relative")?;
+        let script = dir.join("run_tests.sh");
+        std::fs::write(&script, "#!/bin/sh\n")?;
+        let folder = Some(&*dir.join(""));
+        let err = startable_in("./run_tests.sh", folder).unwrap_err();
+        assert!(err.contains("no such file in the project"));
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
+        assert!(startable_in("./run_tests.sh", folder).is_ok());
+        let err = startable_in("./missing.sh", folder).unwrap_err();
+        assert!(err.contains("no such file in the project"));
+        assert!(startable_in("./missing.sh", None).is_ok());
+        assert!(startable("./run_tests.sh").is_ok());
+        let absolute = script.to_string_lossy().into_owned();
+        assert!(startable_in(&absolute, Some(Path::new("/nonexistent"))).is_ok());
+        assert!(startable_in("/nonexistent/x.sh", folder).is_err());
         Ok(())
     }
 }

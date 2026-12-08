@@ -830,6 +830,7 @@
 | `crates/kapel/src/redbisect.rs` | Finds the guilty merge of a red snapshot by bisection over full runs (R-079). |
 | `crates/kapel/src/remoteclone.rs` | A git handle on a remote device: the unit folder and the bare repository outside the agent's reach (R-005, R-015). |
 | `crates/kapel/src/remoteconnect.rs` | Connects an ssh device: probe, admission of the project and the card in the journal (R-061, R-062, R-073). |
+| `crates/kapel/src/remotedeps.rs` | The shell script that installs the Python dependencies of a project on a remote Linux device (R-077, R-110). |
 | `crates/kapel/src/remoteenv.rs` | The environment package of a project on an ssh device, kept in a bare repository there (R-083, R-037, R-061). |
 | `crates/kapel/src/remotefeed.rs` | Reads the hand-in of an executor, from the local unit folder or from a remote one (R-058, R-005). |
 | `crates/kapel/src/remotefile.rs` | A file written to and removed from an ssh device (R-005, R-061). |
@@ -864,6 +865,7 @@
 | `crates/kapel/src/seedfolder.rs` | The folder of a new project gets its files and a repository (R-142, R-023). |
 | `crates/kapel/src/serve.rs` | `kapel serve`: the build driver of a project folder (R-010, R-106, R-133). |
 | `crates/kapel/src/serving.rs` | The handle through which a running serve loop takes new project drivers and owner stops (R-010, R-060, R-134). |
+| `crates/kapel/src/sessionenv.rs` | The program of a local session that starts with the project's prepared dependencies (R-077, R-057). |
 | `crates/kapel/src/sessionnotes.rs` | A note of a session's rule is journaled as an event of that session (R-006, R-015, R-093). |
 | `crates/kapel/src/sessionnumbers.rs` | One allocator of session numbers for the whole process: no number is given twice (R-060). |
 | `crates/kapel/src/sessiontask.rs` | The start of one hosted session: what it is started with and what it shows (R-005, R-010). |

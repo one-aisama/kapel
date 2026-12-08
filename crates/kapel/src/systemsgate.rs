@@ -112,8 +112,10 @@ fn remove(remote: &RemoteRepo, repo: &Path, name: &str) -> Result<(), String> {
         let [folder, judge] = paths.map(|path| path.replace('/', "\\"));
         format!("rmdir /s /q \"{folder}\" \"{judge}\"")
     } else {
-        let [folder, judge] = paths.map(|path| quote_sh(&path));
-        linux_script(&format!("rm -rf -- {folder} {judge}"))
+        let deps = crate::remoterun::deps_folder(remote, &paths[0]);
+        let [folder, judge, cache] = [&paths[0], &paths[1], &format!("{deps}-cache")].map(|path| quote_sh(path));
+        let deps = quote_sh(&deps);
+        linux_script(&format!("rm -rf -- {folder} {judge} {deps} {cache}"))
     };
     let done = sshrun::run(&remote.device.target, &command, b"", REMOVE_LIMIT).map_err(|error| error.to_string())?;
     (done.code == 0).then_some(()).ok_or(done.stderr)
@@ -175,6 +177,20 @@ mod tests {
             assert_eq!(std::fs::read_dir(fixture.0.join("root/proj-a"))?.count(), 2);
         }
         assert!(Path::new(&remote.folder("U-1")).exists() && Path::new(&remote.judge("U-1")).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn the_venv_and_its_cache_go_with_the_gate_folder() -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new("systemsgate-deps", LOCAL_SH);
+        let (_commit, repo) = (fixture.commit(), fixture.0.join("repo"));
+        let remote = fixture.remote();
+        let deps = crate::remoterun::deps_folder(&remote, &remote.folder("U-1"));
+        for path in [deps.clone(), format!("{deps}-cache")] {
+            std::fs::create_dir_all(&path)?;
+        }
+        remove(&remote, &repo, "U-1")?;
+        assert!(!Path::new(&deps).exists() && !Path::new(&format!("{deps}-cache")).exists());
         Ok(())
     }
 }

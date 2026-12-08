@@ -323,7 +323,9 @@ pub fn with_ssh_desk(
         name,
         config_text,
         Box::new(FleetAlive {
-            ssh: SshAlive { devices },
+            ssh: SshAlive {
+                devices: devices.into(),
+            },
         }),
         (Some(device), Some(packages)),
     )

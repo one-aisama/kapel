@@ -33,7 +33,7 @@ use kapel_reqs::doc::{self, Heading};
 use kapel_reqs::{form, recovered, tracegate};
 use kapel_runs::local::Limiter;
 use kapel_sessions::NewEvent;
-use kapel_wire::checkcmd::startable;
+use kapel_wire::checkcmd::startable_in;
 use kapel_wire::declaredvalue::effective_settings;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::reqtopics::uncovered_topics;
@@ -350,6 +350,12 @@ pub(crate) fn record_step_journaled(
         Step::ViewConfirmation => {
             let retelling = evidence_file(&files.repo, "retelling.toml", toml::from_str::<Retelling>)?;
             let words = words_from_events(events);
+            if let Some(reason) = retelling_refusal(project, &words, &retelling.target()) {
+                let label = step.label();
+                return Err(format!(
+                    "step {label} refused: the owner said no to this retelling: {reason}. Ask the owner what is wrong, then write a changed .kapel/template/retelling.toml"
+                ));
+            }
             record(Evidence::ViewConfirmation {
                 project,
                 retelling: &retelling,
@@ -515,7 +521,7 @@ pub(crate) fn record_step_journaled(
                 .iter()
                 .filter(|unit| !unit.check.is_empty())
                 .filter_map(|unit| {
-                    let why = startable(&unit.check).err()?;
+                    let why = startable_in(&unit.check, Some(&files.repo)).err()?;
                     Some(format!("unit {}: {why}", unit.id))
                 })
                 .collect();
@@ -560,6 +566,16 @@ pub(crate) fn structure_target(digest: &str) -> String {
     format!("structure/{digest}")
 }
 
+/// The reason of the owner's latest View word on the retelling `target` of the project when it is a no.
+fn retelling_refusal(project: &str, words: &[OwnerWord], target: &str) -> Option<String> {
+    let latest = words
+        .iter()
+        .rev()
+        .find(|w| w.kind == WordKind::View && w.subject.project == project && w.subject.target == target)?;
+    let no = latest.verdict == Some(Verdict::No);
+    no.then(|| latest.reason.clone().unwrap_or_else(|| latest.text.clone()))
+}
+
 /// The target and title of the item to raise when the step is refused now and the owner's yes on that
 /// target alone would let it pass; the yes is only tried, never recorded. For the Base version it is also
 /// given while view records are not answered yet; `raise_item` raises their own items.
@@ -590,6 +606,8 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
         Step::ViewConfirmation => {
             let retelling = evidence_file(&files.repo, "retelling.toml", toml::from_str::<Retelling>).ok()?;
             let target = retelling.target();
+            // The owner has already said no to this retelling: it is not asked again.
+            retelling_refusal(project, &said, &target).is_none().then_some(())?;
             let would = with_yes(WordKind::View, &target)?;
             let evidence = |words| Evidence::ViewConfirmation {
                 project,
@@ -1207,9 +1225,47 @@ decision = { owner = { option = 0 } }"#,
                 }
                 let error = record_step(&dir.0, &dir.events()?, who(), step, &env("claude")).err();
                 assert_eq!(error.is_none(), verdict == Some(Verdict::Yes), "{verdict:?}: {error:?}");
-                assert!(error.is_none_or(|error| error.contains("CheckFailed")));
+                let told = if step == Step::ViewConfirmation && verdict == Some(Verdict::No) {
+                    "the owner said no to this retelling: so be it. Ask the owner"
+                } else {
+                    "CheckFailed"
+                };
+                assert!(error.is_none_or(|error| error.contains(told)), "{verdict:?}");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_no_on_the_retelling_is_told_and_not_asked_again_until_the_retelling_changes() -> Outcome {
+        let mut dir = Dir::new("retelling-no")?;
+        walk(&mut dir, Step::ViewConfirmation)?;
+        let retelling = toml::from_str::<Retelling>(FILES[5].1)?;
+        let events = dir.events()?;
+        assert!(waits_for_word(&dir.0, &events, Step::ViewConfirmation).is_some());
+        let subject = Subject {
+            project: "demo".into(),
+            target: retelling.target(),
+        };
+        let word = OwnerWord::new(
+            WordKind::View,
+            "no".into(),
+            subject,
+            1,
+            Some(Verdict::No),
+            Some("too vague".into()),
+            None,
+        );
+        dir.1.append(word_event(&word.map_err(|error| format!("{error:?}"))?))?;
+        let events = dir.events()?;
+        assert!(waits_for_word(&dir.0, &events, Step::ViewConfirmation).is_none());
+        let error = record_step(&dir.0, &events, who(), Step::ViewConfirmation, &env("claude")).err();
+        let told = "step View confirmation refused: the owner said no to this retelling: too vague. Ask the owner what is wrong, then write a changed .kapel/template/retelling.toml";
+        assert_eq!(error.as_deref(), Some(told));
+        let file = dir.0.join(FILES[5].0);
+        std::fs::write(&file, FILES[5].1.replace("a list", "a longer list"))?;
+        let changed = waits_for_word(&dir.0, &dir.events()?, Step::ViewConfirmation);
+        assert!(changed.is_some_and(|(target, _)| target != retelling.target()));
         Ok(())
     }
 

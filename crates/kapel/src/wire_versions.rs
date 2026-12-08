@@ -13,6 +13,7 @@ use kapel_project::localproject::LocalProject;
 use kapel_reqs::releaselog::latest_version_word;
 use kapel_runs::local::{Limiter, Step};
 use kapel_runs::sandbox::Sandbox;
+use kapel_wire::inbox::{record_withdrawal, waiting_from_events};
 use kapel_wire::releasekeepwire::{record, wanted};
 use kapel_wire::releaserun::{ReleaseError, run_release};
 use kapel_wire::skeletonchecks::step_checks;
@@ -241,12 +242,27 @@ fn put_off(core: &mut Core, project: &str, version: &str, why: &str, now_ms: u64
     SLOW_RETRY
 }
 
+/// Withdraws the waiting notices that the files of `version` are not kept, as the files are kept or not wanted.
+fn withdraw_notice(core: &mut Core, project: &str, version: &str) {
+    let prefix = format!("release/{project}/{version}/");
+    let mut over = waiting_from_events(core.events_after(0));
+    over.retain(|item| item.project == project && item.id.starts_with(&prefix));
+    for item in over {
+        if let Err(error) = record_withdrawal(core, project, &item.id, "the files of the version are kept") {
+            eprintln!("kapel: the inbox item {} is not withdrawn: {error}", item.id);
+        }
+    }
+}
+
 /// Keeps the files of the fast release of `version`, or prints why not. When the limiter is busy or the failure may
 /// pass, they are still to be kept: gives how long to wait for the next try.
 pub fn keep_fast(core: &mut Core, project: &str, repo: &Path, version: Version, limiter: &Limiter) -> Option<Duration> {
     let recorded = match kept_release(core, project, repo, version, "fast", limiter) {
         Ok(Some(kept)) => record(core, project, &version.to_string(), &kept).map_err(|e| format!("{e:?}")),
-        Ok(None) => return None,
+        Ok(None) => {
+            withdraw_notice(core, project, &version.to_string());
+            return None;
+        }
         Err(not @ (NotKept::Busy | NotKept::Passing(_))) => {
             let why = match not {
                 NotKept::Passing(why) => why,
@@ -263,8 +279,9 @@ pub fn keep_fast(core: &mut Core, project: &str, repo: &Path, version: Version, 
             Err(why)
         }
     };
-    if let Err(why) = recorded {
-        eprintln!("kapel: files of version {version} not kept: {why}");
+    match recorded {
+        Ok(()) => withdraw_notice(core, project, &version.to_string()),
+        Err(why) => eprintln!("kapel: files of version {version} not kept: {why}"),
     }
     None
 }
@@ -309,6 +326,7 @@ pub fn answer_version(
     if let (Ok(Answered::Released(released)), Some(kept)) = (&answered, &kept) {
         record(core, &project.name, &released.to_string(), kept)
             .map_err(|e| format!("The kept files were not recorded: {e:?}"))?;
+        withdraw_notice(core, &project.name, &released.to_string());
     }
     Ok(
         match answered.map_err(|e| format!("Version {version} was not answered: {e:?}"))? {
@@ -560,6 +578,58 @@ pub(crate) mod tests {
         assert_eq!((wait, waiting(&core).len()), (SLOW_RETRY, 2));
         assert!(waiting(&core)[1].title.ends_with("\nclone failed"));
         assert_eq!(deferred(core.events_after(0), "p"), ["0.1.0".parse::<Version>()?]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_notice_is_withdrawn_once_the_files_are_kept_or_not_wanted() -> R {
+        let pack = "touch a && echo 'file: a'";
+        let cases = [
+            ("all", pack, false, 0),
+            ("stable", "true", false, 0),
+            ("all", "false", false, 1),
+            ("stable", pack, true, 0),
+        ];
+        for (case, (value, script, stable, left)) in cases.into_iter().enumerate() {
+            let dir = TestDir::new("kapel-wire-versions", &format!("withdrawn-{case}"))?;
+            let repo = dir.join("repo");
+            std::fs::create_dir_all(&repo)?;
+            let git = "git init -q -b main && git -c user.name=t -c user.email=t@localhost \
+                -c commit.gpgsign=false commit -qm work --allow-empty && git rev-parse HEAD";
+            let made = std::process::Command::new("sh")
+                .current_dir(&repo)
+                .args(["-c", git])
+                .output()?;
+            assert!(made.status.success(), "{made:?}");
+            let commit = String::from_utf8(made.stdout)?.trim().to_owned();
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            with_system(&mut core, "p", value, &format!("#kapel step: release\n{script}"))?;
+            let version = publish_version_noted(&mut core, "p", &commit, &[], &[])?;
+            let text = version.to_string();
+            put_off(&mut core, "p", &text, "disk full", 0);
+            put_off(&mut core, "p", &text, "disk full", u64::MAX);
+            let waiting = |core: &Core| kapel_wire::inbox::waiting_from_events(core.events_after(0));
+            let notices = |core: &Core| waiting(core).iter().filter(|w| w.id.starts_with("release/p/")).count();
+            assert_eq!(notices(&core), 1);
+            if stable {
+                let subject = Subject {
+                    project: "p".into(),
+                    target: text.clone(),
+                };
+                let yes = Some(Verdict::Yes);
+                let word = OwnerWord::new(WordKind::Version, "yes".into(), subject, 1, yes, None, None);
+                record_word(&mut core, &word.map_err(|e| format!("{e:?}"))?)?;
+                let file = "name = 'p'\nmain_branch = 'main'\nplan = 'plan.toml'\nrequirements = 'r.md'\n\
+                    env_version = '1'\nunits_folder = 'u'\nrequired_systems = ['linux']\n[roles.executor]\nmodel = 'm'\neffort = 'low'\n\
+                    [roles.reviewer]\nmodel = 'm'\neffort = 'low'\n";
+                let project = kapel_project::localproject::parse_project(file)?;
+                answer_version(&mut core, &project, &repo, &text, &Limiter::default())?;
+            } else {
+                assert_eq!(keep_fast(&mut core, "p", &repo, version, &Limiter::default()), None);
+            }
+            assert_eq!(notices(&core), left, "case {case}");
+        }
         Ok(())
     }
 

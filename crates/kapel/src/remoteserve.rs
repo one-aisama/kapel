@@ -1,6 +1,7 @@
 //! The ssh devices of `kapel serve`: the `--device` driver and the wiring of a fleet (R-005, R-060, R-061).
 
 use crate::devbeat::{Alive, LocalAlive, SshAlive};
+use crate::devlist::DeviceList;
 use crate::drive::Driver;
 use crate::feed::LocalFeed;
 use crate::fleet::FleetAlive;
@@ -90,7 +91,7 @@ pub fn desk_alive(driver: &Driver) -> Box<dyn Alive + Send> {
     if !driver.places() {
         return Box::new(LocalAlive);
     }
-    let devices = driver.ssh_devices().to_vec();
+    let devices = DeviceList::from(driver.ssh_devices().to_vec());
     Box::new(FleetAlive {
         ssh: SshAlive { devices },
     })
