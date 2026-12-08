@@ -192,4 +192,46 @@ mod tests {
         assert_eq!(structure_failed_rounds(core.events_after(0), "p"), 0);
         Ok(())
     }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_owner_yes_on_the_hash_of_the_file_gives_the_event_without_a_review() -> R {
+        use crate::basereviewrounds::STRUCTURE_FAILED;
+        use crate::wire_rebaseline::tests::stand_in;
+        use kapel_wire::word::word_event;
+        use kapel_word::{OwnerWord, Subject, WordKind};
+        let (dir, mut core) = setup("accepted")?;
+        baseline(&mut core, 2, &view_why("view-1"))?;
+        write(&dir, 2)?;
+        core.record(Event {
+            kind: STRUCTURE_FAILED.into(),
+            ..step_event("p", Step::Structure, who())
+        })?;
+        let text = std::fs::read_to_string(dir.join(".kapel/template/structure.toml"))?;
+        let yes = |digest: String| OwnerWord {
+            kind: WordKind::Version,
+            text: "yes".into(),
+            subject: Subject {
+                project: "p".into(),
+                target: structure_target(&digest),
+            },
+            at_ms: 1,
+            verdict: Some(Verdict::Yes),
+            reason: None,
+            plan_change: None,
+        };
+        let env = stand_in(&dir, "fail")?;
+        let mut journal = Vec::new();
+        core.record(word_event(&yes("0".into())))?;
+        let other = rerun_reviewed(&dir, core.events_after(0), who(), &env, &mut journal);
+        assert!(other.is_err_and(|e| e.starts_with(REVIEW_FAILED)));
+        journal.clear();
+        core.record(word_event(&yes(format!("{:x}", Sha256::digest(&text)))))?;
+        let event = rerun_reviewed(&dir, core.events_after(0), who(), &env, &mut journal)?.ok_or("event")?;
+        assert_eq!(event.kind, KIND);
+        let review = event.data.as_ref().and_then(|d| d["review"].as_str());
+        assert_eq!(review, Some("accepted by the owner after 1 failed rounds"));
+        assert!(journal.is_empty());
+        Ok(())
+    }
 }
