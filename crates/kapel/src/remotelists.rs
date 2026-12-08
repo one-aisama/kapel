@@ -51,15 +51,12 @@ fn make_with(remote: &RemoteRepo, folder: &str, fetch: &dyn Fn(Request) -> Optio
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let store = lists_dir(remote);
     // Each gate gets its own copy, so gates at the same time never read each other's lists.
-    let dir = format!(
-        "{store}/g{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    );
+    let id = std::process::id();
+    let dir = format!("{store}/g{id}-{}", NEXT.fetch_add(1, Ordering::Relaxed));
     if ask(remote, &format!("mkdir -p {}", quote_sh(&dir))) != Some(0) {
         return Vec::new();
     }
-    let (id, thread) = (std::process::id(), std::thread::current().id());
+    let thread = std::thread::current().id();
     let work = std::env::temp_dir().join(format!("kapel-remotelists-{id}-{thread:?}"));
     let out = work.join("out");
     let ready = fs::create_dir_all(&out).is_ok() && pull_tree(remote, folder, &work).is_ok();
@@ -70,14 +67,9 @@ fn make_with(remote: &RemoteRepo, folder: &str, fetch: &dyn Fn(Request) -> Optio
     let names = [("advisory", "KAPEL_ADVISORY_LIST"), ("registry", "KAPEL_REGISTRY_LIST")];
     let mut vars = Vec::new();
     for (index, (kind, var)) in names.into_iter().enumerate() {
-        let (path, kept) = (
-            quote_sh(&format!("{dir}/{kind}.txt")),
-            quote_sh(&format!("{store}/{kind}.txt")),
-        );
-        let (tmp, keep_tmp) = (
-            quote_sh(&format!("{dir}/{kind}.tmp")),
-            quote_sh(&format!("{dir}/{kind}.kept")),
-        );
+        let q = |name: String| quote_sh(&name);
+        let (path, kept) = (q(format!("{dir}/{kind}.txt")), q(format!("{store}/{kind}.txt")));
+        let (tmp, keep_tmp) = (q(format!("{dir}/{kind}.tmp")), q(format!("{dir}/{kind}.kept")));
         let bytes = got.as_ref().and_then(|got| got[index].as_deref());
         // Written under a temporary name, then moved into place; the kept copy is renewed the same way.
         let put = bytes.is_some_and(|bytes| remotefile::put(remote, &format!("{dir}/{kind}.tmp"), bytes).is_ok());
