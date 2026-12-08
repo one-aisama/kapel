@@ -36627,3 +36627,25 @@ files = ["crates/kapel-runs/src/local.rs", "crates/kapel/src/remoterun.rs"]
 size = 60
 check = "cargo test -p kapel-runs -p kapel"
 what = """R-110. Until a Windows prepare exists, a Windows gate step of a project with declared dependencies (a Python manifest or package.json) gives no result with the reason 'project dependencies are not installed on Windows', never red. Local gate: where local.rs prepares dependencies only on Linux; a remote Windows gate: remoterun.rs. A Windows prepare like the Linux one is later, not now. Write a test that fails before the fix."""
+
+# ---------- units added by a sub-center for item P-094: SC-161: center decisions Planning pass 10 points 1 and 4
+
+[[unit]]
+id = "U-3316"
+item = "P-094"
+title = "A red unit gate step raises no owner item"
+deps = ["U-3311"]
+files = ["crates/kapel/src/gatenotice.rs", "crates/kapel/src/findingsjournal.rs"]
+size = 40
+check = "cargo test -p kapel gatenotice"
+what = """In gatenotice.rs tell (called from findingsjournal.rs) a red unit gate step raises no owner item: it is a center case only. Keep the items of the Skeleton step gate and of a no-result whose cause only the owner can fix (missing tool, limiter busy over 30 minutes, device, dirty checkout). Test first (must fail before): a red unit step raises no item; a Skeleton red step and a missing-tool no-result still raise theirs."""
+
+[[unit]]
+id = "U-3317"
+item = "P-094"
+title = "A newer release version withdraws the older waiting release items"
+deps = []
+files = ["crates/kapel-wire/src/versions.rs"]
+size = 50
+check = "cargo test -p kapel-wire versions"
+what = """In versions.rs, where the release item version-<project>-<version> is raised, withdraw every older waiting release item of the same project with record_withdrawal, reason: superseded by <newer version>. Test first (must fail before): two versions raised in turn leave only the newer waiting."""
