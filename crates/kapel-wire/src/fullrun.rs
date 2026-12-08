@@ -173,6 +173,25 @@ pub fn red_steps(events: &[Recorded], project: &str, number: u64) -> Vec<RedStep
     steps.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
 
+/// The red steps a fix unit must keep green: from the fix_unit_needed of `fix` (or of the whole fix when `fix` is a
+/// cut part "<fix>-..."), the newest rollback of its unit before it, and the snapshot that rollback names (R-079).
+pub fn red_steps_of_fix(events: &[Recorded], project: &str, fix: &str) -> Vec<RedStep> {
+    let of_project = || events.iter().map(|r| r.event()).filter(|e| e.project == project);
+    let is_fix = |e: &Event| {
+        let named = e.data.as_ref().and_then(|d| d["fix"].as_str());
+        e.kind == "fix_unit_needed"
+            && named.is_some_and(|n| n == fix || fix.strip_prefix(n).is_some_and(|r| r.starts_with('-')))
+    };
+    let Some(needed) = of_project().find(|e| is_fix(e)) else {
+        return Vec::new();
+    };
+    let rolled = of_project()
+        .filter(|e| e.kind == "unit_rolled_back" && e.unit == needed.unit && e.seq < needed.seq)
+        .max_by_key(|e| e.seq);
+    let number = rolled.and_then(|e| e.data.as_ref()?["snapshot"].as_u64());
+    number.map(|n| red_steps(events, project, n)).unwrap_or_default()
+}
+
 /// The bisection of the red snapshot found its whole range green: the red is resolved (R-079, R-064).
 pub fn snapshot_unreproduced(core: &mut Core, project: &str, number: u64, head: &str) -> Result<(), CoreError> {
     let data = json!({"snapshot": number, "head": head});
@@ -267,6 +286,35 @@ mod tests {
         assert!(red_steps(core.events_after(0), "other", 1).is_empty());
         let open = fold(&core, "kapel").open_red.and_then(|e| e.data?["number"].as_u64());
         assert_eq!(open, Some(2));
+        Ok(())
+    }
+
+    #[test]
+    fn fix_unit_finds_the_red_steps_of_its_rollback() -> R {
+        let dir = TestDir::new("fullrun", "fixsteps")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let step = RedStep {
+            name: "tests".into(),
+            run: "cargo test".into(),
+        };
+        snapshot_red_steps(
+            &mut core,
+            "kapel",
+            3,
+            "m3",
+            &["U-1".into()],
+            std::slice::from_ref(&step),
+        )?;
+        record(&mut core, "unit_rolled_back", Some("U-1"), json!({"snapshot": 3}))?;
+        record(&mut core, "fix_unit_needed", Some("U-1"), json!({"fix": "U-1-fix"}))?;
+        record(&mut core, "unit_rolled_back", Some("U-2"), json!({"snapshot": null}))?;
+        record(&mut core, "fix_unit_needed", Some("U-2"), json!({"fix": "U-2-fix"}))?;
+        let events = core.events_after(0);
+        assert_eq!(red_steps_of_fix(events, "kapel", "U-1-fix"), [step.clone()]);
+        assert_eq!(red_steps_of_fix(events, "kapel", "U-1-fix-b"), [step]);
+        assert!(red_steps_of_fix(events, "kapel", "U-1-fixes").is_empty());
+        assert!(red_steps_of_fix(events, "kapel", "U-9-fix").is_empty());
+        assert!(red_steps_of_fix(events, "kapel", "U-2-fix").is_empty());
         Ok(())
     }
 
