@@ -6,7 +6,6 @@ use crate::devbeat::{Alive, SshAlive};
 use crate::devcheck::check_local_device;
 use crate::devdesk::DeviceDesk;
 use crate::devjournal::record_local_check;
-use crate::devlist::DeviceList;
 use crate::devload::Meters;
 use crate::drive::{Driver, share_stops};
 use crate::feed::{FeedParts, LocalFeed};
@@ -125,7 +124,7 @@ fn live<'a>(drivers: impl IntoIterator<Item = &'a Driver>, config_text: &str) ->
         return Ok(live.with_ssh_devices(devices));
     };
     let live = HostLive::new(host).with_limiter(limiter);
-    let mut live = live.with_ssh_devices(driver.ssh_devices().to_vec());
+    let mut live = live.with_ssh_devices(driver.device_list().to_vec());
     if let Some(loads) = driver.measured_loads() {
         live = live.with_loads(loads);
     }
@@ -309,7 +308,8 @@ pub fn with_ssh_desk(
     config_text: &str,
     device: &str,
 ) -> Result<Driver, String> {
-    let devices = parse_ssh_devices(config_text).map_err(named("the ssh devices of the local config"))?;
+    let driver =
+        driver.with_ssh_devices(parse_ssh_devices(config_text).map_err(named("the ssh devices of the local config"))?);
     let mut session = crate::fleet::fleet(config_text, core.events_after(0), name)?;
     session.retain(|id, _| id == device);
     // Without its repository nothing would check the package the desk is to hold the lines for.
@@ -317,6 +317,7 @@ pub fn with_ssh_desk(
         return Err(format!("device {device} is not connected for project {name}"));
     }
     let (_, folder) = driver.served().ok_or("the driver serves no project folder")?;
+    let pooled = driver.device_list();
     let packages = FleetPackages::new(&session, read_project(core, &folder)?.0.file)?;
     with_device_desk(
         core,
@@ -324,9 +325,7 @@ pub fn with_ssh_desk(
         name,
         config_text,
         Box::new(FleetAlive {
-            ssh: SshAlive {
-                devices: devices.into(),
-            },
+            ssh: SshAlive { devices: pooled },
         }),
         (Some(device), Some(packages)),
     )
@@ -344,7 +343,7 @@ fn with_device_desk(
     (sessions, packages): (Option<&str>, Option<FleetPackages>),
 ) -> Result<Driver, String> {
     let desk = DeviceDesk::open(core, name, alive).map_err(named("the device desk"))?;
-    let devices = DeviceList::from(driver.ssh_devices().to_vec());
+    let devices = driver.device_list();
     let check = || {
         Box::new(Rechecker {
             devices: devices.clone(),
