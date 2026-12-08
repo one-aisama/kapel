@@ -19,7 +19,7 @@ pub fn linux_launch(
     flags: &[String],
     config_dir: Option<&str>,
 ) -> (String, Vec<String>) {
-    linux_launch_keyed(target, folder, claude, flags, config_dir, None)
+    linux_launch_keyed(target, folder, claude, flags, config_dir, None, &[])
 }
 
 /// The project keys on the device: the folder that holds one file per key and the names of the keys to load (R-070).
@@ -29,6 +29,7 @@ pub struct KeyEnv {
 }
 
 /// [`linux_launch`] that first exports each key of `keys` from its file; the script holds the names, never a value.
+/// `words` are the prepared environment of the project's dependencies, exported with quoted values (R-077, R-057).
 pub fn linux_launch_keyed(
     target: &SshTarget,
     folder: &str,
@@ -36,6 +37,7 @@ pub fn linux_launch_keyed(
     flags: &[String],
     config_dir: Option<&str>,
     keys: Option<&KeyEnv>,
+    words: &[(String, String)],
 ) -> (String, Vec<String>) {
     let load: String = keys.map_or_else(String::new, |keys| {
         let file = |name: &String| quote_sh(&format!("{}/{name}", keys.dir));
@@ -47,7 +49,15 @@ pub fn linux_launch_keyed(
     let login = config_dir.map_or_else(String::new, |dir| {
         format!("export CLAUDE_CONFIG_DIR={} && ", quote_sh(dir))
     });
-    let mut script = format!("cd {} && {load}{login}exec {}", quote_sh(folder), quote_sh(claude));
+    let prepared: String = words
+        .iter()
+        .map(|(name, value)| format!("export {name}={} && ", quote_sh(value)))
+        .collect();
+    let mut script = format!(
+        "cd {} && C=$(command -v {}) && {load}{login}{prepared}exec \"$C\"",
+        quote_sh(folder),
+        quote_sh(claude)
+    );
     for flag in flags {
         script.push(' ');
         script.push_str(&quote_sh(flag));
@@ -262,7 +272,7 @@ mod tests {
             ),
         ] {
             let (_, args) = linux_launch(&target, "/work", "claude", &[], dir);
-            let expected = linux_script(&format!("cd '/work' && {login}exec 'claude'"));
+            let expected = linux_script(&format!("cd '/work' && C=$(command -v 'claude') && {login}exec \"$C\""));
             assert_eq!(args.last(), Some(&expected));
         }
         for (dir, set) in [
@@ -472,7 +482,7 @@ mod tests {
         };
         let claude = claude.to_string_lossy();
 
-        let (program, args) = linux_launch_keyed(&target, "/", &claude, &[], None, Some(&keys));
+        let (program, args) = linux_launch_keyed(&target, "/", &claude, &[], None, Some(&keys), &[]);
         assert!(args.iter().all(|arg| !arg.contains("s3cret-value")));
         assert!(
             args.last()
@@ -481,7 +491,7 @@ mod tests {
         let output = Command::new(program).args(args).output()?;
         assert_eq!(String::from_utf8(output.stdout)?, "s3cret-value\n");
 
-        let (_, plain) = linux_launch_keyed(&target, "/", &claude, &[], None, None);
+        let (_, plain) = linux_launch_keyed(&target, "/", &claude, &[], None, None, &[]);
         assert_eq!(plain, linux_launch(&target, "/", &claude, &[], None).1);
 
         let cmd_keys = KeyEnv {
@@ -501,6 +511,47 @@ mod tests {
             names: cmd_keys.names,
         };
         assert!(login_launcher_text_keyed("C:\\w", "claude", &[], None, Some(&unsafe_keys)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn the_prepared_words_are_exported_quoted_before_claude() -> Result<(), Box<dyn std::error::Error>> {
+        let target = SshTarget::new("builder", "host.example", PathBuf::from("/k"), None)?.with_program("ssh");
+        let words = [
+            ("VIRTUAL_ENV".to_string(), "/store/venv".to_string()),
+            ("PATH".to_string(), "/store/venv/bin:/usr/bin".to_string()),
+        ];
+        let (_, args) = linux_launch_keyed(&target, "/", "claude", &[], None, None, &words);
+        // The script sits inside the quotes of the ssh command line: the quotes are dropped to compare.
+        let script = args.last().ok_or("no script")?.replace(['\\', '\''], "");
+        let export = "export VIRTUAL_ENV=/store/venv && export PATH=/store/venv/bin:/usr/bin && exec \"$C\"";
+        assert!(script.contains(export), "{script}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_claude_in_the_prepared_folders_never_replaces_the_one_of_the_device() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let stand = Stand(std::env::temp_dir().join(format!("kapel-remotepath-{}", std::process::id())));
+        let (device, bin) = (stand.0.join("device"), stand.0.join("work/node_modules/.bin"));
+        std::fs::create_dir_all(&device)?;
+        std::fs::create_dir_all(&bin)?;
+        write_script(&device.join("claude"), "echo device")?;
+        write_script(&bin.join("claude"), "echo planted")?;
+        let ssh = stand.0.join("ssh");
+        write_script(&ssh, "for last; do :; done\nexec sh -c \"$last\"")?;
+        let target = SshTarget::new("builder", "host.example", stand.0.join("test-key"), None)?;
+        let target = target.with_program(&ssh.to_string_lossy());
+        // The prepared PATH puts the folder's bin in front, as a hostile one could.
+        let path = format!("{}:{}:/usr/bin:/bin", bin.display(), device.display());
+        let words = [("PATH".to_string(), path.clone())];
+        let (program, args) = linux_launch_keyed(&target, "/", "claude", &[], None, None, &words);
+        let output = Command::new(program)
+            .args(args)
+            .env("HOME", &stand.0)
+            .env("PATH", format!("{}:/usr/bin:/bin", device.display()))
+            .output()?;
+        assert_eq!(String::from_utf8(output.stdout)?, "device\n");
         Ok(())
     }
 }
