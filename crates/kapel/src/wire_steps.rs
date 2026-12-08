@@ -478,7 +478,7 @@ pub(crate) fn record_step_journaled(
             let existing = registry(events)
                 .iter()
                 .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
-            let (mut skeleton, mut failed, notes, outputs, tip) =
+            let (mut skeleton, mut failed, notes, outputs, tip, tested) =
                 run_skeleton(&files, &env.limiter, &checks, &signed, existing, missing)?;
             // A refusal tells the problems as the runs gave them, with nothing excused.
             let ran = skeleton.clone();
@@ -490,7 +490,7 @@ pub(crate) fn record_step_journaled(
                     "skeleton checks not green: {ids}; {problems:?}{notes}"
                 )));
             }
-            let red = excuse_tests(&files, &env.limiter, events, &mut skeleton)?;
+            let red = excuse_tests(&files, events, &mut skeleton, (&tip, tested.as_deref()))?;
             let mut event = record(Evidence::Skeleton(&skeleton))
                 .map_err(|error| format!("{error}: {:?}{notes}", ran.problems()))?;
             let text = std::fs::read_to_string(files.repo.join(".kapel/template/skeleton.toml"))
