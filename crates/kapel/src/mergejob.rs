@@ -216,19 +216,40 @@ fn run_local(
     (limiter, sandbox, waited): (&Limiter, &Sandbox, &AtomicBool),
     (old, new): (&str, &str),
 ) -> GateRun {
-    let (folder, journal) = (ask.folder.as_path(), &ask.from_journal);
-    let (tracked, changed) = (tracked_files(folder), crate::touched::changed(folder, old, new));
-    let Some(file) = journal.judges().then(|| open_git(folder)).flatten() else {
-        return ask.suites.run_waiting(folder, steps, limiter, sandbox, waited);
+    let changed = crate::touched::changed(&ask.folder, old, new);
+    run_known(
+        &ask.folder,
+        steps,
+        (&ask.suites, &ask.from_journal),
+        (limiter, sandbox, waited),
+        changed,
+    )
+}
+
+/// Runs `steps` in `folder` judged by `journal`; `changed` are the files the linter may not excuse,
+/// `None` when unknown. A full run has no unit, so for it `changed` is an empty list (R-112).
+pub(crate) fn run_known(
+    folder: &Path,
+    steps: &[Step],
+    (suites, journal): (&Suites, &FromJournal),
+    (limiter, sandbox, waited): (&Limiter, &Sandbox, &AtomicBool),
+    changed: Option<Vec<String>>,
+) -> GateRun {
+    let tracked = tracked_files(folder);
+    // A clone has its git folder already; only a worktree has a file to open.
+    let opened = || {
+        let clone = folder.join(".git").is_dir();
+        if clone { Some(None) } else { open_git(folder).map(Some) }
+    };
+    let Some(file) = journal.judges().then(opened).flatten() else {
+        return suites.run_waiting(folder, steps, limiter, sandbox, waited);
     };
     let units = folder.parent().unwrap_or(folder);
     let lint = journal.known.is_some().then_some((tracked, changed));
     // A busy limiter is waited out whole, the listing, the steps and the steps after an excused one.
     let judged = || {
         let mut busy = false;
-        let expanded = ask
-            .suites
-            .expand(steps.to_vec(), folder, units, limiter, sandbox, &mut busy);
+        let expanded = suites.expand(steps.to_vec(), folder, units, limiter, sandbox, &mut busy);
         if busy {
             return unrun(steps, true);
         }
@@ -238,10 +259,12 @@ fn run_local(
         run
     };
     let run = wait_while_busy(judged, std::thread::sleep, waited);
-    ask.suites.keep_times(folder, units);
+    suites.keep_times(folder, units);
     // The worktree is removed by git, which wants its file back.
-    drop(std::fs::remove_dir_all(folder.join(".git")));
-    drop(std::fs::write(folder.join(".git"), file));
+    if let Some(file) = file {
+        drop(std::fs::remove_dir_all(folder.join(".git")));
+        drop(std::fs::write(folder.join(".git"), file));
+    }
     run
 }
 

@@ -17,6 +17,7 @@ use kapel_wire::rollbackbranch::revert_branch;
 use kapel_wire::versions::{fail_rollback, pending_rollbacks, restore_version};
 use serde_json::{Value, json};
 
+use crate::gatejob::quarantined;
 use crate::gaterun;
 use crate::mergejob::{Checked, MergeAsk, Ran, Settled, settle, spawn_merge};
 use crate::mergestack::{tell, withdraw_notice};
@@ -138,7 +139,7 @@ impl Rollbacks {
             prepared: Default::default(),
             suites: Suites::of(project, core.events_after(0)),
             trailers: None,
-            from_journal: Default::default(),
+            from_journal: quarantined(core.events_after(0), &project.name),
         };
         let device = device_name(None);
         let run = noted(gaterun::begin_rollback(core, &project.name, &ask.unit, device));
