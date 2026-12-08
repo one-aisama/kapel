@@ -102,10 +102,12 @@ fn apply(units: &mut Vec<Unit>, event: &Event) {
     };
     if compose {
         let at = units.len();
+        let named = parts.iter().filter_map(|p| p.kind);
         let strongest = units
             .iter()
             .filter(|u| u.item == *subject)
             .filter_map(|u| u.kind)
+            .chain(named)
             .max_by_key(strength);
         let mut made = chain(subject, Vec::new(), &ids, parts);
         for unit in &mut made {
@@ -345,18 +347,25 @@ mod tests {
         let dir = TestDir::new("centerplan", "composekind")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let part = json!({"title": "t", "what": "do", "files": ["a.rs"], "size": 5, "check": "c"});
-        let named = json!({"title": "t", "what": "do", "files": ["a.rs"], "size": 5, "check": "c", "kind": "fix"});
+        let named =
+            |kind| json!({"title": "t", "what": "do", "files": ["a.rs"], "size": 5, "check": "c", "kind": kind});
         let mut base = plan()?;
         base.units[0].kind = Some(ChangeKind::Feature);
         base.units[1].kind = Some(ChangeKind::Breaking);
-        for (item, ids) in [("P", ["P-1", "P-2"]), ("Q", ["Q-1", "Q-2"])] {
-            let data = json!({"outcome": "compose", "item": item, "ids": ids, "parts": [part, named]});
+        let composes = [
+            ("P", ["P-1", "P-2"], [part.clone(), named("fix")]),
+            ("Q", ["Q-1", "Q-2"], [part.clone(), named("fix")]),
+            ("R", ["R-1", "R-2"], [named("breaking"), part.clone()]),
+            ("S", ["S-1", "S-2"], [part.clone(), part]),
+        ];
+        for (item, ids, parts) in composes {
+            let data = json!({"outcome": "compose", "item": item, "ids": ids, "parts": parts});
             core.record(draft_in("kapel", "center_decision", Role::Center, Some("A"), data))?;
         }
         let view = with_cuts(&base, core.events_after(0), "kapel");
         let kinds: Vec<_> = view.units[3..].iter().map(|u| u.kind).collect();
-        let fix = Some(ChangeKind::Fix);
-        assert_eq!(kinds, [Some(ChangeKind::Breaking), fix, None, fix]);
+        let (fix, breaking) = (Some(ChangeKind::Fix), Some(ChangeKind::Breaking));
+        assert_eq!(kinds, [breaking, fix, fix, fix, breaking, breaking, None, None]);
         Ok(())
     }
 
