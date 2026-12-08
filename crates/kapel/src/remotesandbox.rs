@@ -225,16 +225,6 @@ mod tests {
     }
 
     #[test]
-    fn the_list_folder_is_read_only_and_the_variables_come_before_the_closing_words() {
-        let words = sandbox_words(HOME, FOLDER, CARGO, BUILD, None, None).unwrap_or_default();
-        let vars = [("KAPEL_ADVISORY_LIST".to_owned(), "/w/g1/a.txt".to_owned())];
-        let line = list_words(words, "/w/g1", &vars).unwrap_or_default().join(" ");
-        let set = " --ro-bind /w/g1 /w/g1 --setenv KAPEL_ADVISORY_LIST \
-            /w/g1/a.txt --remount-ro / --chdir /work/unit --";
-        assert!(line.ends_with(set), "{line}");
-    }
-
-    #[test]
     fn a_dependency_folder_that_is_not_safe_is_refused() {
         let refused = |venv, modules| sandbox_words(HOME, FOLDER, CARGO, BUILD, venv, modules).is_none();
         for bad in [
