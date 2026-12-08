@@ -7,6 +7,7 @@ use crate::unitdirs::main_tip;
 use kapel_code::signsdata::parse_signs;
 use kapel_env::class::ElementKind;
 use kapel_journal::Recorded;
+use kapel_model::outcome::RunOutcome;
 use kapel_project::projectsystem::current_system;
 use kapel_project::signcover::missing_test_signs;
 use kapel_project::skeleton::{PartRun, Skeleton};
@@ -17,8 +18,16 @@ use kapel_wire::systemword::systems_from_journal;
 /// Time limit of a part when skeleton.toml has no `timeout`.
 const TIMEOUT_SECS: u64 = 600;
 
-/// The skeleton, the ids that are not green, the notes, the red outputs and the commit of one run.
-pub type SkeletonRun = (Skeleton, Vec<String>, Vec<String>, Vec<RedOutput>, String);
+/// The skeleton, the ids that are not green, the notes, the red outputs, the commit and the output of the tests part
+/// (green or red) of one run.
+pub type SkeletonRun = (
+    Skeleton,
+    Vec<String>,
+    Vec<String>,
+    Vec<RedOutput>,
+    String,
+    Option<String>,
+);
 
 /// Runs the parts named in .kapel/template/skeleton.toml (keys build, linter, tests and timeout in seconds), each in
 /// its own gate on a fresh clone of the tip of the main branch, so a red part does not hide the next ones. A blank
@@ -49,6 +58,7 @@ pub fn run_skeleton(
     let tip = main_tip(&files.repo, branch).ok_or_else(|| format!("no tip of branch {branch}"))?;
     let mut notes = Vec::new();
     let mut linted = None;
+    let mut tested = None;
     let mut part = |key: &str| -> Result<Option<PartRun>, String> {
         let command = table.get(key).map(|value| value.as_str());
         let command = command.map(|command| command.ok_or_else(|| named(format!("{key} must be a string"))));
@@ -57,7 +67,10 @@ pub fn run_skeleton(
             let (run, note, output) = run_part(files, limiter, &tip, (key, command), timeout, missing);
             notes.extend(note);
             if key == "linter" {
-                linted = output.map(|output| RedOutput { check: None, output });
+                let red = output.filter(|_| run.outcome == Some(RunOutcome::Red));
+                linted = red.map(|output| RedOutput { check: None, output });
+            } else if key == "tests" {
+                tested = output;
             }
             run
         }))
@@ -77,7 +90,7 @@ pub fn run_skeleton(
         failed.push("manifest:python (pyproject.toml is missing)".to_owned());
     }
     let red = linted.into_iter().chain(checked).collect();
-    Ok((skeleton, failed, notes, red, tip))
+    Ok((skeleton, failed, notes, red, tip, tested))
 }
 
 /// Whether the project is a Python one, by its languages or a tracked .py file, and `tip` has no root manifest:
@@ -291,7 +304,7 @@ pub(crate) mod tests {
             check("tool", "echo 'missing-tool: sample' > \"$KAPEL_TOOL_REPORT\"; exit 1"),
         ];
         let files = load_project(&dir.0)?;
-        let (_, failed, _, output, _) =
+        let (_, failed, _, output, ..) =
             run_skeleton(&files, &Limiter::default(), &checks, &[], false, &mut Vec::new())?;
         assert_eq!(failed, ["bad", "tool"]);
         assert_eq!(output, [red(None, &long), red(Some("bad"), "bad\n")]);
