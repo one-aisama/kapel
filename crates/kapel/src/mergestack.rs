@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use kapel_core::core::{Core, CoreError};
 use kapel_env::declared::Value as Setting;
@@ -14,6 +15,7 @@ use kapel_merge::growth::Kind;
 use kapel_merge::trailers::lines;
 use kapel_model::RunOutcome;
 use kapel_plan::ChangeKind;
+use kapel_project::projectfolders::project_folders;
 use kapel_runs::run::RunId;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::declaredvalue::effective_settings;
@@ -33,6 +35,7 @@ use crate::placer::Placer;
 use crate::poolcores::free_cores;
 use crate::queued::next_queued;
 use crate::remoteclone::{RemoteRepo, core_git};
+use crate::remotefollow::{Follow, follow_main};
 use crate::retryfit::place_fit;
 use crate::retryplace::device_name;
 use crate::runneeds::{needs_of, on_local_os};
@@ -74,12 +77,22 @@ pub(crate) struct MergeStack {
     pub(crate) capacity: Option<Placer>,
     /// Whether the merge gate runs left open by the previous process are ended.
     swept: bool,
+    /// Whether the device folder was brought to main once since the start.
+    swept_device: bool,
     /// The units held for the checkout of main, each with the files that stopped its move; no
     /// merge starts while there is one (R-041).
     dirty: BTreeMap<String, Vec<String>>,
     /// The files that stopped the move the owner's notice waits for, also one from before a restart.
     notice: Option<Vec<String>>,
+    /// The tracked files of the device folder of an ssh primary folder that stop main from following;
+    /// no merge starts while there are any (R-142).
+    device_dirty: Option<Vec<String>>,
+    /// When the device folder was last asked.
+    device_at: Option<Instant>,
 }
+
+/// How long a device folder held for edits waits before it is asked again.
+const RECHECK: Duration = Duration::from_secs(2);
 
 /// How many files the owner's notice names before it only counts the rest.
 const NAMED: usize = 3;
@@ -96,6 +109,11 @@ impl MergeStack {
             self.swept = noted(gaterun::end_left_merges(core, &parts.project.name)).is_some();
         }
         self.release(core, parts, held);
+        let asked = self.device_at.is_none_or(|at| at.elapsed() >= RECHECK);
+        if !self.swept_device || (self.device_dirty.is_some() && asked) {
+            self.swept_device = true;
+            self.follow_device(core, parts);
+        }
         // Asked before the flags are read: a finished thread has set its flag, if it ever does.
         let finished = self.running.front().is_some_and(|run| run.thread.is_finished());
         for run in &mut self.running {
@@ -123,6 +141,7 @@ impl MergeStack {
             if signals.iter().any(|signal| matches!(signal, Signal::Merged { .. })));
         if moved {
             self.withdraw(core, parts);
+            self.follow_device(core, parts);
         } else {
             for dropped in self.running.drain(..) {
                 end_run(core, parts, dropped.run, RunOutcome::NoResult);
@@ -171,6 +190,38 @@ impl MergeStack {
         }
     }
 
+    /// Brings main of the device folder of an ssh primary folder to the tip of the core; an edit there
+    /// holds the merges like one in the checkout of main, anything else does not (R-142, R-041).
+    fn follow_device(&mut self, core: &mut Core, parts: &FeedParts) {
+        let name = &parts.project.name;
+        let primary = project_folders(name, core.events_after(0)).map(|folders| folders.primary);
+        let Some((remote, primary)) = primary.and_then(|primary| Some((self.fleet.get(&primary.device)?, primary)))
+        else {
+            return;
+        };
+        let main = &parts.project.main_branch;
+        let tip = core_git(&parts.repo, &["rev-parse", &format!("refs/heads/{main}")]);
+        let tip = tip.map(|tip| String::from_utf8_lossy(&tip).trim().to_owned());
+        self.device_at = Some(Instant::now());
+        match tip.and_then(|tip| follow_main(remote, &parts.repo, &primary.folder, main, &tip)) {
+            Ok(Follow::Dirty(files)) => {
+                tell(core, name, &files);
+                self.device_dirty = Some(files);
+                return;
+            }
+            Ok(Follow::Diverged) => eprintln!("kapel: main of the device folder is not behind the core's main"),
+            Ok(Follow::Moved | Follow::Same) => {}
+            // A folder held for edits stays held until it is asked successfully.
+            Err(error) if self.device_dirty.is_some() => {
+                return eprintln!("kapel: the device folder cannot be asked: {error}");
+            }
+            Err(error) => return eprintln!("kapel: main of the device folder cannot follow: {error}"),
+        }
+        if self.device_dirty.take().is_some() {
+            withdraw_notice(core, name);
+        }
+    }
+
     /// Takes the owner's notice back, unless none waits.
     fn withdraw(&mut self, core: &mut Core, parts: &FeedParts) {
         if self.notice.take().is_some() {
@@ -182,7 +233,7 @@ impl MergeStack {
     /// the one before it; none while a red is open (R-074).
     fn fill(&mut self, core: &mut Core, parts: &FeedParts, held: &HashSet<String>) {
         let name = &parts.project.name;
-        if !self.dirty.is_empty() || fold(core, name).open_red.is_some() {
+        if !self.dirty.is_empty() || self.device_dirty.is_some() || fold(core, name).open_red.is_some() {
             return;
         }
         let events = core.events_after(0);
@@ -722,6 +773,79 @@ mod tests {
         let events = core.events_after(0).iter().map(Recorded::event);
         let outcomes: Vec<_> = events.filter_map(|e| e.outcome).collect();
         assert_eq!(outcomes, [RunOutcome::NoResult; 3]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_merge_moves_the_ssh_primary_folder_and_an_edit_there_holds_the_next_one() -> Result<(), Box<dyn Error>> {
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        use kapel_project::card::ProjectKind;
+        use kapel_project::projectfolders::{DeviceFolder, ProjectFolders, folders_event};
+        let temp = Temp::forked("stack-device", "unit.rs")?;
+        let fixture = Fixture::new("stack-device", LOCAL_SH);
+        let project = "name = \"demo\"\nplan = \"p\"\nrequirements = \"r\"\nmain_branch = \"main\"\n\
+            units_folder = \"units\"\nrequired_systems = [\"linux\"]\nenv_version = \"1\"\n\
+            gate = [{ name = \"a\", run = \"true\", timeout = 60 }]\n\
+            roles.executor = { model = \"model-a\", effort = \"medium\" }\n\
+            roles.reviewer = { model = \"model-b\", effort = \"high\" }\n";
+        let plan =
+            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        };
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let owner = Who {
+            role: Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        };
+        let registered =
+            crate::wire_register::register_event(core.events_after(0), "demo", ProjectKind::New, owner.clone())?;
+        core.record(registered.ok_or("registered already")?.1)?;
+        let primary = DeviceFolder {
+            device: "dev-a".into(),
+            folder: temp.0.join("dev").display().to_string(),
+        };
+        let folders = ProjectFolders {
+            primary,
+            others: Vec::new(),
+        };
+        core.record(folders_event("demo", owner, &folders).map_err(|e| format!("{e:?}"))?)?;
+        core_git(&temp.0, &["clone", "-q", "repo", "dev"])?;
+        std::fs::write(temp.0.join("dev/shared"), "edit")?;
+        let handed = json!({"commit": temp.git(&["rev-parse", "unit/U-1"])?});
+        write(&mut core, program_event(&parts, "result_handed_in", "U-1", handed));
+        let entered = json!({"status": UnitStatus::InMergeQueue});
+        write(&mut core, program_event(&parts, STATUS_KIND, "U-1", entered));
+        let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
+        let mut stack = MergeStack {
+            fleet,
+            ..MergeStack::default()
+        };
+        let (mut held, deadline) = (HashSet::new(), Instant::now() + Duration::from_secs(60));
+        let mut signals = Vec::new();
+        while signals.is_empty() && Instant::now() < deadline {
+            signals = stack.step(&mut core, &parts, &mut held);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(signals[..], [Signal::Merged { .. }]));
+        assert_eq!(stack.device_dirty, Some(vec!["shared".to_owned()]));
+        stack.step(&mut core, &parts, &mut held);
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
+        core_git(&temp.0.join("dev"), &["checkout", "-q", "--", "shared"])?;
+        while !waiting_from_events(core.events_after(0)).is_empty() && Instant::now() < deadline {
+            stack.step(&mut core, &parts, &mut held);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(stack.device_dirty.is_none() && temp.0.join("dev/unit.rs").exists());
         Ok(())
     }
 
