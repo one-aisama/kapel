@@ -37055,3 +37055,15 @@ files = ["crates/kapel/src/serve.rs"]
 size = 15
 check = "cargo test -p kapel --lib serve::tests"
 what = """In crates/kapel/src/serve.rs, test helper against_core: after the loop that waits for the socket file, wait (until the same deadline, pausing `every`) until kapel_core::channel::connect(&socket) succeeds, dropping that probe stream, and only then run command. On Windows the socket file exists before its access-key file is readable, so a command sent at once found no core and registered locally (the reply was the local card text instead of the running-core text). No product code changes; the existing tests that use against_core stay as they are."""
+
+# ---------- units added by a sub-center for item P-092: SC-168b: planner pass 14, G2 (P-092)
+
+[[unit]]
+id = "U-3354"
+item = "P-092"
+title = "The remote prepare gives npm's resolved lock to a gate clone without one"
+deps = []
+files = ["crates/kapel/src/remotedeps.rs"]
+size = 40
+check = "cargo test -p kapel remotedeps"
+what = """In remotedeps.rs the NODE script runs npm in the copy folder and never gives its lock back to the clone folder. In the gate script only, after npm succeeds: when the clone has no package-lock.json, copy the lock npm wrote in the copy folder there as a new regular file, never through a link. The session script keeps no lock the folder did not have, as sessiondeps.rs does locally. Tests: a gate script run with the stand-in npm that writes a lock leaves it in a clone that had none, keeps an existing lock unchanged, and the session script leaves none."""
