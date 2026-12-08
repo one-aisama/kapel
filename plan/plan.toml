@@ -36886,3 +36886,15 @@ files = ["crates/kapel/src/rulesortstart.rs"]
 size = 15
 check = "cargo test -p kapel rulesortstart"
 what = """In the test the_sorting_runs_once_when_the_requirements_of_an_added_project_pass of crates/kapel/src/rulesortstart.rs the loop waits only 10 seconds for the step after Requirements; on the Windows check, under the load of the whole library test run, the step attempt (git and file work in a child thread) was not done in time, the loop ended, and the first assertion saw 0 sorted events instead of 1. Wait up to 90 seconds (the loop still ends as soon as the step passes) and put the next step of the project into the failure text of the first assertion, so a later failure says whether the step did not pass or the sorting did not run. No change outside the test."""
+
+# ---------- units added by a sub-center for item P-095: Windows check of main is red: test fixtures use the check `true`, which is not a program on Windows, and give-out now refuses it
+
+[[unit]]
+id = "U-3340"
+item = "P-095"
+title = "Test fixtures use a check that is a program on every system"
+deps = []
+files = ["crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/mergeapply.rs", "crates/kapel-wire/src/batchstart.rs", "crates/kapel-wire/src/handin.rs", "crates/kapel-wire/src/outcomeview.rs", "crates/kapel/src/drive.rs"]
+size = 20
+check = "cargo test -p kapel-wire"
+what = """Give-out refuses a check whose first word is not a program on the device (U-3314), and on Windows `true` is not one, so the tests that give out a unit from a fixture plan or a fixture cut fail there. In the test fixtures of kapel-wire (gated, mergeapply, batchstart, handin, outcomeview) and of the kapel crate (drive), replace the check `true` of the units given out by `cargo test`, a program on both systems; the checks are never run by these tests. Change nothing else, and do not touch the checkcmd tests."""
