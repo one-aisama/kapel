@@ -123,6 +123,15 @@ fn note(core: &mut Core, project: &str, unit: &str, kind: &str, data: Value) {
     }
 }
 
+/// Whether `unit` is a fix of the project: the `fix` of a `fix_unit_needed`, or a unit made from it.
+fn is_fix(core: &Core, project: &str, unit: &str) -> bool {
+    core.events_after(0).iter().map(|r| r.event()).any(|e| {
+        let fix = e.data.as_ref().and_then(|d| d["fix"].as_str());
+        let named = |fix: &str| unit == fix || unit.starts_with(&format!("{fix}-"));
+        e.kind == "fix_unit_needed" && e.project == project && fix.is_some_and(named)
+    })
+}
+
 /// Settles a checked revert of `unit` on the thread of the core: only a green gate moves main; the
 /// unit then leaves Merged or Done for RolledBack and the center is told to plan the fix. A failure,
 /// a moved main or a faulted journal records `rollback_failed` and leaves main and the status.
@@ -149,8 +158,11 @@ pub fn settle_rollback(core: &mut Core, ran: Ran, unit: &str) -> Settled {
                         "unit_rolled_back",
                         json!({"revert": ask.change, "snapshot": red}),
                     );
-                    let needed = json!({"fix": format!("{unit}-fix"), "was_done": was_done});
-                    note(core, project, unit, "fix_unit_needed", needed);
+                    // A revert of a fix goes to the center: no fix of a fix is planned (R-079).
+                    if !is_fix(core, project, unit) {
+                        let needed = json!({"fix": format!("{unit}-fix"), "was_done": was_done});
+                        note(core, project, unit, "fix_unit_needed", needed);
+                    }
                     return Settled::Signals(Vec::new());
                 }
                 Err(error) => Settled::Held(format!("{error:?}")),
@@ -263,6 +275,26 @@ mod tests {
             assert_eq!(state.status_in("demo", "U-1"), Some(UnitStatus::RolledBack));
             assert!(kinds(&core).ends_with(&["unit_rolled_back".to_owned(), "fix_unit_needed".to_owned()]));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_revert_of_a_fix_plans_no_fix_of_the_fix() -> Result<(), Box<dyn Error>> {
+        let temp = Temp::forked("rb-fix", "unit.rs")?;
+        temp.git(&["merge", "--no-ff", "-q", "-m", "Merge U-1", "unit/U-1"])?;
+        let main = temp.git(&["rev-parse", "main"])?;
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let merged = json!({"status": UnitStatus::Merged});
+        note(&mut core, "demo", "U-1", STATUS_KIND, merged);
+        note(&mut core, "demo", "U-0", "fix_unit_needed", json!({"fix": "U-1"}));
+        let ran = rollback_of(&temp, &main, "test ! -f unit.rs")?;
+        assert!(matches!(settle_rollback(&mut core, ran, "U-1"), Settled::Signals(_)));
+        let after_first = kinds(&core).iter().filter(|k| *k == "fix_unit_needed").count();
+        assert_eq!(
+            (after_first, kinds(&core).last().map(String::as_str)),
+            (1, Some("unit_rolled_back"))
+        );
+        assert!(is_fix(&core, "demo", "U-1-fix") && !is_fix(&core, "demo", "U-2"));
         Ok(())
     }
 
