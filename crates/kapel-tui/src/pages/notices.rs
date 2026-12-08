@@ -171,7 +171,7 @@ fn reason_option(notice: &Notice) -> Option<usize> {
     if notice.id.starts_with("inbox/tool/") {
         return notice.options.iter().position(|word| word == SWITCH_OFF);
     }
-    if notice.id.starts_with("step/") {
+    if notice.id.starts_with("inbox/step/") {
         return notice.options.iter().position(|word| word == "No");
     }
     (notice.kind == NoticeKind::Release).then_some(1)

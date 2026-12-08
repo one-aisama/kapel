@@ -435,7 +435,7 @@ mod tests {
             index: 1,
             text: "too early".to_owned(),
         };
-        asks_then_sends("step/p/a", NotificationKind::Question, &["Yes", "No"], "2", reply);
+        asks_then_sends("inbox/step/p/7", NotificationKind::Question, &["Yes", "No"], "2", reply);
     }
 
     #[test]
@@ -448,7 +448,7 @@ mod tests {
 
     #[test]
     fn a_yes_on_a_step_item_sends_at_once() {
-        let step = item("step/p/a", NotificationKind::Question, None, &["Yes", "No"]);
+        let step = item("inbox/step/p/7", NotificationKind::Question, None, &["Yes", "No"]);
         let (source, sent) = live(Ok(Page::Notifications(vec![step])), Ok(Done { seq: None }));
         let mut app = App::new(Box::new(source));
         ctrl(&mut app, 'w');
