@@ -449,8 +449,15 @@ fn out_of_reach(root: &Path, folder: &Path, sandbox: &Sandbox) -> bool {
 
 /// Whether `folder` is a Python project, as the static analysis check sees it.
 fn is_python(folder: &Path) -> bool {
-    let regular = |name| fs::symlink_metadata(folder.join(name)).is_ok_and(|found| found.is_file());
-    ["pyproject.toml", "requirements.txt"].into_iter().any(regular)
+    let manifest = |name: &str| {
+        matches!(name, "pyproject.toml" | "setup.py" | "setup.cfg")
+            || (name.starts_with("requirements") && name.ends_with(".txt"))
+    };
+    fs::read_dir(folder).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            entry.file_name().to_str().is_some_and(manifest) && entry.file_type().is_ok_and(|found| found.is_file())
+        })
+    })
 }
 
 /// Whether `folder` holds a `package.json`.
@@ -2227,6 +2234,21 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
         let none = r#"test -z "${KAPEL_REGISTRY_LIST+set}${KAPEL_ADVISORY_LIST+set}""#;
         let got = run_gate_in(&folder.0, &[step(none, false)], &Limiter::default(), &sandbox);
         assert_eq!(got.steps[0].exit, Some(0));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_setup_py_project_gets_the_analyser() -> std::io::Result<()> {
+        let (folder, data) = (Folder::new("setup-py")?, Folder::new("setup-py-data")?);
+        std::fs::write(folder.0.join("setup.py"), "")?;
+        let mut sandbox = Sandbox::default();
+        sandbox.host.path = "/usr/bin:/bin".into();
+        sandbox.host.data_home.clone_from(&data.0);
+        INSTALL.set(|tool, _| Err(format!("no {tool}")));
+        let got = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
+        let reason = "bandit could not be installed: no bandit";
+        assert_eq!(got.prepare_output.as_deref(), Some(reason));
         Ok(())
     }
 
