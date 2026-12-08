@@ -36788,7 +36788,7 @@ what = """New template templates/default-system/mutants/typescript_candidates.sh
 id = "U-3331"
 item = "P-092"
 title = "Mutation judge script for TypeScript in the default system"
-deps = ["U-3330"]
+deps = ["U-3351"]
 files = ["templates/default-system/mutants/typescript_run.sh", "crates/kapel/src/defaultmutants.rs"]
 size = 90
 check = "cargo test -p kapel defaultmutants"
@@ -37019,3 +37019,15 @@ files = ["crates/kapel-env/src/toolneed.rs"]
 size = 20
 check = "cargo test -p kapel-env toolneed"
 what = """toolneed.rs tool_setting maps coverage and pytest to the setting mutants. Tests that fail before the fix: tool_setting gives mutants for both names. Draft: the dropped unit's code is on branch unit/U-3328 (`git show unit/U-3328:<path>`); take only this part."""
+
+# ---------- cut of U-3330 by the center: review found operators counted inside generics, JSX and block comments. U-3330 dropped; its draft is on unit/U-3330.
+
+[[unit]]
+id = "U-3351"
+item = "P-092"
+title = "Mutation candidates script for TypeScript in the default system"
+deps = ["U-3329"]
+files = ["templates/default-system/mutants/typescript_candidates.sh", "crates/kapel/src/defaultmutants.rs"]
+size = 60
+check = "cargo test -p kapel defaultmutants"
+what = """New template templates/default-system/mutants/typescript_candidates.sh, included and tested in defaultmutants.rs. It prints one path:line:change per simple operator swap on a line of the project's own non-test .ts, .tsx, .js and .jsx files, no tool needed: === and !==, < and >=, > and <=, && and ||, true and false, + and -. Operators inside quotes are skipped. Tests: each swap listed once with its line; test files and untouched lines give nothing. Review findings to fix: (1) count < and > and - only as binary operators with whitespace on both sides (generics like Map<string, number>, useState<boolean>(x), JSX tags and attributes such as data-testid give no < > or - candidates); (2) blank /* ... */ on a line and skip lines whose trimmed text starts with /*, * or */ (JSDoc gives nothing). Tests for both: lines with generics, JSX tags and a JSDoc block give no such candidates, a spaced comparison still gives one. Draft: the dropped unit's code is on branch unit/U-3330 (`git show unit/U-3330:<path>`); take only this part."""
