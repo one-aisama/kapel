@@ -15,6 +15,7 @@ use crate::remoteclone::RemoteRepo;
 use crate::remotedeps::script;
 use crate::remotelists::{drop_lists, gate_dir, make_lists};
 use crate::remotesandbox::{list_words, sandbox_words};
+use crate::remotetools::{self, BANDIT_DIR, DONE, ESLINT_DIR};
 
 /// How long the home question and the probe may take.
 const SHORT_SECS: u64 = 120;
@@ -32,6 +33,11 @@ fn modules_folder(remote: &RemoteRepo, folder: &str) -> String {
     format!("{}-cache/node/node_modules", deps_folder(remote, folder))
 }
 
+/// The project store's folder of the check tools, shared by the gates of the project.
+fn tools_folder(remote: &RemoteRepo) -> String {
+    format!("{}/{}.tools", remote.device.root, remote.project)
+}
+
 /// The quoted sandbox words to put before a command run in `folder` on the device. `None` if
 /// the device cannot be asked or the sandbox does not work: a step never runs unsandboxed. The list
 /// folder is shown read-only and the list variables set when `lists` has any.
@@ -43,11 +49,16 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str, lists: &[(String, Strin
     let (root, project) = (&remote.device.root, &remote.project);
     let deps = deps_folder(remote, folder);
     let modules = modules_folder(remote, folder);
-    // After the home a newline starts the marks: `v` for a venv made whole, `n` for node_modules.
+    let tools = tools_folder(remote);
+    let (bandit, eslint) = (format!("{tools}/{BANDIT_DIR}"), format!("{tools}/{ESLINT_DIR}"));
+    // After the home a newline starts the marks: `v` for a venv made whole, `n` for node_modules,
+    // `b` and `e` for the installed bandit and eslint.
     let home = ask(&format!(
-        r#"printf %s "$HOME"; test -f {}/done && printf '\nv'; test -d {} && printf '\nn'"#,
+        r#"printf %s "$HOME"; test -f {}/done && printf '\nv'; test -d {} && printf '\nn'; test -f {}/{DONE} && printf '\nb'; test -f {}/{DONE} && printf '\ne'"#,
         quote_sh(&deps),
-        quote_sh(&modules)
+        quote_sh(&modules),
+        quote_sh(&bandit),
+        quote_sh(&eslint)
     ))?;
     let home = String::from_utf8(home.stdout).ok().filter(|home| !home.is_empty())?;
     let (home, marks) = home.split_once('\n').unwrap_or((&home, ""));
@@ -56,7 +67,13 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str, lists: &[(String, Strin
         marks.contains('n').then_some(modules.as_str()),
     );
     let (cargo, build) = (format!("{root}/{project}.cargo"), format!("{root}/{project}.build"));
-    let wrap = sandbox_words(home, folder, &cargo, &build, venv, modules)?;
+    let shown = [(marks.contains('b'), &bandit), (marks.contains('e'), &eslint)];
+    let shown: Vec<&str> = shown
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, path)| path.as_str())
+        .collect();
+    let wrap = sandbox_words(home, folder, &cargo, &build, venv, modules, &shown)?;
     let wrap = match gate_dir(lists) {
         Some(dir) => list_words(wrap, dir, lists)?,
         None => wrap,
@@ -147,12 +164,14 @@ fn prepare(remote: &RemoteRepo, folder: &str) -> bool {
     // working directory, which would run the agent's code outside the sandbox.
     let dir = quote_sh(folder);
     let script = format!(
-        "cd / && D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch --manifest-path \"$D/Cargo.toml\" $L || exit 1; fi; {}",
+        "cd / && {} D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch --manifest-path \"$D/Cargo.toml\" $L || exit 1; fi; {}",
+        remotetools::script(folder, &tools_folder(remote), "/usr/bin/python3"),
         quote_sh(&cargo),
         script(folder, &deps_folder(remote, folder), "/usr/bin/python3")
     );
-    // The fetch (600 s), the npm install (900 s) and the longest Python install (two steps of 900 s).
-    let limit = Duration::from_secs(600 + 900 + 1800 + SHORT_SECS);
+    // The fetch (600 s), the npm install (900 s) and the longest Python install (two steps of 900 s),
+    // and the two tool installs (900 s for eslint, two steps of 900 s for bandit).
+    let limit = Duration::from_secs(600 + 900 + 1800 + 900 + 1800 + SHORT_SECS);
     let done = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit);
     done.is_ok_and(|done| done.code == 0)
 }
@@ -264,7 +283,7 @@ pub(crate) mod tests {
     /// gets `home`, any other command is logged and ends with `probe`.
     pub(crate) fn remote(dir: &Path, home: &str, probe: &str) -> RemoteRepo {
         let script = format!(
-            "for last; do :; done; case \"$last\" in *printf*) printf %s '{home}';; *) printf '%s\\n' \"$last\" >> '{0}/log'; {probe};; esac",
+            "for last; do :; done; case \"$last\" in *'printf %s \"$HOME\"'*) printf %s '{home}';; *) printf '%s\\n' \"$last\" >> '{0}/log'; {probe};; esac",
             dir.display()
         );
         let ssh = dir.join("ssh");
@@ -529,7 +548,7 @@ pub(crate) mod tests {
     #[test]
     fn a_failed_prepare_is_no_result_and_no_step_is_sent() {
         let dir = temp("prepare");
-        let probe = "case \"$last\" in *fetch*) exit 1;; esac; exit 0";
+        let probe = "case \"$last\" in *'cargo fetch'*) exit 1;; esac; exit 0";
         let remote = remote(&dir, "/home/u", probe);
         let gate = remote_gate(
             &remote,
@@ -539,7 +558,7 @@ pub(crate) mod tests {
         );
         assert_eq!(gate.0.outcome(), RunOutcome::NoResult);
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
-        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(!log.contains("bash -c"), "{log}");
         assert!(
             log.contains("cargo fetch") && log.contains("/srv/root/proj-a.cargo"),
             "{log}"
@@ -615,7 +634,7 @@ pub(crate) mod tests {
     fn a_failed_python_install_is_no_result_and_a_venv_goes_to_the_sandbox() {
         let dir = temp("deps");
         let steps = [(step(false, 60), false)];
-        let probe = "case \"$last\" in *venv*) exit 1;; esac; exit 0";
+        let probe = "case \"$last\" in *'venv \"$V\"'*) exit 1;; esac; exit 0";
         let (gate, _) = remote_gate(
             &remote(&dir, "/home/u", probe),
             "/srv/root/proj-a/U-1",
@@ -632,6 +651,23 @@ pub(crate) mod tests {
         );
         let modules = "'/srv/root/proj-a.deps/U-1-cache/node/node_modules' '/srv/root/proj-a/U-1/node_modules'";
         assert!(prefix.contains(modules), "{prefix}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn prepare_installs_the_tools_and_marked_tools_reach_the_sandbox() {
+        let dir = temp("tools");
+        assert!(prepare(&remote(&dir, "/home/u", "exit 0"), "/srv/root/proj-a/U-1"));
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert!(log.contains("--require-hashes") && log.contains("npm ci"), "{log}");
+        let prefix = sandbox_prefix(&remote(&dir, "/home/u\nbe", "exit 0"), "/srv/root/proj-a/U-1", &[]).unwrap();
+        for part in [
+            "'/srv/root/proj-a.tools/bandit-1.9.4' '/srv/root/proj-a.tools/bandit-1.9.4'",
+            "'/srv/root/proj-a.tools/eslint-10.15.0' '/srv/root/proj-a.tools/eslint-10.15.0'",
+            "KAPEL_ESLINT_CONFIG",
+        ] {
+            assert!(prefix.contains(part), "{part} {prefix}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

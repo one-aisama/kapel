@@ -137,6 +137,7 @@ pub mod remoteremove;
 pub mod remoterun;
 pub mod remotesandbox;
 pub mod remoteserve;
+pub mod remotetools;
 pub mod remover;
 mod reportcheck;
 pub mod researchdesk;
