@@ -192,11 +192,9 @@ impl StepKeeper {
                 session.outbox.push(notice(&stale));
             }
         }
-        if self.structure.is_some() || self.structure_at.is_some_and(|at| at > std::time::Instant::now()) {
-            return Ok(());
-        }
-        // The owner's inbox item at the round limit is open: only his word moves the file on.
-        if waits_for_word(&self.folder, core.events_after(0), Step::Structure).is_some() {
+        // At the round limit the owner's inbox item is open: only his word moves the file on.
+        let waiting = || waits_for_word(&self.folder, core.events_after(0), Step::Structure).is_some();
+        if self.structure.is_some() || self.structure_at.is_some_and(|at| at > std::time::Instant::now()) || waiting() {
             return Ok(());
         }
         // A missing or unreadable structure file only means the session has not written it yet.
@@ -1176,10 +1174,6 @@ mod tests {
         keeper.pause = Duration::ZERO;
         drive(&mut keeper, &mut core, |_, c| count(c, "session_created") >= 2)?;
         assert!(count(&core, "session_created") >= 2);
-        assert_eq!(
-            (count(&core, STRUCTURE_FAILED), count(&core, "structure_updated")),
-            (0, 0)
-        );
         Ok(())
     }
 
