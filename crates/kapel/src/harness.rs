@@ -8,6 +8,7 @@ use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
 use crate::placer::lacks;
 use crate::projectkeys::KeySpec;
+use crate::sessionenv;
 use crate::sessionnumbers::next_number;
 use crate::sessiontask::Pin;
 use crate::unitdirs;
@@ -380,20 +381,38 @@ impl LocalHarness {
             .launch_with(local_os(), rules, extras)
             .map_err(|e| e.to_string())?;
         let flags = gift_args(&gift, &plan, launch.args).map_err(|e| e.to_string())?;
-        parts.host.launch(Launching {
+        let args = claude_flags(record, flags);
+        let (program, args, prepare) =
+            if matches!(record.role, Role::Executor | Role::Reviewer) && sessionenv::declares(folder) {
+                let job = sessionenv::job(
+                    folder.to_path_buf(),
+                    parts.project.name.clone(),
+                    parts.host.connection_dir(record.connection.as_deref()),
+                    parts.claude.clone(),
+                    args,
+                );
+                (String::new(), Vec::new(), Some(job))
+            } else {
+                (parts.claude.clone(), args, None)
+            };
+        let launching = Launching {
             folder: Some(folder.to_path_buf()),
             tag: Tag {
                 record: record.clone(),
                 unit,
             },
-            program: parts.claude.clone(),
-            args: claude_flags(record, flags),
+            program,
+            args,
             hooks: launch.hooks,
             rule: guard_main(parts.project.main_branch.clone(), launch.rule),
             prompt: started.prompt.clone(),
             pin: parts.pin.clone(),
             notes,
-        })
+        };
+        match prepare {
+            Some(job) => parts.host.launch_prepared(launching, "local", job),
+            None => parts.host.launch(launching),
+        }
     }
 }
 

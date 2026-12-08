@@ -156,6 +156,7 @@ pub mod runwait;
 pub mod seedfolder;
 pub mod serve;
 pub mod serving;
+mod sessionenv;
 mod sessionnotes;
 pub mod sessionnumbers;
 pub mod sessiontask;
