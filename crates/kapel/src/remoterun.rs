@@ -12,10 +12,17 @@ use kapel_runs::local::Step;
 use kapel_runs::toolmiss::TOOL_MISSING_EXIT;
 
 use crate::remoteclone::RemoteRepo;
+use crate::remotedeps::script;
 use crate::remotesandbox::sandbox_words;
 
 /// How long the home question and the probe may take.
 const SHORT_SECS: u64 = 120;
+
+/// The venv of the gate in `folder`: one per gate, so gates of one project never share it.
+pub(crate) fn deps_folder(remote: &RemoteRepo, folder: &str) -> String {
+    let gate = folder.rsplit('/').next().unwrap_or_default();
+    format!("{}/{}.deps/{gate}", remote.device.root, remote.project)
+}
 
 /// The quoted sandbox words to put before a command run in `folder` on the device. `None` if
 /// the device cannot be asked or the sandbox does not work: a step never runs unsandboxed.
@@ -24,11 +31,19 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
         let limit = Duration::from_secs(SHORT_SECS);
         sshrun::run(&remote.device.target, &linux_script(script), b"", limit).ok()
     };
-    let home = ask(r#"printf %s "$HOME""#)?;
-    let home = String::from_utf8(home.stdout).ok().filter(|home| !home.is_empty())?;
     let (root, project) = (&remote.device.root, &remote.project);
+    let deps = deps_folder(remote, folder);
+    // A newline after the home marks a venv that was made whole.
+    let home = ask(&format!(
+        r#"printf %s "$HOME"; test -f {}/done && echo"#,
+        quote_sh(&deps)
+    ))?;
+    let home = String::from_utf8(home.stdout).ok().filter(|home| !home.is_empty())?;
+    let (home, venv) = home
+        .strip_suffix('\n')
+        .map_or((home.as_str(), None), |home| (home, Some(deps.as_str())));
     let (cargo, build) = (format!("{root}/{project}.cargo"), format!("{root}/{project}.build"));
-    let wrap = sandbox_words(&home, folder, &cargo, &build, None, None)?;
+    let wrap = sandbox_words(home, folder, &cargo, &build, venv, None)?;
     let wrap = wrap.iter().map(|word| quote_sh(word)).collect::<Vec<_>>().join(" ");
     let make = format!("mkdir -p {} {}", quote_sh(&cargo), quote_sh(&build));
     let probe = ask(&format!(
@@ -80,10 +95,12 @@ fn prepare(remote: &RemoteRepo, folder: &str) -> bool {
     // working directory, which would run the agent's code outside the sandbox.
     let dir = quote_sh(folder);
     let script = format!(
-        "cd / && D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch --manifest-path \"$D/Cargo.toml\" $L; fi",
-        quote_sh(&cargo)
+        "cd / && D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch --manifest-path \"$D/Cargo.toml\" $L || exit 1; fi; {}",
+        quote_sh(&cargo),
+        script(folder, &deps_folder(remote, folder), "/usr/bin/python3")
     );
-    let limit = Duration::from_secs(600 + SHORT_SECS);
+    // The fetch (600 s) and the longest Python install (two steps of 900 s).
+    let limit = Duration::from_secs(600 + 1800 + SHORT_SECS);
     let done = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit);
     done.is_ok_and(|done| done.code == 0)
 }
@@ -410,6 +427,42 @@ mod tests {
             log.contains("cd / &&") && log.contains("--manifest-path") && !log.contains("cd '/srv"),
             "{log}"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_python_install_is_no_result_and_a_venv_goes_to_the_sandbox() {
+        let dir = temp("deps");
+        let steps = [(step(false, 60), false)];
+        let probe = "case \"$last\" in *venv*) exit 1;; esac; exit 0";
+        let gate = remote_gate(
+            &remote(&dir, "/home/u", probe),
+            "/srv/root/proj-a/U-1",
+            &steps,
+            &AtomicBool::default(),
+        );
+        assert_eq!(gate.outcome(), RunOutcome::NoResult);
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert!(log.contains("V=") && log.contains("/srv/root/proj-a.deps/U-1"), "{log}");
+        let prefix = sandbox_prefix(&remote(&dir, "/home/u\n", "exit 0"), "/srv/root/proj-a/U-1").unwrap();
+        assert!(
+            prefix.contains("'/srv/root/proj-a.deps/U-1' '/srv/root/proj-a.deps/U-1'"),
+            "{prefix}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_cargo_fetch_ends_the_prepare() {
+        let dir = temp("cargo");
+        let (bin, folder) = (dir.join("bin"), dir.join("folder"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Cargo.toml"), "").unwrap();
+        std::fs::write(bin.join("cargo"), "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(bin.join("cargo"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let probe = format!("PATH='{}':$PATH; exec sh -c \"$last\"", bin.display());
+        assert!(!prepare(&remote(&dir, "/home/u", &probe), folder.to_str().unwrap()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

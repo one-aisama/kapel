@@ -121,6 +121,7 @@ pub mod recover;
 pub mod redbisect;
 pub mod remoteclone;
 pub mod remoteconnect;
+pub mod remotedeps;
 pub mod remoteenv;
 pub mod remotefeed;
 pub mod remotefile;
