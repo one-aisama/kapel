@@ -1281,6 +1281,66 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_gate_placed_on_a_device_is_judged_by_the_known_red_of_an_existing_project() -> R {
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        use kapel_project::card::ProjectKind;
+        let cases = [
+            (ProjectKind::Existing, "a", RunOutcome::Green),
+            (ProjectKind::Existing, "b", RunOutcome::Red),
+            (ProjectKind::New, "a", RunOutcome::Red),
+        ];
+        for (number, (kind, failing, want)) in cases.into_iter().enumerate() {
+            let temp = Temp::new(&format!("judged-{number}"));
+            let (mut temp, fixture) = (temp?, Fixture::new(&format!("reviews-judged-{number}"), LOCAL_SH));
+            let (commit, repo) = (fixture.commit(), fixture.0.join("repo"));
+            let owner = kapel_journal::Who {
+                role: kapel_model::Role::Owner,
+                session: None,
+                env: None,
+                model: None,
+            };
+            let registered = crate::wire_register::register_event(temp.1.events_after(0), "p", kind, owner)?;
+            temp.1.record(registered.ok_or("registered twice")?.1)?;
+            let red = ["a".to_owned()];
+            if kind == ProjectKind::Existing {
+                kapel_wire::knownredlog::record_known_red(&mut temp.1, "p", &commit, &red)?;
+            }
+            let data = json!({"unit": "U-1", "commit": commit, "session": "1"});
+            temp.write("result_handed_in", "executor", data)?;
+            let role = json!({"number": "2", "role": "reviewer"});
+            temp.write("session_created", "reviewer", role)?;
+            let ctx = ReviewCtx { repo: &repo, ..ctx() };
+            let mut reviews = Reviews::default();
+            reviews.set_fleet([("dev-a".to_owned(), Arc::new(fixture.remote()))].into());
+            reviews.handed_in("U-1", &commit, &commit);
+            reviews.answer(&mut temp.1, &ctx, "U-1", "2", Some("VERDICT: pass\nfine"));
+            let run = format!("echo 'test-outcome: {failing} | fail'; false");
+            let steps = |_, _: &str, _| {
+                let step = Step {
+                    name: "test".into(),
+                    run: run.clone(),
+                    heavy: false,
+                    timeout_secs: 60,
+                };
+                vec![(step, false)]
+            };
+            let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>, _| {
+                let mut run = green_run();
+                run.gate.steps[0].exit = None;
+                std::thread::spawn(move || run)
+            };
+            let mut signals = Vec::new();
+            while signals.is_empty() {
+                signals = reviews.advance_reusing(&mut temp.1, &ctx, &|_, _| Vec::new(), &steps, &mut spawn);
+                std::thread::yield_now();
+            }
+            assert!(matches!(signals.as_slice(), [Signal::Gated { gate, .. }] if gate.outcome() == want));
+        }
+        Ok(())
+    }
+
     fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
         let who = ["-c", "user.name=t", "-c", "user.email=t"];
         let out = std::process::Command::new("git")
