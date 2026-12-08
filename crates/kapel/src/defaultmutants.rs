@@ -45,12 +45,14 @@ fn has_python_manifest(folder: &Path) -> bool {
         })
 }
 
-/// The commands for a folder with a `Cargo.toml`, or else with a Python manifest, each running a shipped script through bash; `None` for any other folder.
+/// The commands for a folder with a `Cargo.toml`, or else with a Python manifest, or else with a `package.json`, each running a shipped script through bash; `None` for any other folder.
 pub fn default_mutants(folder: &Path) -> Option<Mutants> {
     let scripts = if folder.join("Cargo.toml").is_file() {
         [RUST_COVERAGE, RUST_CANDIDATES, RUST_RUN]
     } else if has_python_manifest(folder) {
         [PYTHON_COVERAGE, PYTHON_CANDIDATES, PYTHON_RUN]
+    } else if folder.join("package.json").is_file() {
+        [TYPESCRIPT_COVERAGE, TYPESCRIPT_CANDIDATES, TYPESCRIPT_RUN]
     } else {
         return None;
     };
@@ -438,6 +440,24 @@ mod tests {
     fn a_cargo_toml_beside_a_python_manifest_keeps_the_rust_commands() -> Result<(), String> {
         let mutants = commands_for("both", &["Cargo.toml", "pyproject.toml"])?.ok_or("no commands")?;
         assert_eq!(mutants.run, format!("bash -c '{}'", RUST_RUN.replace('\'', "'\\''")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_package_json_folder_gives_the_typescript_commands() -> Result<(), String> {
+        let mutants = commands_for("ts", &["package.json"])?.ok_or("no commands")?;
+        let quoted = |script: &str| format!("bash -c '{}'", script.replace('\'', "'\\''"));
+        assert_eq!(mutants.coverage, quoted(TYPESCRIPT_COVERAGE));
+        assert_eq!(mutants.candidates, quoted(TYPESCRIPT_CANDIDATES));
+        assert_eq!(mutants.run, quoted(TYPESCRIPT_RUN));
+        assert_eq!(mutants.timeout, 1800);
+        Ok(())
+    }
+
+    #[test]
+    fn a_python_manifest_beside_a_package_json_keeps_the_python_commands() -> Result<(), String> {
+        let mutants = commands_for("pyts", &["package.json", "pyproject.toml"])?.ok_or("no commands")?;
+        assert_eq!(mutants.run, format!("bash -c '{}'", PYTHON_RUN.replace('\'', "'\\''")));
         Ok(())
     }
 
