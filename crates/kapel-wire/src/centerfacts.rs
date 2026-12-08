@@ -203,7 +203,8 @@ fn declined_part(events: &[Recorded], case: &Case) -> String {
     format!(
         "Version {}\nThe owner's reason: {}\n\
          The owner said no to this version; decide whether something is to be corrected.\n\
-         This case accepts only DECISION: answer, then {{\"text\":\"why nothing is changed\"}}.\n",
+         To correct it, DECISION: compose the units of the correction (a 'Correct version' unit with the version as parent);\n\
+         if nothing is to be changed, DECISION: answer, then {{\"text\":\"why nothing is changed\"}}.\n",
         data["version"].as_str().unwrap_or_default(),
         data["reason"].as_str().unwrap_or_default()
     )
@@ -416,6 +417,19 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
         assert!(text.contains(NO_SHELL), "{text}");
         assert_eq!(programs_note(""), "");
         Ok(())
+    }
+
+    #[test]
+    fn a_declined_version_case_offers_compose_of_the_correction_or_answer() {
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::DeclinedVersion,
+            seq: 1,
+        };
+        let text = declined_part(&[], &case);
+        assert!(text.contains("DECISION: compose"), "{text}");
+        assert!(text.contains("DECISION: answer"), "{text}");
+        assert!(!text.contains("accepts only"), "{text}");
     }
 
     #[test]

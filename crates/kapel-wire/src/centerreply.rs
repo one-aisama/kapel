@@ -689,7 +689,7 @@ mod tests {
             "Version 1.2.0\n",
             "The owner's reason: too slow\n",
             "The owner said no to this version; decide whether something is to be corrected.",
-            "accepts only DECISION: answer",
+            "DECISION: compose the units of the correction",
         ] {
             assert!(prompt.contains(part), "{part}: {prompt}");
         }
