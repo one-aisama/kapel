@@ -36973,3 +36973,15 @@ files = ["crates/kapel/src/subdesk.rs"]
 size = 50
 check = "cargo test -p kapel --lib subdesk"
 what = """In stop_ended (crates/kapel/src/subdesk.rs), when the registry state of the closed sub-center is already terminal (finished, error or dropped), record no end event (a session_dropped on a terminal state is a rejected transition and shows as an anomaly); still close it and mark it finished in the set. Working keeps session_result, a waiting or unstarted one keeps its current event. The existing end of a center session in centerdesk does the same check. Add a test in the subdesk tests: a sub-center whose result is already recorded is closed and the registry anomalies stay empty."""
+
+# ---------- units added by a sub-center for item P-081: planner request: a relative check path that exists but is not executable gets its own refusal reason
+
+[[unit]]
+id = "U-3347"
+item = "P-081"
+title = "A relative check path that exists but is not executable is refused with that reason"
+deps = []
+files = ["crates/kapel-wire/src/checkcmd.rs"]
+size = 30
+check = "cargo test -p kapel-wire checkcmd"
+what = """In checkcmd.rs startable_in, a relative first word whose file exists in the project folder but has no executable bit is refused with: 'The first word `<word>` of the check is a file of the project that is not executable: start it through its interpreter, for example `bash <word> ...`'. A missing file keeps 'no such file in the project'. On Windows nothing changes (known_word there checks is_file only). Update the existing test relative_word_is_looked_up_in_the_project_folder (its mode 0644 case now expects the new reason) and add a test that fails before the fix."""
