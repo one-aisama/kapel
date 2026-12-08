@@ -15,6 +15,7 @@ use kapel_runs::local::{Limiter, Step};
 use kapel_sessions::{RejectReason, map_incoming, rejected_event};
 use kapel_system::connection::Connections;
 use kapel_wire::buildloop::Signal;
+use kapel_wire::fullrun::red_steps_of_fix;
 use kapel_wire::gatepath::GateInput;
 use kapel_wire::guardcrash::guard_crashed_without_package;
 use kapel_wire::projectflag::project_flag;
@@ -780,6 +781,17 @@ pub(crate) fn steps_of_change(
         .unwrap_or(limit);
     all.extend(keeper_steps(&parts.project.name, events, longest));
     all.extend(with_system_checks(project_steps, check, system, limit));
+    // A fix keeps the red steps of its snapshot green (R-079): the ones not yet among the steps follow them.
+    for red in red_steps_of_fix(events, &parts.project.name, unit) {
+        if !all.iter().any(|step| step.run == red.run) {
+            all.push(Step {
+                name: red.name,
+                run: red.run,
+                heavy: true,
+                timeout_secs: longest,
+            });
+        }
+    }
     all
 }
 
@@ -1663,6 +1675,63 @@ mod tests {
             let got = steps(&parts, "U-1", core.events_after(0));
             assert_eq!(got.iter().any(|step| step.name == "system check ui"), want);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_fix_unit_gets_the_red_steps_of_its_snapshot_once_and_a_plain_unit_does_not()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-red-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            gate = [{ name = "g", run = "make g", timeout = 7, heavy = true }]
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let parts = FeedParts {
+            repo: dir.0.clone(),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        };
+        let plain = steps(&parts, "U-2", core.events_after(0));
+        let record = |core: &mut Core, kind: &str, unit: &str, data: Value| -> Result<(), Box<dyn std::error::Error>> {
+            let event = json!({"seq": 0, "kind": kind, "project": "demo", "unit": unit,
+                "who": {"role": "program"}, "data": data});
+            Ok(core.record(serde_json::from_value(event)?).map(|_| ())?)
+        };
+        let red = json!({"number": 4, "steps": [{"name": "tests", "run": "make red-only"}]});
+        record(&mut core, "snapshot_red", "", red)?;
+        record(&mut core, "unit_rolled_back", "U-1", json!({"snapshot": 4}))?;
+        record(&mut core, "fix_unit_needed", "U-1", json!({"fix": "U-2"}))?;
+        let fix = steps(&parts, "U-2", core.events_after(0));
+        assert_eq!(fix.len(), plain.len() + 1);
+        assert_eq!(fix.iter().filter(|step| step.run == "make red-only").count(), 1);
+        let last = fix.last().ok_or("no steps")?;
+        assert!(last.heavy && last.name == "tests" && last.timeout_secs == 7);
+        assert_eq!(steps(&parts, "U-3", core.events_after(0)).len(), plain.len());
+        // A red step already among the steps is not doubled.
+        let known = "make g";
+        record(
+            &mut core,
+            "snapshot_red",
+            "",
+            json!({"number": 5, "steps": [{"name": "again", "run": known}]}),
+        )?;
+        record(&mut core, "unit_rolled_back", "U-5", json!({"snapshot": 5}))?;
+        record(&mut core, "fix_unit_needed", "U-5", json!({"fix": "U-6"}))?;
+        assert_eq!(steps(&parts, "U-6", core.events_after(0)).len(), plain.len());
         Ok(())
     }
 }
