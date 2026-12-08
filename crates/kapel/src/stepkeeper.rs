@@ -1079,6 +1079,7 @@ mod tests {
         structure_update("fail")
     }
 
+    #[cfg(target_os = "linux")]
     fn structure_update(verdict: &str) -> Result<(), Box<dyn std::error::Error>> {
         use crate::structurestale::tests::{baseline, setup};
         use crate::viewpending::view_why;
