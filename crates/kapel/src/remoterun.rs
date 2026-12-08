@@ -182,6 +182,14 @@ fn declares_dependencies(remote: &RemoteRepo, folder: &str) -> bool {
     done.is_ok_and(|done| done.code == DECLARED_EXIT)
 }
 
+/// Why a gate in `folder` on a Windows device has no result, when it has none (R-064, R-110).
+fn windows_no_result(remote: &RemoteRepo, folder: &str) -> Option<&'static str> {
+    if launcher_unfit(folder).is_some() {
+        return Some("the folder name cannot be passed to the Windows launcher");
+    }
+    declares_dependencies(remote, folder).then_some("project dependencies are not installed on Windows")
+}
+
 /// The gate of `steps` (each with its mark for Windows) in `folder` on the device. It stops at
 /// the first step that is not green. On Linux a cargo project is prepared first; on Windows a
 /// step without the mark has no result (R-064, R-133). Once `cancel` is set nothing further
@@ -200,7 +208,8 @@ pub fn remote_gate(
         return (gate, tools);
     }
     // Not red: the project's dependencies are not installed on Windows (R-110).
-    if windows && (launcher_unfit(folder).is_some() || declares_dependencies(remote, folder)) {
+    if let Some(reason) = windows.then(|| windows_no_result(remote, folder)).flatten() {
+        eprintln!("kapel: no result of the gate in {folder:?}: {reason}");
         return (gate, tools);
     }
     for (result, (step, marked)) in gate.steps.iter_mut().zip(steps) {
@@ -440,6 +449,10 @@ mod tests {
         let steps = [(step(false, 60), true)];
         let (gate, _) = remote_gate(&remote, "C:/w/U-1", &steps, &AtomicBool::default());
         assert_eq!(gate.outcome(), RunOutcome::NoResult);
+        assert_eq!(
+            windows_no_result(&remote, "C:/w/U-1"),
+            Some("project dependencies are not installed on Windows")
+        );
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
         assert!(!log.contains("echo it's"), "{log}");
         std::fs::remove_dir_all(&dir).unwrap();
