@@ -1,7 +1,10 @@
-//! The mutation candidates script of the default system for Rust folders.
+//! The mutation candidates and coverage scripts of the default system for Rust folders.
 
 /// The script that prints one path:line:change per proposed mutant.
 pub const RUST_CANDIDATES: &str = include_str!("../../../templates/default-system/mutants/rust_candidates.sh");
+
+/// The script that prints one path:line per covered line.
+pub const RUST_COVERAGE: &str = include_str!("../../../templates/default-system/mutants/rust_coverage.sh");
 
 #[cfg(all(test, unix))]
 mod tests {
@@ -9,12 +12,17 @@ mod tests {
 
     /// Runs the script with a fake cargo that prints `body`; returns the exit code, the output and the report.
     fn run(name: &str, body: &str) -> Result<(i32, String, String), String> {
+        run_script(RUST_CANDIDATES, name, body)
+    }
+
+    /// Runs `script` the same way with the fake cargo.
+    fn run_script(script: &str, name: &str, body: &str) -> Result<(i32, String, String), String> {
         let dir = std::env::temp_dir().join(format!("kapel-mutants-{}-{name}", std::process::id()));
         std::fs::create_dir_all(dir.join("bin")).map_err(|x| x.to_string())?;
         crate::testdir::write_exec(&dir.join("bin/cargo"), &format!("#!/bin/sh\n{body}\n"))
             .map_err(|x| x.to_string())?;
         let out = std::process::Command::new("/bin/bash")
-            .args(["-c", RUST_CANDIDATES])
+            .args(["-c", script])
             .current_dir(&dir)
             .env("PATH", format!("{}:/usr/bin:/bin", dir.join("bin").display()))
             .env("KAPEL_TOOL_REPORT", dir.join("report"))
@@ -41,6 +49,26 @@ mod tests {
         assert_eq!(code, 69);
         assert!(out.starts_with("note: "), "{out}");
         assert_eq!(report, "missing-tool: cargo-mutants\n");
+        Ok(())
+    }
+
+    #[test]
+    fn coverage_lists_covered_lines_with_relative_paths() -> Result<(), String> {
+        let lcov = "printf 'SF:%s/src/a.rs\\nDA:1,3\\nDA:2,0\\nDA:5,1\\nend_of_record\\nSF:%s/b.rs\\nDA:7,0\\nDA:9,2\\nend_of_record\\n' \"$PWD\" \"$PWD\"";
+        let (code, out, report) = run_script(RUST_COVERAGE, "cover", lcov)?;
+        assert_eq!(
+            (code, out.as_str(), report.as_str()),
+            (0, "src/a.rs:1\nsrc/a.rs:5\nb.rs:9\n", "")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_cargo_llvm_cov_gives_exit_69_and_the_report_line() -> Result<(), String> {
+        let (code, out, report) = run_script(RUST_COVERAGE, "nocov", "exit 101")?;
+        assert_eq!(code, 69);
+        assert!(out.starts_with("note: "), "{out}");
+        assert_eq!(report, "missing-tool: cargo-llvm-cov\n");
         Ok(())
     }
 }
