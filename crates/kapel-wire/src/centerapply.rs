@@ -16,9 +16,11 @@ use kapel_journal::{Recorded, State};
 use kapel_merge::version::Version;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{MoveProof, PlanFile};
+use kapel_project::projectfolders::project_folders;
 use kapel_reqs::remark::Parent;
 use serde_json::{Value, json};
 use std::fmt;
+use std::path::PathBuf;
 
 /// What an executor is told when the center gave up on its question (R-006).
 pub(crate) const NO_ANSWER: &str = "the center gave no answer; decide within your unit or end the turn";
@@ -137,6 +139,12 @@ pub(crate) fn apply_text_answer(
     record_decision(core, project, session, case, json!({"outcome": "answer", "text": text}))
 }
 
+/// The project's primary folder on this device, where a relative check word is looked up; None without one.
+pub(crate) fn check_folder(core: &Core, project: &str) -> Option<PathBuf> {
+    let primary = project_folders(project, core.events_after(0))?.primary;
+    (primary.device == "local").then(|| PathBuf::from(primary.folder))
+}
+
 /// Records the plan item that corrects the declined version of `case` and its composed units, in one batch (R-081).
 pub(crate) fn apply_correction(
     core: &mut Core,
@@ -147,8 +155,10 @@ pub(crate) fn apply_correction(
     units: &[Part],
 ) -> Result<(), ApplyError> {
     check_cut(units, plan.settings.cut_target_lines).map_err(ApplyError::Refused)?;
+    let folder = check_folder(core, project);
     for (n, unit) in units.iter().enumerate() {
-        crate::checkcmd::startable(&unit.check).map_err(|why| ApplyError::Refused(format!("part {n}: {why}")))?;
+        crate::checkcmd::startable_in(&unit.check, folder.as_deref())
+            .map_err(|why| ApplyError::Refused(format!("part {n}: {why}")))?;
     }
     let number = case.unit.strip_prefix("version:").unwrap_or(&case.unit);
     let version: Version = number.parse().map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
@@ -565,6 +575,82 @@ mod tests {
         let units = view.units.iter().filter(|u| u.item == id);
         assert_eq!(units.map(|u| u.id.clone()).collect::<Vec<_>>(), [format!("{id}-1")]);
         assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_relative_check_in_a_composed_unit_is_looked_up_in_the_project_folder() -> R {
+        use kapel_env::class::{Class, Element, ElementKind, Topic};
+        use kapel_env::package::{Package, Version};
+        use kapel_journal::Who;
+        use kapel_project::card::ProjectKind;
+        use kapel_project::projectfolders::{DeviceFolder, ProjectFolders, folders_event};
+        use kapel_project::registry::{register_next, registration_event};
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let unit = Part {
+            title: "t".into(),
+            what: "w".into(),
+            files: vec!["a.rs".into()],
+            size: 5,
+            check: "./run_tests.sh".into(),
+            needs: None,
+            kind: None,
+        };
+        for (name, exists) in [("absent", false), ("present", true)] {
+            let dir = TestDir::new("centerapply", name)?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            let number = publish_version(&mut core, "web", "aaa", &[])?.to_string();
+            let data = json!({"version": number, "reason": "too slow"});
+            core.record(draft_in("web", "version_declined", Role::Program, None, data))?;
+            let case = open_cases(core.events_after(0), "web", &plan).pop().ok_or("no case")?;
+            let folder = dir.join("project");
+            std::fs::create_dir_all(&folder)?;
+            if exists {
+                let script = folder.join("run_tests.sh");
+                std::fs::write(&script, "#!/bin/sh\n")?;
+                #[cfg(unix)]
+                std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+            }
+            let who = Who {
+                role: Role::Owner,
+                session: None,
+                env: None,
+                model: None,
+            };
+            let element = Element {
+                id: "a".into(),
+                kind: ElementKind::Guard,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text: "x".into(),
+            };
+            let package = Package {
+                version: Version(1),
+                elements: vec![element],
+                docs: vec![],
+            };
+            let reg = register_next(&[], "web", ProjectKind::Existing, &package).map_err(|e| format!("{e:?}"))?;
+            core.record(registration_event(&reg, who.clone())?)?;
+            let primary = DeviceFolder {
+                device: "local".into(),
+                folder: folder.to_string_lossy().into_owned(),
+            };
+            let folders = ProjectFolders {
+                primary,
+                others: vec![],
+            };
+            core.record(folders_event("web", who, &folders).map_err(|e| format!("{e:?}"))?)?;
+            let got = apply_correction(&mut core, "web", "s-1", &plan, &case, std::slice::from_ref(&unit));
+            if exists {
+                assert_eq!(got, Ok(()));
+            } else {
+                assert!(
+                    matches!(&got, Err(ApplyError::Refused(r)) if r.contains("no such file in the project")),
+                    "{got:?}"
+                );
+            }
+        }
         Ok(())
     }
 }
