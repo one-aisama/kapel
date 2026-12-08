@@ -399,8 +399,8 @@ mod tests {
         register_in(&mut core, &project.0, ProjectKind::New)?;
         assert_eq!(kinds(&core, "project_registered"), 1);
         assert_eq!(kinds(&core, "project_created"), 0);
-        let folders = crate::journaled::journaled_folders(core.events_after(0), &[]);
-        assert_eq!(folders, [("demo".to_string(), project.0.canonicalize()?)]);
+        let folders = crate::journaled::journaled_folders(core.events_after(0), &[], &dir.join("data"));
+        assert_eq!(folders, [("demo".to_string(), project.0.canonicalize()?, None)]);
         assert_eq!(
             register_in(&mut core, &project.0, ProjectKind::New),
             Err("demo is already registered".into())
