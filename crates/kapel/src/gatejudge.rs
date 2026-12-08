@@ -6,7 +6,7 @@ use kapel_gate::steps::outcome_of;
 use kapel_gate::testoutcome::parse_outcomes;
 use kapel_model::RunOutcome;
 
-use crate::gatejob::SYSTEM_CHECK;
+use crate::gatejob::{FromJournal, SYSTEM_CHECK};
 use crate::judgechecks;
 
 /// What excuses the red of a step: quarantined tests (R-150), known red and known findings (R-112),
@@ -20,6 +20,17 @@ pub(crate) struct KnownJudge {
 }
 
 impl KnownJudge {
+    /// The judgment the journal gives a gate, with `lint` as in [`KnownJudge`]; `None` when it
+    /// judges nothing, so the gate of a device is judged as the local unit gate is (R-112).
+    pub(crate) fn of(from: FromJournal, lint: Option<(Vec<String>, Option<Vec<String>>)>) -> Option<Self> {
+        from.judges().then(|| Self {
+            quarantined: from.quarantined.unwrap_or_default(),
+            known: from.known,
+            findings: from.findings,
+            lint,
+        })
+    }
+
     /// Whether the step `step` that ended with `exit` and wrote `output` is green, with the check
     /// and the note; `None` when it needs no judgment (it passed and names no failing test) or
     /// cannot be judged, so a red step stays red.
@@ -69,6 +80,21 @@ mod tests {
         assert_eq!(new.map(|one| one.0), Some(false));
         let zero = judge().judge("test", Some(0), "test-outcome: b | fail\n");
         assert_eq!(zero.map(|one| one.0), Some(false));
+    }
+
+    #[test]
+    fn only_a_journal_that_judges_gives_a_judgment() {
+        assert!(KnownJudge::of(FromJournal::default(), None).is_none());
+        let known = FromJournal {
+            known: Some(KnownRed::from_names(&["a".to_owned()])),
+            ..FromJournal::default()
+        };
+        let by = KnownJudge::of(known, None);
+        assert_eq!(
+            by.and_then(|by| by.judge("test", Some(1), "test-outcome: a | fail\n"))
+                .map(|one| one.0),
+            Some(true)
+        );
     }
 
     #[test]
