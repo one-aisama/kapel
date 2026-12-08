@@ -1269,6 +1269,10 @@ mod tests {
                 .iter()
                 .any(|one| one.title.contains("exit 0, red: new failing test"));
             assert_eq!(said, code == 0 && exits == red, "{failing}, exit {code}");
+            if code == 0 && exits == red {
+                let first = waiting.first().ok_or("no waiting item")?;
+                assert!(first.title.starts_with("Gate red"), "{}", first.title);
+            }
             // The journal tells the real exit 0 of such a step, with the text naming the test.
             let ended = core
                 .events_after(0)
