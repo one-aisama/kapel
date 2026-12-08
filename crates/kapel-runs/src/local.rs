@@ -33,7 +33,7 @@ use crate::store::ProjectStore;
 use crate::storeuse::StoreLock;
 use crate::toolinstall::add_clippy;
 #[cfg(not(test))]
-use crate::toolinstall::{install_bandit, install_eslint};
+use crate::toolinstall::{install_bandit, install_coverage, install_eslint};
 use crate::toolmiss::{REPORT_VAR, TOOL_MISSING_EXIT, read_report};
 use crate::winstep;
 
@@ -497,6 +497,11 @@ fn with_analysers(
             Err(reason) => reasons.push(format!("bandit could not be installed: {reason}")),
         }
     }
+    // The project's own synced environment holds it: one interpreter for coverage and the tests.
+    let env = sandbox.venv.clone().filter(|_| is_python(folder));
+    if let Err(reason) = env.map_or(Ok(PathBuf::new()), |venv| install("coverage", &venv, &host, cancel)) {
+        reasons.push(format!("coverage could not be installed: {reason}"));
+    }
     // The installed `node_modules` take the place of a missing or empty folder only.
     let place = folder.join("node_modules");
     let empty = fs::read_dir(&place).map_or(true, |mut entries| entries.next().is_none());
@@ -566,7 +571,7 @@ fn run_clippy(command: &mut Command, _: Instant) -> Option<Output> {
     CLIPPY.get()(command)
 }
 
-/// [`install_bandit`] or [`install_eslint`], as `tool` names, over the network, until the time
+/// [`install_bandit`], [`install_coverage`] (`tools` is then the environment) or [`install_eslint`], as `tool` names, over the network, until the time
 /// limit of a prepare or a cancel.
 #[cfg(not(test))]
 fn install(tool: &str, tools: &Path, host: &Host, cancel: Option<&AtomicBool>) -> Result<PathBuf, String> {
@@ -574,6 +579,8 @@ fn install(tool: &str, tools: &Path, host: &Host, cancel: Option<&AtomicBool>) -
     let run = |command: &mut Command, deadline: Instant| (!is_set(cancel)).then(|| finish(command, deadline)).flatten();
     if tool == "eslint" {
         install_eslint(tools, host, deadline, run)
+    } else if tool == "coverage" {
+        install_coverage(tools, host, deadline, run)
     } else {
         install_bandit(tools, host, deadline, run)
     }
@@ -2276,6 +2283,26 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
         let got = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
         let reason = "bandit could not be installed: no bandit";
         assert_eq!(got.prepare_output.as_deref(), Some(reason));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_coverage_install_into_the_project_environment_is_reported() -> std::io::Result<()> {
+        let (folder, data) = (Folder::new("coverage")?, Folder::new("coverage-data")?);
+        std::fs::write(folder.0.join("requirements.txt"), "")?;
+        let mut sandbox = Sandbox::default();
+        sandbox.host.path = "/usr/bin:/bin".into();
+        sandbox.host.data_home.clone_from(&data.0);
+        std::fs::create_dir(data.0.join("venv"))?;
+        sandbox.venv = Some(data.0.join("venv"));
+        INSTALL.set(|tool, env| Err(format!("no {tool} in {}", env.display())));
+        let got = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
+        let reason = format!(
+            "coverage could not be installed: no coverage in {}",
+            data.0.join("venv").display()
+        );
+        assert!(got.prepare_output.is_some_and(|text| text.ends_with(&reason)));
         Ok(())
     }
 
