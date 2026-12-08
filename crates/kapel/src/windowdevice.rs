@@ -65,6 +65,42 @@ pub fn write_device(file: &Path, draft: &DeviceDraft, home: &Path) -> Result<(),
     std::fs::write(file, text).map_err(failed)
 }
 
+/// `config` with the projects of the ssh device `device` set to `projects`; the rest of the text is kept.
+/// An unknown device or a project name that is empty or holds a character beyond letters, digits, `-`, `_` and `.` is refused.
+pub fn with_admission(config: &str, device: &str, projects: &[String]) -> Result<String, String> {
+    let name_ok = |name: &String| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    if !projects.iter().all(name_ok) {
+        return Err("a project name is not valid".into());
+    }
+    let mut document: toml_edit::DocumentMut = config.parse().map_err(|_| "the local config is not TOML")?;
+    let table = document
+        .get_mut("ssh_device")
+        .and_then(|item| item.as_array_of_tables_mut())
+        .and_then(|tables| {
+            tables
+                .iter_mut()
+                .find(|t| t.get("id").and_then(|id| id.as_str()) == Some(device))
+        })
+        .ok_or_else(|| format!("no ssh device {device}"))?;
+    table["projects"] = toml_edit::value(projects.iter().collect::<toml_edit::Array>());
+    let text = document.to_string();
+    parse_ssh_devices(&text).map_err(|error| error.to_string())?;
+    Ok(text)
+}
+
+/// Rewrites the config file with the projects admitted to `device`; a refusal leaves it as it was.
+pub fn write_admission(file: &Path, device: &str, projects: &[String]) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("the local config: {error}");
+    let config = std::fs::read_to_string(file).map_err(failed)?;
+    let text = with_admission(&config, device, projects)?;
+    std::fs::write(file, text).map_err(failed)
+}
+
 /// Where the devices of the window form go, and the ssh program that reaches them.
 #[derive(Debug, Clone)]
 pub struct WindowDevices {
@@ -181,6 +217,26 @@ mod tests {
             for secret in ["builder", "host.example", "test-key"] {
                 assert!(!error.contains(secret), "{error}");
             }
+            assert_eq!(std::fs::read_to_string(&file)?, before);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_with_no_project_is_admitted_two_and_an_unknown_one_is_refused() -> Outcome {
+        let dir = TestDir::new("kapel-windowdevice", "admit")?;
+        let file = dir.join("config.toml");
+        write_device(&file, &draft("dev-a"), &dir)?;
+        write_device(&file, &draft("dev-b"), &dir)?;
+        let before = std::fs::read_to_string(&file)?;
+        let two = ["proj-a".to_string(), "proj_b".to_string()];
+        write_admission(&file, "dev-b", &two)?;
+        let devices = parse_ssh_devices(&std::fs::read_to_string(&file)?)?;
+        assert!(devices[0].projects.is_empty());
+        assert_eq!(devices[1].projects, two);
+        std::fs::write(&file, &before)?;
+        for (device, projects) in [("dev-c", &two[..]), ("dev-a", &["bad name".to_string()][..])] {
+            assert!(write_admission(&file, device, projects).is_err());
             assert_eq!(std::fs::read_to_string(&file)?, before);
         }
         Ok(())
