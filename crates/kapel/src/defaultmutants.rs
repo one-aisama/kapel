@@ -12,6 +12,9 @@ pub const RUST_COVERAGE: &str = include_str!("../../../templates/default-system/
 /// The script that prints one path:line per covered line of a Python folder.
 pub const PYTHON_COVERAGE: &str = include_str!("../../../templates/default-system/mutants/python_coverage.sh");
 
+/// The script that prints one path:line:change per simple operator swap in a Python folder.
+pub const PYTHON_CANDIDATES: &str = include_str!("../../../templates/default-system/mutants/python_candidates.sh");
+
 /// The script that judges one mutant: non-zero when the tests caught it, 0 when it survived.
 pub const RUST_RUN: &str = include_str!("../../../templates/default-system/mutants/rust_run.sh");
 
@@ -118,6 +121,27 @@ mod tests {
         assert_eq!(code, 69);
         assert!(out.starts_with("note: "), "{out}");
         assert_eq!(report, "missing-tool: coverage\n");
+        Ok(())
+    }
+
+    #[test]
+    fn python_candidates_list_each_swap_once_with_its_line() -> Result<(), String> {
+        let a = "x = a == b\\nif a < b and c:\\n    y = 1\\nz = \"==\"  # a != b\\nok = True\\nn = a + 1 - 2\\nf(x) -> int\\nif a != b or c <= d or e >= f or g > h:\\n    return False\\nm = a + b + c\\n";
+        let script = format!(
+            "mkdir -p src tests\nprintf '{a}' >src/a.py\nprintf 'x = a == b\\n' >tests/t.py\nprintf 'x = a == b\\n' >test_b.py\n{PYTHON_CANDIDATES}"
+        );
+        let (code, out, _) = run_script(&script, "pycand", "exit 0")?;
+        let want = "src/a.py:1:== -> !=\nsrc/a.py:2:< -> >=\nsrc/a.py:2:and -> or\nsrc/a.py:5:True -> False\nsrc/a.py:6:+ -> -\nsrc/a.py:6:- -> +\nsrc/a.py:8:!= -> ==\nsrc/a.py:8:<= -> >\nsrc/a.py:8:>= -> <\nsrc/a.py:8:> -> <=\nsrc/a.py:8:or -> and\nsrc/a.py:9:False -> True\nsrc/a.py:10:+ -> -\n";
+        assert_eq!((code, out.as_str()), (0, want));
+        Ok(())
+    }
+
+    #[test]
+    fn python_candidates_give_nothing_for_test_files_and_untouched_lines() -> Result<(), String> {
+        let script = format!(
+            "mkdir -p tests\nprintf 'x = a == b\\n' >tests/t.py\nprintf 'x = a == b\\n' >a_test.py\nprintf 'x = 1\\n' >c.py\n{PYTHON_CANDIDATES}"
+        );
+        assert_eq!(run_script(&script, "pynone", "exit 0")?.1, "");
         Ok(())
     }
 
