@@ -89,10 +89,12 @@ pub(crate) struct MergeStack {
     device_dirty: Option<Vec<String>>,
     /// When the device folder was last asked.
     device_at: Option<Instant>,
+    /// Whether the error of asking the held device folder was printed already.
+    device_failed: bool,
 }
 
 /// How long a device folder held for edits waits before it is asked again.
-const RECHECK: Duration = Duration::from_secs(2);
+const RECHECK: Duration = Duration::from_secs(30);
 
 /// How many files the owner's notice names before it only counts the rest.
 const NAMED: usize = 3;
@@ -202,9 +204,11 @@ impl MergeStack {
         let main = &parts.project.main_branch;
         let tip = core_git(&parts.repo, &["rev-parse", &format!("refs/heads/{main}")]);
         let tip = tip.map(|tip| String::from_utf8_lossy(&tip).trim().to_owned());
+        let followed = tip.and_then(|tip| follow_main(remote, &parts.repo, &primary.folder, main, &tip));
         self.device_at = Some(Instant::now());
-        match tip.and_then(|tip| follow_main(remote, &parts.repo, &primary.folder, main, &tip)) {
+        match followed {
             Ok(Follow::Dirty(files)) => {
+                self.device_failed = false;
                 tell(core, name, &files);
                 self.device_dirty = Some(files);
                 return;
@@ -213,7 +217,10 @@ impl MergeStack {
             Ok(Follow::Moved | Follow::Same) => {}
             // A folder held for edits stays held until it is asked successfully.
             Err(error) if self.device_dirty.is_some() => {
-                return eprintln!("kapel: the device folder cannot be asked: {error}");
+                if !std::mem::replace(&mut self.device_failed, true) {
+                    eprintln!("kapel: the device folder cannot be asked: {error}");
+                }
+                return;
             }
             Err(error) => return eprintln!("kapel: main of the device folder cannot follow: {error}"),
         }
@@ -457,8 +464,8 @@ mod tests {
             roles.executor = { model = "model-a", effort = "medium" }
             roles.reviewer = { model = "model-b", effort = "high" }
         "#;
-        let plan =
-            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
+        let plan = "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"\n\
+            [[unit]]\nid = \"U-2\"\nitem = \"P-2\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
         let parts = FeedParts {
             repo: temp.0.join("repo"),
             units: temp.0.join("units"),
@@ -838,14 +845,31 @@ mod tests {
         }
         assert!(matches!(signals[..], [Signal::Merged { .. }]));
         assert_eq!(stack.device_dirty, Some(vec!["shared".to_owned()]));
-        stack.step(&mut core, &parts, &mut held);
+        temp.git(&["checkout", "-q", "-b", "unit/U-2"])?;
+        std::fs::write(temp.0.join("repo/two.rs"), "two")?;
+        temp.git(&["add", "two.rs"])?;
+        temp.git(&["commit", "-q", "-m", "two"])?;
+        temp.git(&["checkout", "-q", "main"])?;
+        let handed = json!({"commit": temp.git(&["rev-parse", "unit/U-2"])?});
+        write(&mut core, program_event(&parts, "result_handed_in", "U-2", handed));
+        write(
+            &mut core,
+            program_event(&parts, STATUS_KIND, "U-2", json!({"status": UnitStatus::InMergeQueue})),
+        );
+        for _ in 0..20 {
+            stack.step(&mut core, &parts, &mut held);
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
+        assert!(stack.running.is_empty());
         core_git(&temp.0.join("dev"), &["checkout", "-q", "--", "shared"])?;
+        stack.device_at = None;
         while !waiting_from_events(core.events_after(0)).is_empty() && Instant::now() < deadline {
             stack.step(&mut core, &parts, &mut held);
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(stack.device_dirty.is_none() && temp.0.join("dev/unit.rs").exists());
+        assert!(!stack.running.is_empty() || temp.git(&["branch", "--merged", "main"])?.contains("unit/U-2"));
         Ok(())
     }
 
