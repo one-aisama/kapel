@@ -220,18 +220,24 @@ pub type Builder = fn(&mut Core, PathBuf, Option<String>) -> Result<Driver, Stri
 /// A `build` driver per project of the journal that no driver of `served` serves (R-142, R-060); one that
 /// cannot be built is printed and left out.
 pub fn journaled_drivers(core: &mut Core, served: &[Driver], build: Builder) -> Vec<Driver> {
+    let data_home = kapel_runs::sandbox::Sandbox::default().host.data_home;
+    journaled_drivers_in(core, served, build, &data_home)
+}
+
+/// [`journaled_drivers`] with the data home that holds the core folders of the projects of ssh devices; each
+/// project is built with its device, `None` for this one.
+pub fn journaled_drivers_in(core: &mut Core, served: &[Driver], build: Builder, data_home: &Path) -> Vec<Driver> {
     let given: Vec<(String, PathBuf)> = served.iter().filter_map(Driver::served).collect();
     let (names, folders): (HashSet<String>, Vec<PathBuf>) = given.into_iter().unzip();
     let mut drivers = Vec::new();
-    let data_home = kapel_runs::sandbox::Sandbox::default().host.data_home;
-    for (name, folder, _device) in journaled_folders(core.events_after(0), &folders, &data_home) {
+    for (name, folder, device) in journaled_folders(core.events_after(0), &folders, data_home) {
         // A project given by --project from another folder is not served twice.
         if names.contains(&name) {
             continue;
         }
         // The build would register whatever other project the folder holds.
         let built = read_local(&folder).and_then(|(_, file)| match file.name == name {
-            true => build(core, folder.clone(), None),
+            true => build(core, folder.clone(), device),
             false => Err(format!("the folder holds the project {}", file.name)),
         });
         match built {
@@ -650,6 +656,79 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant};
 
     type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    thread_local! {
+        static BUILT: std::cell::RefCell<Vec<(PathBuf, Option<String>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// A builder that notes its call and fails.
+    fn record(_: &mut Core, folder: PathBuf, device: Option<String>) -> Result<Driver, String> {
+        BUILT.with(|built| built.borrow_mut().push((folder, device)));
+        Err("recorded".into())
+    }
+
+    /// A builder that notes its call and builds the driver of the folder.
+    fn record_and_build(core: &mut Core, folder: PathBuf, device: Option<String>) -> Result<Driver, String> {
+        let options = ServeOptions {
+            project: folder.clone(),
+            config_text: String::new(),
+            claude: "claude".into(),
+        };
+        record(core, folder, device).or_else(|_| build_driver(core, options))
+    }
+
+    /// Registers the project `demo` with its primary folder on `device`.
+    fn register_demo(core: &mut Core, device: &str, folder: &Path) -> Outcome {
+        let owner = kapel_journal::Who {
+            role: kapel_model::Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        };
+        let kind = kapel_project::card::ProjectKind::New;
+        let registration = crate::wire_register::register_event(core.events_after(0), "demo", kind, owner.clone())?;
+        core.record(registration.ok_or("registered already")?.1)?;
+        let primary = kapel_project::projectfolders::DeviceFolder {
+            device: device.into(),
+            folder: folder.display().to_string(),
+        };
+        let folders = kapel_project::projectfolders::ProjectFolders {
+            primary,
+            others: Vec::new(),
+        };
+        core.record(
+            kapel_project::projectfolders::folders_event("demo", owner, &folders).map_err(|e| format!("{e:?}"))?,
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_project_of_an_ssh_device_is_built_once_with_its_device_also_while_in_creation() -> Outcome {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-serve-journaled-ssh-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        register_demo(&mut core, "box", Path::new("/elsewhere"))?;
+        // The core folder holds only the seeded project file: the creation has no further steps yet.
+        let folder = crate::newcomerssh::core_folder_of(&dir.0, "demo").ok_or("not a plain name")?;
+        std::fs::create_dir_all(folder.join(".kapel"))?;
+        std::fs::write(folder.join(".kapel/project.toml"), PROJECT)?;
+        assert!(journaled_drivers_in(&mut core, &[], record, &dir.0).is_empty());
+        assert_eq!(BUILT.with(|built| built.take()), [(folder, Some("box".to_string()))]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_local_project_is_built_without_a_device_and_one_served_by_name_is_not_built_again() -> Outcome {
+        let (dir, repo) = sample("journaled-local")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        register_demo(&mut core, "local", &repo)?;
+        let served = journaled_drivers_in(&mut core, &[], record_and_build, &dir.0);
+        assert_eq!(served.len(), 1);
+        assert_eq!(BUILT.with(|built| built.take()), [(repo, None)]);
+        assert!(journaled_drivers_in(&mut core, &served, record_and_build, &dir.0).is_empty());
+        assert!(BUILT.with(|built| built.take()).is_empty());
+        Ok(())
+    }
 
     const PROJECT: &str = r#"
 name = "demo"
