@@ -13,6 +13,9 @@ use crate::prepare::finish;
 use crate::pylist;
 use crate::store::ProjectStore;
 
+/// The lock files an install may write into the folder.
+const LOCKS: [&str; 2] = ["uv.lock", "package-lock.json"];
+
 /// The time limit of both installs together.
 const TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -42,8 +45,16 @@ fn prepare_with(
     }
     let deps = store.root().join("deps");
     let deadline = Instant::now() + TIMEOUT;
-    let venv = pylist::sync(folder, &deps, host, deadline, &mut run)?;
-    let modules = install_deps(folder, &deps, host, deadline, &mut run)?;
+    let had: Vec<_> = LOCKS.iter().map(|name| folder.join(name).exists()).collect();
+    let installed = pylist::sync(folder, &deps, host, deadline, &mut run)
+        .and_then(|venv| Ok((venv, install_deps(folder, &deps, host, deadline, &mut run)?)));
+    // The installs write a resolved lock into a folder that has none: not a file of the session.
+    for (name, had) in LOCKS.iter().zip(had) {
+        if !had {
+            let _ = fs::remove_file(folder.join(name));
+        }
+    }
+    let (venv, modules) = installed?;
     let (mut vars, mut front) = (Vec::new(), Vec::new());
     if let Some(venv) = venv {
         front.push(venv.join("bin"));
@@ -148,6 +159,31 @@ mod tests {
         fs::remove_dir_all(unit.join("node_modules"))?;
         assert!(prepare_with(&unit, "demo", &host, |_, _| None).is_ok());
         assert_eq!(fs::read_to_string(unit.join("node_modules/a"))?, "gate");
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn an_install_leaves_no_new_lock_file() -> std::io::Result<()> {
+        let root = std::env::temp_dir().join(format!("kapel-sessionlocks-{}", std::process::id()));
+        let unit = root.join("unit");
+        fs::create_dir_all(&unit)?;
+        let mut host = Host::from_env();
+        host.data_home = root.join("data");
+        fs::write(unit.join("requirements.txt"), "demo\n")?;
+        fs::write(unit.join("package.json"), r#"{"dependencies":{"a":"1"}}"#)?;
+        fs::write(unit.join("uv.lock"), "mine")?;
+        let root = root.join("data");
+        let install = |command: &mut Command, _| {
+            if let Some(copy) = command.get_current_dir().filter(|at| at.starts_with(&root)) {
+                fs::create_dir_all(copy.join("node_modules")).ok()?;
+            }
+            fs::write(unit.join("uv.lock"), "resolved").ok()?;
+            fs::write(unit.join("package-lock.json"), "resolved").ok()?;
+            Command::new("true").output().ok()
+        };
+        prepare_with(&unit, "demo", &host, install).map_err(std::io::Error::other)?;
+        assert!(!unit.join("package-lock.json").exists());
+        assert!(unit.join("uv.lock").exists());
         fs::remove_dir_all(root)
     }
 }
