@@ -124,7 +124,9 @@ fn live<'a>(drivers: impl IntoIterator<Item = &'a Driver>, config_text: &str) ->
         return Ok(live.with_ssh_devices(devices));
     };
     let live = HostLive::new(host).with_limiter(limiter);
-    let mut live = live.with_ssh_devices(driver.device_list().to_vec());
+    let mut live = live
+        .with_ssh_devices(driver.device_list().to_vec())
+        .with_driver_list(driver.device_list());
     if let Some(loads) = driver.measured_loads() {
         live = live.with_loads(loads);
     }
@@ -138,7 +140,9 @@ fn live<'a>(drivers: impl IntoIterator<Item = &'a Driver>, config_text: &str) ->
         live = live.with_project(name, folder);
     }
     for (other, host) in hosted {
-        live = live.with_further(host, other.served(), other.creation());
+        live = live
+            .with_further(host, other.served(), other.creation())
+            .with_driver_list(other.device_list());
     }
     Ok(live)
 }
