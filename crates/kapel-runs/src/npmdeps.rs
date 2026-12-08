@@ -1,7 +1,7 @@
 //! Gate dependencies: the `node_modules` of a project, installed into its store (R-077, R-110).
 
 use std::fs::{self, File};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Instant;
@@ -58,6 +58,7 @@ pub fn install_deps(
     let modules = copy.join("node_modules");
     let done = copy.join("done");
     if done.is_file() {
+        give_lock(&copy, folder, lock.is_none());
         return Ok(Some(modules));
     }
     if copy.exists() {
@@ -87,7 +88,21 @@ pub fn install_deps(
         return Err(format!("npm {verb} failed: {}\n{tail}", output.status));
     }
     fs::write(done, "").map_err(failed)?;
+    give_lock(&copy, folder, lock.is_none());
     Ok(Some(modules))
+}
+
+/// Copies the lock npm wrote in `copy` into `folder` when it had none. The file is made new,
+/// so nothing is written over, nor through a link; a failure only leaves the folder as it was.
+fn give_lock(copy: &Path, folder: &Path, missing: bool) {
+    if !missing {
+        return;
+    }
+    if let Ok(Some(lock)) = read(&copy.join("package-lock.json")) {
+        if let Ok(mut file) = File::create_new(folder.join("package-lock.json")) {
+            let _ = file.write_all(&lock);
+        }
+    }
 }
 
 /// The bytes of the regular file at `path`; `None` if nothing is there, a link is refused.
@@ -141,6 +156,33 @@ mod tests {
         let (second, seen) = install(&root, "true");
         assert_eq!(seen, ["ci"]);
         assert_ne!(second, first);
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn a_folder_without_a_lock_gets_the_one_npm_wrote_even_from_the_cache() -> std::io::Result<()> {
+        let root = std::env::temp_dir().join(format!("kapel-npmdeps-lock-{}", std::process::id()));
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let deps = root.join("deps");
+        let mut runs = 0;
+        for name in ["one", "two"] {
+            let folder = root.join(name);
+            fs::create_dir_all(&folder)?;
+            fs::write(folder.join("package.json"), r#"{"dependencies":{"a":"1"}}"#)?;
+            let result = install_deps(&folder, &deps, &Host::from_env(), deadline, |command, _| {
+                runs += 1;
+                fs::write(command.get_current_dir()?.join("package-lock.json"), "{\"npm\":1}").ok()?;
+                Command::new("true").output().ok()
+            });
+            assert!(result.is_ok_and(|path| path.is_some()), "{name}");
+            assert_eq!(
+                fs::read_to_string(folder.join("package-lock.json"))?,
+                "{\"npm\":1}",
+                "{name}"
+            );
+        }
+        // The first run installed; the second found the copy of the same fingerprint.
+        assert_eq!(runs, 1);
         fs::remove_dir_all(root)
     }
 
