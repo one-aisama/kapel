@@ -1,7 +1,7 @@
 //! A tool a gate run reported as missing is journaled and told to the owner once per owner answer.
 
 use kapel_core::core::{Core, CoreError};
-use kapel_env::toolneed::{install_note, nothing_to_install, tool_setting};
+use kapel_env::toolneed::{install_note, nothing_to_install, off_value, tool_setting};
 use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
@@ -144,13 +144,15 @@ fn tell(core: &mut Core, project: &str, tool: &String) -> Result<(), CoreError> 
     let title = match (blind, setting) {
         (Some(why), Some(setting)) => format!(
             "A check had no result: {why}. \
-             To switch this check off for the project, set {setting} to off with your reason"
+             To switch this check off for the project, set {setting} to {off} with your reason",
+            off = off_value(setting)
         ),
         _ => {
             let answer = match setting {
                 Some(setting) => format!(
                     "Either {note} (the device card names the tool), \
-                     or switch this check off for the project: set {setting} to off with your reason"
+                     or switch this check off for the project: set {setting} to {off} with your reason",
+                    off = off_value(setting)
                 ),
                 None => format!("To go on, {note} (the device card names the tool)"),
             };
@@ -283,6 +285,21 @@ mod tests {
             let answer = format!("set {setting} to off");
             assert!(waiting.iter().any(|item| item.title.contains(&answer)), "{answer}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_mutation_tool_is_named_with_the_mutants_setting() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-toolmiss", "mutants")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        record_missing_tools(&mut core, "p", &["cargo-mutants".to_owned()]);
+        let waiting = waiting_from_events(core.events_after(0));
+        let item = waiting
+            .iter()
+            .find(|item| item.id == "tool/p/cargo-mutants")
+            .ok_or("no item")?;
+        assert!(item.title.contains("could not install cargo-mutants"), "{}", item.title);
+        assert!(item.title.contains("set mutants to none"), "{}", item.title);
         Ok(())
     }
 

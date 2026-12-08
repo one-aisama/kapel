@@ -4,7 +4,7 @@ use crate::live::Live;
 use crate::viewaction::{asked_view, confirmed};
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
-use kapel_env::toolneed::{nothing_to_install, tool_setting};
+use kapel_env::toolneed::{nothing_to_install, off_value, tool_setting};
 use kapel_journal::Recorded;
 use kapel_link::{Done, Reply};
 use kapel_model::Role;
@@ -219,13 +219,14 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
     {
         // Another item or an earlier try may have left it off; a blank reason still goes to be refused.
         let settings = kapel_wire::declaredvalue::effective_settings(core.events_after(0), &item.project);
-        let off = kapel_env::declared::Value::Text("off".into());
+        let off_text = off_value(setting);
+        let off = kapel_env::declared::Value::Text(off_text.into());
         let stands = settings.is_ok_and(|all| {
             let mut all = all.iter().map(|e| &e.setting);
             all.any(|s| s.declaration.name == setting && s.current == off)
         });
         if !stands || text.trim().is_empty() {
-            crate::declared::set(core, &item.project, setting, "off", text, now_ms)?;
+            crate::declared::set(core, &item.project, setting, off_text, text, now_ms)?;
         }
         // An item with recorded options keeps its choice: the inbox refuses a bare text for it.
         if item.options.is_empty() {
@@ -853,10 +854,15 @@ mod tests {
         std::fs::create_dir_all(&dir.0)?;
         let mut core = Core::open(&dir.0.join("j.jsonl"))?;
         let mut host = Host::default();
-        let elements = ["static_analysis", "safety_nets", "dependency_audit"].map(|name| {
+        let elements = ["static_analysis", "safety_nets", "dependency_audit", "mutants"].map(|name| {
+            let (values, default) = if name == "mutants" {
+                ("'none', 'all'", "all")
+            } else {
+                ("'off', 'on'", "on")
+            };
             let text = format!(
-                "name = '{name}'\ngroup = 'g'\ndomain = {{ values = ['off', 'on'] }}\n\
-                 default = 'on'\nreason = 'r'\nnorm = 'n'\nclause = '1'"
+                "name = '{name}'\ngroup = 'g'\ndomain = {{ values = [{values}] }}\n\
+                 default = '{default}'\nreason = 'r'\nnorm = 'n'\nclause = '1'"
             );
             json!({"id": name, "kind": "setting", "class": "quality", "topic": "other", "enabled": true, "text": text})
         });
@@ -872,7 +878,7 @@ mod tests {
             "who": {"role": "owner"}, "data": {"system": "web"}});
         core.record(serde_json::from_value(switched)?)?;
         let nothing = "nothing-to-analyse-dependencies";
-        for tool in ["zip", "bandit", "eslint", "advisory-list", nothing] {
+        for tool in ["zip", "bandit", "eslint", "advisory-list", nothing, "cargo-mutants"] {
             let id = format!("tool/p/{tool}");
             let item = InboxItem::new(&id, "p", InboxKind::DeviceNeeded, "t", tool);
             kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
@@ -882,6 +888,7 @@ mod tests {
         assert_eq!(listed[0].options, ["Install the tool"]);
         assert_eq!(listed[1].options, ["Install the tool", "Switch the check off"]);
         assert_eq!(listed[4].options, ["Switch the check off"]);
+        assert_eq!(listed[5].options, ["Install the tool", "Switch the check off"]);
         let choice = |index, text: &str| Reply::Choice {
             index,
             text: text.into(),
@@ -927,6 +934,14 @@ mod tests {
             (&data["name"], &data["became"], &data["why"]),
             (&json!("dependency_audit"), &json!("off"), &json!("no packages here"))
         );
+        let mutants = choice(1, "no mutation run here");
+        answer(&mut core, &mut host, "inbox/tool/p/cargo-mutants", &mutants, 5).map_err(|e| format!("{e:?}"))?;
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let data = events
+            .rfind(|e| e.kind == "declared_setting_changed")
+            .and_then(|e| e.data.clone());
+        let data = data.ok_or("no change")?;
+        assert_eq!((&data["name"], &data["became"]), (&json!("mutants"), &json!("none")));
         assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
         for id in ["hot-spots-p-1", "hot-spots-p-2"] {
             let item = InboxItem::new(id, "p", InboxKind::CenterQuestion, "t", "p");
