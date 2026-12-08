@@ -19,13 +19,9 @@ use crate::remotesandbox::{list_words, sandbox_words};
 const SHORT_SECS: u64 = 120;
 
 /// The quoted sandbox words to put before a command run in `folder` on the device. `None` if
-/// the device cannot be asked or the sandbox does not work: a step never runs unsandboxed.
-pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
-    prefix_with(remote, folder, &[])
-}
-
-/// [`sandbox_prefix`], the list folder shown read-only and the list variables set when `lists` has any.
-fn prefix_with(remote: &RemoteRepo, folder: &str, lists: &[(String, String)]) -> Option<String> {
+/// the device cannot be asked or the sandbox does not work: a step never runs unsandboxed. The list
+/// folder is shown read-only and the list variables set when `lists` has any.
+pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str, lists: &[(String, String)]) -> Option<String> {
     let ask = |script: &str| -> Option<SshOutput> {
         let limit = Duration::from_secs(SHORT_SECS);
         sshrun::run(&remote.device.target, &linux_script(script), b"", limit).ok()
@@ -65,7 +61,7 @@ fn run_step_noting(
     if step.timeout_secs == 0 {
         return None;
     }
-    let wrap = prefix_with(remote, folder, lists)?;
+    let wrap = sandbox_prefix(remote, folder, lists)?;
     let limiter = if step.heavy {
         remote.device.limiter.as_slice()
     } else {
@@ -214,7 +210,7 @@ pub(crate) mod tests {
     #[test]
     fn a_good_sandbox_gives_the_quoted_words() {
         let dir = temp("good");
-        let prefix = sandbox_prefix(&remote(&dir, "/home/u", "exit 0"), "/srv/root/proj-a/U-1").unwrap();
+        let prefix = sandbox_prefix(&remote(&dir, "/home/u", "exit 0"), "/srv/root/proj-a/U-1", &[]).unwrap();
         assert!(prefix.starts_with("'env' '-i' "), "{prefix}");
         assert!(prefix.ends_with(" '--'"), "{prefix}");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -224,7 +220,7 @@ pub(crate) mod tests {
     fn a_failing_probe_gives_none() {
         let dir = temp("probe");
         assert_eq!(
-            sandbox_prefix(&remote(&dir, "/home/u", "exit 1"), "/srv/root/proj-a/U-1"),
+            sandbox_prefix(&remote(&dir, "/home/u", "exit 1"), "/srv/root/proj-a/U-1", &[]),
             None
         );
         std::fs::remove_dir_all(&dir).unwrap();
@@ -234,18 +230,18 @@ pub(crate) mod tests {
     fn a_lost_connection_gives_none() {
         let dir = temp("lost");
         assert_eq!(
-            sandbox_prefix(&remote(&dir, "/home/u", "exit 255"), "/srv/root/proj-a/U-1"),
+            sandbox_prefix(&remote(&dir, "/home/u", "exit 255"), "/srv/root/proj-a/U-1", &[]),
             None
         );
         let lost = remote(&dir, "", "exit 0");
-        assert_eq!(sandbox_prefix(&lost, "/srv/root/proj-a/U-1"), None);
+        assert_eq!(sandbox_prefix(&lost, "/srv/root/proj-a/U-1", &[]), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn the_probe_is_the_only_command_sent_after_the_home_question() {
         let dir = temp("order");
-        sandbox_prefix(&remote(&dir, "/home/u", "exit 0"), "/srv/root/proj-a/U-1");
+        sandbox_prefix(&remote(&dir, "/home/u", "exit 0"), "/srv/root/proj-a/U-1", &[]);
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
         assert_eq!(log.lines().count(), 1, "{log}");
         assert!(log.contains("timeout -k 5 30 ") && log.contains("mkdir -p"), "{log}");

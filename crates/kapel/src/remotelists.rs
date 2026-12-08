@@ -42,16 +42,13 @@ fn ask(remote: &RemoteRepo, script: &str) -> Option<i32> {
 /// 7 days. A list not had leaves its variable unset, so its check has no result.
 pub fn make_lists(remote: &RemoteRepo, folder: &str, cancel: &AtomicBool) -> Vec<(String, String)> {
     let host = Host::from_env();
-    let fetch = curl_fetch(&host, Instant::now() + Duration::from_secs(300));
-    make_with(remote, folder, cancel, &fetch)
+    let curl = curl_fetch(&host, Instant::now() + Duration::from_secs(300));
+    make_with(remote, folder, &|request| {
+        (!cancel.load(Ordering::Relaxed)).then(|| curl(request)).flatten()
+    })
 }
 
-fn make_with(
-    remote: &RemoteRepo,
-    folder: &str,
-    cancel: &AtomicBool,
-    fetch: &dyn Fn(Request) -> Option<String>,
-) -> Vec<(String, String)> {
+fn make_with(remote: &RemoteRepo, folder: &str, fetch: &dyn Fn(Request) -> Option<String>) -> Vec<(String, String)> {
     let store = lists_dir(remote);
     // Each gate gets its own copy, so gates at the same time never read each other's lists.
     let (id, thread) = (std::process::id(), std::thread::current().id());
@@ -65,11 +62,7 @@ fn make_with(
     drop(fs::remove_dir_all(&work));
     let ready = fs::create_dir_all(&out).is_ok() && fs::create_dir_all(&tree).is_ok();
     let ready = ready && pull_tree(remote, folder, &tree).is_ok();
-    let lists = ready.then(|| {
-        fetch_lists(&tree, &out, &|request| {
-            (!cancel.load(Ordering::Relaxed)).then(|| fetch(request)).flatten()
-        })
-    });
+    let lists = ready.then(|| fetch_lists(&tree, &out, fetch));
     let read = |path: Option<PathBuf>| path.and_then(|path| fs::read(path).ok());
     let got = lists.map(|lists| [read(lists.advisory), read(lists.registry)]);
     drop(fs::remove_dir_all(&work));
@@ -136,7 +129,7 @@ mod tests {
     fn the_lists_are_made_on_the_device_and_named() {
         let dir = temp("lists-made");
         let remote = device(&dir);
-        let vars = make_with(&remote, &folder(&dir), &AtomicBool::new(false), &reply);
+        let vars = make_with(&remote, &folder(&dir), &reply);
         let names: Vec<&str> = vars.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["KAPEL_ADVISORY_LIST", "KAPEL_REGISTRY_LIST"], "{vars:?}");
         for (_, path) in &vars {
@@ -152,9 +145,9 @@ mod tests {
     fn a_failed_fetch_uses_a_kept_list_and_none_leaves_the_variables_unset() {
         let dir = temp("lists-kept");
         let (remote, folder) = (device(&dir), folder(&dir));
-        assert_eq!(make_with(&remote, &folder, &AtomicBool::new(false), &|_| None), []);
+        assert_eq!(make_with(&remote, &folder, &|_| None), []);
         fs::write(lists_dir(&remote) + "/registry.txt", "serde|1.0.0|60\n").unwrap_or_default();
-        let vars = make_with(&remote, &folder, &AtomicBool::new(false), &|_| None);
+        let vars = make_with(&remote, &folder, &|_| None);
         let kept = [("KAPEL_REGISTRY_LIST_KEPT".to_owned(), "1".to_owned())];
         assert_eq!(vars[1..], kept, "{vars:?}");
         fs::remove_dir_all(&dir).unwrap_or_default();
