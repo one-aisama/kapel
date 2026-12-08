@@ -729,7 +729,7 @@
 | `crates/kapel/src/defaultcheck.rs` | Test of the default system as a new project gets it: five groups, a mark on every clause (R-155). |
 | `crates/kapel/src/defaultdata.rs` | Default system rules on language models and personal data, with the reviewer question on models, and the personal data topic (R-158). |
 | `crates/kapel/src/defaultlicence.rs` | The licence check of the default system (R-158): one script, run at the gate and at the release. |
-| `crates/kapel/src/defaultmutants.rs` | The mutation candidates and coverage scripts of the default system for Rust folders. |
+| `crates/kapel/src/defaultmutants.rs` | The mutation candidates, coverage and judge scripts of the default system for Rust folders. |
 | `crates/kapel/src/defaultrel.rs` | Default system content of the release group that is not a setting or a norm (R-159). |
 | `crates/kapel/src/defaultreq.rs` | Default system content of the requirements group: the nine characteristics as topics (R-156). |
 | `crates/kapel/src/defaultsystem.rs` | The content of the default system (R-155): its settings, norms and rules, read from templates/default-system. |
