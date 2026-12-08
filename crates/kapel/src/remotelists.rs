@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use kapel_device::sshrun;
@@ -16,6 +17,19 @@ use crate::remotepull::pull_tree;
 /// The list folder of the project on the device: the lists are kept there.
 pub fn lists_dir(remote: &RemoteRepo) -> String {
     format!("{}/{}.lists", remote.device.root, remote.project)
+}
+
+/// The gate's own list folder, from the variables [`make_lists`] gave; `None` with no list.
+pub fn gate_dir(vars: &[(String, String)]) -> Option<&str> {
+    let (_, path) = vars.first()?;
+    path.rsplit_once('/').map(|(dir, _)| dir)
+}
+
+/// Removes the gate's own copy of the lists once the gate is over.
+pub fn drop_lists(remote: &RemoteRepo, vars: &[(String, String)]) {
+    if let Some(dir) = gate_dir(vars) {
+        ask(remote, &format!("rm -rf -- {}", quote_sh(dir)));
+    }
 }
 
 fn ask(remote: &RemoteRepo, script: &str) -> Option<i32> {
@@ -34,7 +48,14 @@ pub fn make_lists(remote: &RemoteRepo, folder: &str) -> Vec<(String, String)> {
 }
 
 fn make_with(remote: &RemoteRepo, folder: &str, fetch: &dyn Fn(Request) -> Option<String>) -> Vec<(String, String)> {
-    let dir = lists_dir(remote);
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let store = lists_dir(remote);
+    // Each gate gets its own copy, so gates at the same time never read each other's lists.
+    let dir = format!(
+        "{store}/g{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
     if ask(remote, &format!("mkdir -p {}", quote_sh(&dir))) != Some(0) {
         return Vec::new();
     }
@@ -49,20 +70,32 @@ fn make_with(remote: &RemoteRepo, folder: &str, fetch: &dyn Fn(Request) -> Optio
     let names = [("advisory", "KAPEL_ADVISORY_LIST"), ("registry", "KAPEL_REGISTRY_LIST")];
     let mut vars = Vec::new();
     for (index, (kind, var)) in names.into_iter().enumerate() {
-        let path = format!("{dir}/{kind}.txt");
+        let (path, kept) = (
+            quote_sh(&format!("{dir}/{kind}.txt")),
+            quote_sh(&format!("{store}/{kind}.txt")),
+        );
+        let (tmp, keep_tmp) = (
+            quote_sh(&format!("{dir}/{kind}.tmp")),
+            quote_sh(&format!("{dir}/{kind}.kept")),
+        );
         let bytes = got.as_ref().and_then(|got| got[index].as_deref());
-        let fresh = bytes.is_some_and(|bytes| remotefile::put(remote, &path, bytes).is_ok());
-        let quoted = quote_sh(&path);
+        // Written under a temporary name, then moved into place; the kept copy is renewed the same way.
+        let put = bytes.is_some_and(|bytes| remotefile::put(remote, &format!("{dir}/{kind}.tmp"), bytes).is_ok());
+        let renew = format!("mv -f {tmp} {path} && cp {path} {keep_tmp} && mv -f {keep_tmp} {kept}");
+        let fresh = put && ask(remote, &renew) == Some(0);
         // A failed fetch falls back to the kept list of at most 7 days (10080 minutes), no link.
-        let kept = format!("! test -L {quoted} && test -f {quoted} && test -z \"$(find {quoted} -mmin +10080)\"");
-        if !fresh && ask(remote, &kept) != Some(0) {
-            ask(remote, &format!("rm -f -- {quoted}"));
+        let old = format!("! test -L {kept} && test -f {kept} && test -z \"$(find {kept} -mmin +10080)\"");
+        if !fresh && ask(remote, &format!("{old} && cp {kept} {path}")) != Some(0) {
+            ask(remote, &format!("rm -f -- {kept}"));
             continue;
         }
-        vars.push((var.to_owned(), path));
+        vars.push((var.to_owned(), path.trim_matches('\'').to_owned()));
         if kind == "registry" && !fresh {
             vars.push(("KAPEL_REGISTRY_LIST_KEPT".to_owned(), "1".to_owned()));
         }
+    }
+    if vars.is_empty() {
+        ask(remote, &format!("rm -rf -- {}", quote_sh(&dir)));
     }
     vars
 }

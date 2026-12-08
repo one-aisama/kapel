@@ -12,7 +12,7 @@ use kapel_runs::local::Step;
 use kapel_runs::toolmiss::TOOL_MISSING_EXIT;
 
 use crate::remoteclone::RemoteRepo;
-use crate::remotelists::make_lists;
+use crate::remotelists::{drop_lists, gate_dir, make_lists};
 use crate::remotesandbox::{list_words, sandbox_words};
 
 /// How long the home question and the probe may take.
@@ -35,10 +35,9 @@ fn prefix_with(remote: &RemoteRepo, folder: &str, lists: &[(String, String)]) ->
     let (root, project) = (&remote.device.root, &remote.project);
     let (cargo, build) = (format!("{root}/{project}.cargo"), format!("{root}/{project}.build"));
     let wrap = sandbox_words(&home, folder, &cargo, &build, None, None)?;
-    let wrap = if lists.is_empty() {
-        wrap
-    } else {
-        list_words(wrap, &format!("{root}/{project}.lists"), lists)?
+    let wrap = match gate_dir(lists) {
+        Some(dir) => list_words(wrap, dir, lists)?,
+        None => wrap,
     };
     let wrap = wrap.iter().map(|word| quote_sh(word)).collect::<Vec<_>>().join(" ");
     let make = format!("mkdir -p {} {}", quote_sh(&cargo), quote_sh(&build));
@@ -160,6 +159,7 @@ pub fn remote_gate(remote: &RemoteRepo, folder: &str, steps: &[(Step, bool)], ca
             break;
         }
     }
+    drop_lists(remote, &lists);
     gate
 }
 
