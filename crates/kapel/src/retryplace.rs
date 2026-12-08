@@ -105,6 +105,8 @@ pub(crate) struct SplitRun<'a> {
     pub(crate) unit: &'a str,
     pub(crate) commit: &'a str,
     pub(crate) suites: &'a Suites,
+    /// What excuses the red steps, as for the local run of the gate (R-112).
+    pub(crate) judge: Option<KnownJudge>,
 }
 
 /// The gate of `steps` on `remote`. Listed suites are first split into their parts here, as for a
@@ -127,7 +129,15 @@ pub(crate) fn run_split_gate(
         }
         let (remote, repo) = (Arc::clone(remote), job.repo.to_path_buf());
         let (unit, commit) = (job.unit.to_owned(), job.commit.to_owned());
-        let thread = spawn_retry_gate(remote, repo, unit, commit, parts.clone(), (Arc::default(), None), None);
+        let thread = spawn_retry_gate(
+            remote,
+            repo,
+            unit,
+            commit,
+            parts.clone(),
+            (Arc::default(), job.judge.clone()),
+            None,
+        );
         thread.join().unwrap_or_else(|_| unrun(&parts, false))
     };
     wait_while_busy(run, std::thread::sleep, waited)
@@ -398,6 +408,43 @@ mod tests {
             );
             let done = thread.join().map_err(|_| "the gate thread failed")?;
             assert_eq!(done.gate.outcome(), want);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_split_gate_with_a_judgment_excuses_the_known_red() -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new("splitgate-judged", LOCAL_SH);
+        let (commit, repo) = (fixture.commit(), fixture.0.join("repo"));
+        let step = Step {
+            name: "s".into(),
+            run: "echo 'test-outcome: a | fail'; false".into(),
+            heavy: false,
+            timeout_secs: 60,
+        };
+        let known = KnownJudge {
+            known: Some(kapel_gate::knownred::KnownRed::from_names(&["a".to_owned()])),
+            ..KnownJudge::default()
+        };
+        let remote = Arc::new(fixture.remote());
+        for (judge, want) in [(Some(known), RunOutcome::Green), (None, RunOutcome::Red)] {
+            let job = SplitRun {
+                repo: &repo,
+                folder: &repo,
+                unit: "U-1",
+                commit: &commit,
+                suites: &Suites::default(),
+                judge,
+            };
+            let sandbox = crate::wingate::sandbox();
+            let run = run_split_gate(
+                &remote,
+                &job,
+                &[step.clone()],
+                (&Limiter::default(), &sandbox),
+                &AtomicBool::new(false),
+            );
+            assert_eq!(run.gate.outcome(), want);
         }
         Ok(())
     }

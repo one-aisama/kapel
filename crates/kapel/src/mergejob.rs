@@ -10,6 +10,7 @@ use std::thread::JoinHandle;
 use crate::findingsjournal::keeping_output;
 use crate::fullrunjob::record_merge_checked;
 use crate::gatejob::{FromJournal, judge_merge, tracked_files};
+use crate::gatejudge::KnownJudge;
 use crate::limiterwait::wait_while_busy;
 use crate::localos::local_os;
 use crate::placer::Placer;
@@ -168,12 +169,15 @@ fn check_flagged(
                 let run = match merge_sandbox(crate::wingate::sandbox(), &ask.project, &ask.folder) {
                     Some(sandbox) => match place {
                         Some(remote) => {
+                            let changed = crate::touched::changed(&ask.folder, &old, &new);
+                            let lint = Some((tracked_files(&ask.folder), changed));
                             let job = SplitRun {
                                 repo: &ask.repo,
                                 folder: &ask.folder,
                                 unit: &ask.unit,
                                 commit: &new,
                                 suites: &ask.suites,
+                                judge: KnownJudge::of(ask.from_journal.clone(), lint),
                             };
                             run_split_gate(remote, &job, steps, (limiter, &sandbox), waited)
                         }

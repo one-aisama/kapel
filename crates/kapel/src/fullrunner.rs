@@ -29,7 +29,8 @@ use serde_json::json;
 
 use crate::feed::{FeedParts, program_event};
 use crate::fullrunjob::{commit_reverts, full_steps, reused, spawn_judged_run};
-use crate::gatejob::quarantined;
+use crate::gatejob::{FromJournal, quarantined, tracked_files};
+use crate::gatejudge::KnownJudge;
 use crate::gaterun;
 use crate::localos::local_os;
 use crate::mergejob::{Checked, MergeAsk, Ran, Settled, merge_sandbox};
@@ -501,7 +502,8 @@ fn start(
                 project,
                 unit,
             };
-            spawn_remote_try(remote, ask, steps, limiter, flag, suites)
+            let journal = quarantined(core.events_after(0), &ask.project);
+            spawn_remote_try(remote, ask, steps, limiter, flag, (suites, journal))
         }
         None => {
             let journal = quarantined(core.events_after(0), &project);
@@ -541,7 +543,7 @@ pub(crate) fn spawn_remote_try(
     steps: Vec<Step>,
     limiter: Limiter,
     waited: Arc<AtomicBool>,
-    suites: Suites,
+    (suites, journal): (Suites, FromJournal),
 ) -> JoinHandle<GateRun> {
     std::thread::spawn(move || {
         if let Err(error) = create_unit_folder(&ask.repo, &ask.folder, "full-run", &ask.head) {
@@ -560,6 +562,8 @@ pub(crate) fn spawn_remote_try(
                     unit: &ask.unit,
                     commit: &head,
                     suites: &suites,
+                    // A full run changes no file, so the linter excuses a red naming tracked files.
+                    judge: KnownJudge::of(journal, Some((tracked_files(&ask.folder), Some(Vec::new())))),
                 };
                 run_split_gate(&remote, &job, &steps, (&limiter, &sandbox), &waited)
             }

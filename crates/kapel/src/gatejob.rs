@@ -139,7 +139,7 @@ pub fn spawn_gate(
 }
 
 /// What the journal says about the tests of a project, for its gate.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct FromJournal {
     /// The tests out of the gate; `None` unless the setting `flaky_quarantine` is on (R-150).
     pub(crate) quarantined: Option<Vec<String>>,
