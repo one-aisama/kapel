@@ -37089,3 +37089,82 @@ files = ["crates/kapel/src/serve.rs"]
 size = 70
 check = "cargo test -p kapel serve"
 what = """R-010, R-142, R-116. In crates/kapel/src/serve.rs journaled_drivers passes the device of each journaled project to the builder (build(core, folder, device)), so a project of an ssh device gets its pinned remote driver and one of this device gets None. Split a journaled_drivers_in(core, served, build, data_home) that holds the logic, so a test can give the data home. A project already served by name is not built twice (Newcomers::tick calls journaled_drivers after a registration too); a project whose build fails is printed and the others are still served. Tests with a recording builder (they fail before the fix): a project of an ssh device with a core folder is built once with Some(its device); a local project is built with None; a project served by name is not built again on a second call; a project still in creation (its core folder holds only the seeded project file, no further steps recorded) is built like any other, so that its driver's first turn resumes the creation."""
+
+# Item added by a sub-center for the center: SC-170: after creation the device folder of a project whose primary folder is on an ssh device follows main like a local primary folder (R-142, R-116, R-118)
+[[item]]
+id = "P-106"
+title = "The device folder of an ssh-primary project follows main, its plan file is watched, an existing repository keeps its history (SC-170)"
+parent = ["R-142", "R-116"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-106: SC-170: after creation the device folder of a project whose primary folder is on an ssh device follows main like a local primary folder (R-142, R-116, R-118)
+
+[[unit]]
+id = "U-3357"
+item = "P-106"
+title = "A new function brings the main branch of a device folder to a new tip when its checkout is clean (R-142)"
+deps = []
+files = ["crates/kapel/src/remotefollow.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel remotefollow"
+what = """New module remotefollow.rs in the kapel crate. follow_main(remote: &RemoteRepo, repo: &Path, device_folder: &str, main_branch: &str, new: &str) -> Result<Follow, String>, enum Follow { Moved, Same, Dirty(Vec<String>), Diverged }. Steps: make a bundle of the core's main branch with core_git, put it to a file inside the device folder's .git with remotefile::put, fetch it into a private ref of the device folder, remove the file. Then on the device: when the device main branch already is at new, answer Same; when its checkout has changes in tracked files (git status without untracked files) answer Dirty with the first changed paths and change nothing; when new is not a descendant of the device main answer Diverged and change nothing; otherwise fast-forward it with merge --ff-only (the checked-out branch and files move). Only plain names are accepted for the branch. Tests use the Fixture of remoteclone tests with its local stand-in shell: a clean folder moves to a new commit; a changed tracked file gives Dirty and leaves the folder as it was; an untracked file does not stop it; a folder with its own extra commit gives Diverged. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3358"
+item = "P-106"
+title = "A merge of a project with an ssh primary folder moves main in the device folder under the dirty-checkout hold (R-142, R-041)"
+deps = ["U-3357"]
+files = ["crates/kapel/src/mergestack.rs"]
+size = 100
+check = "cargo test -p kapel mergestack"
+what = """In mergestack.rs: when the primary folder of the project (project_folders of the journal) is on a device other than local and the stack's fleet has that device, then after a settled merge that moved main, and at the first step of the stack (as finish_left_move does for a local folder), call follow_main for the device folder with the core's main tip. Dirty(files): hold the merges like Settled::Dirty does (no fill while it holds, one owner notice through tell with the same notice id, released and the notice taken back once the next follow_main succeeds); Moved or Same clears it; Diverged and errors are printed once and do not hold. Nothing changes for a local primary folder. Tests with the Fixture stand-in: a merge moves the device folder to the new tip; a tracked edit in the device folder holds the next merge and tells the owner once, and undoing the edit lets it go and withdraws the notice. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3359"
+item = "P-106"
+title = "A file on an ssh device can be read (R-142)"
+deps = []
+files = ["crates/kapel/src/remotefile.rs"]
+size = 70
+check = "cargo test -p kapel remotefile"
+what = """In remotefile.rs add get(remote: &RemoteRepo, path: &str) -> Result<Option<Vec<u8>>, String>: Linux runs cat of the quoted path through the existing run helper; Windows uses PowerShell with the existing windows_path quoting and [IO.File]::ReadAllBytes written to stdout. A missing file is Ok(None); any other failure is an error that holds neither the address, the user nor the key (as send does). Tests with the Fixture stand-in: the bytes of a file come back unchanged, a missing file gives None, the Windows quoting refuses an unquotable path. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3360"
+item = "P-106"
+title = "The plan watch can read the plan file of an ssh device on an interval (R-031, R-142)"
+deps = ["U-3359"]
+files = ["crates/kapel/src/planwatch.rs"]
+size = 100
+check = "cargo test -p kapel planwatch"
+what = """In planwatch.rs give PlanWatch a second source: PlanWatch::device(remote: Arc<RemoteRepo>, path: String, every: Duration) reads the file with remotefile::get; poll() asks the device only when every has passed since the last ask (the clock is given by a field that tests can set), compares the content with the last read text (no stamp on a device) and answers like the local watch: a changed parsing text gives the plan, a changed broken text gives Broken with the same fingerprint rule, an unchanged text, a missing file or an unreachable device gives None and prints one line once per state change. The local watch is unchanged. Tests with the Fixture stand-in: an edit is read at the next interval and not before; a broken edit gives Broken; no change gives None. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3361"
+item = "P-106"
+title = "A served project with an ssh primary folder watches the plan file on the device (R-142, R-098)"
+deps = ["U-3360"]
+files = ["crates/kapel/src/serve.rs"]
+size = 90
+check = "cargo test -p kapel serve"
+what = """In serve.rs build_hosted: when the primary folder of the project is on an ssh device, the plan watch is PlanWatch::device for the plan file path in that device folder (the project's plan file name, relative to the folder) with the sign-of-life interval of the device pool, instead of the watch of the core's copy; a local primary folder is unchanged. Tests: the driver of an ssh-primary project reads an edit of the device's plan file at the next interval without a restart (decision: a plan file edit is read without a restart). Write a test that fails before the change. Another sub-center changes the restore path of serve.rs at the same time: keep the change small and in one place."""
+
+[[unit]]
+id = "U-3362"
+item = "P-106"
+title = "The core can fetch the history of an existing repository from a device folder (R-142, R-116)"
+deps = ["U-3359"]
+files = ["crates/kapel/src/remotefetch.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel remotefetch"
+what = """New module remotefetch.rs in the kapel crate. fetch_history(remote: &RemoteRepo, device_folder: &str, repo: &Path, branch: &str) -> Result<Option<String>, String>: when the device folder holds a git repository (git rev-parse --git-dir succeeds there) with the branch, make a bundle of that branch on the device into a file inside its .git, read it with the file reading of remotefile (or its stdout), remove it, and fetch it into the core repo under a private ref; answer the tip commit id. A folder that is no repository, or has no commits, gives Ok(None). Tests with the Fixture stand-in: a device repository with two commits arrives with both; a plain folder gives None. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3363"
+item = "P-106"
+title = "An existing repository registered on a device starts the core's main from its own history (R-142, R-116)"
+deps = ["U-3362"]
+files = ["crates/kapel/src/steprun.rs", "crates/kapel/src/newcomerssh.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Where the template steps pull the device tree into the core folder (steprun.rs, with remotepull.rs) and where the core folder of an ssh-created project is seeded (newcomerssh.rs): when fetch_history gives a tip for the device folder, the core's main branch starts at that tip (the core folder's checkout is that commit) and the tree is not copied over it; with None the copy of the tree stays as now. Tests: an existing repository on a device keeps its commit ids in the core's main; a plain folder is copied as before. Write a test that fails before the change. Another sub-center changes newcomerssh.rs at the same time: keep the change small."""
