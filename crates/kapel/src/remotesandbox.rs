@@ -5,6 +5,9 @@
 /// no word is quoted for a shell.
 /// `venv` and `node_modules` are the project's dependency folders. Of `uv` and `python3` only
 /// those under the system folders are shown, so a venv's own python must be one of them.
+/// `tools` are the installed check tool folders (`bandit-*` with a `bin`, `eslint-*` with its
+/// rules): each is shown read-only, a bandit's `bin` leads the `PATH` after the project's own
+/// and an eslint names `KAPEL_ESLINT` and `KAPEL_ESLINT_CONFIG`.
 /// `None` means that a path is refused.
 pub fn sandbox_words(
     home: &str,
@@ -13,6 +16,7 @@ pub fn sandbox_words(
     build: &str,
     venv: Option<&str>,
     node_modules: Option<&str>,
+    tools: &[&str],
 ) -> Option<Vec<String>> {
     let home_parts = parts(home)?;
     let folder_parts = parts(folder)?;
@@ -46,10 +50,12 @@ pub fn sandbox_words(
         Some(modules) => Some((shown(modules)?, format!("{folder}/node_modules"))),
         None => None,
     };
+    let tools = tools.iter().map(|tool| shown(tool)).collect::<Option<Vec<_>>>()?;
     // What leads the step's `PATH`, in this order.
     let venv_bin = venv.as_ref().map(|venv| format!("{venv}/bin"));
     let modules_bin = modules.as_ref().map(|(_, place)| format!("{place}/.bin"));
-    let front: Vec<String> = venv_bin.into_iter().chain(modules_bin).collect();
+    let bins = tools.iter().map(|tool| format!("{tool}/bin"));
+    let front: Vec<String> = venv_bin.into_iter().chain(modules_bin).chain(bins).collect();
     // `PATH` cannot name a folder with a separator.
     if front.iter().any(|folder| folder.contains(':')) {
         return None;
@@ -95,6 +101,9 @@ pub fn sandbox_words(
     if let Some((modules, place)) = &modules {
         push(&["--ro-bind", modules, place]);
     }
+    for tool in &tools {
+        push(&["--ro-bind", tool, tool]);
+    }
     for (name, value) in [
         ("PATH", inner.as_str()),
         ("HOME", "/tmp/home"),
@@ -110,6 +119,21 @@ pub fn sandbox_words(
         push(&["--setenv", "VIRTUAL_ENV", venv]);
         push(&["--setenv", "UV_PROJECT_ENVIRONMENT", venv]);
         push(&["--setenv", "UV_NO_SYNC", "1"]);
+    }
+    for eslint in tools
+        .iter()
+        .filter(|tool| tool.rsplit('/').next().is_some_and(|n| n.starts_with("eslint-")))
+    {
+        push(&[
+            "--setenv",
+            "KAPEL_ESLINT",
+            &format!("{eslint}/node_modules/.bin/eslint"),
+        ]);
+        push(&[
+            "--setenv",
+            "KAPEL_ESLINT_CONFIG",
+            &format!("{eslint}/eslint.config.mjs"),
+        ]);
     }
     push(&["--remount-ro", "/", "--chdir", folder, "--"]);
     Some(words)
@@ -155,7 +179,7 @@ mod tests {
             --setenv CARGO_NET_OFFLINE true --setenv CARGO_TARGET_DIR /work/build \
             --remount-ro / --chdir /work/unit --";
         let expected: Vec<&str> = expected.split_whitespace().collect();
-        let words = sandbox_words(HOME, FOLDER, CARGO, BUILD, None, None).unwrap_or_default();
+        let words = sandbox_words(HOME, FOLDER, CARGO, BUILD, None, None, &[]).unwrap_or_default();
         assert_eq!(words, expected);
     }
 
@@ -167,7 +191,7 @@ mod tests {
                 paths[place] = bad;
                 let [home, folder, cargo, build] = paths;
                 assert_eq!(
-                    sandbox_words(home, folder, cargo, build, None, None),
+                    sandbox_words(home, folder, cargo, build, None, None, &[]),
                     None,
                     "{place} {bad}"
                 );
@@ -177,7 +201,7 @@ mod tests {
 
     #[test]
     fn the_home_and_the_cargo_homes_are_guarded() {
-        let refused = |folder, cargo, build| sandbox_words(HOME, folder, cargo, build, None, None).is_none();
+        let refused = |folder, cargo, build| sandbox_words(HOME, folder, cargo, build, None, None, &[]).is_none();
         // The home, its parent, and the user's cargo home with its inside.
         for bad in [HOME, "/home/user/", "/home", "/home/user/.cargo", "/home/user/.cargo/x"] {
             assert!(refused(bad, CARGO, BUILD), "folder {bad}");
@@ -198,7 +222,7 @@ mod tests {
     #[test]
     fn the_dependency_folders_are_read_only_and_lead_the_path() {
         let (venv, modules) = (Some("/deps/venv/"), Some("/deps/node_modules"));
-        let words = sandbox_words(HOME, FOLDER, CARGO, BUILD, venv, modules).unwrap_or_default();
+        let words = sandbox_words(HOME, FOLDER, CARGO, BUILD, venv, modules, &[]).unwrap_or_default();
         let line = words.join(" ");
         let binds = " --bind /work/build /work/build --ro-bind /deps/venv /deps/venv \
             --ro-bind /deps/node_modules /work/unit/node_modules --setenv ";
@@ -213,7 +237,7 @@ mod tests {
 
     #[test]
     fn a_dependency_folder_that_is_not_safe_is_refused() {
-        let refused = |venv, modules| sandbox_words(HOME, FOLDER, CARGO, BUILD, venv, modules).is_none();
+        let refused = |venv, modules| sandbox_words(HOME, FOLDER, CARGO, BUILD, venv, modules, &[]).is_none();
         for bad in [
             "deps",
             "/",
@@ -232,6 +256,19 @@ mod tests {
         // Only a folder that `PATH` names must be free of its separator.
         assert!(refused(Some("/deps/a:b"), None));
         assert!(!refused(None, Some("/deps/a:b")));
-        assert!(sandbox_words(HOME, "/work/a:b", CARGO, BUILD, None, Some("/deps/node_modules")).is_none());
+        assert!(sandbox_words(HOME, "/work/a:b", CARGO, BUILD, None, Some("/deps/node_modules"), &[]).is_none());
+    }
+
+    #[test]
+    fn the_tool_folders_are_read_only_and_name_eslint() {
+        let tools = ["/t/bandit-1", "/t/eslint-2"];
+        let words = sandbox_words(HOME, FOLDER, CARGO, BUILD, None, None, &tools).unwrap_or_default();
+        let text = words.join(" ");
+        assert!(text.contains("--ro-bind /t/bandit-1 /t/bandit-1 --ro-bind /t/eslint-2 /t/eslint-2"));
+        assert!(text.contains("PATH=/home/user/.cargo/bin:/usr/local/bin:/usr/bin:/bin bwrap"));
+        assert!(text.contains("--setenv PATH /t/bandit-1/bin:/t/eslint-2/bin:/home/user/.cargo/bin"));
+        assert!(text.contains("--setenv KAPEL_ESLINT /t/eslint-2/node_modules/.bin/eslint"));
+        assert!(text.contains("--setenv KAPEL_ESLINT_CONFIG /t/eslint-2/eslint.config.mjs"));
+        assert!(!text.contains("/t/bandit-1/node_modules"));
     }
 }
