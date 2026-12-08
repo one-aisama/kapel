@@ -36581,3 +36581,25 @@ files = ["crates/kapel/src/gatenotice.rs"]
 size = 40
 check = "cargo test -p kapel gatenotice"
 what = """The same withdrawal function also withdraws waiting gate/<project>/skeleton/ owner items once project_step_done with the skeleton step is recorded for the project. Test first."""
+
+# ---------- units added by a sub-center for item P-099: SC-157: sessions on an ssh device get the prepared dependencies (planning pass 2, item 1)
+
+[[unit]]
+id = "U-3312"
+item = "P-099"
+title = "The remote prepare installs the dependencies for a session folder on the device"
+deps = ["U-3155", "U-3156"]
+files = ["crates/kapel/src/remotedeps.rs"]
+size = 70
+check = "cargo test -p kapel remotedeps"
+what = """R-077, R-057. In remotedeps.rs (U-3155, U-3156) add a function that installs, or reuses by fingerprint, the project's Python and npm dependencies in the project store on the device for the unit folder of a session, off the core's turn, and returns the environment words of a session: PATH with <venv>/bin first, VIRTUAL_ENV, UV_PROJECT_ENVIRONMENT=<venv>, UV_NO_SYNC=1; for node_modules a COPY into <folder>/node_modules (only when nothing is there), a node_modules line in <folder>/.git/info/exclude, and <folder>/node_modules/.bin on PATH, as sessiondeps.rs does locally. Nothing declared gives no words. Tests with the stand-in ssh."""
+
+[[unit]]
+id = "U-3313"
+item = "P-099"
+title = "Executor and reviewer sessions on a remote Linux device start with the project's prepared dependencies"
+deps = ["U-3312", "U-3161"]
+files = ["crates/kapel/src/remotelaunch.rs", "crates/kapel/src/remoteharness.rs"]
+size = 90
+check = "cargo test -p kapel remotelaunch"
+what = """R-077, R-057. The Linux branch of launch_remote calls the session-folder install of the previous unit, and linux_launch_keyed puts the environment words as exports before `exec claude`, values quoted with quote_sh. A failed install does not stop the session: it starts as today and the reason goes to the core's error output (as U-3161 does locally). Test with the stand-in ssh: the launch script holds the venv PATH and VIRTUAL_ENV. Windows devices are not part of this unit."""
