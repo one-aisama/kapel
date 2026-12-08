@@ -287,6 +287,21 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_mutation_tool_is_named_with_the_mutants_setting() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-toolmiss", "mutants")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        record_missing_tools(&mut core, "p", &["cargo-mutants".to_owned()]);
+        let waiting = waiting_from_events(core.events_after(0));
+        let item = waiting
+            .iter()
+            .find(|item| item.id == "tool/p/cargo-mutants")
+            .ok_or("no item")?;
+        assert!(item.title.contains("could not install cargo-mutants"), "{}", item.title);
+        assert!(item.title.contains("set mutants to off"), "{}", item.title);
+        Ok(())
+    }
+
+    #[test]
     fn a_check_with_nothing_to_analyse_offers_no_install() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("kapel-toolmiss", "nothing")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
