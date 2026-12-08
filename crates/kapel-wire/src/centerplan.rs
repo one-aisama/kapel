@@ -19,6 +19,9 @@ pub fn with_cuts(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFil
             "center_decision" if event.data.as_ref().is_some_and(|d| d["outcome"] == "wait") => {
                 add_wait(&mut view.units, events, event);
             }
+            "center_decision" if event.data.as_ref().is_some_and(|d| d["outcome"] == "undepend") => {
+                remove_deps(&mut view.units, event);
+            }
             "center_decision" => apply(&mut view.units, event),
             "plan_item_added" => add_item(&mut view, event, running.saturating_add(1)),
             "edit_unit_added" => add_unit(&mut view.units, event),
@@ -145,6 +148,15 @@ fn add_wait(units: &mut [Unit], events: &[Recorded], event: &Event) {
                 unit.deps.push(dep);
             }
         }
+    }
+}
+
+/// Removes from the unit of an undepend decision the dependencies it names (R-031).
+fn remove_deps(units: &mut [Unit], event: &Event) {
+    let deps: Option<Vec<String>> = event.data.as_ref().and_then(|d| field(d, "deps"));
+    let unit = units.iter_mut().find(|u| Some(&u.id) == event.unit.as_ref());
+    if let (Some(unit), Some(deps)) = (unit, deps) {
+        unit.deps.retain(|dep| !deps.contains(dep));
     }
 }
 
