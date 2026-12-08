@@ -198,7 +198,7 @@ fn judge_known(
         if !passed && (outcome_of(step.exit) != RunOutcome::Red || unjudged) {
             return;
         }
-        let tests = || judgechecks::judge_tests((quarantined, known), &step.name, &failing);
+        let tests = || judgechecks::judge_tests((quarantined, known), (&step.name, passed), &failing);
         // A red system check is judged by its findings, whatever tests it names.
         let judged = match (system, lint) {
             (Some((list, id)), _) if !passed => judgechecks::judge(list, &step.name, id, &text),
@@ -216,13 +216,15 @@ fn judge_known(
                 check: check.to_owned(),
                 findings: vec![Finding {
                     place: Place::Unknown,
-                    text: note,
+                    text: note.clone(),
                 }],
             })));
         }
         if !green {
             if passed {
                 judgechecks::fail_at(run, folder, at);
+                // The journal and the owner notice read the end of the step from its output.
+                judgechecks::add_line(&output, &note);
             }
             return;
         }
@@ -1214,6 +1216,11 @@ mod tests {
         .into_iter()
         .flat_map(|case| [(1, case.clone()), (0, case)])
         {
+            // A step that exits 0 and names a new failing test is told as such (R-112).
+            let note = match code {
+                0 => note.replace("new failures", "exit 0, red: new failing test"),
+                _ => note,
+            };
             let script = format!("for n in {failing}; do echo \"test-outcome: $n | fail\"; done; exit {code}");
             let (to, from) = std::sync::mpsc::channel();
             let thread = spawn_gate_telling(
@@ -1250,13 +1257,25 @@ mod tests {
                     other => journal.sender().send(other).map_err(|_| "no journal")?,
                 }
             }
-            assert_eq!(notes, [(check.to_owned(), note)]);
-            // A red step of a unit is a case of the center: the owner hears of none.
+            assert_eq!(notes, [(check.to_owned(), note.clone())]);
+            // A red step of a unit is a case of the center: the owner hears none.
             let mut core = kapel_core::core::Core::open(&temp.0.join(format!("{code}-{failing}.jsonl")))?;
             journal.record(&mut core, "demo");
             let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
             let told: Vec<_> = waiting.iter().filter_map(|one| one.id.split('/').nth(3)).collect();
             assert!(told.is_empty(), "{failing}, exit {code}: {told:?}");
+            // The journal tells the real exit 0 of such a step, with the text naming the test.
+            let ended = core
+                .events_after(0)
+                .iter()
+                .map(|one| one.event())
+                .find(|one| one.kind == "gate_step_output");
+            if code == 0 && exits == red {
+                let data = ended.and_then(|one| one.data.as_ref()).ok_or("no gate_step_output")?;
+                assert_eq!(data["exit"], 0, "{failing}");
+                let text = data["output"].as_str().unwrap_or_default();
+                assert!(text.contains(&note), "{text}");
+            }
         }
         Ok(())
     }

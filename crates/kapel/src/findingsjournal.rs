@@ -219,7 +219,13 @@ pub(crate) fn tell_ends(
                 Err(_) => UNREADABLE.to_owned(),
             },
         };
-        let (unit, commit, step, exit) = (unit.to_owned(), commit.to_owned(), step.name.clone(), step.exit);
+        // A step the judgment turned red under exit 0 is told with the exit it had.
+        let exit = if step.exit == Some(1) && crate::judgechecks::red_under_exit_0(&tail) {
+            Some(0)
+        } else {
+            step.exit
+        };
+        let (unit, commit, step) = (unit.to_owned(), commit.to_owned(), step.name.clone());
         // A feed that is gone journals nothing any more.
         drop(to.send(Told::Ended(StepEnd {
             unit,
