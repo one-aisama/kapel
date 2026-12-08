@@ -28,6 +28,9 @@ pub const RUST_RUN: &str = include_str!("../../../templates/default-system/mutan
 /// The script that judges one Python mutant: non-zero when the tests caught it, 0 when it survived.
 pub const PYTHON_RUN: &str = include_str!("../../../templates/default-system/mutants/python_run.sh");
 
+/// The script that judges one TypeScript or JavaScript mutant: non-zero when the tests caught it, 0 when it survived.
+pub const TYPESCRIPT_RUN: &str = include_str!("../../../templates/default-system/mutants/typescript_run.sh");
+
 /// Whether the folder holds a Python manifest: `pyproject.toml`, `setup.py`, `setup.cfg` or a regular `requirements*.txt`.
 fn has_python_manifest(folder: &Path) -> bool {
     let named = ["pyproject.toml", "setup.py", "setup.cfg"]
@@ -79,6 +82,7 @@ mod tests {
             .map_err(|x| x.to_string())?;
         crate::testdir::write_exec(&dir.join("bin/coverage"), &format!("#!/bin/sh\n{body}\n"))
             .map_err(|x| x.to_string())?;
+        crate::testdir::write_exec(&dir.join("bin/npm"), &format!("#!/bin/sh\n{body}\n")).map_err(|x| x.to_string())?;
         crate::testdir::write_exec(&dir.join("bin/npx"), &format!("#!/bin/sh\n{body}\n")).map_err(|x| x.to_string())?;
         let out = std::process::Command::new("/bin/bash")
             .args(["-c", script])
@@ -314,6 +318,67 @@ mod tests {
         assert_eq!(code, 69);
         assert!(out.starts_with("note: "), "{out}");
         assert_eq!(report, "missing-tool: pytest\n");
+        Ok(())
+    }
+
+    #[test]
+    fn a_typescript_judge_applies_the_swap_restores_the_file_and_judges_by_the_tests() -> Result<(), String> {
+        let fake = "[ \"$1\" = --version ] && exit 0\ncat a.ts >>\"$KAPEL_TOOL_REPORT\"\necho \"$*\" >>\"$KAPEL_TOOL_REPORT\"\nexit $CODE";
+        let run_with = |code: i32| {
+            let script = format!(
+                "export CODE={code}\nprintf 'a = 1\\nx = a === b === c\\n' >a.ts\nKAPEL_MUTANT_PATH=a.ts KAPEL_MUTANT_LINE=2 KAPEL_MUTANT_CHANGE='=== -> !=='\n(\n{TYPESCRIPT_RUN}\n)\nstatus=$?\ncat a.ts >>\"$KAPEL_TOOL_REPORT\"\nexit $status"
+            );
+            run_script(&script, &format!("tsrun{code}"), fake)
+        };
+        let seen = "a = 1\nx = a !== b === c\ntest\na = 1\nx = a === b === c\n";
+        let (killed, _, report) = run_with(1)?;
+        assert_eq!((killed, report.as_str()), (1, seen));
+        let (survived, _, report) = run_with(0)?;
+        assert_eq!((survived, report.as_str()), (0, seen));
+        Ok(())
+    }
+
+    #[test]
+    fn a_typescript_judge_swaps_the_spot_the_candidates_list_names() -> Result<(), String> {
+        let cases = [
+            ("for (;a && b;) {", "&& -> ||", "for (;a || b;) {"),
+            ("if (a <= b && c < d) {", "< -> >=", "if (a <= b && c >= d) {"),
+            (
+                "const f = (x) => x - 1; // a - b",
+                "- -> +",
+                "const f = (x) => x + 1; // a - b",
+            ),
+            (
+                "const s = `a && b` + c && d;",
+                "&& -> ||",
+                "const s = `a && b` + c || d;",
+            ),
+        ];
+        for (i, (line, change, want)) in cases.iter().enumerate() {
+            let script = format!(
+                "printf '%s\\n' \"$LINE\" >a.ts\nKAPEL_MUTANT_PATH=a.ts KAPEL_MUTANT_LINE=1 KAPEL_MUTANT_CHANGE='{change}'\n(\n{TYPESCRIPT_RUN}\n)\ncat a.ts >>\"$KAPEL_TOOL_REPORT\"\nexit 0"
+            );
+            let fake = "[ \"$1\" = --version ] && exit 0\ncat a.ts >>\"$KAPEL_TOOL_REPORT\"\nexit 1";
+            let (_, _, report) = run_script(&format!("LINE='{line}'\n{script}"), &format!("tsswap{i}"), fake)?;
+            assert_eq!(report, format!("{want}\n{line}\n"), "{change}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_typescript_judge_without_the_swap_on_the_line_gives_no_verdict() -> Result<(), String> {
+        let script = "printf 'x = \"a && b\"\\n' >a.ts\nKAPEL_MUTANT_PATH=a.ts KAPEL_MUTANT_LINE=1 KAPEL_MUTANT_CHANGE='&& -> ||'\n";
+        let fake = "[ \"$1\" = --version ] && exit 0\nexit 1";
+        assert_eq!(run_script(&format!("{script}{TYPESCRIPT_RUN}"), "tsnoswap", fake)?.0, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_npm_gives_exit_69_and_the_report_line() -> Result<(), String> {
+        let (code, out, report) = run_script(TYPESCRIPT_RUN, "nonpm", "exit 101")?;
+        assert_eq!(code, 69);
+        assert!(out.starts_with("note: "), "{out}");
+        assert_eq!(report, "missing-tool: npm\n");
         Ok(())
     }
 
