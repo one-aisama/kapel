@@ -5,7 +5,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use kapel_device::{DeviceCard, DeviceId, Load, Os, Pool, SshDevice, linux_script, load_command, read_load, sshrun};
+use kapel_device::{DeviceCard, DeviceId, Load, Os, Pool, linux_script, load_command, read_load, sshrun};
 
 use crate::devlist::DeviceList;
 use crate::offturn::Pending;
