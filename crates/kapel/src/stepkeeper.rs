@@ -28,7 +28,7 @@ use crate::skeletonknown::event_of;
 use crate::skeletonrun;
 use crate::stepattempt::Attempt;
 use crate::stepmail::{Creation, owner_words};
-use crate::steprun::Running;
+use crate::steprun::{Mirror, Running};
 use crate::structurerun::{notice, rerun};
 use crate::structurestale::stale;
 use crate::viewrebase::ViewRebase;
@@ -91,6 +91,7 @@ impl StepKeeper {
     /// Marks the session due for an attempt: its turn has ended.
     pub fn turn_ended(&mut self, session_number: &str) {
         self.sessions.entry(session_number.into()).or_default().due = true;
+        self.rebase.turn_ended();
     }
 
     /// Takes a returned attempt, starts a due one and sends what the idle sessions wait for; never blocks.
@@ -119,9 +120,9 @@ impl StepKeeper {
         for (number, session) in &mut self.sessions {
             session.deliver(number, host);
         }
-        if self.remote.is_none() {
-            self.rebase.advance(core, project, &self.folder, &self.env);
-        }
+        let number = self.sessions.keys().max().cloned().unwrap_or_default();
+        let mirror = self.mirror(core.events_after(0), &number);
+        self.rebase.advance(core, project, &self.folder, &self.env, mirror);
         self.keep_structure(core, project)
     }
 
@@ -184,6 +185,13 @@ impl StepKeeper {
         Ok(())
     }
 
+    /// The device and folder of the session `number` when the project is on that ssh device.
+    fn mirror(&self, events: &[Recorded], number: &str) -> Mirror {
+        let remote = self.remote.as_ref()?;
+        let entry = Registry::from_events(events).get(number).cloned()?;
+        (entry.record.device == remote.device.id.as_str()).then(|| (Arc::clone(remote), entry.record.folder))
+    }
+
     /// Starts an attempt of the session `number` on the next step, if one is left.
     fn start(&mut self, events: &[Recorded], project: &str, number: String) {
         let words = owner_words(project, events);
@@ -197,10 +205,7 @@ impl StepKeeper {
             return;
         }
         let (folder, env, refused) = (self.folder.clone(), Arc::clone(&self.env), session.refused.clone());
-        let mirror = self.remote.as_ref().and_then(|remote| {
-            let entry = Registry::from_events(events).get(&number).cloned()?;
-            (entry.record.device == remote.device.id.as_str()).then(|| (Arc::clone(remote), entry.record.folder))
-        });
+        let mirror = self.mirror(events, &number);
         let run = Running::start(folder, env, events.to_vec(), number, step, words, refused, mirror);
         self.running = Some(run);
     }
@@ -624,6 +629,72 @@ mod tests {
             ..step_event("demo", Step::BaseVersion, who())
         })?;
         let host = Host::new()?;
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while entries("demo", core.events_after(0)).len() < 2 && std::time::Instant::now() < end {
+            keeper.advance(&mut core, "demo", &host)?;
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let last = entries("demo", core.events_after(0)).pop().map(|e| e.number);
+        assert_eq!(last, Some(2));
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_remote_keeper_rebaselines_after_pulling_the_view_change_and_retries_a_failed_pull()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        use crate::wire_rebaseline::tests::{based, core_of, stand_in, who};
+        use kapel_journal::Event;
+        use kapel_project::baselinelog::entries;
+        use kapel_project::steplog::step_event;
+        use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, SystemRef};
+        use kapel_wire::viewchange::{record_request, record_retelling};
+        let (dir, fixture) = (
+            Dir::new("keeper-remote-rebase")?,
+            Fixture::new("keeper-rebase-pull", LOCAL_SH),
+        );
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let device = fixture.0.join("device");
+        let new = NewSession {
+            device: "dev-a".into(),
+            folder: device.display().to_string(),
+            role: kapel_model::Role::Center,
+            model: "model-a".into(),
+            effort: Effort::High,
+            permissions: Permissions::Default,
+            started_by: None,
+        };
+        let system = SystemRef {
+            name: "demo".into(),
+            package_version: "3".into(),
+        };
+        let record = SessionRecord::new(new, system, "creation-1".into())?;
+        let event = serde_json::json!({"seq": 0, "kind": "session_created", "project": "demo", "who": {"role": "program"}, "data": record});
+        core.record(serde_json::from_value(event)?)?;
+        let id = record_request(&mut core, "demo", "text").map_err(|e| format!("{e:?}"))?;
+        record_retelling(&mut core, "demo", &id, "told", &[1]).map_err(|e| format!("{e:?}"))?;
+        let data = Some(serde_json::json!({ "id": id }));
+        core.record(Event {
+            kind: "view_impact".into(),
+            data,
+            ..step_event("demo", Step::BaseVersion, who())
+        })?;
+        let claude = stand_in(&dir.0, "pass")?.claude;
+        let mut keeper = StepKeeper::new_remote(dir.0.clone(), claude, Limiter::default(), Arc::new(fixture.remote()));
+        keeper.sessions.entry("creation-1".into()).or_default();
+        let host = Host::new()?;
+        // The device folder is missing: the pull fails and nothing is recorded.
+        for _ in 0..3 {
+            keeper.advance(&mut core, "demo", &host)?;
+        }
+        assert_eq!(entries("demo", core.events_after(0)).len(), 1);
+        std::fs::create_dir_all(&device)?;
+        let text = std::fs::read_to_string(dir.0.join("requirements.md"))?;
+        std::fs::write(device.join("requirements.md"), format!("{text}\n"))?;
+        keeper.rebase.turn_ended();
         let end = std::time::Instant::now() + Duration::from_secs(5);
         while entries("demo", core.events_after(0)).len() < 2 && std::time::Instant::now() < end {
             keeper.advance(&mut core, "demo", &host)?;

@@ -1,6 +1,9 @@
 //! The desk that re-baselines the requirements after a confirmed view change or a committed edit, in a thread of its own (R-046, R-028).
 
 use crate::projectfiles::load_project_or;
+use crate::remotepull::pull_tree;
+use crate::stepattempt::commit_folder;
+use crate::steprun::Mirror;
 use crate::viewpending::{pending, view_why};
 use crate::wire_rebaseline::{Made, Stop, make_rebaseline, raise_waiting};
 use crate::wire_steps::StepEnv;
@@ -24,11 +27,20 @@ type Key = (String, String, usize);
 pub struct ViewRebase {
     running: Option<JoinHandle<Result<Made, Stop>>>,
     tried: Option<Key>,
+    /// The view whose creation folder was pulled from the device and committed.
+    pulled: Option<String>,
+    /// A pull failed: no new try until a turn end.
+    blocked: bool,
 }
 
 impl ViewRebase {
+    /// A turn end of the creation session allows a new pull.
+    pub fn turn_ended(&mut self) {
+        (self.pulled, self.blocked) = (None, false);
+    }
+
     /// Joins a finished review and records its outcome, or starts one for the pending view or a committed edit; never waits for a review.
-    pub fn advance(&mut self, core: &mut Core, project: &str, folder: &Path, env: &Arc<StepEnv>) {
+    pub fn advance(&mut self, core: &mut Core, project: &str, folder: &Path, env: &Arc<StepEnv>, mirror: Mirror) {
         if let Some(handle) = self.running.take_if(|handle| handle.is_finished()) {
             match handle.join() {
                 Ok(Ok(made)) => {
@@ -53,6 +65,21 @@ impl ViewRebase {
         }
         let events = core.events_after(0).to_vec();
         let view = pending(&events, project);
+        // On an ssh device the changed requirements are in the session folder there.
+        if let (Some(view), Some((remote, from))) = (&view, mirror)
+            && self.pulled.as_ref() != Some(&view.id)
+        {
+            if self.blocked {
+                return;
+            }
+            let pulled = pull_tree(&remote, &from, folder).and_then(|()| commit_folder(folder, &events).map(drop));
+            if let Err(error) = pulled {
+                eprintln!("re-baseline: pull from the device failed: {error}");
+                self.blocked = true;
+                return;
+            }
+            self.pulled = Some(view.id.clone());
+        }
         let Ok(files) = load_project_or(folder, |name| from_journal(&events, name)) else {
             return;
         };
@@ -130,7 +157,7 @@ mod tests {
     fn settle(desk: &mut ViewRebase, core: &mut Core, dir: &Dir, env: &Arc<StepEnv>) {
         let end = Instant::now() + Duration::from_secs(2);
         while Instant::now() < end {
-            desk.advance(core, "demo", &dir.0, env);
+            desk.advance(core, "demo", &dir.0, env, None);
             if desk.running.is_none() {
                 break;
             }
