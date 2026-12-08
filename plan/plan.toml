@@ -36559,3 +36559,25 @@ files = ["crates/kapel/src/rollbackjob.rs", "crates/kapel-wire/src/centercase.rs
 size = 70
 check = "cargo test -p kapel rollbackjob"
 what = """R-079, R-041. In crates/kapel/src/rollbackjob.rs settle_rollback: when the rolled-back unit is itself a fix (its id is the data.fix of an earlier fix_unit_needed of the project, or that id plus a dash is a prefix of it), record unit_rolled_back as today but NOT fix_unit_needed, so no automatic fix of a fix is planned and the rolled_back case of crates/kapel-wire/src/centercase.rs opens for the center (a rolled-back unit without a later fix_unit_needed is a case). A first rollback of a plain unit still records fix_unit_needed. Tests, first red: after the first revert the fix is planned; after a revert of that fix no fix_unit_needed is recorded and centercase gives a rolled_back case for the fix unit."""
+
+# ---------- units added by a sub-center for item P-094: SC-161: gate notifications are never withdrawn (planner message, decision Planning pass 8 item 1)
+
+[[unit]]
+id = "U-3310"
+item = "P-094"
+title = "A unit's gate notifications are withdrawn once its gate passes, or it is merged or dropped"
+deps = ["U-3270"]
+files = ["crates/kapel/src/gatenotice.rs", "crates/kapel/src/feed.rs"]
+size = 90
+check = "cargo test -p kapel gatenotice"
+what = """Add a function in gatenotice.rs (for example withdraw_cleared(core, project)): every waiting owner item whose id starts with gate/<project>/<unit>/ (unit is not skeleton) is withdrawn with kapel_wire::inbox::record_withdrawal (reason: the gate of the unit passed, or the unit is merged, or the unit is dropped) when, after the item was added, the unit has a green gate_result or its status is done or dropped. Call it each turn from feed.rs right after self.findings.record, the way drive.rs withdraw_plan_notices works. A withdrawn id is not raised again by raise; a new failure has a new id. Test first (must fail before): a red notice of one unit, then a green gate_result of it, leaves no waiting gate item of it; a red notice of another unit with no later green stays waiting."""
+
+[[unit]]
+id = "U-3311"
+item = "P-094"
+title = "The Skeleton step's gate notifications are withdrawn once the step is done"
+deps = ["U-3310"]
+files = ["crates/kapel/src/gatenotice.rs"]
+size = 40
+check = "cargo test -p kapel gatenotice"
+what = """The same withdrawal function also withdraws waiting gate/<project>/skeleton/ owner items once project_step_done with the skeleton step is recorded for the project. Test first."""
