@@ -36961,3 +36961,15 @@ files = ["crates/kapel-wire/src/fixplan.rs"]
 size = 10
 check = "cargo test -p kapel-wire fixplan"
 what = """In kapel-wire fixplan.rs (line 47) the fix text ends with 'The fix must keep these steps green.'; extend it so the executor is told to run the named red steps first and read their output before changing code (full-run results keep exit codes only, no output). Update the test at fixplan.rs line 164 to expect the new text; it fails before the fix."""
+
+# ---------- units added by a sub-center for item P-057: main is red on Windows: the cache test finds a rejected transition because serve records a session_dropped for a sub-center whose turn already finished (a terminal state)
+
+[[unit]]
+id = "U-3346"
+item = "P-057"
+title = "serve ends only a sub-center that is not yet finished, so the registry sees no rejected transition"
+deps = []
+files = ["crates/kapel/src/subdesk.rs"]
+size = 50
+check = "cargo test -p kapel --lib subdesk"
+what = """In stop_ended (crates/kapel/src/subdesk.rs), when the registry state of the closed sub-center is already terminal (finished, error or dropped), record no end event (a session_dropped on a terminal state is a rejected transition and shows as an anomaly); still close it and mark it finished in the set. Working keeps session_result, a waiting or unstarted one keeps its current event. The existing end of a center session in centerdesk does the same check. Add a test in the subdesk tests: a sub-center whose result is already recorded is closed and the registry anomalies stay empty."""
