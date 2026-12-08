@@ -89,6 +89,10 @@ if [ -n "$(find . -name setup.py -type f -not -path '*/target/*' -not -path '*/.
   [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse-dependencies" >>"$KAPEL_TOOL_REPORT"
   exit 69
 fi
+unread_result() {
+  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse-dependencies" >>"$KAPEL_TOOL_REPORT"
+  exit 69
+}
 if [ -z "$(find . \( -name Cargo.lock -o -name uv.lock -o -name package-lock.json -o -name 'requirements*.txt' \) -type f -not -path '*/target/*' -not -path '*/.git/*')" ]; then
   manifests=0
   unchecked=''
@@ -100,8 +104,7 @@ if [ -z "$(find . \( -name Cargo.lock -o -name uv.lock -o -name package-lock.jso
   unchecked=$(printf '%s' "$unchecked" | sed '/^$/d' | sort -u | paste -sd ' ' -)
   if [ -n "$unchecked" ]; then
     echo "note: 0 packages checked: no lock file prepared, unchecked: $unchecked"
-    [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse-dependencies" >>"$KAPEL_TOOL_REPORT"
-    exit 69
+    unread_result
   else
     echo "note: 0 packages checked: no third-party dependency in $manifests manifest(s)"
   fi
@@ -121,10 +124,6 @@ while IFS= read -r -d '' file; do
   echo "note: $file has no list of node_modules entries, its packages were not checked"
   unread=1
 done < <(find . -name package-lock.json -type f -not -path '*/target/*' -not -path '*/.git/*' -print0 | sort -z)
-unread_result() {
-  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse-dependencies" >>"$KAPEL_TOOL_REPORT"
-  exit 69
-}
 if [ -z "$list" ]; then
   while IFS= read -r -d '' file; do
     [ -f "$file" ] || continue
