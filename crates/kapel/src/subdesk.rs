@@ -318,7 +318,9 @@ mod tests {
         };
         let (to, who) = (UnitStatus::Dropped, Role::Center);
         kapel_wire::status::record_move_in(&mut core, "demo", "U-1", to, who, &proof).map_err(|e| format!("{e:?}"))?;
-        turn_until(&mut core, &mut driver, |core| !reports(core).is_empty());
+        for _ in 0..3 {
+            driver.turn(&mut core);
+        }
         let registry = registry_of(&core);
         assert_eq!(registry.get(&first).and_then(|e| e.state), Some(SessionState::Finished));
         assert_eq!(count(&core, "session_dropped"), 0);
