@@ -36603,3 +36603,15 @@ files = ["crates/kapel/src/remotelaunch.rs", "crates/kapel/src/remoteharness.rs"
 size = 90
 check = "cargo test -p kapel remotelaunch"
 what = """R-077, R-057. The Linux branch of launch_remote calls the session-folder install of the previous unit, and linux_launch_keyed puts the environment words as exports before `exec claude`, values quoted with quote_sh. A failed install does not stop the session: it starts as today and the reason goes to the core's error output (as U-3161 does locally). Test with the stand-in ssh: the launch script holds the venv PATH and VIRTUAL_ENV. Windows devices are not part of this unit."""
+
+# ---------- units added by a sub-center for item P-095: SC-156: center added from planning pass 9 (2): give-out refuses a check the core cannot start
+
+[[unit]]
+id = "U-3314"
+item = "P-095"
+title = "Give-out refuses a check the core cannot start"
+deps = []
+files = ["crates/kapel-plan/src/giveout.rs", "crates/kapel-wire/src/giveout.rs"]
+size = 50
+check = "cargo test -p kapel-wire giveout"
+what = """Give-out refuses a unit whose check the core cannot start, with the fixed condition `check` and the reason from the startable test of checkcmd; the give_out_refused case then takes it to the center. Today giveout.rs only tests that the check is not blank, so a plan edited after the Plan step can give out a prose check or a command the device lacks, and the unit check is red every round until the counter reaches the center. Write a test that fails before the change."""
