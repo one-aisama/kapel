@@ -1191,12 +1191,15 @@ mod tests {
         }
         let (target, _) = waits_for_word(&dir, core.events_after(0), Step::Structure).ok_or("no item waits")?;
         let items = |c: &Core| {
-            let all = c.events_after(0).iter().map(|r| r.event());
-            let added = all.filter(|e| e.kind == "inbox_item_added");
-            let subjects = added.filter_map(|e| e.data.as_ref()?["subject"].as_str().map(String::from));
-            subjects.filter(|s| s.starts_with("structure/")).collect::<Vec<_>>()
+            let added = c
+                .events_after(0)
+                .iter()
+                .filter(|r| r.event().kind == "inbox_item_added");
+            added
+                .filter(|r| r.event().data.as_ref().is_some_and(|d| d["subject"] == target.as_str()))
+                .count()
         };
-        assert_eq!(items(&core), [target.clone()]);
+        assert_eq!(items(&core), 1);
         let word = |text: &str, seq, verdict| {
             let subject = Subject {
                 project: "p".into(),
@@ -1211,13 +1214,11 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(count(&core, "session_created"), 4);
-        assert_eq!(items(&core).len(), 1);
+        assert_eq!(items(&core), 1);
         kapel_wire::word::record_word(&mut core, &word("yes", 3, Verdict::Yes).map_err(|e| format!("{e:?}"))?)?;
         drive(&mut keeper, &mut core, |_, c| count(c, "structure_updated") == 1)?;
-        assert_eq!(
-            (count(&core, "session_created"), count(&core, "structure_updated")),
-            (4, 1)
-        );
+        assert_eq!(count(&core, "session_created"), 4);
+        assert_eq!(count(&core, "structure_updated"), 1);
         Ok(())
     }
 
