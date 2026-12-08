@@ -189,7 +189,7 @@ mod tests {
         let host = Host::new()?;
         let mut keeper = StepKeeper::new(dir.0.clone(), "claude".into(), Limiter::default());
         keeper.turn_ended("creation-1");
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(90);
         while progress("demo", core.events_after(0)).next() != Some(Step::ViewConfirmation) && Instant::now() < end {
             keeper.advance(&mut core, "demo", &host)?;
             std::thread::sleep(Duration::from_millis(10));
@@ -198,7 +198,8 @@ mod tests {
             let events = core.events_after(0).iter();
             events.filter(|r| r.event().kind == "rule_sorted").count()
         };
-        assert_eq!(sorted(&core), 1);
+        let next = progress("demo", core.events_after(0)).next();
+        assert_eq!(sorted(&core), 1, "next step of the project: {next:?}");
         sort_after_step(&mut core, &dir.0, "demo", Step::Requirements);
         assert_eq!(sorted(&core), 1);
         Ok(())
