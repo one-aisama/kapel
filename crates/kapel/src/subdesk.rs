@@ -159,7 +159,7 @@ mod tests {
     use kapel_metrics::settings::Settings;
     use kapel_model::{Role, UnitStatus};
     use kapel_plan::MoveProof;
-    use kapel_sessions::{SessionState, created_event};
+    use kapel_sessions::SessionState;
     use kapel_wire::session::registry_of;
     use kapel_wire::settingslog::change_setting;
     use serde_json::json;
@@ -303,26 +303,24 @@ mod tests {
     }
 
     #[test]
-    fn a_subcenter_whose_result_is_recorded_is_closed_without_a_second_end() -> R {
+    fn a_subcenter_listed_twice_is_closed_and_ended_once() -> R {
         let (_dir, mut core, mut driver) = desk("subdesk-done", STARTED)?;
         turn_until(&mut core, &mut driver, |core| count(core, "session_init") >= 2);
         let first = owners(&core, "P-1").swap_remove(0);
-        let entry = registry_of(&core).get(&first).ok_or("not registered")?.clone();
-        let mut result = created_event(&entry.record, "demo");
-        result.kind = "session_result".into();
-        result.data = json!({"session": first, "is_error": false});
-        core.record(result.into_event(0))?;
-        let proof = MoveProof {
-            merged: false,
-            full_run_green: false,
-        };
-        let (to, who) = (UnitStatus::Dropped, Role::Center);
-        kapel_wire::status::record_move_in(&mut core, "demo", "U-1", to, who, &proof).map_err(|e| format!("{e:?}"))?;
-        for _ in 0..3 {
-            driver.turn(&mut core);
-        }
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let scope = events
+            .filter(|e| e.kind == "subcenter_scope")
+            .find(|e| e.data.as_ref().is_some_and(|d| d["owner"] == json!(first)));
+        let scope = scope.ok_or("no scope")?.clone();
+        core.record(scope)?;
+        let host = crate::host::Host::new()?;
+        let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
+        let mut finished = std::collections::HashSet::new();
+        let reading = kapel_plan::UsageReading { percent: 99 };
+        super::stop_ended(&mut core, "demo", &plan, &host, reading, &mut finished)?;
         let registry = registry_of(&core);
         assert_eq!(registry.get(&first).and_then(|e| e.state), Some(SessionState::Finished));
+        assert!(finished.contains(&first));
         assert_eq!(count(&core, "session_dropped"), 0);
         assert!(registry.anomalies().is_empty());
         Ok(())
