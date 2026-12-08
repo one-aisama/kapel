@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use kapel_device::sshrun;
@@ -39,13 +40,18 @@ fn ask(remote: &RemoteRepo, script: &str) -> Option<i32> {
 /// The lists of the dependencies of `folder` (outside the sandbox, no project code run): the
 /// variables that name those had, `KAPEL_REGISTRY_LIST_KEPT` for a registry list kept at most
 /// 7 days. A list not had leaves its variable unset, so its check has no result.
-pub fn make_lists(remote: &RemoteRepo, folder: &str) -> Vec<(String, String)> {
+pub fn make_lists(remote: &RemoteRepo, folder: &str, cancel: &AtomicBool) -> Vec<(String, String)> {
     let host = Host::from_env();
     let fetch = curl_fetch(&host, Instant::now() + Duration::from_secs(300));
-    make_with(remote, folder, &fetch)
+    make_with(remote, folder, cancel, &fetch)
 }
 
-fn make_with(remote: &RemoteRepo, folder: &str, fetch: &dyn Fn(Request) -> Option<String>) -> Vec<(String, String)> {
+fn make_with(
+    remote: &RemoteRepo,
+    folder: &str,
+    cancel: &AtomicBool,
+    fetch: &dyn Fn(Request) -> Option<String>,
+) -> Vec<(String, String)> {
     let store = lists_dir(remote);
     // Each gate gets its own copy, so gates at the same time never read each other's lists.
     let (id, thread) = (std::process::id(), std::thread::current().id());
@@ -54,9 +60,16 @@ fn make_with(remote: &RemoteRepo, folder: &str, fetch: &dyn Fn(Request) -> Optio
         return Vec::new();
     }
     let work = std::env::temp_dir().join(format!("kapel-remotelists-{id}-{thread:?}"));
-    let out = work.join("out");
-    let ready = fs::create_dir_all(&out).is_ok() && pull_tree(remote, folder, &work).is_ok();
-    let lists = ready.then(|| fetch_lists(&work, &out, fetch));
+    // The untrusted tree is unpacked beside the output folder, where the unpack never reaches.
+    let (tree, out) = (work.join("tree"), work.join("out"));
+    drop(fs::remove_dir_all(&work));
+    let ready = fs::create_dir_all(&out).is_ok() && fs::create_dir_all(&tree).is_ok();
+    let ready = ready && pull_tree(remote, folder, &tree).is_ok();
+    let lists = ready.then(|| {
+        fetch_lists(&tree, &out, &|request| {
+            (!cancel.load(Ordering::Relaxed)).then(|| fetch(request)).flatten()
+        })
+    });
     let read = |path: Option<PathBuf>| path.and_then(|path| fs::read(path).ok());
     let got = lists.map(|lists| [read(lists.advisory), read(lists.registry)]);
     drop(fs::remove_dir_all(&work));
@@ -123,7 +136,7 @@ mod tests {
     fn the_lists_are_made_on_the_device_and_named() {
         let dir = temp("lists-made");
         let remote = device(&dir);
-        let vars = make_with(&remote, &folder(&dir), &reply);
+        let vars = make_with(&remote, &folder(&dir), &AtomicBool::new(false), &reply);
         let names: Vec<&str> = vars.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["KAPEL_ADVISORY_LIST", "KAPEL_REGISTRY_LIST"], "{vars:?}");
         for (_, path) in &vars {
@@ -139,9 +152,9 @@ mod tests {
     fn a_failed_fetch_uses_a_kept_list_and_none_leaves_the_variables_unset() {
         let dir = temp("lists-kept");
         let (remote, folder) = (device(&dir), folder(&dir));
-        assert_eq!(make_with(&remote, &folder, &|_| None), []);
+        assert_eq!(make_with(&remote, &folder, &AtomicBool::new(false), &|_| None), []);
         fs::write(lists_dir(&remote) + "/registry.txt", "serde|1.0.0|60\n").unwrap_or_default();
-        let vars = make_with(&remote, &folder, &|_| None);
+        let vars = make_with(&remote, &folder, &AtomicBool::new(false), &|_| None);
         let kept = [("KAPEL_REGISTRY_LIST_KEPT".to_owned(), "1".to_owned())];
         assert_eq!(vars[1..], kept, "{vars:?}");
         fs::remove_dir_all(&dir).unwrap_or_default();

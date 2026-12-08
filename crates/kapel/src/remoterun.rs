@@ -140,10 +140,10 @@ pub fn remote_gate(remote: &RemoteRepo, folder: &str, steps: &[(Step, bool)], ca
         return gate;
     }
     // Made outside the sandbox with the network, after the prepare, before any step.
-    let lists = if windows {
+    let lists = if windows || cancel.load(Ordering::Relaxed) {
         Vec::new()
     } else {
-        make_lists(remote, folder)
+        make_lists(remote, folder, cancel)
     };
     for (result, (step, marked)) in gate.steps.iter_mut().zip(steps) {
         if cancel.load(Ordering::Relaxed) {
