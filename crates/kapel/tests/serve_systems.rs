@@ -47,7 +47,7 @@ powershell*program:*) name=${last#*program:}; name=${name%%=*}; echo "program:$n
 'set '*'&& git '*) LC_ALL=C exec sh -c "git ${last##*&& git }";;
 'cd /d '*) folder=${last#*\"}; run=${last#*/c \"}; cd "${folder%%\"*}" || exit 255
     [ -e "$0.red" ] && rm b.txt
-    exec sh -c "${run%\"}";;
+    run=${run% 2>&1}; exec sh -c "${run%\"}";;
 powershell*'::Create('*) file=${last#*"Create('"}; cat > "${file%%\'*}";;
 powershell*Remove-Item*) file=${last#*"-LiteralPath '"}; rm -f "${file%%\'*}";;
 'rmdir '*) ;;

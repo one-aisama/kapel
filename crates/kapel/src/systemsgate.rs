@@ -16,6 +16,7 @@ use kapel_runs::local::Step;
 use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 
 use crate::gatejob::{gate_steps, with_system_checks};
+use crate::gatejudge::KnownJudge;
 use crate::remoteclone::{RemoteRepo, core_git, create, plain_name};
 use crate::remoterun::remote_gate;
 
@@ -58,19 +59,19 @@ pub fn spawn_system_gate(
     commit: String,
     steps: Vec<(Step, bool)>,
 ) -> JoinHandle<Gate> {
-    std::thread::spawn(move || system_gate(&remote, &repo, &unit, &commit, &steps, &AtomicBool::default()).0)
+    std::thread::spawn(move || system_gate(&remote, &repo, &unit, &commit, &steps, (&AtomicBool::default(), None)).0)
 }
 
 /// Runs [`remote_gate`] on a new folder of the device at exactly `commit`, never the folder of the
 /// executor, and removes it again. No steps, or a folder that cannot be made, give no result.
-/// `cancel` stops the gate between steps, as in [`remote_gate`]; the names of missing tools come with it.
+/// `cancel` stops the gate between steps and `judge` judges them, as in [`remote_gate`]; the names of missing tools come with it.
 pub(crate) fn system_gate(
     remote: &RemoteRepo,
     repo: &Path,
     unit: &str,
     commit: &str,
     steps: &[(Step, bool)],
-    cancel: &AtomicBool,
+    (cancel, judge): (&AtomicBool, Option<&KnownJudge>),
 ) -> (Gate, Vec<String>) {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let planned = || {
@@ -85,7 +86,7 @@ pub(crate) fn system_gate(
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
     let name = format!("gate-{unit}-{}-{number}", std::process::id());
     let result = match create(remote, repo, &name, commit) {
-        Ok(()) => remote_gate(remote, &remote.folder(&name), steps, cancel),
+        Ok(()) => remote_gate(remote, &remote.folder(&name), steps, cancel, judge),
         Err(error) => {
             eprintln!("kapel: no gate for unit {unit:?}: {error}");
             planned()

@@ -11,11 +11,13 @@ use kapel_project::localproject::launcher_unfit;
 use kapel_runs::local::Step;
 use kapel_runs::toolmiss::{REPORT_VAR, TOOL_MISSING_EXIT, read_report};
 
+use crate::gatejudge::KnownJudge;
 use crate::remoteclone::RemoteRepo;
 use crate::remotedeps::script;
 use crate::remotelists::{drop_lists, gate_dir, make_lists};
 use crate::remotesandbox::{list_words, sandbox_words};
 use crate::remotetools::{self, BANDIT_DIR, DONE, ESLINT_DIR};
+use crate::stepoutput::JUDGED_BYTES;
 
 /// How long the home question and the probe may take.
 const SHORT_SECS: u64 = 120;
@@ -90,17 +92,31 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str, lists: &[(String, Strin
 /// Exit code of one step run in `folder` on the device; `None` is no result (R-064). A heavy step
 /// goes through the limiter of the device; the connection is cut a little after the step's limit.
 pub fn run_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i32> {
-    run_step_noting(remote, folder, step, &[], &mut None)
+    run_step_noting(remote, folder, step, &[], (&mut None, &mut String::new()))
+}
+
+/// The last megabyte of both streams of a step, with a partial first line dropped (R-112).
+fn captured(done: &SshOutput) -> String {
+    let mut bytes = done.stdout.clone();
+    bytes.extend_from_slice(b"\n");
+    bytes.extend_from_slice(done.stderr.as_bytes());
+    let cut = bytes.len().saturating_sub(JUDGED_BYTES as usize);
+    let mut text = String::from_utf8_lossy(&bytes[cut..]).into_owned();
+    if cut > 0 && bytes[cut - 1] != b'\n' {
+        let whole = text.find('\n').map_or(text.len(), |end| end + 1);
+        text.drain(..whole);
+    }
+    text
 }
 
 /// [`run_step`], and `missing` is `Some` with the tool names of the report file of the step when
-/// it ended with the missing-tool code (R-064).
+/// it ended with the missing-tool code (R-064); `text` gets the output of the step.
 fn run_step_noting(
     remote: &RemoteRepo,
     folder: &str,
     step: &Step,
     lists: &[(String, String)],
-    missing: &mut Option<Vec<String>>,
+    (missing, text): (&mut Option<Vec<String>>, &mut String),
 ) -> Option<i32> {
     if step.timeout_secs == 0 {
         return None;
@@ -119,15 +135,15 @@ fn run_step_noting(
         remote.device.root, remote.project
     ));
     let script = format!(
-        "rm -f {report}; cd {} && {words}timeout -k 5 {} {wrap} bash -c {}",
+        "exec 2>&1; rm -f {report}; cd {} && {words}timeout -k 5 {} {wrap} bash -c {}",
         quote_sh(folder),
         step.timeout_secs,
         quote_sh(&format!("export {REPORT_VAR}={report}; set -o pipefail; {}", step.run))
     );
     let limit = Duration::from_secs(step.timeout_secs.saturating_add(SHORT_SECS));
-    let code = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit)
-        .ok()?
-        .code;
+    let done = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit).ok()?;
+    *text = captured(&done);
+    let code = done.code;
     let busy = !limiter.is_empty() && code == remote.device.busy_code;
     *missing = (!busy && code == TOOL_MISSING_EXIT).then(|| read_back(remote, &report));
     // 124 is a timeout, 128+N a signal, 255 a lost connection.
@@ -177,7 +193,7 @@ fn prepare(remote: &RemoteRepo, folder: &str) -> bool {
 }
 
 /// Exit code of one step on a Windows device, which has no sandbox; `None` is no result.
-fn run_windows_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i32> {
+fn run_windows_step(remote: &RemoteRepo, folder: &str, step: &Step, text: &mut String) -> Option<i32> {
     let bad = |text: &str| launcher_unfit(text).is_some();
     if step.timeout_secs == 0 || bad(&step.run) || bad(folder) {
         return None;
@@ -188,15 +204,11 @@ fn run_windows_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i3
         &[]
     };
     let words: String = limiter.iter().map(|word| format!("{word} ")).collect();
-    let command = format!("cd /d \"{folder}\" && {words}cmd /d /s /c \"{}\"", step.run);
-    let code = sshrun::run(
-        &remote.device.target,
-        &command,
-        b"",
-        Duration::from_secs(step.timeout_secs),
-    )
-    .ok()?
-    .code;
+    let command = format!("cd /d \"{folder}\" && {words}cmd /d /s /c \"{}\" 2>&1", step.run);
+    let limit = Duration::from_secs(step.timeout_secs);
+    let done = sshrun::run(&remote.device.target, &command, b"", limit).ok()?;
+    *text = captured(&done);
+    let code = done.code;
     let busy = !limiter.is_empty() && code == remote.device.busy_code;
     (!busy).then_some(code)
 }
@@ -225,12 +237,15 @@ fn windows_no_result(remote: &RemoteRepo, folder: &str) -> Option<&'static str> 
 /// the first step that is not green. On Linux a cargo project is prepared first; on Windows a
 /// step without the mark has no result (R-064, R-133). Once `cancel` is set nothing further
 /// starts, neither the prepare nor a step, and the rest has no result (R-055). The second part
-/// is the sorted names of the tools that steps reported missing.
-pub fn remote_gate(
+/// is the sorted names of the tools that steps reported missing. With `judge`, the output of each
+/// step is judged: red judged green counts as exit 0 and the gate goes on, exit 0 judged red is
+/// red; the notes go to standard error (R-112).
+pub(crate) fn remote_gate(
     remote: &RemoteRepo,
     folder: &str,
     steps: &[(Step, bool)],
     cancel: &AtomicBool,
+    judge: Option<&KnownJudge>,
 ) -> (Gate, Vec<String>) {
     let mut gate = Gate::planned(steps.iter().map(|(step, _)| step.name.as_str()));
     let windows = remote.os == Os::Windows;
@@ -253,12 +268,20 @@ pub fn remote_gate(
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let mut missing = None;
+        let (mut missing, mut text) = (None, String::new());
         result.exit = match (windows, marked) {
-            (false, _) => run_step_noting(remote, folder, step, &lists, &mut missing),
-            (true, true) => run_windows_step(remote, folder, step),
+            (false, _) => run_step_noting(remote, folder, step, &lists, (&mut missing, &mut text)),
+            (true, true) => run_windows_step(remote, folder, step, &mut text),
             (true, false) => None,
         };
+        if let Some((green, _, note)) = judge.and_then(|by| by.judge(&step.name, result.exit, &text)) {
+            eprintln!("kapel: {note}");
+            match (green, result.exit) {
+                (true, Some(code)) if code != 0 => result.exit = Some(0),
+                (false, Some(0)) => result.exit = Some(1),
+                _ => {}
+            }
+        }
         let reported = missing.is_some();
         tools.extend(missing.unwrap_or_default());
         if outcome_of(result.exit) != RunOutcome::Green && !reported {
@@ -405,7 +428,7 @@ pub(crate) mod tests {
         let remote = remote(&dir, "/home/u", &probe);
         assert_eq!(run_step(&remote, folder, &step(false, 60)), None);
         let steps = [(step(false, 60), false), (step(false, 60), false)];
-        let (gate, _) = remote_gate(&remote, folder, &steps, &AtomicBool::default());
+        let (gate, _) = remote_gate(&remote, folder, &steps, &AtomicBool::default(), None);
         assert_eq!(gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>(), [None, None]);
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
         assert_eq!(log.lines().filter(|line| line.contains("echo it")).count(), 3, "{log}");
@@ -471,6 +494,7 @@ pub(crate) mod tests {
             "C:/w/U-1",
             &[(step(false, 60), false), (step(false, 60), true)],
             &AtomicBool::default(),
+            None,
         );
         assert_eq!(gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>(), [None, None]);
         let log = std::fs::read_to_string(dir.join("log")).unwrap_or_default();
@@ -485,7 +509,7 @@ pub(crate) mod tests {
         let mut remote = remote(&dir, "/home/u", probe);
         remote.os = Os::Windows;
         let steps = [(step(false, 60), true)];
-        let (gate, _) = remote_gate(&remote, "C:/w/U-1", &steps, &AtomicBool::default());
+        let (gate, _) = remote_gate(&remote, "C:/w/U-1", &steps, &AtomicBool::default(), None);
         assert_eq!(gate.outcome(), RunOutcome::NoResult);
         assert_eq!(
             windows_no_result(&remote, "C:/w/U-1"),
@@ -503,7 +527,7 @@ pub(crate) mod tests {
         remote.os = Os::Windows;
         let marked = [(step(false, 60), true)];
         assert_eq!(
-            remote_gate(&remote, "C:/w/U-1", &marked, &AtomicBool::default())
+            remote_gate(&remote, "C:/w/U-1", &marked, &AtomicBool::default(), None)
                 .0
                 .outcome(),
             RunOutcome::Green
@@ -516,7 +540,7 @@ pub(crate) mod tests {
         let mut red = ending(&dir, 1);
         red.os = Os::Windows;
         assert_eq!(
-            remote_gate(&red, "C:/w/U-1", &marked, &AtomicBool::default())
+            remote_gate(&red, "C:/w/U-1", &marked, &AtomicBool::default(), None)
                 .0
                 .outcome(),
             RunOutcome::Red
@@ -526,7 +550,7 @@ pub(crate) mod tests {
             ..step(false, 60)
         };
         assert_eq!(
-            remote_gate(&remote, "C:/w/U-1", &[(quoted, true)], &AtomicBool::default())
+            remote_gate(&remote, "C:/w/U-1", &[(quoted, true)], &AtomicBool::default(), None)
                 .0
                 .steps[0]
                 .exit,
@@ -539,7 +563,13 @@ pub(crate) mod tests {
     fn a_cancelled_gate_sends_neither_the_prepare_nor_a_step() {
         let dir = temp("cancelled");
         let steps = [(step(false, 60), false), (step(false, 60), false)];
-        let (gate, _) = remote_gate(&ending(&dir, 0), "/srv/root/proj-a/U-1", &steps, &AtomicBool::new(true));
+        let (gate, _) = remote_gate(
+            &ending(&dir, 0),
+            "/srv/root/proj-a/U-1",
+            &steps,
+            &AtomicBool::new(true),
+            None,
+        );
         assert_eq!(gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>(), [None, None]);
         assert!(!dir.join("log").exists());
         std::fs::remove_dir_all(&dir).unwrap();
@@ -555,6 +585,7 @@ pub(crate) mod tests {
             "/srv/root/proj-a/U-1",
             &[(step(false, 60), false)],
             &AtomicBool::default(),
+            None,
         );
         assert_eq!(gate.0.outcome(), RunOutcome::NoResult);
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
@@ -590,6 +621,7 @@ pub(crate) mod tests {
             folder,
             &steps,
             &AtomicBool::default(),
+            None,
         );
         assert_eq!(
             (gate.outcome(), tools),
@@ -606,6 +638,7 @@ pub(crate) mod tests {
             folder,
             &steps,
             &AtomicBool::default(),
+            None,
         );
         assert!(none.is_empty(), "{none:?}");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -625,6 +658,7 @@ pub(crate) mod tests {
             "/srv/root/proj-a/U-1",
             &steps,
             &AtomicBool::default(),
+            None,
         );
         assert!(none.is_empty(), "{none:?}");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -640,6 +674,7 @@ pub(crate) mod tests {
             "/srv/root/proj-a/U-1",
             &steps,
             &AtomicBool::default(),
+            None,
         );
         assert_eq!(gate.outcome(), RunOutcome::NoResult);
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
@@ -682,6 +717,78 @@ pub(crate) mod tests {
         std::fs::set_permissions(bin.join("cargo"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let probe = format!("PATH='{}':$PATH; exec sh -c \"$last\"", bin.display());
         assert!(!prepare(&remote(&dir, "/home/u", &probe), folder.to_str().unwrap()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The gate of two steps whose first one prints `out` on stdout, `err` on stderr and ends with
+    /// `code`, judged with the known red `a`; the exits of the steps and the log.
+    fn judged(dir: &Path, os: Os, (out, err, code): (&str, &str, i32)) -> (Vec<Option<i32>>, String) {
+        let probe = format!("case \"$last\" in *mkdir*) exit 0;; esac; echo '{out}'; echo '{err}' >&2; exit {code}");
+        let mut remote = remote(dir, "/home/u", &probe);
+        remote.os = os;
+        let judge = KnownJudge {
+            known: Some(kapel_gate::knownred::KnownRed::from_names(&["a".to_owned()])),
+            ..KnownJudge::default()
+        };
+        let steps = [(step(false, 60), true), (step(false, 60), true)];
+        let (gate, _) = remote_gate(&remote, "/srv/x", &steps, &AtomicBool::default(), Some(&judge));
+        let log = std::fs::read_to_string(dir.join("log")).unwrap_or_default();
+        (gate.steps.iter().map(|s| s.exit).collect(), log)
+    }
+
+    #[test]
+    fn a_red_step_judged_green_goes_on_and_exit_0_judged_red_is_red() {
+        for os in [Os::Linux, Os::Windows] {
+            let dir = temp("judged");
+            let (exits, log) = judged(&dir, os, ("test-outcome: a | fail", "", 1));
+            assert_eq!(exits[0], Some(0), "{os:?}");
+            assert!(
+                log.lines().filter(|line| line.contains("echo it")).count() >= 2,
+                "{log}"
+            );
+            std::fs::remove_dir_all(&dir).unwrap();
+            // The new failure is told on stderr only, and the step exits 0.
+            let dir = temp("judged-red");
+            let (exits, _) = judged(&dir, os, ("", "test-outcome: b | fail", 0));
+            assert_eq!(exits[0], Some(1), "{os:?}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_output_is_the_last_megabyte_without_a_partial_first_line() {
+        // `2 * filler + 13` bytes in all: the cut is 3 (on a line boundary) or 5 (inside a line).
+        for (filler, first) in [
+            (JUDGED_BYTES as usize / 2 - 5, "bbbbb\ny\n"),
+            (JUDGED_BYTES as usize / 2 - 4, "y\n"),
+        ] {
+            let done = SshOutput {
+                code: 0,
+                stdout: format!("aa\nbbbbb\n{}end", "y\n".repeat(filler)).into_bytes(),
+                stderr: String::new(),
+            };
+            let text = captured(&done);
+            assert!(text.starts_with(first) && text.ends_with("end\n"), "{}", &text[..12]);
+            assert!(text.len() <= JUDGED_BYTES as usize);
+        }
+    }
+
+    #[test]
+    fn a_windows_step_sends_stderr_into_stdout_so_a_long_one_is_kept() {
+        let dir = temp("winerr");
+        let long = "head -c 2500 /dev/zero | tr '\\0' x; echo";
+        let probe = format!(
+            "case \"$last\" in *mkdir*) exit 0;; *'2>&1'*) exec 2>&1;; esac; echo 'test-outcome: b | fail' >&2; {long} >&2; echo 'test-outcome: a | fail' >&2; exit 1"
+        );
+        let mut remote = remote(&dir, "/home/u", &probe);
+        remote.os = Os::Windows;
+        let judge = KnownJudge {
+            known: Some(kapel_gate::knownred::KnownRed::from_names(&["a".to_owned()])),
+            ..KnownJudge::default()
+        };
+        let steps = [(step(false, 60), true)];
+        let (gate, _) = remote_gate(&remote, "/srv/x", &steps, &AtomicBool::default(), Some(&judge));
+        assert_eq!(gate.steps[0].exit, Some(1));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
