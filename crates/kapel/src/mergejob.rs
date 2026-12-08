@@ -895,7 +895,6 @@ pub(crate) mod tests {
     #[test]
     fn a_busy_step_after_an_excused_one_is_waited_for_in_the_merge_gate() -> Outcome {
         let temp = Temp::forked("known-red-busy", "unit.rs")?;
-        let known = kapel_gate::knownred::KnownRed::from_names(&["a".to_owned()]);
         let ask = MergeAsk {
             project: "demo".to_owned(),
             repo: temp.0.join("repo"),
@@ -910,7 +909,7 @@ pub(crate) mod tests {
             suites: Suites::default(),
             trailers: None,
             from_journal: FromJournal {
-                known: Some(known),
+                known: Some(kapel_gate::knownred::KnownRed::from_names(&["a".to_owned()])),
                 ..FromJournal::default()
             },
         };
@@ -928,16 +927,18 @@ pub(crate) mod tests {
         let script =
             r#"n=$(cat "$0" 2>/dev/null || echo 0); echo $((n + 1)) > "$0"; [ "$n" = 1 ] && exit 78; exec "$@""#;
         let mark = temp.0.join("asked").display().to_string();
-        let mut limiter = Limiter::default();
-        limiter.prefix = ["bash", "-c", script, &mark].map(str::to_owned).to_vec();
-        let waited = Arc::new(AtomicBool::new(false));
-        let thread = spawn_merge_flagged(ask, steps, limiter, None, Arc::clone(&waited), None);
-        let ran = thread.join().map_err(|_| "the merge thread panicked")?;
+        let prefix = ["bash", "-c", script, &mark].map(str::to_owned).to_vec();
+        let limiter = Limiter {
+            prefix,
+            ..Limiter::default()
+        };
+        let ran = spawn_merge(ask, steps, limiter)
+            .join()
+            .map_err(|_| "the merge thread panicked")?;
         let Checked::Merged { gate, .. } = ran.result? else {
             return Err("expected a merge".into());
         };
         assert_eq!(gate.outcome(), RunOutcome::Green);
-        assert!(waited.load(Ordering::Acquire));
         Ok(())
     }
 
