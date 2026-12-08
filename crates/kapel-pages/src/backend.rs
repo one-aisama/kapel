@@ -448,6 +448,9 @@ impl<L: Live> Pages for Backend<L> {
                 let seq = live.connect_device(core, draft)?;
                 Ok(Done { seq: Some(seq) })
             }
+            Action::AdmitDevice { device, projects } => {
+                live.admit_device(core, device, projects).map(|()| Done { seq: None })
+            }
             Action::WithdrawDevice { device } => deviceactions::withdraw(core, &mut self.list, live, device),
             Action::ReconnectDevice { device } => deviceactions::reconnect(core, live, device, now_ms()),
             Action::SetDevicePlaces { device, places } => deviceactions::places(core, device, *places),
@@ -1720,6 +1723,50 @@ mod tests {
             assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
         }
         assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    /// A stand-in that keeps what `admit_device` is asked and refuses a device named `none`.
+    type Admitted = std::sync::Arc<std::sync::Mutex<Vec<(String, Vec<String>)>>>;
+
+    struct Admit(Admitted);
+
+    impl Live for Admit {
+        fn admit_device(&mut self, _core: &mut Core, device: &str, projects: &[String]) -> Result<(), Refusal> {
+            if device == "none" {
+                return Err(Refusal::Refused("unknown device".to_string()));
+            }
+            self.0
+                .lock()
+                .map_err(|e| Refusal::Refused(e.to_string()))?
+                .push((device.to_string(), projects.to_vec()));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn admit_device_reaches_the_hook_with_its_fields_and_a_refusal_comes_back() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-admit-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut backend = Backend::new(Admit(seen.clone()));
+        let admit = |device: &str| Action::AdmitDevice {
+            device: device.into(),
+            projects: vec!["p1".into(), "p2".into()],
+        };
+        let done = backend.act(&mut core, &admit("d1"));
+        assert!(done.is_ok_and(|done| done.seq.is_none()));
+        assert_eq!(
+            *seen.lock().map_err(|e| e.to_string())?,
+            [("d1".to_string(), vec!["p1".to_string(), "p2".to_string()])]
+        );
+        assert!(matches!(
+            backend.act(&mut core, &admit("none")),
+            Err(Refusal::Refused(_))
+        ));
+        let none = Backend::new(NoLive).act(&mut core, &admit("d1"));
+        assert!(matches!(none, Err(Refusal::Unavailable(_))), "{none:?}");
         Ok(())
     }
 }
