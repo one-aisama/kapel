@@ -36615,3 +36615,15 @@ files = ["crates/kapel-plan/src/giveout.rs", "crates/kapel-wire/src/giveout.rs"]
 size = 50
 check = "cargo test -p kapel-wire giveout"
 what = """Give-out refuses a unit whose check the core cannot start, with the fixed condition `check` and the reason from the startable test of checkcmd; the give_out_refused case then takes it to the center. Today giveout.rs only tests that the check is not blank, so a plan edited after the Plan step can give out a prose check or a command the device lacks, and the unit check is red every round until the counter reaches the center. Write a test that fails before the change."""
+
+# ---------- units added by a sub-center for item P-099: SC-157: Windows gate without dependencies gives no result (planning pass 10, point 2)
+
+[[unit]]
+id = "U-3315"
+item = "P-099"
+title = "A Windows gate of a project with declared dependencies has no result with the reason"
+deps = ["U-3313"]
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel/src/remoterun.rs"]
+size = 60
+check = "cargo test -p kapel-runs -p kapel"
+what = """R-110. Until a Windows prepare exists, a Windows gate step of a project with declared dependencies (a Python manifest or package.json) gives no result with the reason 'project dependencies are not installed on Windows', never red. Local gate: where local.rs prepares dependencies only on Linux; a remote Windows gate: remoterun.rs. A Windows prepare like the Linux one is later, not now. Write a test that fails before the fix."""
