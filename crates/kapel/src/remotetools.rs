@@ -104,11 +104,12 @@ mod tests {
 
     #[test]
     fn other_projects_get_nothing_and_setup_cfg_counts_as_python() {
-        let (log, marks) = recorded(&["README"], false);
-        assert_eq!((log.as_str(), marks), ("", vec![false, false]));
+        assert_eq!(recorded(&["README"], false), (String::new(), vec![false, false]));
         let (log, marks) = recorded(&["setup.cfg"], false);
-        assert!(log.contains("[venv]") && !log.contains("[ci]"), "{log}");
-        assert_eq!(marks, [true, false]);
+        assert!(
+            log.contains("[venv]") && !log.contains("[ci]") && marks == [true, false],
+            "{log}"
+        );
     }
 
     #[test]

@@ -603,7 +603,6 @@ mod tests {
         for part in [
             "'/srv/root/proj-a.tools/bandit-1.9.4' '/srv/root/proj-a.tools/bandit-1.9.4'",
             "'/srv/root/proj-a.tools/eslint-10.15.0' '/srv/root/proj-a.tools/eslint-10.15.0'",
-            "KAPEL_ESLINT",
             "KAPEL_ESLINT_CONFIG",
         ] {
             assert!(prefix.contains(part), "{part} {prefix}");
