@@ -36307,3 +36307,311 @@ files = ["templates/default-system/checks/static_analysis.sh", "crates/kapel/src
 size = 50
 check = "cargo test -p kapel-gate -p kapel"
 what = """R-112, R-145. static_analysis.sh strips the rule id of an eslint row, so the known finding is keyed by the whole message. Print it as 'finding: <file>:<line> | [<rule id>] <message>' (a row without a rule id, such as a parsing error, as today), and let knownfindings take a first word in square brackets as the rule, beside the existing form of uppercase letters and digits. Write the test first so that it fails without the change."""
+
+# ---------- units added by a sub-center for item P-093: SC-162: open notes of SC-149 (R-151, R-028, R-027)
+
+[[unit]]
+id = "U-3287"
+item = "P-093"
+title = "A composed unit carries a kind of change"
+deps = []
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerplan.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-151, R-014. Units composed by the center have no kind, so they count as fix. A part of a compose answer may name 'kind' (the words of ChangeKind); a unit composed without one gets the kind of the units of its plan item (when they differ, the strongest: breaking, then feature, then fix); none if the item has no unit with a kind. The center's answer format text names the field. A cut keeps its present behaviour. Write the test first so that it fails without the change."""
+
+[[unit]]
+id = "U-3288"
+item = "P-093"
+title = "The automatic re-baseline runs for a project on an ssh device"
+deps = []
+files = ["crates/kapel/src/viewrebase.rs", "crates/kapel/src/stepkeeper.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-028, R-046. stepkeeper skips ViewRebase when the project is on an ssh device. Run it there too. A committed edit of the requirements in the core repository works as locally. For a pending view change, first pull the folder of the creation session from its device over the device's connection (the mirror the step attempts use) and commit it as a step attempt does, inside the review thread; a pull that fails records nothing and is tried again; a turn end of the creation session allows another try. Write the test first so that it fails without the change."""
+
+[[unit]]
+id = "U-3289"
+item = "P-093"
+title = "The structure update after a new baseline gets a fresh review"
+deps = []
+files = ["crates/kapel/src/structurerun.rs", "crates/kapel/src/basereviewrounds.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-027, R-028. structurerun rerun records structure_updated without any review. Add in structurerun a reviewed form: the same fresh reviewer, owner acceptance by the hash of the structure file and round limit setting as the Structure step in wire_steps, giving the event on a pass and the reasons on a refusal, with the review session's journal events. Failed rounds are counted since the last passed Structure step or structure_updated event. The keeper is wired in the next unit; keep rerun working until then."""
+
+[[unit]]
+id = "U-3290"
+item = "P-093"
+title = "The keeper records a structure update only after its review"
+deps = ["U-3289", "U-3288"]
+files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/structurerun.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-027, R-028. keep_structure in stepkeeper uses the reviewed form of structurerun in a thread of its own (the keeper never blocks). A failed review is journaled as a structure review round and told to the creation session; the same file text is not reviewed twice; at the round limit the owner gets the same inbox item as for the Structure step and his yes accepts the file. Remove the unreviewed path. Write the test first so that it fails without the change."""
+
+# Item added by a sub-center for the center: SC-163: a device connected from the window gets runs: the owner chooses the projects of a device (R-061); a running core uses a newly connected or newly admitted device without a restart
+[[item]]
+id = "P-102"
+title = "A device connected from the window gets runs: admission of projects from the device page, no restart"
+parent = ["R-061", "R-060"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-102: SC-163: a device connected from the window gets runs: the owner chooses the projects of a device (R-061); a running core uses a newly connected or newly admitted device without a restart
+
+[[unit]]
+id = "U-3291"
+item = "P-102"
+title = "A shared list of the ssh devices of a running core"
+deps = []
+files = ["crates/kapel/src/devlist.rs", "crates/kapel/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel devlist"
+what = """New module devlist.rs in the kapel crate: DeviceList, a cloneable handle (Arc<Mutex<Vec<SshDevice>>>) with From<Vec<SshDevice>>, find(id) -> Option<SshDevice>, push(device) (replaces a device of the same id), set_projects(id, projects) -> bool, to_vec(). Clones see each other's changes. Test first: a clone sees a pushed device and changed projects. Add the module to lib.rs."""
+
+[[unit]]
+id = "U-3292"
+item = "P-102"
+title = "The sign-of-life probe finds a device connected after the start"
+deps = ["U-3291"]
+files = ["crates/kapel/src/devbeat.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/remoteserve.rs", "crates/kapel/src/fleet.rs", "crates/kapel/tests/device_retry.rs", "crates/kapel/tests/device_beat.rs", "crates/kapel/tests/serve_projects.rs", "crates/kapel/tests/device_return.rs"]
+size = 70
+check = "cargo test -p kapel devbeat"
+what = """SshAlive.devices becomes a DeviceList; every user of SshAlive (serve, remoteserve, fleet test and the integration tests that build one) passes a DeviceList. Test first: an SshAlive built with an empty list answers for a device pushed to a clone of the list afterwards (it must fail before the change: today the list is a copy)."""
+
+[[unit]]
+id = "U-3293"
+item = "P-102"
+title = "The load meter finds a device connected after the start"
+deps = ["U-3292"]
+files = ["crates/kapel/src/devload.rs", "crates/kapel/src/serve.rs", "crates/kapel/tests/device_load.rs"]
+size = 50
+check = "cargo test -p kapel devload"
+what = """Meters.devices becomes a DeviceList; its users (serve, the load tests) pass one. Test first: a Meters built with an empty list measures a device pushed afterwards (fails before: the list is a copy)."""
+
+[[unit]]
+id = "U-3294"
+item = "P-102"
+title = "The device recheck finds a device connected after the start"
+deps = ["U-3293"]
+files = ["crates/kapel/src/recheck.rs", "crates/kapel/src/serve.rs", "crates/kapel/tests/device_return.rs"]
+size = 50
+check = "cargo test -p kapel recheck"
+what = """Rechecker.devices becomes a DeviceList; its users (serve, recheck test, the return test) pass one. Test first: a Rechecker built with an empty list rechecks a device pushed afterwards (fails before)."""
+
+[[unit]]
+id = "U-3295"
+item = "P-102"
+title = "The driver holds the shared device list and the desk uses it"
+deps = ["U-3294"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/remoteserve.rs"]
+size = 70
+check = "cargo test -p kapel drive"
+what = """Driver keeps its ssh devices as a DeviceList: with_ssh_devices(Vec) still takes a vector, new device_list() gives a handle. with_device_desk and the remote serve give the desk's SshAlive, Rechecker and Meters the driver's handle, not a copy. Test first: a device pushed to driver.device_list() after the desk is built is known to the desk's probe (fails before)."""
+
+[[unit]]
+id = "U-3296"
+item = "P-102"
+title = "A device connected from the window joins the lists of the running drivers"
+deps = ["U-3295"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/serve.rs"]
+size = 70
+check = "cargo test -p kapel pageslive"
+what = """HostLive.connect_device, after the device is journaled, pushes it to the DeviceList of every driver HostLive was built from (live() in serve.rs hands the lists over), besides its own list. Test first: after connect_device the driver's list holds the device (fails before: only HostLive's own vector gets it)."""
+
+[[unit]]
+id = "U-3297"
+item = "P-102"
+title = "Admission of projects in the local machine config"
+deps = []
+files = ["crates/kapel/src/windowdevice.rs"]
+size = 90
+check = "cargo test -p kapel windowdevice"
+what = """windowdevice.rs: with_admission(config, device, projects) -> Result<String,String> sets the projects list of the ssh_device table of that id and keeps the rest; an unknown device or a bad project name is refused; write_admission(file, device, projects, ) rewrites the config file, a refusal leaves it as it was. Test first: a device written with no project gets two; unknown device refused."""
+
+[[unit]]
+id = "U-3298"
+item = "P-102"
+title = "WindowDevices admits projects to a device and journals the new card"
+deps = ["U-3291", "U-3297"]
+files = ["crates/kapel/src/windowdevice.rs"]
+size = 100
+check = "cargo test -p kapel windowdevice"
+what = """WindowDevices::admit(core, lists, device, projects): writes the config (with_admission), sets the projects in every DeviceList of lists, and journals a device_added event with the latest card data of the device and the new projects, so the pool rebuilt from the journal admits those projects at once. Test first: after admit a device_added of the device holds the projects and the card rebuilt from the journal admits the project; a project removed is no longer admitted; a recheck card built from the list keeps the admission."""
+
+[[unit]]
+id = "U-3299"
+item = "P-102"
+title = "The link action AdmitDevice and its dispatch"
+deps = []
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """kapel-link Action::AdmitDevice { device, projects } with serde round trip test; kapel-pages Live::admit_device(core, device, projects) -> Result<(), Refusal> (default Unavailable) and the Backend dispatch of the action with the same Refusal handling as ConnectDevice. Test first: the action reaches Live::admit_device with its fields; a refusal comes back as a refusal."""
+
+[[unit]]
+id = "U-3300"
+item = "P-102"
+title = "HostLive admits projects to a device"
+deps = ["U-3296", "U-3298", "U-3299"]
+files = ["crates/kapel/src/pageslive.rs"]
+size = 80
+check = "cargo test -p kapel pageslive"
+what = """HostLive::admit_device calls WindowDevices::admit with the lists of its drivers; without a window connector it answers Unavailable; an unknown project (not registered) is refused. Test first: after the action the pool card of the device admits the project."""
+
+[[unit]]
+id = "U-3301"
+item = "P-102"
+title = "The window source sends the admission of a device"
+deps = ["U-3299"]
+files = ["crates/kapel-tui/src/data/devices.rs", "crates/kapel-tui/src/sample/devices.rs", "crates/kapel-tui/src/live/devices.rs"]
+size = 90
+check = "cargo test -p kapel-tui devices"
+what = """kapel-tui: the devices source trait gets admit_device(device, projects) -> Result<(), Refusal>; the sample source stores them, the unavailable source refuses, the live source sends Action::AdmitDevice. Test first for each source."""
+
+[[unit]]
+id = "U-3302"
+item = "P-102"
+title = "The device page lets the owner choose the projects of a device"
+deps = ["U-3301"]
+files = ["crates/kapel-tui/src/pages/device.rs", "locales/tui/connect.en.toml", "locales/tui/connect.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui device"
+what = """kapel-tui device page: a key opens the list of the projects the owner has, Space marks or unmarks one, Enter sends the admission through the source; the page shows the admitted projects after it. Texts in both locale files. Test first: marking a project and confirming calls admit_device with the chosen names. If the unit goes over the limit, cut it."""
+
+# ---------- units added by a sub-center for item P-092: SC-150: planning pass 9, point 3: licence data is nothing to install
+
+[[unit]]
+id = "U-3303"
+item = "P-092"
+title = "Licence data is nothing to install"
+deps = []
+files = ["crates/kapel-env/src/toolneed.rs"]
+size = 30
+check = "cargo test -p kapel-env toolneed"
+what = """In kapel-env toolneed.rs, nothing_to_install() also knows python-licence-data and npm-licence-data: they are not tools, so the missing-tool item for them offers only switching the licence check off (decision: Planning pass 9, point 3). Test that fails before the fix: nothing_to_install is true for both names and the other names keep their answer."""
+
+# Item added by a sub-center for the center: SC-164: a fix unit after a red full run knows what broke and cannot loop without bound
+[[item]]
+id = "P-103"
+title = "A fix after a red full run keeps the red steps green and does not loop"
+parent = ["R-079"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-103: SC-164: a fix unit after a red full run knows what broke and cannot loop without bound
+
+[[unit]]
+id = "U-3304"
+item = "P-103"
+title = "The red snapshot keeps its red steps: type, writer and reader"
+deps = []
+files = ["crates/kapel-wire/src/fullrun.rs"]
+size = 60
+check = "cargo test -p kapel-wire fullrun"
+what = """R-079, R-078. In crates/kapel-wire/src/fullrun.rs add `RedStep { name, run }` (serde), `snapshot_red_steps(core, project, number, head, units, steps: &[RedStep])` that writes snapshot_red with an extra data field `steps` (list of {name, run}); `snapshot_red` stays and calls it with no steps (its callers keep working). Add `red_steps(events: &[Recorded], project, number) -> Vec<RedStep>`: the steps of the snapshot_red event of that number, empty when the field is missing (old journals). The tail of a step's output is not kept: the gate result holds only exit codes. Tests, written first so they fail before: a red written with steps gives them back by number; a red written with plain snapshot_red gives an empty list; the fold still reports the same open_red."""
+
+[[unit]]
+id = "U-3305"
+item = "P-103"
+title = "The full runner records the red steps of a red run"
+deps = ["U-3304"]
+files = ["crates/kapel/src/fullrunner.rs"]
+size = 50
+check = "cargo test -p kapel fullrunner"
+what = """R-079, R-078. In crates/kapel/src/fullrunner.rs, in finish(), a red outcome calls snapshot_red_steps with the steps of the run that are red in its gate (name from the gate's failed steps, command from the step list the run was started with; keep the steps in Going if they are not at hand there, do not recompute them). Test: a stand-in run whose step exits 1 gives a snapshot_red event whose `steps` holds that step's name and command, and a green step is not in it."""
+
+[[unit]]
+id = "U-3306"
+item = "P-103"
+title = "Find the red steps a fix unit must keep green"
+deps = ["U-3304"]
+files = ["crates/kapel-wire/src/fullrun.rs"]
+size = 60
+check = "cargo test -p kapel-wire fullrun"
+what = """R-079, R-041. In crates/kapel-wire/src/fullrun.rs add `red_steps_of_fix(events, project, fix) -> Vec<RedStep>`: from the fix_unit_needed event whose data.fix is `fix` (or whose data.fix plus a dash is a prefix of `fix`, a cut part of the fix), take its unit, the newest unit_rolled_back of that unit before it, its data.snapshot number, and give red_steps for that number; empty when any link is missing. Tests, first red: a journal with snapshot_red (with steps), unit_rolled_back, fix_unit_needed gives the steps for the fix id and for a cut part of it; an unknown id and a rollback with a null snapshot give an empty list."""
+
+[[unit]]
+id = "U-3307"
+item = "P-103"
+title = "A fix unit names the red steps it must keep green"
+deps = ["U-3306"]
+files = ["crates/kapel-wire/src/fixplan.rs"]
+size = 50
+check = "cargo test -p kapel-wire fixplan"
+what = """R-079, R-041. In crates/kapel-wire/src/fixplan.rs with_fixes: after the sentence that the change was rolled back, add for each red step of red_steps_of_fix a line with the step name and its command, and a sentence that the fix must keep these steps green. No red steps (old journal) leaves the text as today. Applying twice changes nothing. Tests, first red: a fix of a rolled-back unit whose red snapshot had steps names them and their commands in its what; one without steps keeps the old text."""
+
+[[unit]]
+id = "U-3308"
+item = "P-103"
+title = "A fix unit's gate runs the red steps of its snapshot"
+deps = ["U-3306"]
+files = ["crates/kapel/src/feed.rs"]
+size = 70
+check = "cargo test -p kapel feed"
+what = """R-079, R-041. In crates/kapel/src/feed.rs steps_of_change: when the unit is a fix (red_steps_of_fix of the events is not empty), add after the unit's steps a Step for each red step (name, command, the longest timeout of the project steps, heavy) whose command is not already among the steps. A unit that is no fix gets the same steps as today. Tests, first red: a fix unit's steps hold the red step's command once; a plain unit's steps are unchanged; a red step already in the steps is not doubled."""
+
+[[unit]]
+id = "U-3309"
+item = "P-103"
+title = "A second revert in one fix lineage goes to the center"
+deps = []
+files = ["crates/kapel/src/rollbackjob.rs", "crates/kapel-wire/src/centercase.rs"]
+size = 70
+check = "cargo test -p kapel rollbackjob"
+what = """R-079, R-041. In crates/kapel/src/rollbackjob.rs settle_rollback: when the rolled-back unit is itself a fix (its id is the data.fix of an earlier fix_unit_needed of the project, or that id plus a dash is a prefix of it), record unit_rolled_back as today but NOT fix_unit_needed, so no automatic fix of a fix is planned and the rolled_back case of crates/kapel-wire/src/centercase.rs opens for the center (a rolled-back unit without a later fix_unit_needed is a case). A first rollback of a plain unit still records fix_unit_needed. Tests, first red: after the first revert the fix is planned; after a revert of that fix no fix_unit_needed is recorded and centercase gives a rolled_back case for the fix unit."""
+
+# ---------- units added by a sub-center for item P-094: SC-161: gate notifications are never withdrawn (planner message, decision Planning pass 8 item 1)
+
+[[unit]]
+id = "U-3310"
+item = "P-094"
+title = "A unit's gate notifications are withdrawn once its gate passes, or it is merged or dropped"
+deps = ["U-3270"]
+files = ["crates/kapel/src/gatenotice.rs", "crates/kapel/src/feed.rs"]
+size = 90
+check = "cargo test -p kapel gatenotice"
+what = """Add a function in gatenotice.rs (for example withdraw_cleared(core, project)): every waiting owner item whose id starts with gate/<project>/<unit>/ (unit is not skeleton) is withdrawn with kapel_wire::inbox::record_withdrawal (reason: the gate of the unit passed, or the unit is merged, or the unit is dropped) when, after the item was added, the unit has a green gate_result or its status is done or dropped. Call it each turn from feed.rs right after self.findings.record, the way drive.rs withdraw_plan_notices works. A withdrawn id is not raised again by raise; a new failure has a new id. Test first (must fail before): a red notice of one unit, then a green gate_result of it, leaves no waiting gate item of it; a red notice of another unit with no later green stays waiting."""
+
+[[unit]]
+id = "U-3311"
+item = "P-094"
+title = "The Skeleton step's gate notifications are withdrawn once the step is done"
+deps = ["U-3310"]
+files = ["crates/kapel/src/gatenotice.rs"]
+size = 40
+check = "cargo test -p kapel gatenotice"
+what = """The same withdrawal function also withdraws waiting gate/<project>/skeleton/ owner items once project_step_done with the skeleton step is recorded for the project. Test first."""
+
+# ---------- units added by a sub-center for item P-099: SC-157: sessions on an ssh device get the prepared dependencies (planning pass 2, item 1)
+
+[[unit]]
+id = "U-3312"
+item = "P-099"
+title = "The remote prepare installs the dependencies for a session folder on the device"
+deps = ["U-3155", "U-3156"]
+files = ["crates/kapel/src/remotedeps.rs"]
+size = 70
+check = "cargo test -p kapel remotedeps"
+what = """R-077, R-057. In remotedeps.rs (U-3155, U-3156) add a function that installs, or reuses by fingerprint, the project's Python and npm dependencies in the project store on the device for the unit folder of a session, off the core's turn, and returns the environment words of a session: PATH with <venv>/bin first, VIRTUAL_ENV, UV_PROJECT_ENVIRONMENT=<venv>, UV_NO_SYNC=1; for node_modules a COPY into <folder>/node_modules (only when nothing is there), a node_modules line in <folder>/.git/info/exclude, and <folder>/node_modules/.bin on PATH, as sessiondeps.rs does locally. Nothing declared gives no words. Tests with the stand-in ssh."""
+
+[[unit]]
+id = "U-3313"
+item = "P-099"
+title = "Executor and reviewer sessions on a remote Linux device start with the project's prepared dependencies"
+deps = ["U-3312", "U-3161"]
+files = ["crates/kapel/src/remotelaunch.rs", "crates/kapel/src/remoteharness.rs"]
+size = 90
+check = "cargo test -p kapel remotelaunch"
+what = """R-077, R-057. The Linux branch of launch_remote calls the session-folder install of the previous unit, and linux_launch_keyed puts the environment words as exports before `exec claude`, values quoted with quote_sh. A failed install does not stop the session: it starts as today and the reason goes to the core's error output (as U-3161 does locally). Test with the stand-in ssh: the launch script holds the venv PATH and VIRTUAL_ENV. Windows devices are not part of this unit."""
+
+# ---------- units added by a sub-center for item P-095: SC-156: center added from planning pass 9 (2): give-out refuses a check the core cannot start
+
+[[unit]]
+id = "U-3314"
+item = "P-095"
+title = "Give-out refuses a check the core cannot start"
+deps = []
+files = ["crates/kapel-plan/src/giveout.rs", "crates/kapel-wire/src/giveout.rs"]
+size = 50
+check = "cargo test -p kapel-wire giveout"
+what = """Give-out refuses a unit whose check the core cannot start, with the fixed condition `check` and the reason from the startable test of checkcmd; the give_out_refused case then takes it to the center. Today giveout.rs only tests that the check is not blank, so a plan edited after the Plan step can give out a prose check or a command the device lacks, and the unit check is red every round until the counter reaches the center. Write a test that fails before the change."""
