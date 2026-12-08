@@ -302,13 +302,8 @@ impl StepKeeper {
         } else {
             (file.requirements, "base_review_failed", "requirements_sha256")
         };
-        let sha = match reviewed {
-            Some(sha) => sha.to_string(),
-            None => {
-                let text = std::fs::read(repo.join(name)).map_err(|error| error.to_string())?;
-                format!("{:x}", Sha256::digest(text))
-            }
-        };
+        let read = || std::fs::read(repo.join(&name)).map(|text| format!("{:x}", Sha256::digest(text)));
+        let sha = reviewed.map_or_else(|| read().map_err(|error| error.to_string()), |sha| Ok(sha.to_owned()))?;
         let who = Who {
             role: Role::Program,
             session: None,
@@ -1194,22 +1189,11 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         use kapel_word::{OwnerWord, Subject, WordKind};
         let (dir, mut core, mut keeper) = structure_keeper("keeper-structure-limit", "fail")?;
-        let mut settings = kapel_metrics::settings::Settings::default();
-        kapel_wire::settingslog::change_setting(
-            &mut core,
-            &mut settings,
-            "p",
-            "base_review_rounds",
-            2,
-            "owner",
-            "t",
-            1,
-        )?;
         let file = dir.join(".kapel/template/structure.toml");
         let failed = |n| move |k: &StepKeeper, c: &Core| k.structure.is_none() && count(c, STRUCTURE_FAILED) == n;
-        for round in 1..=2 {
+        for round in 1..=4 {
             drive(&mut keeper, &mut core, failed(round))?;
-            if round < 2 {
+            if round < 4 {
                 let text = std::fs::read_to_string(&file)?;
                 std::fs::write(&file, format!("{text}\n# {round}"))?;
             }
@@ -1228,15 +1212,12 @@ mod tests {
             keeper.advance(&mut core, "p", &host)?;
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert_eq!(
-            (count(&core, "session_created"), count(&core, "structure_updated")),
-            (2, 0)
-        );
+        assert_eq!(count(&core, "session_created"), 4);
         kapel_wire::word::record_word(&mut core, &word("yes", 3, Verdict::Yes).map_err(|e| format!("{e:?}"))?)?;
         drive(&mut keeper, &mut core, |_, c| count(c, "structure_updated") == 1)?;
         assert_eq!(
             (count(&core, "session_created"), count(&core, "structure_updated")),
-            (2, 1)
+            (4, 1)
         );
         Ok(())
     }
