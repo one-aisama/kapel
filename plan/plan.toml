@@ -36649,3 +36649,65 @@ files = ["crates/kapel-wire/src/versions.rs"]
 size = 50
 check = "cargo test -p kapel-wire versions"
 what = """In versions.rs, where the release item version-<project>-<version> is raised, withdraw every older waiting release item of the same project with record_withdrawal, reason: superseded by <newer version>. Test first (must fail before): two versions raised in turn leave only the newer waiting."""
+
+# ---------- units added by a sub-center for item P-092: SC-150: planning pass 10, point 3: the default system ships the mutation commands per stack
+
+[[unit]]
+id = "U-3318"
+item = "P-092"
+title = "Mutation candidates script for Rust in the default system"
+deps = []
+files = ["templates/default-system/mutants/rust_candidates.sh", "crates/kapel/src/defaultmutants.rs", "crates/kapel/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel defaultmutants"
+what = """New template templates/default-system/mutants/rust_candidates.sh and a new module defaultmutants.rs in kapel (include_str, registered in lib.rs, no other file). The script prints one path:line:change per proposed mutant of the Rust folder it runs in (from cargo mutants --list, one line per mutant, path relative to the folder); when cargo-mutants is missing it prints a note, appends missing-tool: cargo-mutants to the file in KAPEL_TOOL_REPORT and exits 69, like licence_check.sh. Tests with a fake cargo, as defaultlicence.rs does: the listed mutants become path:line:change lines; a missing tool gives exit 69 and the report line. Tests fail before the fix."""
+
+[[unit]]
+id = "U-3319"
+item = "P-092"
+title = "Mutation coverage script for Rust in the default system"
+deps = ["U-3318"]
+files = ["templates/default-system/mutants/rust_coverage.sh", "crates/kapel/src/defaultmutants.rs"]
+size = 80
+check = "cargo test -p kapel defaultmutants"
+what = """New template templates/default-system/mutants/rust_coverage.sh, included and tested in defaultmutants.rs. It prints one path:line per covered line of the Rust folder (from cargo llvm-cov lcov output, lines with a hit count above 0, paths relative to the folder); when cargo-llvm-cov is missing it notes it, appends missing-tool: cargo-llvm-cov to the file in KAPEL_TOOL_REPORT and exits 69. Tests with a fake cargo: covered lines only, relative paths; a missing tool gives exit 69 and the report line."""
+
+[[unit]]
+id = "U-3320"
+item = "P-092"
+title = "Mutation judge script for Rust in the default system"
+deps = ["U-3319"]
+files = ["templates/default-system/mutants/rust_run.sh", "crates/kapel/src/defaultmutants.rs"]
+size = 80
+check = "cargo test -p kapel defaultmutants"
+what = """New template templates/default-system/mutants/rust_run.sh, included and tested in defaultmutants.rs. It judges the one mutant given in KAPEL_MUTANT_PATH, KAPEL_MUTANT_LINE and KAPEL_MUTANT_CHANGE by running cargo mutants limited to that file and line, and exits non-zero when the tests caught it (killed) and 0 when it survived; a missing cargo-mutants gives exit 69 with the report line as the other scripts. If cargo mutants cannot be limited to one line, limit it to the one mutant by its listed description; if it cannot be limited at all, stop and say so. Tests with a fake cargo: killed gives non-zero, survived gives 0, missing tool gives 69."""
+
+[[unit]]
+id = "U-3321"
+item = "P-092"
+title = "The default mutation commands for a Rust project"
+deps = ["U-3320"]
+files = ["crates/kapel/src/defaultmutants.rs"]
+size = 60
+check = "cargo test -p kapel defaultmutants"
+what = """In defaultmutants.rs add pub fn default_mutants(folder: &Path) -> Option<Mutants> (Mutants of kapel-project): for a folder with a Cargo.toml it gives the three commands, each running the shipped script text through bash in the clone (a text passed as one quoted argument; the scripts hold no single quote), with a timeout of 1800 seconds; for any other folder None. Tests that fail before the fix: a Cargo.toml folder gives the commands, which pass the project check of the commands (not blank); an empty folder gives None."""
+
+[[unit]]
+id = "U-3322"
+item = "P-092"
+title = "A project without a [mutants] table gets the default mutation commands"
+deps = ["U-3321"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/gatejob.rs"]
+size = 90
+check = "cargo test -p kapel feed"
+what = """Where the feed hands the project's mutants to the gate and to the reviews (feed.rs, the two uses of parts.project.mutants), use the project's table when it has one; otherwise, when the setting mutants is not none, the default_mutants of the project's folder. The note NO_TABLE of gatejob.rs stays only for a project with no table and no default commands for its stack. Tests that fail before the fix: a Rust project with the setting sensitive_paths and no table gets the default commands; with the setting none it gets none; a project with its own table keeps it; a non-Rust folder keeps the note."""
+
+[[unit]]
+id = "U-3323"
+item = "P-092"
+title = "Missing mutation tools are missing-tool items of the mutants setting"
+deps = ["U-3303"]
+files = ["crates/kapel-env/src/toolneed.rs", "crates/kapel/src/wire_toolmiss.rs"]
+size = 50
+check = "cargo test -p kapel-env toolneed"
+what = """In kapel-env toolneed.rs tool_setting maps cargo-mutants and cargo-llvm-cov to the setting mutants, so a missing mutation tool is a missing-tool item like any other tool and its answer is switching the setting off. In wire_toolmiss.rs the notice for them names the tool and the setting. Tests that fail before the fix: tool_setting gives mutants for both names; the notice of one of them says which tool is missing."""
