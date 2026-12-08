@@ -668,6 +668,13 @@ mod tests {
         std::fs::write(&script, CHECKS[4].3).map_err(|x| x.to_string())?;
         let lock = "[[package]]\nname = \"old\"\nversion = \"1.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"fresh\"\nversion = \"2.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"gone\"\nversion = \"3.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"mine\"\nversion = \"0.1.0\"\n";
         std::fs::write(dir.join("Cargo.lock"), lock).map_err(|x| x.to_string())?;
+        if name.starts_with("git") {
+            let git = |args: &[&str]| Command::new("git").args(args).current_dir(&dir).output();
+            git(&["init", "-q"]).map_err(|x| x.to_string())?;
+            if name == "git-kept" {
+                git(&["add", "Cargo.lock"]).map_err(|x| x.to_string())?;
+            }
+        }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|x| x.to_string())?
@@ -808,6 +815,18 @@ mod tests {
         assert_eq!((code, out.as_str()), (1, finding));
         let (code, out) = audit("git-clean", "Cargo.lock", lock, Some(""), "high")?;
         assert_eq!((code, out), (0, format!("{UNLOCKED}note: 1 packages checked\n")));
+        let (code, out) = age("git-new", Some("x"), None)?;
+        assert_eq!(code, 1);
+        assert!(
+            out.starts_with(UNLOCKED) && out.contains("fresh 2.0.0 is newer"),
+            "{out}"
+        );
+        let (code, out) = age("git-kept", Some("x"), None)?;
+        assert_eq!(code, 1);
+        assert!(
+            !out.contains("unlocked") && out.contains("fresh 2.0.0 is newer"),
+            "{out}"
+        );
         Ok(())
     }
 
