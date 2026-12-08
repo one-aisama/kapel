@@ -1,10 +1,13 @@
-//! The mutation candidates, coverage and judge scripts of the default system for Rust folders.
+//! The mutation candidates, coverage and judge scripts of the default system for Rust and Python folders.
 
 /// The script that prints one path:line:change per proposed mutant.
 pub const RUST_CANDIDATES: &str = include_str!("../../../templates/default-system/mutants/rust_candidates.sh");
 
 /// The script that prints one path:line per covered line.
 pub const RUST_COVERAGE: &str = include_str!("../../../templates/default-system/mutants/rust_coverage.sh");
+
+/// The script that prints one path:line per covered line of a Python folder.
+pub const PYTHON_COVERAGE: &str = include_str!("../../../templates/default-system/mutants/python_coverage.sh");
 
 /// The script that judges one mutant: non-zero when the tests caught it, 0 when it survived.
 pub const RUST_RUN: &str = include_str!("../../../templates/default-system/mutants/rust_run.sh");
@@ -23,6 +26,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kapel-mutants-{}-{name}", std::process::id()));
         std::fs::create_dir_all(dir.join("bin")).map_err(|x| x.to_string())?;
         crate::testdir::write_exec(&dir.join("bin/cargo"), &format!("#!/bin/sh\n{body}\n"))
+            .map_err(|x| x.to_string())?;
+        crate::testdir::write_exec(&dir.join("bin/coverage"), &format!("#!/bin/sh\n{body}\n"))
             .map_err(|x| x.to_string())?;
         let out = std::process::Command::new("/bin/bash")
             .args(["-c", script])
@@ -72,6 +77,27 @@ mod tests {
         assert_eq!(code, 69);
         assert!(out.starts_with("note: "), "{out}");
         assert_eq!(report, "missing-tool: cargo-llvm-cov\n");
+        Ok(())
+    }
+
+    #[test]
+    fn python_coverage_lists_covered_lines_of_own_non_test_files() -> Result<(), String> {
+        let lcov = "SF:%s/src/a.py\\nDA:1,3\\nDA:2,0\\nDA:5,1\\nend_of_record\\nSF:b.py\\nDA:9,2\\nend_of_record\\nSF:tests/test_a.py\\nDA:1,1\\nend_of_record\\nSF:src/a_test.py\\nDA:1,1\\nend_of_record\\nSF:conftest.py\\nDA:1,1\\nend_of_record\\nSF:.venv/lib/x.py\\nDA:1,1\\nend_of_record\\nSF:/usr/lib/y.py\\nDA:1,1\\nend_of_record\\n";
+        let body = format!("[ \"$1\" = lcov ] && printf '{lcov}' \"$PWD\" >\"$3\"\nexit 0");
+        let (code, out, report) = run_script(PYTHON_COVERAGE, "pycover", &body)?;
+        assert_eq!(
+            (code, out.as_str(), report.as_str()),
+            (0, "src/a.py:1\nsrc/a.py:5\nb.py:9\n", "")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_coverage_gives_exit_69_and_the_report_line() -> Result<(), String> {
+        let (code, out, report) = run_script(PYTHON_COVERAGE, "nopycov", "exit 101")?;
+        assert_eq!(code, 69);
+        assert!(out.starts_with("note: "), "{out}");
+        assert_eq!(report, "missing-tool: coverage\n");
         Ok(())
     }
 
