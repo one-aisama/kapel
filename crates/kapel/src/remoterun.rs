@@ -24,6 +24,11 @@ pub(crate) fn deps_folder(remote: &RemoteRepo, folder: &str) -> String {
     format!("{}/{}.deps/{gate}", remote.device.root, remote.project)
 }
 
+/// The `node_modules` of the gate in `folder`: it lives in the install copy that `remotedeps` makes.
+fn modules_folder(remote: &RemoteRepo, folder: &str) -> String {
+    format!("{}-cache/node/node_modules", deps_folder(remote, folder))
+}
+
 /// The quoted sandbox words to put before a command run in `folder` on the device. `None` if
 /// the device cannot be asked or the sandbox does not work: a step never runs unsandboxed.
 pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
@@ -33,17 +38,21 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
     };
     let (root, project) = (&remote.device.root, &remote.project);
     let deps = deps_folder(remote, folder);
-    // A newline after the home marks a venv that was made whole.
+    let modules = modules_folder(remote, folder);
+    // After the home a newline starts the marks: `v` for a venv made whole, `n` for node_modules.
     let home = ask(&format!(
-        r#"printf %s "$HOME"; test -f {}/done && echo"#,
-        quote_sh(&deps)
+        r#"printf %s "$HOME"; test -f {}/done && printf '\nv'; test -d {} && printf '\nn'"#,
+        quote_sh(&deps),
+        quote_sh(&modules)
     ))?;
     let home = String::from_utf8(home.stdout).ok().filter(|home| !home.is_empty())?;
-    let (home, venv) = home
-        .strip_suffix('\n')
-        .map_or((home.as_str(), None), |home| (home, Some(deps.as_str())));
+    let (home, marks) = home.split_once('\n').unwrap_or((&home, ""));
+    let (venv, modules) = (
+        marks.contains('v').then_some(deps.as_str()),
+        marks.contains('n').then_some(modules.as_str()),
+    );
     let (cargo, build) = (format!("{root}/{project}.cargo"), format!("{root}/{project}.build"));
-    let wrap = sandbox_words(home, folder, &cargo, &build, venv, None)?;
+    let wrap = sandbox_words(home, folder, &cargo, &build, venv, modules)?;
     let wrap = wrap.iter().map(|word| quote_sh(word)).collect::<Vec<_>>().join(" ");
     let make = format!("mkdir -p {} {}", quote_sh(&cargo), quote_sh(&build));
     let probe = ask(&format!(
@@ -99,8 +108,8 @@ fn prepare(remote: &RemoteRepo, folder: &str) -> bool {
         quote_sh(&cargo),
         script(folder, &deps_folder(remote, folder), "/usr/bin/python3")
     );
-    // The fetch (600 s) and the longest Python install (two steps of 900 s).
-    let limit = Duration::from_secs(600 + 1800 + SHORT_SECS);
+    // The fetch (600 s), the npm install (900 s) and the longest Python install (two steps of 900 s).
+    let limit = Duration::from_secs(600 + 900 + 1800 + SHORT_SECS);
     let done = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit);
     done.is_ok_and(|done| done.code == 0)
 }
@@ -444,11 +453,13 @@ mod tests {
         assert_eq!(gate.outcome(), RunOutcome::NoResult);
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
         assert!(log.contains("V=") && log.contains("/srv/root/proj-a.deps/U-1"), "{log}");
-        let prefix = sandbox_prefix(&remote(&dir, "/home/u\n", "exit 0"), "/srv/root/proj-a/U-1").unwrap();
+        let prefix = sandbox_prefix(&remote(&dir, "/home/u\nvn", "exit 0"), "/srv/root/proj-a/U-1").unwrap();
         assert!(
             prefix.contains("'/srv/root/proj-a.deps/U-1' '/srv/root/proj-a.deps/U-1'"),
             "{prefix}"
         );
+        let modules = "'/srv/root/proj-a.deps/U-1-cache/node/node_modules' '/srv/root/proj-a/U-1/node_modules'";
+        assert!(prefix.contains(modules), "{prefix}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

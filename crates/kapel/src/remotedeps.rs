@@ -16,13 +16,21 @@ UV_PROJECT_ENVIRONMENT="$V" UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-con
 elif test $# -gt 0; then timeout -k 5 900 "$P" -I -m venv "$V" && timeout -k 5 900 "$V/bin/python" -I -m pip --isolated install --only-binary=:all: --no-cache-dir --disable-pip-version-check "$@" || exit 1;
 else exit 0; fi; touch "$V/done""#;
 
+/// The install of the Node dependencies, with the flags of `npmdeps` and from `/`. The two
+/// manifests are copied to `$N`, which is also npm's home, so no `.npmrc` of the project is read.
+const NODE: &str = r#"
+N="$V-cache/node"; rm -rf "$N"; if test -f "$D/package.json"; then for n in package.json package-lock.json; do test -L "$D/$n" && exit 1; done;
+mkdir -p "$N" && cp "$D/package.json" "$N/" || exit 1; X=install; test -f "$D/package-lock.json" && cp "$D/package-lock.json" "$N/" && X=ci;
+(cd "$N" && HOME="$N" timeout -k 5 900 npm $X --ignore-scripts --no-audit --no-fund --allow-git=none --allow-directory=none) || exit 1; fi;"#;
+
 /// The script for the project in `folder` with its venv in `deps`, made by the interpreter `python`.
 pub fn script(folder: &str, deps: &str, python: &str) -> String {
     format!(
-        "D={}; V={}; P={};{}",
+        "D={}; V={}; P={};{}{}",
         quote_sh(folder),
         quote_sh(deps),
         quote_sh(python),
+        NODE.replace('\n', " "),
         INSTALL.replace('\n', " ")
     )
 }
@@ -100,5 +108,54 @@ mod tests {
         assert!(script.starts_with("D='/p'; V='/d'; P='/usr/bin/python3';"));
         assert!(script.contains("--only-binary=:all:") && script.contains("--python \"$P\""));
         assert!(script.contains("--no-build --no-install-workspace"), "{script}");
+    }
+
+    /// What a stand-in npm recorded for the install of a project that holds `package.json` and,
+    /// if `lock`, a lock file; `None` if npm never ran.
+    fn npm_run(lock: bool, link: bool) -> Option<String> {
+        let dir = std::env::temp_dir().join(format!("kapel-remotedeps-node-{}-{lock}{link}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::write(dir.join("package.json"), "{}").unwrap();
+        if lock {
+            std::fs::write(dir.join("package-lock.json"), "{}").unwrap();
+        }
+        if link {
+            symlink("/etc/hostname", dir.join("package-lock.json")).unwrap();
+        }
+        let npm = dir.join("bin/npm");
+        std::fs::write(
+            &npm,
+            "#!/bin/sh\nprintf '[%s]' \"$@\" >> \"$M\"; printf '{%s}' \"$HOME\" >> \"$M\"; mkdir node_modules\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let script = script(
+            dir.to_str().unwrap(),
+            dir.join("deps").to_str().unwrap(),
+            "/usr/bin/python3",
+        );
+        let mut run = std::process::Command::new("sh");
+        let path = format!("{}:/usr/bin:/bin", dir.join("bin").display());
+        run.args(["-c", &script]).env("PATH", path).env("M", dir.join("made"));
+        run.status().unwrap();
+        let made = std::fs::read_to_string(dir.join("made")).ok();
+        let modules = dir.join("deps-cache/node/node_modules").is_dir();
+        assert_eq!(modules, made.is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+        made
+    }
+
+    #[test]
+    fn the_node_install_runs_npm_with_the_flags_in_a_copy_that_is_its_home() {
+        let flags = "[--ignore-scripts][--no-audit][--no-fund][--allow-git=none][--allow-directory=none]";
+        let with_lock = npm_run(true, false).unwrap();
+        assert!(with_lock.starts_with(&format!("[ci]{flags}{{")), "{with_lock}");
+        assert!(with_lock.contains("deps-cache/node}"), "{with_lock}");
+        assert!(npm_run(false, false).unwrap().starts_with("[install]"));
+    }
+
+    #[test]
+    fn a_linked_lock_file_is_refused() {
+        assert!(npm_run(false, true).is_none());
     }
 }
