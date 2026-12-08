@@ -204,7 +204,9 @@ pub(crate) fn tell_ends(
     cancelled: bool,
 ) {
     let first = gate.steps.iter().position(|step| step.exit != Some(0));
-    for (index, step) in gate.steps.iter().enumerate().filter(|(_, step)| step.exit != Some(0)) {
+    // A cancelled gate has no result of the step it stopped, whatever output that step left.
+    let told = |step: &&StepResult| step.exit != Some(0) && !(cancelled && step.exit.is_none());
+    for (index, step) in gate.steps.iter().enumerate().filter(|(_, step)| told(step)) {
         let missed = unstarted
             .iter()
             .find(|missed| step.exit.is_none() && missed.step == step.name);
@@ -214,8 +216,6 @@ pub(crate) fn tell_ends(
                 Ok(tail) => tail,
                 // The gate stopped before this step: it is planned only.
                 Err(_) if step.exit.is_none() && first != Some(index) => continue,
-                // A cancelled gate keeps no output of the step it stopped.
-                Err(_) if step.exit.is_none() && cancelled => continue,
                 Err(_) => UNREADABLE.to_owned(),
             },
         };
@@ -410,17 +410,25 @@ mod tests {
             exit,
         };
         std::fs::create_dir(dir.join(".git"))?;
+        let unread = Gate {
+            steps: vec![step("fmt", Some(0)), step("test", None)],
+        };
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&unread, &[]), true);
+        tell_ends(&journal.sender(), ("U-3", "abc"), &dir, (&unread, &[]), false);
         std::fs::write(dir.join(output_of(cfg!(windows), 0)), "boom\n")?;
-        let gate = Gate {
+        std::fs::write(dir.join(output_of(cfg!(windows), 1)), "half\n")?;
+        let stopped = Gate {
             steps: vec![step("fmt", Some(1)), step("test", None)],
         };
-        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate, &[]), true);
+        tell_ends(&journal.sender(), ("U-2", "abc"), &dir, (&stopped, &[]), true);
         journal.record(&mut core, "demo");
         let events = core.events_after(0).iter().map(|recorded| recorded.event());
         let ended: Vec<_> = events.filter(|event| event.kind == "gate_step_output").collect();
-        assert_eq!(ended.len(), 1);
+        assert_eq!(ended.len(), 2);
+        let first = ended[0].data.clone().unwrap_or_default();
+        assert_eq!((&first["step"], &first["output"]), (&json!("test"), &json!(UNREADABLE)));
         assert_eq!(
-            ended[0].data,
+            ended[1].data,
             Some(json!({"step": "fmt", "exit": 1, "output": "boom\n"}))
         );
         Ok(())
