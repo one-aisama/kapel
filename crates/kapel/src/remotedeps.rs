@@ -22,12 +22,13 @@ UV_PROJECT_ENVIRONMENT="$V" UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-con
 elif test $# -gt 0; then timeout -k 5 900 "$P" -I -m venv "$V" && timeout -k 5 900 "$V/bin/python" -I -m pip --isolated install --only-binary=:all: --no-cache-dir --disable-pip-version-check "$@" || exit 1;
 else exit 0; fi; touch "$V/done""#;
 
-/// The install of the Node dependencies, with the flags of `npmdeps` and from `/`. The two
+/// The install of the Node dependencies (a lock npm resolved goes to a folder without one), with the flags of `npmdeps` and from `/`. The two
 /// manifests are copied to `$N`, which is also npm's home, so no `.npmrc` of the project is read.
 const NODE: &str = r#"
 N="$V-cache/node"; rm -rf "$N"; if test -f "$D/package.json"; then for n in package.json package-lock.json; do test -L "$D/$n" && exit 1; done;
 mkdir -p "$N" && cp "$D/package.json" "$N/" || exit 1; X=install; test -f "$D/package-lock.json" && cp "$D/package-lock.json" "$N/" && X=ci;
-(cd "$N" && HOME="$N" timeout -k 5 900 npm $X --ignore-scripts --no-audit --no-fund --allow-git=none --allow-directory=none) || exit 1; fi;"#;
+(cd "$N" && HOME="$N" timeout -k 5 900 npm $X --ignore-scripts --no-audit --no-fund --allow-git=none --allow-directory=none) || exit 1;
+test -e "$D/package-lock.json" || test -L "$D/package-lock.json" || test ! -f "$N/package-lock.json" || cp -- "$N/package-lock.json" "$D/package-lock.json" || exit 1; fi;"#;
 
 /// The script for the project in `folder` with its venv in `deps`, made by the interpreter `python`.
 pub fn script(folder: &str, deps: &str, python: &str) -> String {
@@ -48,7 +49,7 @@ pub fn script(folder: &str, deps: &str, python: &str) -> String {
 const SESSION: &str = r#"
 for f in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/package.json "$D"/package-lock.json; do if test -L "$f" || { test -e "$f" && ! test -f "$f"; }; then exit 1; fi; done;
 M="$V-cache/node/node_modules"; F=$(cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/package.json "$D"/package-lock.json 2>/dev/null | sha256sum);
-if test "$(cat "$V.fp" 2>/dev/null)" != "$F"; then rm -f "$V.fp"; L=; test -e "$D/uv.lock" || L=1; ( INSTALL ) >&2; R=$?; if test -n "$L"; then rm -f "$D/uv.lock"; fi; test $R = 0 || exit 1; mkdir -p "$(dirname "$V")" && printf %s "$F" > "$V.fp" || exit 1; fi;
+if test "$(cat "$V.fp" 2>/dev/null)" != "$F"; then rm -f "$V.fp"; L=; test -e "$D/uv.lock" || L=1; K=; test -e "$D/package-lock.json" || K=1; ( INSTALL ) >&2; R=$?; if test -n "$L"; then rm -f "$D/uv.lock"; fi; if test -n "$K"; then rm -f "$D/package-lock.json"; fi; test $R = 0 || exit 1; mkdir -p "$(dirname "$V")" && printf %s "$F" > "$V.fp" || exit 1; fi;
 if test -d "$M"; then for n in .git .git/info .git/info/exclude; do test -L "$D/$n" && exit 1; done;
 if ! test -e "$D/node_modules" && ! test -L "$D/node_modules"; then cp -a -- "$M" "$D/node_modules" || { rm -rf "$D/node_modules"; exit 1; }; fi;
 mkdir -p "$D/.git/info" && { grep -qx node_modules "$D/.git/info/exclude" 2>/dev/null || printf '\nnode_modules\n' >> "$D/.git/info/exclude"; } || exit 1; fi;
@@ -214,6 +215,40 @@ mod tests {
     }
 
     #[test]
+    fn the_gate_script_gives_npms_lock_to_a_clone_without_one_and_keeps_an_existing_lock() {
+        for had in [false, true] {
+            let dir = std::env::temp_dir().join(format!("kapel-remotedeps-lock-{}-{had}", std::process::id()));
+            std::fs::create_dir_all(dir.join("bin")).unwrap();
+            std::fs::write(dir.join("package.json"), "{}").unwrap();
+            if had {
+                std::fs::write(dir.join("package-lock.json"), "mine").unwrap();
+            }
+            let npm = dir.join("bin/npm");
+            std::fs::write(&npm, "#!/bin/sh\necho resolved > package-lock.json\n").unwrap();
+            std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let script = script(
+                dir.to_str().unwrap(),
+                dir.join("deps").to_str().unwrap(),
+                "/usr/bin/python3",
+            );
+            let path = format!("{}:/usr/bin:/bin", dir.join("bin").display());
+            std::process::Command::new("sh")
+                .args(["-c", &script])
+                .env("PATH", path)
+                .status()
+                .unwrap();
+            let lock = std::fs::read_to_string(dir.join("package-lock.json")).unwrap();
+            assert_eq!(lock, if had { "mine" } else { "resolved\n" });
+            assert!(
+                !std::fs::symlink_metadata(dir.join("package-lock.json"))
+                    .unwrap()
+                    .is_symlink()
+            );
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
     fn a_linked_lock_file_is_refused() {
         assert!(npm_run(false, true).is_none());
     }
@@ -235,7 +270,7 @@ mod tests {
             ),
             (
                 "bin/npm",
-                "echo npm >> \"$(dirname \"$0\")/../runs\"; echo added 3 packages; mkdir -p node_modules/.bin",
+                "echo npm >> \"$(dirname \"$0\")/../runs\"; echo added 3 packages; mkdir -p node_modules/.bin; echo resolved > package-lock.json",
             ),
         ];
         for (name, body) in tools {
@@ -289,6 +324,7 @@ mod tests {
         );
         assert!(folder.join("node_modules/.bin").is_dir());
         assert!(!folder.join("uv.lock").exists());
+        assert!(!folder.join("package-lock.json").exists());
         assert!(!word("PATH").unwrap().contains("added"), "{words:?}");
         let exclude = std::fs::read_to_string(folder.join(".git/info/exclude")).unwrap();
         assert!(exclude.lines().any(|line| line == "node_modules"));
