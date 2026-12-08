@@ -45,7 +45,8 @@ fn key_of(check: &str, finding: &Finding) -> Option<Key> {
     let first = finding.text.split_whitespace().next().unwrap_or("");
     let number = first.trim_start_matches(|c: char| c.is_ascii_uppercase());
     let is_id = number.len() < first.len() && !number.is_empty() && number.chars().all(|c| c.is_ascii_digit());
-    let rule = if is_id { first } else { &finding.text };
+    let bracketed = first.len() > 2 && first.starts_with('[') && first.ends_with(']');
+    let rule = if is_id || bracketed { first } else { &finding.text };
     Some(Key {
         check: check.to_string(),
         path: path.clone(),
@@ -191,6 +192,13 @@ mod tests {
             let rules: Vec<String> = keys("lint", &output).into_iter().map(|k| k.rule).collect();
             assert_eq!(rules, [text]);
         }
+    }
+
+    #[test]
+    fn a_first_word_in_square_brackets_is_the_rule() {
+        let output = "finding: a.ts:4 | [@scope/no-any] Unexpected any\nfinding: a.ts:5 | [] empty\n";
+        let rules: Vec<String> = keys("lint", output).into_iter().map(|k| k.rule).collect();
+        assert_eq!(rules, ["[@scope/no-any]", "[] empty"]);
     }
 
     #[test]

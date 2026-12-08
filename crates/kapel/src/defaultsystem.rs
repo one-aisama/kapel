@@ -1008,7 +1008,7 @@ mod tests {
             dir.display()
         );
         let (code, out) = analyse("ts", "package.json", eslint, own, &rows, 1)?;
-        let found = "finding: src/a.ts:4 | Unexpected any\nfinding: src/a.ts:9 | Parsing error: x";
+        let found = "finding: src/a.ts:4 | [no-explicit-any] Unexpected any\nfinding: src/a.ts:9 | Parsing error: x";
         assert_eq!((code, out.trim()), (1, found));
         assert_eq!(analyse("ts-green", "package.json", eslint, own, "", 0)?.0, 0);
         let broken = "Oops\n\nConfig failed:\n  no such plugin\n    at load";
