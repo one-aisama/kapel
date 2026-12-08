@@ -579,6 +579,26 @@ mod tests {
     }
 
     #[test]
+    fn a_rolled_back_fix_without_a_later_fix_is_a_case() -> R {
+        let (_dir, mut core) = journal("fix-back")?;
+        let path = [InList, Running, AtGate, InMergeQueue, Merged, RolledBack];
+        let first = moves(&mut core, "U-2", &path)?;
+        note(&mut core, "fix_unit_needed", "kapel", "U-2", json!({"fix": "U-2-fix"}))?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        let back = moves(&mut core, "U-2-fix", &path)?;
+        let plan = parse_plan("wave=1\n[[unit]]\nid='U-2-fix'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n")
+            .map_err(|e| format!("{e:?}"))?;
+        let found = open_cases(core.events_after(0), "kapel", &plan);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (found[0].unit.as_str(), found[0].kind.name(), found[0].seq),
+            ("U-2-fix", "rolled_back", back)
+        );
+        assert!(back > first);
+        Ok(())
+    }
+
+    #[test]
     fn an_item_of_the_current_wave_without_units_is_uncomposed_until_decided() -> R {
         let (_dir, mut core) = journal("uncomposed")?;
         let text = "wave=2
