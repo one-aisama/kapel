@@ -10,6 +10,7 @@ use std::thread::JoinHandle;
 use crate::findingsjournal::keeping_output;
 use crate::fullrunjob::record_merge_checked;
 use crate::gatejob::{FromJournal, judge_merge, tracked_files};
+use crate::limiterwait::wait_while_busy;
 use crate::localos::local_os;
 use crate::placer::Placer;
 use crate::remoteclone::RemoteRepo;
@@ -22,7 +23,7 @@ use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_merge::queue::{Check, Entry, Queue};
 use kapel_model::{Role, RunOutcome};
-use kapel_runs::local::{Crashed, GateRun, Limiter, Step};
+use kapel_runs::local::{Crashed, GateRun, Limiter, Step, run_gate_report};
 use kapel_runs::run::Requirements;
 use kapel_runs::sandbox::{BuildDir, Sandbox};
 use kapel_runs::store::ProjectStore;
@@ -220,23 +221,24 @@ fn run_local(
     let Some(file) = journal.judges().then(|| open_git(folder)).flatten() else {
         return ask.suites.run_waiting(folder, steps, limiter, sandbox, waited);
     };
-    let mut busy = false;
-    let expanded = ask.suites.expand(
-        steps.to_vec(),
-        folder,
-        folder.parent().unwrap_or(folder),
-        limiter,
-        sandbox,
-        &mut busy,
-    );
-    let kept = keeping_output(expanded);
-    let mut run = if busy {
-        unrun(steps, true)
-    } else {
-        ask.suites.run_waiting(folder, &kept, limiter, sandbox, waited)
-    };
+    let units = folder.parent().unwrap_or(folder);
     let lint = journal.known.is_some().then_some((tracked, changed));
-    judge_merge(&mut run, journal, (folder, &kept, limiter, sandbox), lint);
+    // A busy limiter is waited out whole, the listing, the steps and the steps after an excused one.
+    let judged = || {
+        let mut busy = false;
+        let expanded = ask
+            .suites
+            .expand(steps.to_vec(), folder, units, limiter, sandbox, &mut busy);
+        if busy {
+            return unrun(steps, true);
+        }
+        let kept = keeping_output(expanded);
+        let mut run = run_gate_report(folder, &kept, limiter, sandbox);
+        judge_merge(&mut run, journal, (folder, &kept, limiter, sandbox), lint.clone());
+        run
+    };
+    let run = wait_while_busy(judged, std::thread::sleep, waited);
+    ask.suites.keep_times(folder, units);
     // The worktree is removed by git, which wants its file back.
     drop(std::fs::remove_dir_all(folder.join(".git")));
     drop(std::fs::write(folder.join(".git"), file));
@@ -886,6 +888,56 @@ pub(crate) mod tests {
             // The worktree is gone with its git file put back.
             assert!(!temp.0.join("merge").exists(), "{failing}");
         }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_busy_step_after_an_excused_one_is_waited_for_in_the_merge_gate() -> Outcome {
+        let temp = Temp::forked("known-red-busy", "unit.rs")?;
+        let known = kapel_gate::knownred::KnownRed::from_names(&["a".to_owned()]);
+        let ask = MergeAsk {
+            project: "demo".to_owned(),
+            repo: temp.0.join("repo"),
+            folder: temp.0.join("merge"),
+            main_branch: "main".to_owned(),
+            env_version: "1".to_owned(),
+            unit: "U-1".to_owned(),
+            change: temp.git(&["rev-parse", "unit/U-1"])?,
+            code_map: None,
+            base: None,
+            prepared: Arc::default(),
+            suites: Suites::default(),
+            trailers: None,
+            from_journal: FromJournal {
+                known: Some(known),
+                ..FromJournal::default()
+            },
+        };
+        let step = |name: &str, run: &str| Step {
+            name: name.to_owned(),
+            run: run.to_owned(),
+            heavy: true,
+            timeout_secs: 30,
+        };
+        let steps = vec![
+            step("test", "echo 'test-outcome: a | fail'; exit 1"),
+            step("lint", "true"),
+        ];
+        // The second heavy run, the lint step after the excused test, is answered busy once.
+        let script =
+            r#"n=$(cat "$0" 2>/dev/null || echo 0); echo $((n + 1)) > "$0"; [ "$n" = 1 ] && exit 78; exec "$@""#;
+        let mark = temp.0.join("asked").display().to_string();
+        let mut limiter = Limiter::default();
+        limiter.prefix = ["bash", "-c", script, &mark].map(str::to_owned).to_vec();
+        let waited = Arc::new(AtomicBool::new(false));
+        let thread = spawn_merge_flagged(ask, steps, limiter, None, Arc::clone(&waited), None);
+        let ran = thread.join().map_err(|_| "the merge thread panicked")?;
+        let Checked::Merged { gate, .. } = ran.result? else {
+            return Err("expected a merge".into());
+        };
+        assert_eq!(gate.outcome(), RunOutcome::Green);
+        assert!(waited.load(Ordering::Acquire));
         Ok(())
     }
 
