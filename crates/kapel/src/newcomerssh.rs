@@ -10,12 +10,16 @@ use kapel_core::core::Core;
 use kapel_link::NewProject;
 use std::path::{Path, PathBuf};
 
-/// The folder of the project `name` on the core, `<data_home>/kapel/projects-core/<name>`, made when missing.
+/// The folder of the project `name` on the core, `<data_home>/kapel/projects-core/<name>`, looked up and never
+/// made; `None` for a name that is not a plain name.
+pub(crate) fn core_folder_of(data_home: &Path, name: &str) -> Option<PathBuf> {
+    plain_name(name).then(|| data_home.join("kapel/projects-core").join(name))
+}
+
+/// The folder of the project `name` on the core, [`core_folder_of`], made when missing.
 pub(crate) fn core_folder(data_home: &Path, name: &str) -> Result<PathBuf, String> {
-    if !plain_name(name) {
-        return Err(format!("the project name {name} is not a plain name"));
-    }
-    let folder = data_home.join("kapel/projects-core").join(name);
+    let folder =
+        core_folder_of(data_home, name).ok_or_else(|| format!("the project name {name} is not a plain name"))?;
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     Ok(folder)
 }

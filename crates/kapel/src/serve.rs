@@ -223,7 +223,8 @@ pub fn journaled_drivers(core: &mut Core, served: &[Driver], build: Builder) -> 
     let given: Vec<(String, PathBuf)> = served.iter().filter_map(Driver::served).collect();
     let (names, folders): (HashSet<String>, Vec<PathBuf>) = given.into_iter().unzip();
     let mut drivers = Vec::new();
-    for (name, folder) in journaled_folders(core.events_after(0), &folders) {
+    let data_home = kapel_runs::sandbox::Sandbox::default().host.data_home;
+    for (name, folder, _device) in journaled_folders(core.events_after(0), &folders, &data_home) {
         // A project given by --project from another folder is not served twice.
         if names.contains(&name) {
             continue;
