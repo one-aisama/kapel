@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use kapel_device::sshrun;
@@ -21,8 +20,7 @@ pub fn lists_dir(remote: &RemoteRepo) -> String {
 
 /// The gate's own list folder, from the variables [`make_lists`] gave; `None` with no list.
 pub fn gate_dir(vars: &[(String, String)]) -> Option<&str> {
-    let (_, path) = vars.first()?;
-    path.rsplit_once('/').map(|(dir, _)| dir)
+    std::path::Path::new(&vars.first()?.1).parent()?.to_str()
 }
 
 /// Removes the gate's own copy of the lists once the gate is over.
@@ -48,15 +46,13 @@ pub fn make_lists(remote: &RemoteRepo, folder: &str) -> Vec<(String, String)> {
 }
 
 fn make_with(remote: &RemoteRepo, folder: &str, fetch: &dyn Fn(Request) -> Option<String>) -> Vec<(String, String)> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     let store = lists_dir(remote);
     // Each gate gets its own copy, so gates at the same time never read each other's lists.
-    let id = std::process::id();
-    let dir = format!("{store}/g{id}-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let (id, thread) = (std::process::id(), std::thread::current().id());
+    let dir = format!("{store}/g{id}-{thread:?}");
     if ask(remote, &format!("mkdir -p {}", quote_sh(&dir))) != Some(0) {
         return Vec::new();
     }
-    let thread = std::thread::current().id();
     let work = std::env::temp_dir().join(format!("kapel-remotelists-{id}-{thread:?}"));
     let out = work.join("out");
     let ready = fs::create_dir_all(&out).is_ok() && pull_tree(remote, folder, &work).is_ok();
@@ -69,16 +65,15 @@ fn make_with(remote: &RemoteRepo, folder: &str, fetch: &dyn Fn(Request) -> Optio
     for (index, (kind, var)) in names.into_iter().enumerate() {
         let q = |name: String| quote_sh(&name);
         let (path, kept) = (q(format!("{dir}/{kind}.txt")), q(format!("{store}/{kind}.txt")));
-        let (tmp, keep_tmp) = (q(format!("{dir}/{kind}.tmp")), q(format!("{dir}/{kind}.kept")));
+        let keep_tmp = q(format!("{dir}/{kind}.kept"));
         let bytes = got.as_ref().and_then(|got| got[index].as_deref());
-        // Written under a temporary name, then moved into place; the kept copy is renewed the same way.
-        let put = bytes.is_some_and(|bytes| remotefile::put(remote, &format!("{dir}/{kind}.tmp"), bytes).is_ok());
-        let renew = format!("mv -f {tmp} {path} && cp {path} {keep_tmp} && mv -f {keep_tmp} {kept}");
+        // The gate's own copy is written in place; the kept copy is renewed the same way.
+        let put = bytes.is_some_and(|bytes| remotefile::put(remote, &format!("{dir}/{kind}.txt"), bytes).is_ok());
+        let renew = format!("cp {path} {keep_tmp} && mv -f {keep_tmp} {kept}");
         let fresh = put && ask(remote, &renew) == Some(0);
         // A failed fetch falls back to the kept list of at most 7 days (10080 minutes), no link.
         let old = format!("! test -L {kept} && test -f {kept} && test -z \"$(find {kept} -mmin +10080)\"");
         if !fresh && ask(remote, &format!("{old} && cp {kept} {path}")) != Some(0) {
-            ask(remote, &format!("rm -f -- {kept}"));
             continue;
         }
         vars.push((var.to_owned(), path.trim_matches('\'').to_owned()));
