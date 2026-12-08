@@ -1,10 +1,13 @@
-//! The mutation candidates and coverage scripts of the default system for Rust folders.
+//! The mutation candidates, coverage and judge scripts of the default system for Rust folders.
 
 /// The script that prints one path:line:change per proposed mutant.
 pub const RUST_CANDIDATES: &str = include_str!("../../../templates/default-system/mutants/rust_candidates.sh");
 
 /// The script that prints one path:line per covered line.
 pub const RUST_COVERAGE: &str = include_str!("../../../templates/default-system/mutants/rust_coverage.sh");
+
+/// The script that judges one mutant: non-zero when the tests caught it, 0 when it survived.
+pub const RUST_RUN: &str = include_str!("../../../templates/default-system/mutants/rust_run.sh");
 
 #[cfg(all(test, unix))]
 mod tests {
@@ -69,6 +72,35 @@ mod tests {
         assert_eq!(code, 69);
         assert!(out.starts_with("note: "), "{out}");
         assert_eq!(report, "missing-tool: cargo-llvm-cov\n");
+        Ok(())
+    }
+
+    /// Runs the judge on one mutant; the fake cargo answers `--version` with 0 and `mutants` with `body`.
+    fn judge(name: &str, body: &str) -> Result<(i32, String), String> {
+        let fake = format!("[ \"$2\" = --version ] && exit 0\nprintf '%s\\n' \"$*\" >>\"$KAPEL_TOOL_REPORT\"\n{body}");
+        let script = format!(
+            "KAPEL_MUTANT_PATH=src/a.rs KAPEL_MUTANT_LINE=12 KAPEL_MUTANT_CHANGE='replace f -> Result<(), E> with Ok(())'\n{RUST_RUN}"
+        );
+        let (code, _, report) = run_script(&script, name, &fake)?;
+        Ok((code, report))
+    }
+
+    #[test]
+    fn a_killed_mutant_gives_non_zero_and_a_survivor_gives_0() -> Result<(), String> {
+        let (code, args) = judge("killed", "exit 0")?;
+        let re = r"^src\/a\.rs:12:[0-9]+: replace f -> Result<\(\), E> with Ok\(\(\)\)$";
+        assert_eq!((code, args), (1, format!("mutants --file src/a.rs --re {re}\n")));
+        assert_eq!(judge("survived", "exit 2")?.0, 0);
+        assert_eq!(judge("broken", "exit 4")?.0, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_cargo_mutants_in_the_judge_gives_exit_69_and_the_report_line() -> Result<(), String> {
+        let (code, out, report) = run_script(RUST_RUN, "nojudge", "exit 101")?;
+        let text = format!("{out}{report}");
+        assert_eq!(code, 69);
+        assert!(text.ends_with("missing-tool: cargo-mutants\n"), "{text}");
         Ok(())
     }
 }
