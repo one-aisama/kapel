@@ -83,12 +83,15 @@ mod tests {
     #[test]
     fn python_coverage_lists_covered_lines_of_own_non_test_files() -> Result<(), String> {
         let lcov = "SF:%s/src/a.py\\nDA:1,3\\nDA:2,0\\nDA:5,1\\nend_of_record\\nSF:b.py\\nDA:9,2\\nend_of_record\\nSF:tests/test_a.py\\nDA:1,1\\nend_of_record\\nSF:src/a_test.py\\nDA:1,1\\nend_of_record\\nSF:conftest.py\\nDA:1,1\\nend_of_record\\nSF:.venv/lib/x.py\\nDA:1,1\\nend_of_record\\nSF:/usr/lib/y.py\\nDA:1,1\\nend_of_record\\n";
-        let body = format!("[ \"$1\" = lcov ] && printf '{lcov}' \"$PWD\" >\"$3\"\nexit 0");
-        let (code, out, report) = run_script(PYTHON_COVERAGE, "pycover", &body)?;
-        assert_eq!(
-            (code, out.as_str(), report.as_str()),
-            (0, "src/a.py:1\nsrc/a.py:5\nb.py:9\n", "")
+        let body = format!(
+            "[ \"$1\" = --version ] && exit 0\necho \"$*\" >>\"$KAPEL_TOOL_REPORT\"\n[ \"$1\" = run ] && : >\"$COVERAGE_FILE\"\n[ \"$1\" = lcov ] && [ -e \"$COVERAGE_FILE\" ] && printf '{lcov}' \"$PWD\" >\"$3\"\nexit 0"
         );
+        let (code, out, report) = run_script(PYTHON_COVERAGE, "pycover", &body)?;
+        assert_eq!((code, out.as_str()), (0, "src/a.py:1\nsrc/a.py:5\nb.py:9\n"));
+        let calls: Vec<&str> = report.lines().collect();
+        assert_eq!(calls.len(), 2, "{report}");
+        assert_eq!(calls[0], "run --source=. -m pytest -q");
+        assert!(calls[1].starts_with("lcov -o "), "{report}");
         Ok(())
     }
 
