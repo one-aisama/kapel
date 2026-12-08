@@ -98,7 +98,7 @@ fn served(tag: &str) -> R<(Dir, Core, Driver)> {
     }
     let devices = parse_ssh_devices(&config)?;
     let alive = SshAlive {
-        devices: devices.clone(),
+        devices: devices.clone().into(),
     };
     let check = Rechecker {
         devices,

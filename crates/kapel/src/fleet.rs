@@ -121,7 +121,7 @@ esac"#;
     #[test]
     fn the_local_device_is_alive_and_another_one_only_when_ssh_answers() {
         let fixture = Fixture::new("fleetalive", LINUX);
-        let devices = vec![fixture.remote().device];
+        let devices = vec![fixture.remote().device].into();
         let mut alive = FleetAlive {
             ssh: SshAlive { devices },
         };

@@ -7,10 +7,10 @@ use kapel_device::card::DeviceId;
 use kapel_device::pool::{Pool, PoolState};
 use kapel_device::silent::heartbeat_withdrawn;
 use kapel_device::ssh::SshTarget;
-use kapel_device::sshconfig::SshDevice;
 use kapel_device::sshrun::run;
 use kapel_device::vanish::heartbeat;
 
+use crate::devlist::DeviceList;
 use crate::offturn::Pending;
 
 /// The command of a sign of life; sh, cmd and PowerShell all run it.
@@ -43,18 +43,16 @@ impl Alive for LocalAlive {
 
 /// Asks ssh devices for a sign of life; the key, the user and the address never leave the call.
 pub struct SshAlive {
-    pub devices: Vec<SshDevice>,
+    pub devices: DeviceList,
 }
 
 impl Alive for SshAlive {
     fn alive(&mut self, device: &str) -> bool {
-        let found = self.devices.iter().find(|known| known.id.as_str() == device);
-        found.is_some_and(|known| answers(&known.target))
+        self.devices.find(device).is_some_and(|known| answers(&known.target))
     }
 
     fn job(&mut self, device: &str) -> Option<Probe> {
-        let found = self.devices.iter().find(|known| known.id.as_str() == device)?;
-        let target = found.target.clone();
+        let target = self.devices.find(device)?.target;
         Some(Box::new(move || answers(&target)))
     }
 }
@@ -140,7 +138,8 @@ pub fn beat(pool: &mut Pool, alive: &mut dyn Alive, now: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_device::card::parse_devices;
+    use kapel_device::card::{Kind, parse_devices};
+    use kapel_device::sshconfig::SshDevice;
     use kapel_device::vanish::sweep;
     use std::sync::mpsc;
     use std::time::Instant;
@@ -268,5 +267,26 @@ mod tests {
         let mut asked = Answers(vec!["b"]);
         beat(&mut pool, &mut asked, 90);
         assert_eq!(pool.last_seen(&DeviceId::new("b").unwrap()), Some(90));
+    }
+
+    #[test]
+    fn a_device_pushed_to_a_clone_of_the_list_is_found_by_the_sign_of_life() -> Result<(), String> {
+        let list = DeviceList::default();
+        let mut ssh = SshAlive { devices: list.clone() };
+        assert!(ssh.job("late").is_none());
+        let target = SshTarget::new("user", "host", std::env::temp_dir().join("test-key"), None)
+            .map_err(|e| format!("{e:?}"))?;
+        list.push(SshDevice {
+            id: DeviceId::new("late").map_err(|e| format!("{e:?}"))?,
+            target,
+            root: "/one".into(),
+            projects: Vec::new(),
+            env_version: "1".into(),
+            kind: Kind::Own,
+            limiter: Vec::new(),
+            busy_code: 78,
+        });
+        assert!(ssh.job("late").is_some());
+        Ok(())
     }
 }
