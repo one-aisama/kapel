@@ -37,6 +37,8 @@ struct Device {
     path: String,
     every: Duration,
     asked: Option<Instant>,
+    /// Why the last ask gave no text; `None` after a good read. A line is printed when it changes.
+    unread: Option<String>,
 }
 
 impl PlanWatch {
@@ -62,6 +64,7 @@ impl PlanWatch {
             path,
             every,
             asked: None,
+            unread: None,
         };
         Self {
             path: PathBuf::new(),
@@ -88,12 +91,18 @@ impl PlanWatch {
             Err(e) => Err(e),
         };
         let name = device.path.clone();
-        let Ok(text) = read else {
-            if let (Err(e), Some(_)) = (read, self.text.take()) {
-                eprintln!("kapel serve: the plan file {name} is not read: {e}");
+        let text = match read {
+            Ok(text) => text,
+            Err(e) => {
+                if device.unread.as_ref() != Some(&e) {
+                    eprintln!("kapel serve: the plan file {name} is not read: {e}");
+                    device.unread = Some(e);
+                }
+                self.text = None;
+                return None;
             }
-            return None;
         };
+        device.unread = None;
         if self.text.as_ref() == Some(&text) {
             return None;
         }
@@ -155,8 +164,6 @@ fn judge(text: &str, name: &str) -> Result<PlanFile, Broken> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::remoteclone::tests::Fixture;
-
     #[test]
     fn only_a_changed_content_that_parses_is_given() -> std::io::Result<()> {
         let path = std::env::temp_dir().join(format!("kapel-planwatch-{}.toml", std::process::id()));
@@ -175,30 +182,41 @@ mod tests {
         fs::remove_file(&path)
     }
 
-    #[test]
-    fn a_device_plan_is_read_at_the_interval_and_a_broken_edit_is_given() -> std::io::Result<()> {
-        let fixture = Fixture::new("planwatch", r#"cat "$0.plan""#);
-        let plan = fixture.0.join("ssh.plan");
-        fs::write(&plan, "wave = 1")?;
-        let every = Duration::from_secs(10);
-        let mut watch = PlanWatch::device(Arc::new(fixture.remote()), "plan.toml".into(), every);
-        let start = Instant::now();
-        watch.clock = Some(start);
-        assert_eq!(watch.poll().and_then(Result::ok).map(|p| p.wave), Some(1));
-        fs::write(&plan, "wave = 2")?;
-        watch.clock = Some(start + every - Duration::from_secs(1));
-        assert!(watch.poll().is_none());
-        watch.clock = Some(start + every);
-        assert_eq!(watch.poll().and_then(Result::ok).map(|p| p.wave), Some(2));
-        watch.clock = Some(start + every * 2);
-        assert!(watch.poll().is_none());
-        fs::write(&plan, "wave = [broken")?;
-        watch.clock = Some(start + every * 3);
-        let broken = watch.poll().and_then(Result::err);
-        assert_eq!(broken.map(|b| b.fingerprint), Some(stable_hash("wave = [broken")));
-        fs::remove_file(&plan)?;
-        watch.clock = Some(start + every * 4);
-        assert!(watch.poll().is_none());
-        Ok(())
+    #[cfg(unix)]
+    mod device {
+        use super::*;
+        use crate::remoteclone::tests::Fixture;
+
+        #[test]
+        fn a_device_plan_is_read_at_the_interval_and_a_broken_edit_is_given() -> std::io::Result<()> {
+            let fixture = Fixture::new("planwatch", r#"cat "$0.plan""#);
+            let plan = fixture.0.join("ssh.plan");
+            fs::write(&plan, "wave = 1")?;
+            let every = Duration::from_secs(10);
+            let mut watch = PlanWatch::device(Arc::new(fixture.remote()), "plan.toml".into(), every);
+            let start = Instant::now();
+            watch.clock = Some(start);
+            assert_eq!(watch.poll().and_then(Result::ok).map(|p| p.wave), Some(1));
+            fs::write(&plan, "wave = 2")?;
+            watch.clock = Some(start + every - Duration::from_secs(1));
+            assert!(watch.poll().is_none());
+            watch.clock = Some(start + every);
+            assert_eq!(watch.poll().and_then(Result::ok).map(|p| p.wave), Some(2));
+            watch.clock = Some(start + every * 2);
+            assert!(watch.poll().is_none());
+            fs::write(&plan, "wave = [broken")?;
+            watch.clock = Some(start + every * 3);
+            let broken = watch.poll().and_then(Result::err);
+            assert_eq!(broken.map(|b| b.fingerprint), Some(stable_hash("wave = [broken")));
+            fs::remove_file(&plan)?;
+            watch.clock = Some(start + every * 4);
+            assert!(watch.poll().is_none());
+            let first = watch.device.as_ref().and_then(|d| d.unread.clone());
+            assert!(first.is_some());
+            watch.clock = Some(start + every * 5);
+            assert!(watch.poll().is_none());
+            assert_eq!(watch.device.as_ref().and_then(|d| d.unread.clone()), first);
+            Ok(())
+        }
     }
 }
