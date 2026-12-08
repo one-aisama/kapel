@@ -16,8 +16,8 @@ use kapel_runs::local::{GateRun, Limiter, Step};
 use kapel_wire::systemchecks::{SystemCheck, system_checks_when};
 use kapel_wire::unitclone::create_unit_folder;
 
-use crate::gatejob::{gate_steps, with_system_checks};
-use crate::mergejob::merge_sandbox;
+use crate::gatejob::{FromJournal, gate_steps, with_system_checks};
+use crate::mergejob::{merge_sandbox, run_known};
 use crate::remoteclone::core_git;
 use crate::suite::Suites;
 
@@ -154,6 +154,20 @@ pub fn spawn_full_run(
     waited: Arc<AtomicBool>,
     suites: Suites,
 ) -> JoinHandle<GateRun> {
+    let job = (repo, folder, head, reverts);
+    spawn_judged_run(job, steps, limiter, project, waited, (suites, FromJournal::default()))
+}
+
+/// [`spawn_full_run`] whose red steps are judged by the quarantined tests and the known red of
+/// `journal`; no files are changed by a full run, so the linter excuses a red naming tracked files (R-112).
+pub(crate) fn spawn_judged_run(
+    (repo, folder, head, reverts): (PathBuf, PathBuf, String, Vec<String>),
+    steps: Vec<Step>,
+    limiter: Limiter,
+    project: String,
+    waited: Arc<AtomicBool>,
+    (suites, journal): (Suites, FromJournal),
+) -> JoinHandle<GateRun> {
     std::thread::spawn(move || {
         let planned = |steps: &[Step]| GateRun {
             gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
@@ -169,7 +183,10 @@ pub fn spawn_full_run(
         }
         let run = match revert_in(&folder, &reverts) {
             Ok(()) => match merge_sandbox(crate::wingate::sandbox(), &project, &folder) {
-                Some(sandbox) => suites.run_waiting(&folder, &steps, &limiter, &sandbox, &waited),
+                Some(sandbox) => {
+                    let by = (&suites, &journal);
+                    run_known(&folder, &steps, by, (&limiter, &sandbox, &waited), Some(Vec::new()))
+                }
                 None => planned(&steps),
             },
             Err(error) => {
@@ -330,6 +347,62 @@ mod tests {
         assert!(matches!(run(&head, "test -f b.txt"), Ok(RunOutcome::Red)));
         assert!(matches!(run("no-such-commit", "true"), Ok(RunOutcome::NoResult)));
         assert!(!temp.join("clone").exists());
+        drop(std::fs::remove_dir_all(&temp));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_run_with_a_known_red_excuses_a_red_linter_that_names_only_tracked_files() -> Outcome {
+        use kapel_model::RunOutcome;
+        let temp = std::env::temp_dir().join(format!("kapel-fullrun-known-{}", std::process::id()));
+        let repo = temp.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        std::fs::write(repo.join("a.txt"), "a\n")?;
+        let git = |args: &[&str]| -> Result<String, Box<dyn std::error::Error>> {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .output()?;
+            Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        };
+        git(&["init", "-q"])?;
+        git(&["add", "a.txt"])?;
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "a",
+        ])?;
+        let head = git(&["rev-parse", "HEAD"])?;
+        let step = Step {
+            name: "lint".to_owned(),
+            run: "echo a.txt: bad; exit 1".to_owned(),
+            heavy: false,
+            timeout_secs: 30,
+        };
+        let known = FromJournal {
+            known: Some(kapel_gate::knownred::KnownRed::from_names(&[])),
+            ..FromJournal::default()
+        };
+        for (journal, want) in [(known, RunOutcome::Green), (FromJournal::default(), RunOutcome::Red)] {
+            let job = (repo.clone(), temp.join("clone"), head.clone(), Vec::new());
+            let by = (Suites::default(), journal);
+            let thread = spawn_judged_run(
+                job,
+                vec![step.clone()],
+                Limiter::default(),
+                "demo".to_owned(),
+                Arc::default(),
+                by,
+            );
+            assert_eq!(thread.join().map(|run| run.gate.outcome()).ok(), Some(want));
+        }
         drop(std::fs::remove_dir_all(&temp));
         Ok(())
     }
