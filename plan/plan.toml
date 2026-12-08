@@ -37014,7 +37014,7 @@ what = """The hashed requirements file templates/default-system/tools/coverage-r
 id = "U-3350"
 item = "P-092"
 title = "Missing mutation tools of Python are items of the mutants setting"
-deps = ["U-3349"]
+deps = ["U-3352"]
 files = ["crates/kapel-env/src/toolneed.rs"]
 size = 20
 check = "cargo test -p kapel-env toolneed"
@@ -37031,3 +37031,15 @@ files = ["templates/default-system/mutants/typescript_candidates.sh", "crates/ka
 size = 60
 check = "cargo test -p kapel defaultmutants"
 what = """New template templates/default-system/mutants/typescript_candidates.sh, included and tested in defaultmutants.rs. It prints one path:line:change per simple operator swap on a line of the project's own non-test .ts, .tsx, .js and .jsx files, no tool needed: === and !==, < and >=, > and <=, && and ||, true and false, + and -. Operators inside quotes are skipped. Tests: each swap listed once with its line; test files and untouched lines give nothing. Review findings to fix: (1) count < and > and - only as binary operators with whitespace on both sides (generics like Map<string, number>, useState<boolean>(x), JSX tags and attributes such as data-testid give no < > or - candidates); (2) blank /* ... */ on a line and skip lines whose trimmed text starts with /*, * or */ (JSDoc gives nothing). Tests for both: lines with generics, JSX tags and a JSDoc block give no such candidates, a spaced comparison still gives one. Draft: the dropped unit's code is on branch unit/U-3330 (`git show unit/U-3330:<path>`); take only this part."""
+
+# ---------- cut of U-3349 by the center: review: the environment lock was released at once. U-3349 dropped; its draft is on unit/U-3349.
+
+[[unit]]
+id = "U-3352"
+item = "P-092"
+title = "Prepare installs the pinned coverage into the project's synced Python environment"
+deps = ["U-3327", "U-3323"]
+files = ["crates/kapel-runs/src/toolinstall.rs", "crates/kapel-runs/src/local.rs", "templates/default-system/tools/coverage-requirements.txt"]
+size = 100
+check = "cargo test -p kapel-runs toolinstall"
+what = """The hashed requirements file templates/default-system/tools/coverage-requirements.txt (as in the draft) is installed with hashes required into the project's own synced Python environment during prepare, so one interpreter holds coverage and the project's packages and tests (python -m coverage and python -m pytest work together); no separate venv for coverage and no PATH entry for it. An installer failure gives the missing-tool report line for coverage as bandit does. Tests: with the injected installer the hashed requirements are used against the project's environment; a failing installer is reported; a fake project environment holding a pytest module can import coverage afterwards. Review finding to fix: the install must really hold the environment lock while it runs: keep the opened lock file alive until the install command returns (do not let the File drop right after lock()), and prefer the deadline-bounded try_lock loop of pyuv claim to a blocking lock with no deadline. Test: while the injected runner runs, the lock file cannot be locked by another handle (try_lock fails), as the pyuv test does. Draft: the code of this part is on branch unit/U-3349 (`git show unit/U-3349:<path>`); take it and fix this finding."""
