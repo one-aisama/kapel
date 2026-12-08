@@ -1,7 +1,7 @@
 //! The center's composition of the units of a plan item, carried out in the journal (R-014, R-031).
 
 use crate::centeranswer::{Part, check_cut};
-use crate::centerapply::{ApplyError, record_composed};
+use crate::centerapply::{ApplyError, check_folder, record_composed};
 use crate::centercase::{Case, CaseKind};
 use crate::centerplan::with_cuts;
 use kapel_core::core::Core;
@@ -22,8 +22,10 @@ pub fn apply_compose(
         return Err(ApplyError::Refused(reason));
     }
     check_cut(units, plan.settings.cut_target_lines).map_err(ApplyError::Refused)?;
+    let folder = check_folder(core, project);
     for (n, unit) in units.iter().enumerate() {
-        crate::checkcmd::startable(&unit.check).map_err(|why| ApplyError::Refused(format!("part {n}: {why}")))?;
+        crate::checkcmd::startable_in(&unit.check, folder.as_deref())
+            .map_err(|why| ApplyError::Refused(format!("part {n}: {why}")))?;
     }
     let item = case.unit.as_str();
     let view = with_cuts(plan, core.events_after(0), project);

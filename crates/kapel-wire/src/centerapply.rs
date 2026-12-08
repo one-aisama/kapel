@@ -16,9 +16,11 @@ use kapel_journal::{Recorded, State};
 use kapel_merge::version::Version;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{MoveProof, PlanFile};
+use kapel_project::projectfolders::project_folders;
 use kapel_reqs::remark::Parent;
 use serde_json::{Value, json};
 use std::fmt;
+use std::path::PathBuf;
 
 /// What an executor is told when the center gave up on its question (R-006).
 pub(crate) const NO_ANSWER: &str = "the center gave no answer; decide within your unit or end the turn";
@@ -137,6 +139,12 @@ pub(crate) fn apply_text_answer(
     record_decision(core, project, session, case, json!({"outcome": "answer", "text": text}))
 }
 
+/// The project's primary folder on this device, where a relative check word is looked up; None without one.
+pub(crate) fn check_folder(core: &Core, project: &str) -> Option<PathBuf> {
+    let primary = project_folders(project, core.events_after(0))?.primary;
+    (primary.device == "local").then(|| PathBuf::from(primary.folder))
+}
+
 /// Records the plan item that corrects the declined version of `case` and its composed units, in one batch (R-081).
 pub(crate) fn apply_correction(
     core: &mut Core,
@@ -147,8 +155,10 @@ pub(crate) fn apply_correction(
     units: &[Part],
 ) -> Result<(), ApplyError> {
     check_cut(units, plan.settings.cut_target_lines).map_err(ApplyError::Refused)?;
+    let folder = check_folder(core, project);
     for (n, unit) in units.iter().enumerate() {
-        crate::checkcmd::startable(&unit.check).map_err(|why| ApplyError::Refused(format!("part {n}: {why}")))?;
+        crate::checkcmd::startable_in(&unit.check, folder.as_deref())
+            .map_err(|why| ApplyError::Refused(format!("part {n}: {why}")))?;
     }
     let number = case.unit.strip_prefix("version:").unwrap_or(&case.unit);
     let version: Version = number.parse().map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
