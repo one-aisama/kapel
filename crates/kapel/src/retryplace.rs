@@ -440,7 +440,7 @@ mod tests {
             let run = run_split_gate(
                 &remote,
                 &job,
-                &[step.clone()],
+                std::slice::from_ref(&step),
                 (&Limiter::default(), &sandbox),
                 &AtomicBool::new(false),
             );
