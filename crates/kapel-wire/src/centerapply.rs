@@ -592,9 +592,9 @@ mod tests {
             what: "w".into(),
             files: vec!["a.rs".into()],
             size: 5,
+            check: "./run_tests.sh".into(),
             needs: None,
             kind: None,
-            needs: None,
         };
         for (name, exists) in [("absent", false), ("present", true)] {
             let dir = TestDir::new("centerapply", name)?;
