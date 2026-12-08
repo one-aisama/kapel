@@ -201,7 +201,7 @@ fn chooser_view(app: &App, win: &Win) -> View {
     let mut rows = vec![head(t("connect.head_choose"))];
     for name in project_names(app) {
         let mark = if win.open.contains(&name) { "[x]" } else { "[ ]" };
-        rows.push(item(vec![c(&format!("{mark} {name}"))]));
+        rows.push(item(vec![c(format!("{mark} {name}"))]));
     }
     let (mark, send, back) = (t("connect.hint_mark"), t("connect.hint_admit"), t("connect.hint_back"));
     View {
