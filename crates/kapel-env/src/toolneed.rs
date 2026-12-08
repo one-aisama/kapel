@@ -37,7 +37,7 @@ pub fn tool_setting(tool: &str) -> Option<&'static str> {
         "bandit" | "eslint" | "cargo-clippy" | "nothing-to-analyse-static" => Some("static_analysis"),
         "advisory-list" | "registry-list" | "nothing-to-analyse-dependencies" => Some("dependency_audit"),
         "cargo-metadata" | "npm-licence-data" | "python-licence-data" => Some("licence_check"),
-        "cargo-mutants" | "cargo-llvm-cov" => Some("mutants"),
+        "cargo-mutants" | "cargo-llvm-cov" | "coverage" | "pytest" => Some("mutants"),
         _ => None,
     }
 }
@@ -121,6 +121,8 @@ mod tests {
     fn the_mutation_tools_belong_to_the_mutants_setting() {
         assert_eq!(tool_setting("cargo-mutants"), Some("mutants"));
         assert_eq!(tool_setting("cargo-llvm-cov"), Some("mutants"));
+        assert_eq!(tool_setting("coverage"), Some("mutants"));
+        assert_eq!(tool_setting("pytest"), Some("mutants"));
         assert_eq!((off_value("mutants"), off_value("licence_check")), ("none", "off"));
     }
 
