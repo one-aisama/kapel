@@ -106,7 +106,6 @@ mod tests {
     use super::*;
     use crate::structurestale::tests::{baseline, setup};
     use crate::viewpending::view_why;
-    use kapel_project::steplog::step_event;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -165,6 +164,7 @@ mod tests {
     fn the_reviewed_form_refuses_with_reasons_or_gives_the_event_and_the_session_and_resets_the_rounds() -> R {
         use crate::basereviewrounds::{STRUCTURE_FAILED, structure_failed_rounds};
         use crate::wire_rebaseline::tests::stand_in;
+        use kapel_project::steplog::step_event;
         let (dir, mut core) = setup("reviewed")?;
         baseline(&mut core, 2, &view_why("view-1"))?;
         write(&dir, 2)?;
