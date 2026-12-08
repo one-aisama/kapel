@@ -389,7 +389,7 @@ unit = [
             let mut core = Core::open(&dir.join("j.jsonl"))?;
             let mut text = PLAN.to_string();
             for unit in ["U-001", "U-002"] {
-                let planned = format!(r#"check = "c", files = ["m/tests/{unit}.rs"]"#);
+                let planned = format!(r#"check = "true", files = ["m/tests/{unit}.rs"]"#);
                 text = text.replacen("files = []", &planned, 1);
             }
             let plan = parse_plan(&text).map_err(|e| format!("{e:?}"))?;

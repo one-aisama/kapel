@@ -310,7 +310,7 @@ mod tests {
     #[test]
     fn an_unclear_view_parks_the_unit_until_the_center_asks_and_is_answered() -> Result<(), Box<dyn Error>> {
         let mut run = GatedLoop::new("unclear", Settings::default())?;
-        let second = "[[unit]]\nid='U-2'\nitem='P-1'\ntitle='t'\nfiles=['b.rs']\nsize=50\ncheck='c'\nwhat='w'\n";
+        let second = "[[unit]]\nid='U-2'\nitem='P-1'\ntitle='t'\nfiles=['b.rs']\nsize=50\ncheck='true'\nwhat='w'\n";
         run.plan = parse_plan(&format!("{PLAN}\n{second}")).map_err(|e| format!("{e:?}"))?;
         run.send(Signal::Next).map_err(|e| format!("{e:?}"))?;
         let signal = |question: &str| Signal::Unclear {
