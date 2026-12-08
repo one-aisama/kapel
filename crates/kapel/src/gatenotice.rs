@@ -260,7 +260,7 @@ mod tests {
         let output = "first\n2\n3\n4\n5\n6\n7\n8\nkey s3cr3t-value\nlast\n";
         std::fs::write(dir.join(name), output)?;
         for commit in ["abc", "def"] {
-            tell_ends(&journal.sender(), ("U-1", commit), &dir, (&gate(Some(1)), &[]));
+            tell_ends(&journal.sender(), ("U-1", commit), &dir, (&gate(Some(1)), &[]), false);
             journal.record(&mut core, "demo");
         }
         let waiting = waiting_from_events(core.events_after(0));
@@ -340,7 +340,7 @@ mod tests {
             step: "test".to_owned(),
             text: "x".repeat(700),
         };
-        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate(None), &[missed]));
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate(None), &[missed]), false);
         journal.record(&mut core, "demo");
         let waiting = waiting_from_events(core.events_after(0));
         let expected = format!("Gate has no result: U-1, step test\n{}", "x".repeat(CHARS));
@@ -362,7 +362,7 @@ mod tests {
         let output = format!("{NOT_STARTED}{text}");
         let of = ("demo", "U-1", "test");
         let waiting = |core: &Core| waiting_from_events(core.events_after(0));
-        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate(None), &missed));
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate(None), &missed), false);
         journal.record(&mut core, "demo");
         assert_eq!(waiting(&core).len(), 0);
         let first = core.events_after(0).last().map_or(0, |recorded| recorded.at_ms());
@@ -466,9 +466,9 @@ mod tests {
         // First no output file at all, then a folder in its place.
         let mut stopped = gate(Some(1));
         stopped.steps.extend(Gate::planned(["later"]).steps);
-        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&stopped, &[]));
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&stopped, &[]), false);
         std::fs::create_dir_all(dir.join(".git").join("kapel-step-output-0"))?;
-        tell_ends(&journal.sender(), ("U-2", "abc"), &dir, (&gate(Some(1)), &[]));
+        tell_ends(&journal.sender(), ("U-2", "abc"), &dir, (&gate(Some(1)), &[]), false);
         journal.record(&mut core, "demo");
         let waiting = waiting_from_events(core.events_after(0));
         let mut titles: Vec<&str> = waiting.iter().map(|item| item.title.as_str()).collect();
