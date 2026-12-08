@@ -409,6 +409,7 @@ mod tests {
     }
 
     fn asks_then_sends(id: &str, kind: NotificationKind, options: &[&str], key: &str, reply: Reply) {
+        let label = "notices.reason_entry_no";
         let (source, sent) = live(
             Ok(Page::Notifications(vec![item(id, kind, None, options)])),
             Ok(Done { seq: None }),
@@ -416,7 +417,7 @@ mod tests {
         let mut app = App::new(Box::new(source));
         ctrl(&mut app, 'w');
         typed(&mut app, key);
-        assert!(render_text(&mut app, 160, 48).contains(&t("notices.reason_entry")));
+        assert!(render_text(&mut app, 160, 48).contains(&t(label)));
         typed(&mut app, "  ");
         press(&mut app, &[KeyCode::Enter]);
         assert!(sent.borrow().is_empty());
