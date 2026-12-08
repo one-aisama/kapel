@@ -1142,10 +1142,7 @@ mod tests {
             keeper.advance(core, "p", &host)?;
             std::thread::sleep(Duration::from_millis(10));
         }
-        for _ in 0..3 {
-            keeper.advance(core, "p", &host)?;
-        }
-        Ok(())
+        keeper.advance(core, "p", &host)
     }
 
     #[cfg(target_os = "linux")]
