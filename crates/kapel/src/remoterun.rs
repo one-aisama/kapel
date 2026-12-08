@@ -592,6 +592,26 @@ mod tests {
     }
 
     #[test]
+    fn prepare_installs_the_tools_and_marked_tools_reach_the_sandbox() {
+        let dir = temp("tools");
+        let folder = dir.join("folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(prepare(&remote(&dir, "/home/u", "exit 0"), folder.to_str().unwrap()));
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert!(log.contains("--require-hashes") && log.contains("npm ci"), "{log}");
+        let prefix = sandbox_prefix(&remote(&dir, "/home/u\nbe", "exit 0"), "/srv/root/proj-a/U-1").unwrap();
+        for part in [
+            "'/srv/root/proj-a.tools/bandit-1.9.4' '/srv/root/proj-a.tools/bandit-1.9.4'",
+            "'/srv/root/proj-a.tools/eslint-10.15.0' '/srv/root/proj-a.tools/eslint-10.15.0'",
+            "KAPEL_ESLINT",
+            "KAPEL_ESLINT_CONFIG",
+        ] {
+            assert!(prefix.contains(part), "{part} {prefix}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_failed_cargo_fetch_ends_the_prepare() {
         let dir = temp("cargo");
         let (bin, folder) = (dir.join("bin"), dir.join("folder"));

@@ -29,17 +29,16 @@ const ESLINT_FILES: [(&str, &str); 3] = [
 
 /// The install of the tools into `tools` for the project in `folder`, from `/` and outside the
 /// sandbox. Bandit goes into a venv of `python` with hashes, for a Python project without
-/// `bandit` on the path; eslint, for a Node project with `node` and `npm` and no eslint on the
-/// path. A failed install leaves no copy and does not end the script: the step then reports
+/// `bandit` on the path the steps have; eslint, for a Node project with `node` and `npm`. A failed install leaves no copy and does not end the script: the step then reports
 /// the tool as missing.
 pub fn script(folder: &str, tools: &str, python: &str) -> String {
     let files: String = ESLINT_FILES
         .iter()
         .map(|(name, text)| format!("printf %s {} > \"$E/{name}\" && ", quote_sh(text)))
         .collect();
-    let py = r#"test -f "$D/pyproject.toml" || test -f "$D/setup.py" || ls "$D"/requirements*.txt >/dev/null 2>&1"#;
+    let py = r#"test -f "$D/pyproject.toml" || test -f "$D/setup.py" || test -f "$D/setup.cfg" || ls "$D"/requirements*.txt >/dev/null 2>&1"#;
     format!(
-        r#"D={}; T={}; B="$T/{BANDIT_DIR}"; E="$T/{ESLINT_DIR}"; if ({py}) && ! command -v bandit >/dev/null && ! test -f "$B/{DONE}"; then rm -rf "$B"; mkdir -p "$T" && printf %s {} > "$T/bandit-requirements.txt" && timeout -k 5 900 {} -I -m venv "$B" && timeout -k 5 900 "$B/bin/python" -I -m pip --isolated install --require-hashes --no-cache-dir --disable-pip-version-check -r "$T/bandit-requirements.txt" && touch "$B/{DONE}" || rm -rf "$B"; fi; if test -f "$D/package.json" && command -v node >/dev/null && command -v npm >/dev/null && ! command -v eslint >/dev/null && ! test -f "$E/{DONE}"; then rm -rf "$E"; mkdir -p "$E" && {files}(cd "$E" && HOME="$E" timeout -k 5 900 npm ci --ignore-scripts --no-audit --no-fund) && touch "$E/{DONE}" || rm -rf "$E"; fi; "#,
+        r#"D={}; T={}; B="$T/{BANDIT_DIR}"; E="$T/{ESLINT_DIR}"; if ({py}) && ! PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" command -v bandit >/dev/null && ! test -f "$B/{DONE}"; then rm -rf "$B"; mkdir -p "$T" && printf %s {} > "$T/bandit-requirements.txt" && timeout -k 5 900 {} -I -m venv "$B" && timeout -k 5 900 "$B/bin/python" -I -m pip --isolated install --require-hashes --no-cache-dir --disable-pip-version-check -r "$T/bandit-requirements.txt" && touch "$B/{DONE}" || rm -rf "$B"; fi; if test -f "$D/package.json" && command -v node >/dev/null && command -v npm >/dev/null && ! test -f "$E/{DONE}"; then rm -rf "$E"; mkdir -p "$E" && {files}(cd "$E" && HOME="$E" timeout -k 5 900 npm ci --ignore-scripts --no-audit --no-fund) && touch "$E/{DONE}" || rm -rf "$E"; fi; "#,
         quote_sh(folder),
         quote_sh(tools),
         quote_sh(REQUIREMENTS),
@@ -101,6 +100,15 @@ mod tests {
             assert!(log.contains(part), "{part} {log}");
         }
         assert_eq!(marks, [true, true]);
+    }
+
+    #[test]
+    fn other_projects_get_nothing_and_setup_cfg_counts_as_python() {
+        let (log, marks) = recorded(&["README"], false);
+        assert_eq!((log.as_str(), marks), ("", vec![false, false]));
+        let (log, marks) = recorded(&["setup.cfg"], false);
+        assert!(log.contains("[venv]") && !log.contains("[ci]"), "{log}");
+        assert_eq!(marks, [true, false]);
     }
 
     #[test]
