@@ -837,7 +837,7 @@ what = "w"
     fn an_ssh_primary_project_reads_an_edit_of_the_device_plan_file_without_a_restart() -> Outcome {
         let (dir, repo) = sample("device-plan")?;
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
-        register_demo(&mut core, "dev-a", Path::new("/far/demo"))?;
+        register_demo(&mut core, "dev-a", Path::new("/far/demo/"))?;
         let mut settings = settings_from_events(core.events_after(0), "demo")?;
         let secs = kapel_wire::settingslog::change_setting;
         secs(
@@ -850,7 +850,10 @@ what = "w"
             "test",
             1,
         )?;
-        let stand = crate::remoteclone::tests::Fixture::new("device-plan", r#"cat "$0.plan""#);
+        let stand = crate::remoteclone::tests::Fixture::new(
+            "device-plan",
+            r#"case "$*" in *"/far/demo/plan.toml"*) cat "$0.plan";; *) exit 1;; esac"#,
+        );
         let plan = stand.0.join("ssh.plan");
         std::fs::write(&plan, PLAN)?;
         let options = ServeOptions {
