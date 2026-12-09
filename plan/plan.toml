@@ -38656,3 +38656,45 @@ files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/buildloop
 size = 70
 check = "cargo test -p kapel-wire centercase"
 what = """R-064. Live defect: a center decision rework sets the unit status to running at once, but the run is queued only when the Rework signal is applied (buildloop.rs Signal::Rework); in between centercase.rs (the Running/AtGate arm, RunFailed) sees a unit with no open run and opens a phantom RunFailed case with a seq newer than the decision, so a second center is called and asks the owner while the executor works. Fix in centercase.rs: no RunFailed case while the unit's latest center_decision event is newer than its latest run_finished and no run_queued of the unit was recorded after that decision. A Rework refused for usage (buildloop.rs, the stop.refuse_give_out branch, StepOutcome::Refused) records nothing today (refusals.rs ignores UsageThreshold), so the journal cannot tell it from a rework on its way, and the case must still open after such a refusal: in that branch record one program event of kind rework_refused (project, unit, data.reason the refusal text) through the same journal path the neighbouring buildloop code uses, and let centercase.rs count a rework_refused newer than the decision as not on its way (the RunFailed case opens, its seq the larger of that event and the latest status move). Tests first, failing before: run_finished, then center_decision unclear or rework, then status running gives no RunFailed from open_cases; then run_queued and run_finished with no hand-in gives RunFailed; and a rework_refused after the decision gives RunFailed. One buildloop test: a Rework signal under the usage stop leaves a rework_refused event."""
+
+# ---------- units added by a sub-center for item P-055: SC-198: plan-change refusal, owner answer facts, pending view (D-1, D-2, D-3)
+
+[[unit]]
+id = "U-3499"
+item = "P-055"
+title = "A plan-change refusal says how to get out"
+deps = []
+files = ["crates/kapel/src/planguard.rs"]
+size = 25
+check = "cargo test -p kapel planguard"
+what = """R-031. Live defect: the refusal of a hand-in that changes the plan file says only 'only the center changes the plan' (planguard.rs refusal), the executor cannot tell what to do, the unit loops and the center asks the owner again. Change the reason in planguard.rs refusal to name the plan file, the unit's base and the way out, e.g. 'the branch tip changes <plan> against the unit's base <base>; restore it in a new commit (git checkout <base> -- <plan>); the tip of the branch is what is handed in' (use the real values of plan and base; abbreviate the base to its first 8 characters). The data of the result_refused event keeps its fields. Test first, failing before: a temp repository where the tip changes the plan file gives a reason that holds the plan path, the short base and the words 'restore it in a new commit'. Existing tests stay green."""
+
+[[unit]]
+id = "U-3500"
+item = "P-055"
+title = "A plan-change refusal goes back to an open executor session"
+deps = ["U-3499"]
+files = ["crates/kapel/src/feed.rs"]
+size = 35
+check = "cargo test -p kapel feed"
+what = """R-031, R-050. In feed.rs, in the HandIn arm where planguard refusal returns Some((kind, data)), the refusal records the event and pushes Signal::NoHandIn, which ends the round. When the executor session is still open (the same test diff_sent_back uses: turn.closed.is_none(), look at how DiffAnswer::SendBack is applied) send the refusal reason back to the session with parts.host.send(number, message) as the diff send-back does, record the event, and do not push NoHandIn; when the session is closed keep today's behaviour. A refusal of kind executor_gave_up (a failed git check) keeps today's behaviour in both cases. Test first, failing before: follow the existing feed tests of the send-back of a red diff and do the same for a hand-in whose tip changes the plan file: the open session gets the message with the way out, no NoHandIn signal; a closed session gets NoHandIn."""
+
+[[unit]]
+id = "U-3501"
+item = "P-055"
+title = "The center is told what an owner answer can do and that a repeated ask did not take effect"
+deps = []
+files = ["crates/kapel-wire/src/centerfacts.rs"]
+size = 45
+check = "cargo test -p kapel-wire centerfacts"
+what = """R-091, R-014. Live defect: on one unit the center asked the owner the same question nine times because the offered option (write a plan parent) is something no actor can carry out, and each answer opened a new case. In centerfacts.rs: (a) the Answered case part (answered_part) and the preamble list what an owner answer can cause: release the unit with a note (rework), wait, defer, withdraw the item, a setting change; and that an option that nothing in the program carries out has no effect. (b) A new part for any case of a unit whose latest center_decision with outcome ask has the same options as an earlier ask of the same unit that the owner already answered (inbox_item_answered with data.unit_to_release equal to the unit): add the fact 'the owner already chose <answer> on <item>; it did not take effect because the unit came back to you unchanged; do not ask again: decide (rework, cut, withdraw) or withdraw the item'. Read what the ask event and the answer event carry before writing the text (options field names), and name them as they are. Rebase on main first: SC-197 may have changed centerfacts.rs for the re-baseline refusal case; keep its code. Tests first, failing before: a journal with two asks of one unit with equal options and one answer gives the prompt that holds 'do not ask again'; a first ask gives no such line; the Answered prompt lists the possible effects."""
+
+[[unit]]
+id = "U-3502"
+item = "P-055"
+title = "A pending view does not starve behind steady cases"
+deps = []
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 45
+check = "cargo test -p kapel centerdesk"
+what = """R-016, R-091. Live defect: in centerdesk.rs the retelling of a confirmed view (viewdesk::oldest, the else branch after cases, wave review and report) waits until no case, wave review or report is open; live a view waited about 19 minutes and on a project with steady cases the wait has no bound. Change: when the oldest pending view request has waited longer than a setting, it takes the next center call before cases (a retell instead of the case; the case stays open for the later turn). The setting is view_wait_minutes, default 10; define it where the other settings with history are defined and read (look at how an existing minutes or percent setting of the project is declared, read and recorded with its history, and follow it exactly). Time: use the journal event times of the view request and the clock the desk already has for its other waits. Tests first, failing before: a pending view older than the setting with an open case gets the retell first; a younger one waits behind the case; a setting change moves the limit."""
