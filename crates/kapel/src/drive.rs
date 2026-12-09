@@ -631,6 +631,30 @@ impl Driver {
         }
     }
 
+    /// Records the plan intake and gives the plan of the journal to the executor and the feed when it changed.
+    fn refresh_plan(&mut self, core: &mut Core) -> kapel_wire::planview::PlanView {
+        let view = kapel_wire::planview::view(&self.base, core.events_after(0), &self.project, &self.requirements);
+        if let Err(e) = kapel_wire::planintake::record(core, &self.project, &view.rejects) {
+            eprintln!("kapel serve: a rejected plan item is not recorded: {e:?}");
+        }
+        let mut cut = view.plan.clone();
+        // The fix of a part of a cut fix finds its unit only after that cut: added until nothing changes.
+        loop {
+            let fixed = kapel_wire::fixplan::with_fixes(&cut, core.events_after(0), &self.project);
+            if fixed == cut {
+                break;
+            }
+            cut = fixed;
+        }
+        if cut != self.plan {
+            self.executor.replan(&cut);
+            self.feed.replan(&cut);
+            self.plan = cut;
+            self.unchanged = None;
+        }
+        view
+    }
+
     /// Answers each signal of the feed in order, then asks for the next unit; without a usage reading does nothing.
     /// The base tip is taken after the signals, so that a merge they report is already in it (R-037).
     /// A `Next` that started nothing is not repeated while the journal, the reading and the base tip stay the same,
@@ -657,25 +681,7 @@ impl Driver {
         };
         crate::wire_settings::refresh(core, &self.project, &mut self.settings, &mut self.settings_error);
         // The intake is recorded and the accepted plan given first: the center desk must not see a rejected item.
-        let view = kapel_wire::planview::view(&self.base, core.events_after(0), &self.project, &self.requirements);
-        if let Err(e) = kapel_wire::planintake::record(core, &self.project, &view.rejects) {
-            eprintln!("kapel serve: a rejected plan item is not recorded: {e:?}");
-        }
-        let mut cut = view.plan.clone();
-        // The fix of a part of a cut fix finds its unit only after that cut: added until nothing changes.
-        loop {
-            let fixed = kapel_wire::fixplan::with_fixes(&cut, core.events_after(0), &self.project);
-            if fixed == cut {
-                break;
-            }
-            cut = fixed;
-        }
-        if cut != self.plan {
-            self.executor.replan(&cut);
-            self.feed.replan(&cut);
-            self.plan = cut;
-            self.unchanged = None;
-        }
+        self.refresh_plan(core);
         let mut signals = self.feed.signals(core);
         // The feed has closed the sessions of an archived project; nothing else is done for it (R-134).
         if !gives_out(&self.project, core.events_after(0)) {
@@ -684,6 +690,8 @@ impl Driver {
         if self.refused_at == Some(last_seq(core)) {
             signals.retain(|signal| !matches!(signal, Signal::StartSubcenter(_)));
         }
+        // The center's answers of this turn are in the journal now: the rest of the turn runs on the plan with them.
+        let view = self.refresh_plan(core);
         if let Err(e) = kapel_wire::outlinecheck::record(core, &self.project, &view.plan) {
             eprintln!("kapel serve: a plan outline finding is not recorded: {e:?}");
         }
@@ -959,6 +967,78 @@ mod tests {
         driver.turn(&mut core);
         // At the signals the rejected item is out of the feed's plan and the journal holds its rejection.
         assert_eq!(*seen.lock().unwrap(), Some((false, true)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An event of the project "demo" about U-2 or another unit.
+    fn about(kind: &str, role: &str, unit: &str, data: Value) -> Event {
+        let json = serde_json::json!({"seq": 0, "kind": kind, "project": "demo", "who": {"role": role}, "unit": unit, "data": data});
+        serde_json::from_value(json).unwrap()
+    }
+
+    /// Records, as the center's answer, a cut of U-2 into two parts.
+    struct Cuts;
+
+    impl Feed for Cuts {
+        fn reading(&mut self, _core: &mut Core) -> Option<UsageReading> {
+            Some(UsageReading { percent: 10 })
+        }
+
+        fn signals(&mut self, core: &mut Core) -> Vec<Signal> {
+            let part = |id| serde_json::json!({"title": id, "what": "w", "files": ["a.rs"], "size": 5, "check": "c"});
+            let data =
+                serde_json::json!({"outcome": "cut", "ids": ["U-2-1", "U-2-2"], "parts": [part("a"), part("b")]});
+            let _ = core.record(about("center_decision", "center", "U-2", data));
+            let _ = core.record(about(
+                "status",
+                "program",
+                "U-2",
+                serde_json::json!({"status": "dropped"}),
+            ));
+            Vec::new()
+        }
+
+        fn base_tip(&mut self) -> Option<String> {
+            Some("abc".into())
+        }
+    }
+
+    #[test]
+    fn a_cut_answered_in_the_turn_keeps_the_wave_open() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-answered-cut-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let second = PLAN.to_string() + &PLAN[PLAN.find("[[unit]]").unwrap()..].replace("U-1", "U-2");
+        let plan = kapel_plan::parse_plan(&second).unwrap();
+        let started = kapel_plan::WaveEvent {
+            kind: kapel_plan::WaveEventKind::Started,
+            wave: 1,
+        };
+        core.record(kapel_wire::wave::wave_event(
+            "demo",
+            started,
+            &["U-1".into(), "U-2".into()],
+        ))
+        .unwrap();
+        core.record(about("status", "program", "U-1", serde_json::json!({"status": "done"})))
+            .unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let mut driver = Driver::new(
+            plan,
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Cuts),
+        );
+        driver.turn(&mut core);
+        // U-2 is cut into parts nobody built yet: no wave_ended may be recorded.
+        assert!(core.events_after(0).iter().all(|r| r.event().kind != "wave_ended"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
