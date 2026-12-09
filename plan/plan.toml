@@ -37660,3 +37660,25 @@ files = ["crates/kapel-core/src/core.rs", "crates/kapel-core/src/failures.rs"]
 size = 60
 check = "cargo test -p kapel-core"
 what = """Live: core_started (journal seq 14238) was followed by a start 56 seconds later with no core_stopped between, so a core that is killed (no chance to record) leaves no trace of its death. In crates/kapel-core/src/failures.rs let `core_started(torn_tail: bool)` stay and add `core_started_after(torn_tail: bool, unclean: bool) -> Event` whose data is {torn_tail} plus `"previous_ended": false` only when unclean is true. In core.rs `started` look at the latest core_started or core_stopped event already in the journal: when it is a core_started, record core_started_after(torn_tail, true); otherwise as before. Tests first (fail before): open a journal, open it again without a stop: the second core_started has previous_ended false; open, stop cleanly, open again: no such field; a first open has none."""
+
+# ---------- units added by a sub-center for item P-005: SC-181: an owner-accepted breach is recorded and reaches every unit made from that work
+
+[[unit]]
+id = "U-3408"
+item = "P-005"
+title = "The answered-case facts tell the center to write accepted when the chosen option keeps a breach"
+deps = []
+files = ["crates/kapel-wire/src/centerfacts.rs"]
+size = 45
+check = "cargo test -p kapel-wire"
+what = """In crates/kapel-wire/src/centerfacts.rs add answered_part(events, case) -> String, empty unless case.kind is Answered, and append it in case_prompt next to the other case parts. For an answered case it says: when the owner's chosen option keeps a breach of a code rule, answer DECISION: rework and carry accepted [{rule, files}] with the rule and the files the owner allowed; without it review demands the rule again. Test first (fails before the fix): the prompt of an answered case whose journal holds an owner answer that keeps a breach contains the sentence with 'accepted'; the prompt of a stuck case does not."""
+
+[[unit]]
+id = "U-3409"
+item = "P-005"
+title = "Units composed from a case inherit accepted breaches"
+deps = []
+files = ["crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/centercutapply.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """accepted_breaches() in crates/kapel-wire/src/centerapply.rs follows, besides the cut lineage, the units added by a compose decision: a center_decision with outcome compose recorded on a unit's case lists the new unit ids in ids; those units inherit the accepted breaches of the unit of that case, and the chain goes on through later cuts and composes (a compose is older than a cut of its unit, so one pass from the newest event finds the line). Add a separate lineage function next to cut_lineage in crates/kapel-wire/src/centercutapply.rs that also follows compose; cuts_in_a_row keeps using the cut-only lineage, so the cut counter does not change. Withdraw and duplicate leave no unit-to-unit link in the journal (a duplicate mark merges plan items; a withdraw only drops the unit), so they are not followed. Tests first (fail before the fix): a unit made by a compose decision on U-1's case finds U-1's accepted breach; a part cut from that composed unit finds it too; an unrelated unit finds none; the cut count of the composed unit stays 0."""
