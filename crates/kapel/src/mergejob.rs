@@ -148,6 +148,9 @@ fn check_flagged(
     waited: &AtomicBool,
     place: Option<&Arc<RemoteRepo>>,
 ) -> Result<Checked, MergeRunError> {
+    if let Err(error) = crate::unitsexclude::untrack_units(&ask.repo) {
+        eprintln!("kapel merge: unit folders are not untracked: {error}");
+    }
     let map = ask.code_map.as_deref();
     let (main, base) = (&ask.main_branch, ask.base.as_deref());
     let prepared = prepare_merge(&ask.repo, &ask.folder, main, &ask.unit, map, base)
@@ -1332,6 +1335,34 @@ pub(crate) mod tests {
         assert_eq!(gate.outcome(), RunOutcome::Green);
         assert_eq!(temp.git(&["rev-parse", "main"])?, main);
         assert!(!temp.0.join("merge").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_merge_job_untracks_unit_folders_of_the_primary_folder() -> Outcome {
+        let temp = Temp::forked("units", "unit.rs")?;
+        let nested = temp.0.join("repo/.kapel/units/U-9");
+        fs::create_dir_all(&nested)?;
+        fs::write(temp.0.join("repo/.kapel/units/U-9.base"), "b")?;
+        let git = |args: &[&str]| Command::new("git").arg("-C").arg(&nested).args(args).output();
+        git(&["init", "-q"])?;
+        let who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+        git(&[&who[..], &["commit", "-q", "--allow-empty", "-m", "x"]].concat())?;
+        temp.git(&["add", "-f", ".kapel/units"])?;
+        temp.git(&["commit", "-q", "-m", "units"])?;
+        assert!(matches!(temp.merge(30)?.result?, Checked::Merged { .. }));
+        assert_eq!(temp.git(&["ls-files", ".kapel/units"])?, "");
+        assert_eq!(temp.git(&["status", "--porcelain"])?, "");
+        assert!(nested.is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn a_merge_job_with_no_tracked_unit_folders_adds_no_commit() -> Outcome {
+        let temp = Temp::forked("no-units", "unit.rs")?;
+        let count = temp.git(&["rev-list", "--count", "main"])?;
+        assert!(matches!(temp.merge(30)?.result?, Checked::Merged { .. }));
+        assert_eq!(temp.git(&["rev-list", "--count", "main"])?, count);
         Ok(())
     }
 
