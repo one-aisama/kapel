@@ -37830,3 +37830,35 @@ files = ["crates/kapel-wire/src/rulereport.rs"]
 size = 60
 check = "cargo test -p kapel-wire rulereport"
 what = """R-087. In rulereport.rs record_one: FollowUp::AlreadyPlanned currently does nothing after the violation record. Record one program event rule_item_violated in the project with data item (the existing item id), rule and place, so the second violation is attached to the item and no second item appears; the item itself (title, parent) stays unchanged. A clarified rule or a new item behaves as before. Tests: two violations of one rule at two places give one RULE-1 item and two rule_violated records and one rule_item_violated with the second place; a violation of another rule gives RULE-2. Tests fail before the change."""
+
+# ---------- units added by a sub-center for item P-018: SC-185: a gate with no result always carries its reason in the gate result, locally and on a device
+
+[[unit]]
+id = "U-3424"
+item = "P-018"
+title = "A device retry of the mutants step keeps its reason and missing tools"
+deps = []
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/retryplace.rs"]
+size = 90
+check = "cargo test -p kapel retryplace"
+what = """In crates/kapel/src/gatejob.rs `mutants_step` returns only a StepResult and drops what mutants_exit knows (MutantsEnd.why and .missing). Make it return the StepResult together with the Unstarted entry (step `mutants`, text = why) when why is Some, and the missing tool names. In crates/kapel/src/retryplace.rs spawn_retry_gate, push that Unstarted into GateRun.unstarted and extend GateRun.missing_tools (then sort and dedup), also for the branch where create_unit_folder fails (Unstarted text is the error). So reviews.rs, which calls record_unit_missing_tools and note_missed_steps on run.missing_tools, raises the missing-tool item for a device too. Tests first (fail before): a device retry of a green gate whose mutants coverage command writes `missing-tool: coverage` to the file named by KAPEL_TOOL_REPORT and exits 69 gives the step `mutants` with exit None, missing_tools == [coverage] and one Unstarted for `mutants` that starts with `missing tool: coverage`; a command failing for another reason gives an Unstarted that starts with `a mutant command did not run` and empty missing_tools."""
+
+[[unit]]
+id = "U-3425"
+item = "P-018"
+title = "The reason of a device gate step with no result is journaled once"
+deps = ["U-3424"]
+files = ["crates/kapel/src/reviews.rs"]
+size = 70
+check = "cargo test -p kapel reviews"
+what = """A retried gate on a device finishes in crates/kapel/src/reviews.rs (the branch that handles the finished run: record_unit_missing_tools, note_missed_steps). The local gate journals the reason of a step with no result as a gate_step_output event with exit null (findingsjournal::tell_no_result). For a retry run on a device, journal each GateRun.unstarted entry the same way (event kind gate_step_output, data step, exit null, output `no result: <text>`, with the commit), so a device gate with no result leaves its reason in the journal. Exactly one such event per step and commit: the local run already journals its own, so journal the unstarted entries only for runs placed on a device. Tests first (fail before): a finished device retry run whose GateRun holds an Unstarted for `mutants` leaves one gate_step_output with exit null for `mutants` whose output contains the text; a local finished run leaves no second event."""
+
+[[unit]]
+id = "U-3426"
+item = "P-018"
+title = "A gate result without a result names its no-result steps and their reasons"
+deps = ["U-3425"]
+files = ["crates/kapel-wire/src/gateresult.rs", "crates/kapel-pages/src/journalpage.rs"]
+size = 95
+check = "cargo test -p kapel-wire gateresult"
+what = """In crates/kapel-wire/src/gateresult.rs record_gate_result, when the outcome is no_result add to the gate_result event data `no_result_steps`: a list of objects {step, reason}, one per step of the unit that has a gate_step_output event with exit null recorded after the unit's previous gate_result (the latest one per step name); reason is that event's output without the `no result: ` or `step did not start: ` prefix, trimmed. With no such event the list is empty (outcome and failed_steps stay as they are). Where the unit page shows the gate result of a unit (find it in crates/kapel-pages, journalpage.rs or the page that renders gate_result data), show each no-result step with its reason as a line. Tests first (fail before): a journal holding a gate_step_output for `mutants` with exit null and output `no result: a mutant command did not run: x`, then record_gate_result with a no-result mark, gives gate_result data whose no_result_steps is [{step: mutants, reason: `a mutant command did not run: x`}]; a red or green mark gives no such list; a gate_step_output from before the previous gate_result of the unit is not listed; the page text names `mutants` and the reason."""
