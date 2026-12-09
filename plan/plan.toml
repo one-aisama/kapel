@@ -38345,3 +38345,22 @@ files = ["crates/kapel/src/viewdesk.rs"]
 size = 50
 check = "cargo test -p kapel viewdesk"
 what = """R-046, R-017, R-014. In crates/kapel/src/viewdesk.rs, give_up (the view_gave_up record is read nowhere today): after the record is made, raise one owner item of kind InboxKind::ViewQuestion built with kapel_word::InboxItem::question and recorded with kapel_wire::inbox::record_item: id `view-gave-up-<request id>`, title `Your view change was not retold: <reason>; send it again`, subject the request id, 2 options `I will send it again` and `Drop the change` (recommended 0), no waits_unit. Raise it only once: skip it when an inbox item with that id was ever recorded in the journal. A failure is only printed, like the failure of the record above. Do not touch centerdesk.rs. Tests first, failing before the change, table-driven in the existing tests of viewdesk.rs: a twice-bad answer (view_gave_up) leaves exactly one open owner item of kind view_question whose title holds the reason; a second give_up call for the same request adds no second item; a good answer raises none."""
+
+# Item added by a sub-center for the center: SC-193 unit 2: the README says how to use Kapel (planning pass 20, point 5)
+[[item]]
+id = "P-110"
+title = "README: how to use Kapel"
+parent = ["R-109", "R-111"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-110: SC-193 unit 2: the README says how to use Kapel (planning pass 20, point 5)
+
+[[unit]]
+id = "U-3472"
+item = "P-110"
+title = "README: a Use section"
+deps = []
+files = ["README.md"]
+size = 40
+check = "cargo test -p kapel-gate"
+what = """R-109, R-111. In README.md add a short `## Use` section (after Status, before Layout) with only steps the code supports today; read them from the source first: the install path (the program is the `kapel` binary of crates/kapel; check that `cargo install --path crates/kapel` is valid for the workspace and say so, plus the Rust toolchain it needs), the commands in the USAGE text of crates/kapel/src/main.rs, how the window opens (`kapel tui`: read crates/kapel/src/tuicore.rs and crates/kapel-tui/src/cli.rs to say whether it starts the core by itself), the first page of the window and how a project is connected, new or existing (read crates/kapel-tui/src/pages and the register command), and where the settings live (~/.config/kapel/: config.toml, devices.toml, from the Local configuration section; mention where the journal and socket default to, from default_paths in main.rs). Every step must match the code; leave out a step you cannot confirm in the source. Remove the sentence `not ready for use yet` from Status only if the steps work as written, otherwise leave Status as it is. English only, no machine, user or folder names, no four-part dotted numbers, no Cyrillic. Run the repository-clean check of the gate on the result."""
