@@ -909,6 +909,59 @@ mod tests {
         }
     }
 
+    /// Keeps the plan it is given; the signals tell what the feed's plan and the journal held by then.
+    struct Looks(PlanFile, Arc<std::sync::Mutex<Option<(bool, bool)>>>);
+
+    impl Feed for Looks {
+        fn reading(&mut self, _core: &mut Core) -> Option<UsageReading> {
+            Some(UsageReading { percent: 10 })
+        }
+
+        fn signals(&mut self, core: &mut Core) -> Vec<Signal> {
+            let held = self.0.items.iter().any(|item| item.id == "P-2");
+            let events = core.events_after(0).iter().map(|r| r.event());
+            let recorded = events.into_iter().any(|e| e.kind == "plan_item_rejected");
+            self.1.lock().unwrap().get_or_insert((held, recorded));
+            Vec::new()
+        }
+
+        fn base_tip(&mut self) -> Option<String> {
+            Some("abc".into())
+        }
+
+        fn replan(&mut self, plan: &PlanFile) {
+            self.0 = plan.clone();
+        }
+    }
+
+    #[test]
+    fn the_feed_sees_the_accepted_plan_and_the_recorded_intake() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-intake-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let parentless = PLAN.replace("}]", r#"}, { id = "P-2", title = "t", wave = 1 }]"#);
+        let plan = kapel_plan::parse_plan(&parentless).unwrap();
+        let seen = Arc::new(std::sync::Mutex::new(None));
+        let mut driver = Driver::new(
+            plan.clone(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Looks(plan, seen.clone())),
+        );
+        driver.turn(&mut core);
+        // At the signals the rejected item is out of the feed's plan and the journal holds its rejection.
+        assert_eq!(*seen.lock().unwrap(), Some((false, true)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_silent_unit_is_stuck_though_the_journal_stays_quiet() {
         let dir = std::env::temp_dir().join(format!("kapel-drive-idle-{}", std::process::id()));
