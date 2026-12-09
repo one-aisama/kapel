@@ -46,6 +46,10 @@ pub fn apply_wait(
         if known.get(dep) == Some(&UnitStatus::Dropped) {
             return refused(format!("unit {dep} is dropped"));
         }
+        if matches!(known.get(dep), Some(UnitStatus::Done | UnitStatus::Merged)) {
+            let why = "its work is on main, so a wait changes nothing; cut the unit, withdraw it or ask";
+            return refused(format!("unit {dep} is done: {why}"));
+        }
     }
     core.batch(|core| {
         let data = json!({"outcome": "wait", "after": after, "reason": reason});
@@ -174,6 +178,35 @@ mod tests {
                 "{result:?}"
             );
             assert_eq!(core.events_after(0).len(), before, "{why}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_wait_on_a_done_or_merged_unit_is_refused_and_the_unit_stays_stuck() -> R {
+        use UnitStatus::{AtGate, InMergeQueue, Merged, Running, Stuck};
+        let proof = MoveProof {
+            merged: true,
+            full_run_green: true,
+        };
+        for last in [UnitStatus::Done, Merged] {
+            let (_dir, mut core, plan, case) = setup("done", "C")?;
+            for (id, to) in [("C", Running), ("C", Stuck)] {
+                record_move_in(&mut core, "web", id, to, Role::Program, &proof).map_err(|e| e.to_string())?;
+            }
+            let path = [Running, AtGate, InMergeQueue, Merged, last];
+            for to in path.iter().take(if last == Merged { 4 } else { 5 }) {
+                record_move_in(&mut core, "web", "A", *to, Role::Program, &proof).map_err(|e| e.to_string())?;
+            }
+            let before = core.events_after(0).len();
+            let after = ["A".to_string()];
+            let result = apply_wait(&mut core, "web", "s-1", &plan, &case, &after, "later");
+            assert!(
+                matches!(&result, Err(ApplyError::Refused(r)) if r.contains("unit A is done: its work is on main")),
+                "{result:?}"
+            );
+            assert_eq!(core.events_after(0).len(), before);
+            assert_eq!(statuses(&core, "web").get("C"), Some(&Stuck));
         }
         Ok(())
     }
