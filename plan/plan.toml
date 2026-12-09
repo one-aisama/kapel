@@ -37498,3 +37498,25 @@ files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerp
 size = 60
 check = "cargo test -p kapel-wire centerplan"
 what = """R-149, R-035: in kapel-wire centeranswer.rs the Part gets an optional `requirements` list (serde default) and the cut/compose answer format text names it; centerplan.rs chain() writes it to the new unit; a part without a list takes the cut unit's list (empty when the cut unit has none). Tests that fail before: a part with a list carries it into the plan unit; a part without a list takes the cut unit's list; the answer format names the field."""
+
+# ---------- units added by a sub-center for item P-035: Planner pass 16 A2: after a cut no unit builds the dropped unit's code; the center must be told the cut parts start from main without the cut unit's commits (D4, R-035, R-048).
+
+[[unit]]
+id = "U-3393"
+item = "P-035"
+title = "kapel-wire: the cut text says parts start from main without the cut unit's commits"
+deps = []
+files = ["crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/centeranswer.rs"]
+size = 30
+check = "cargo test -p kapel-wire centerfacts"
+what = """In crates/kapel-wire/src/centerfacts.rs PREAMBLE (the cut line) and in ANSWER_FORMAT of centeranswer.rs (the cut paragraph) say: the dropped unit's commits are not kept; each part starts from the tip of main after the parts before it, so the what of each part states everything it builds, never a change to the dropped unit's code; an executor always starts from its own base, never another unit's branch. Keep the existing ANSWER_FORMAT tests passing (every key still present). Test first (it fails before the change): the prompt of a stuck case built by case_prompt holds the sentence that the dropped unit's commits are not kept and that each part starts from main."""
+
+[[unit]]
+id = "U-3394"
+item = "P-035"
+title = "kapel: the center of a unit case is shown what of the unit main does not have"
+deps = ["U-3393"]
+files = ["crates/kapel/src/centerlaunch.rs"]
+size = 70
+check = "cargo test -p kapel centerlaunch"
+what = """In crates/kapel/src/centerlaunch.rs launch_center appends to the prompt (through the existing extra mechanism or after it) one line: 'Unit U-x has N commits not on main; main lacks: <files of the unit branch that are absent at the tip of main>. A cut or a withdraw drops them.' N is the number of commits of the unit branch (unit/<id>) that are not on the main branch of parts.repo; the files are those the unit branch adds that the tip of main (unitdirs::main_tip) does not have, sorted, at most 20 names then '...'. Nothing is appended when N is 0, when the unit has no branch, or when git fails. Test first (fails before the change), with a real temporary git repo as in the tests of unitdirs.rs and a stand-in claude script as in the tests of this file: a unit branch that adds words.py makes the prompt name words.py and the count; a unit with no own commits gets no such line."""
