@@ -727,11 +727,7 @@ mod tests {
     fn a_correction_unit_of_a_dotted_version_has_a_name_a_run_can_start() -> R {
         let dir = TestDir::new("centerapply", "dotted")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
-        let mut number = String::new();
-        for n in 0..8 {
-            number = publish_version(&mut core, "web", &format!("c{n}"), &[])?.to_string();
-        }
-        assert!(number.contains('.'), "{number}");
+        let number = publish_version(&mut core, "web", "aaa", &[])?.to_string();
         let data = json!({"version": number, "reason": "too slow"});
         core.record(draft_in("web", "version_declined", Role::Program, None, data))?;
         let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
@@ -743,7 +739,17 @@ mod tests {
         let view = with_cuts(&plan, core.events_after(0), "web");
         let id = format!("fix-{number}-1");
         assert!(view.units.iter().any(|u| u.id == id), "{id}");
-        assert!(crate::unitclone::is_unit_name(&id), "{id}");
+        let repo = crate::unitdiff::tests::repository("dotted-clone")?;
+        std::fs::write(repo.join("a.rs"), "x\n")?;
+        let base = crate::unitdiff::tests::commit(&repo)?;
+        let folder = dir.join("clone");
+        crate::unitclone::create_unit_folder(&repo, &folder, &id, &base)?;
+        let head = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&folder)
+            .args(["symbolic-ref", "--short", "HEAD"])
+            .output()?;
+        assert_eq!(String::from_utf8(head.stdout)?.trim(), format!("unit/{id}"));
         Ok(())
     }
 

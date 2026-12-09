@@ -347,7 +347,7 @@ pub(crate) fn merge_sandbox(base: Sandbox, project: &str, folder: &Path) -> Opti
 }
 
 fn reports_folder(folder: &Path) -> PathBuf {
-    folder.with_extension("reports")
+    crate::gatejob::beside(folder, "reports")
 }
 
 /// Removes the build folder that [`merge_sandbox`] made for a folder without a cargo manifest.
@@ -1163,6 +1163,13 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn two_dotted_merge_folders_get_different_reports_folders() {
+        let one = reports_folder(Path::new("/w/merge-fix-0.5.0-1-7-1"));
+        let two = reports_folder(Path::new("/w/merge-fix-0.5.0-2-7-1"));
+        assert_ne!(one, two);
+    }
+
+    #[test]
     fn a_folder_without_a_cargo_manifest_names_no_build_folder() -> Outcome {
         let temp = Temp::forked("no-manifest", "unit.rs")?;
         let mut base = Sandbox::default();
@@ -1171,7 +1178,7 @@ pub(crate) mod tests {
         let sandbox = merge_sandbox(base, "demo", &folder).ok_or("no sandbox")?;
         let build = sandbox.build.ok_or("no build folder")?;
         assert_eq!(build.var, "KAPEL_BUILD");
-        assert_eq!(build.path, folder.with_extension("reports"));
+        assert_eq!(build.path, crate::gatejob::beside(&folder, "reports"));
         assert!(build.path.is_dir());
         assert!(!temp.0.join("data").exists());
         remove_reports(&folder);
