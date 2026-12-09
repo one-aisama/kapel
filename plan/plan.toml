@@ -38089,3 +38089,25 @@ files = ["crates/kapel/src/toolrun.rs"]
 size = 30
 check = "cargo test -p kapel --lib -- toolrun"
 what = """R-125. In crates/kapel/src/toolrun.rs tests only (no production change): the two failing tests a_green_install_is_journaled_as_started_then_ended_ok and a_failed_install_journals_the_last_ten_lines spawn env, true and bash, which Windows does not have (the check saw 'program not found'). Make them portable the way crates/kapel/tests/detach.rs does with cfg!(windows): on Windows use the default Limiter (no env prefix) and the command cmd /C exit 0 for the green test, and cmd /C with twelve echo line<N> joined by & then exit 1 for the red test; on other systems keep the present commands. The asserts stay the same (ok true; ok false and a tail from line3 to line12). Test lines may end with a carriage return on Windows: the journaled tail comes from str::lines, which drops it."""
+
+# ---------- units added by a sub-center for item P-109: SC-186 point 6 (planner note): the install answer must run on the device whose gate missed the tool
+
+[[unit]]
+id = "U-3448"
+item = "P-109"
+title = "A missing tool keeps the device whose gate missed it"
+deps = []
+files = ["crates/kapel/src/wire_toolmiss.rs", "crates/kapel/src/reviews.rs"]
+size = 50
+check = "cargo test -p kapel -- wire_toolmiss"
+what = """R-125, R-067. A unit gate may run on an ssh device and its missing tools are told to the owner as a local run's are (crates/kapel/src/reviews.rs, where the run's device is not the local one), but the events say nothing of the device: gate_tool_missing and tool_missing (crates/kapel/src/wire_toolmiss.rs) carry only the tool. Record the device id in both (no device key for this machine), and add one function that reads back the device of a tool's latest miss in a project from the journal events (None for this machine or no miss). The item id stays as it is. Tests, failing before: a miss from a run on a named device is read back as that device; a later miss on this machine reads back None; a miss before any device was recorded reads back None."""
+
+[[unit]]
+id = "U-3449"
+item = "P-109"
+title = "Install the tool runs on the device that missed it"
+deps = ["U-3448", "U-3439"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/toolrun.rs"]
+size = 90
+check = "cargo test -p kapel -- toolrun"
+what = """R-125, R-067. After the unit that records the device of a miss and the unit that runs the install on answer: when the device of the tool's latest miss (the reader function of wire_toolmiss) is an ssh device, run the install command on that device through that device's limiter, the way device gate steps are run there (find how crates/kapel runs a gate step on an ssh device, for example remoterun.rs, and reuse it; never write a second ssh path). A miss on this machine keeps the local run. An unreachable device journals tool_install_ended with ok false and the reason, and the item stays answerable. First check whether the gate that is queued again always runs on this machine (crates/kapel/src/toolregate.rs opens its line on the local device); if it does, record that in the unit result and make no change. Tests, failing before: through the Live trait on a test host with a recorded ssh device, tool_answered runs the command through the device runner stand-in with that device (not locally); an unreachable device journals ended with ok false."""
