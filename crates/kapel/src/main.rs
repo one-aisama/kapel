@@ -10,7 +10,7 @@ use kapel::localdevices::list_devices;
 use kapel::serve::{journaled_drivers, local_driver, local_drivers, serving_pages};
 use kapel::serving::Serving;
 use kapel::stop::stop;
-use kapel::tuicore::{TuiCore, launch};
+use kapel::tuicore::{TuiCore, installed_program, launch};
 use kapel::wingate::RUNNER;
 use kapel::wire_projectcli::{on_stopped_core, rebaseline, register, run, run_step};
 use kapel::wire_register::{ask_core, connect_in};
@@ -492,7 +492,7 @@ fn main() {
         Command::Tui(list) => {
             // Without a home directory there are no default paths, so no core to reach or to start.
             let access = defaults.clone().map(|(journal, socket)| {
-                let program = std::env::current_exe;
+                let program = installed_program;
                 Box::new(TuiCore {
                     program,
                     journal,
