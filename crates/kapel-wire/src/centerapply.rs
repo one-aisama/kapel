@@ -103,6 +103,34 @@ fn owner_item_raised(events: &[Recorded], project: &str, case: &Case) -> bool {
             .any(|i| i.project == project && i.waits_unit.as_deref() == unit)
 }
 
+/// The commit of the unit's last two gate results when both gave no result on it, with the reasons.
+pub fn unchanged_no_result(events: &[Recorded], project: &str, unit: &str) -> Option<(String, Vec<String>)> {
+    let results = events
+        .iter()
+        .map(Recorded::event)
+        .filter(|e| e.kind == "gate_result" && e.project == project && e.unit.as_deref() == Some(unit));
+    let mut last = results.rev().filter_map(|e| e.data.as_ref()).take(2);
+    let (second, first) = (last.next()?, last.next()?);
+    let commit = first["fingerprint"].as_str().filter(|c| second["fingerprint"] == *c)?;
+    let mut reasons = Vec::new();
+    for data in [first, second] {
+        if data["outcome"] != "no_result" {
+            return None;
+        }
+        let steps = data["failed_steps"].as_array().into_iter().flatten();
+        let mut lines: Vec<String> = steps.filter_map(|s| s.as_str().map(str::to_string)).collect();
+        for s in data["no_result_steps"].as_array().into_iter().flatten() {
+            lines.push(format!("{}: {}", s["step"].as_str()?, s["reason"].as_str()?));
+        }
+        for line in lines {
+            if !reasons.contains(&line) {
+                reasons.push(line);
+            }
+        }
+    }
+    Some((commit.to_string(), reasons))
+}
+
 /// Records the center's rework of the case's unit and carries it out, in one batch (R-043, R-048).
 pub fn apply_rework(
     core: &mut Core,
@@ -120,6 +148,16 @@ pub fn apply_rework(
         let reason = "the note says the owner is asked, but no owner item was raised; \
                       raise one with DECISION: ask, or leave the owner out of the note";
         return Err(ApplyError::Refused(reason.to_string()));
+    }
+    if case.kind == CaseKind::RunFailed
+        && let Some((commit, reasons)) = unchanged_no_result(core.events_after(0), project, &case.unit)
+    {
+        let reason = format!(
+            "commit {commit} gave no result twice with no change: {}; a rework without a code change \
+             cannot help; cut, wait, withdraw, or ask when the cause is outside the code",
+            reasons.join(", ")
+        );
+        return Err(ApplyError::Refused(reason));
     }
     core.batch(|core| {
         let unit = case.unit.as_str();
@@ -867,6 +905,45 @@ mod tests {
                     matches!(&got, Err(ApplyError::Refused(r)) if r.contains("no such file in the project")),
                     "{got:?}"
                 );
+            }
+        }
+        Ok(())
+    }
+
+    fn gate(core: &mut Core, outcome: &str, commit: &str) -> R {
+        let steps = json!([{"step": "mutants", "reason": "did not run"}]);
+        let data = json!({"outcome": outcome, "failed_steps": [], "fingerprint": commit, "no_result_steps": steps});
+        core.record(draft_in("web", "run_finished", Role::Program, Some("U-1"), json!({})))?;
+        core.record(draft_in("web", "gate_result", Role::Program, Some("U-1"), data))?;
+        Ok(())
+    }
+
+    #[test]
+    fn two_no_results_on_one_commit_refuse_a_rework_and_other_runs_allow_it() -> R {
+        for (name, runs, refused) in [
+            ("same", [("no_result", "c1"), ("no_result", "c1")], true),
+            ("moved", [("no_result", "c1"), ("no_result", "c2")], false),
+            ("red", [("no_result", "c1"), ("red", "c1")], false),
+        ] {
+            let (_dir, mut core, _) = with_case(name, &[InList, Running, Stuck])?;
+            moves(&mut core, &[InList, Running])?;
+            for (outcome, commit) in runs {
+                gate(&mut core, outcome, commit)?;
+            }
+            let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+            let case = open_cases(core.events_after(0), "web", &plan).pop().ok_or("no case")?;
+            assert_eq!(case.kind, CaseKind::RunFailed);
+            let before = core.events_after(0).len();
+            let got = apply_rework(&mut core, "web", "s-1", &case, "n", &[]);
+            if refused {
+                let why = "commit c1 gave no result twice with no change: mutants: did not run;";
+                assert!(
+                    matches!(&got, Err(ApplyError::Refused(r)) if r.contains(why)),
+                    "{got:?}"
+                );
+                assert_eq!(core.events_after(0).len(), before);
+            } else {
+                got.map_err(|e| format!("{e:?}"))?;
             }
         }
         Ok(())
