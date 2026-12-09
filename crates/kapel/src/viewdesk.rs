@@ -6,7 +6,9 @@ use kapel_core::failures::core_started;
 use kapel_journal::{Event, Recorded};
 use kapel_sessions::SessionRecord;
 use kapel_wire::centerfacts::NO_SHELL;
+use kapel_wire::inbox::record_item;
 use kapel_wire::viewchange::{ViewRequest, pending, record_retelling};
+use kapel_word::InboxItem;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -98,12 +100,34 @@ pub fn give_up(core: &mut Core, project: &str, id: &str, number: &str, reason: &
     if let Err(e) = core.record(event) {
         eprintln!("kapel: cannot record the give-up of {id}: {e}");
     }
+    tell_owner(core, project, id, reason);
+}
+
+/// Raises the owner item that the change of the view was not retold, once per request.
+fn tell_owner(core: &mut Core, project: &str, id: &str, reason: &str) {
+    let item_id = format!("view-gave-up-{id}");
+    let known = core.events_after(0).iter().any(|r| {
+        let event = r.event();
+        let seen = event.data.as_ref().and_then(|d| d.get("id")).and_then(|v| v.as_str());
+        event.kind == "inbox_item_added" && seen == Some(item_id.as_str())
+    });
+    if known {
+        return;
+    }
+    let title = format!("Your view change was not retold: {reason}; send it again");
+    let options = vec!["I will send it again".to_string(), "Drop the change".to_string()];
+    let item = InboxItem::question(&item_id, project, &title, id, options, 0, None);
+    let item = item.map_err(|e| format!("{e:?}"));
+    if let Err(e) = item.and_then(|item| record_item(core, &item).map_err(|e| e.to_string())) {
+        eprintln!("kapel: cannot tell the owner that {id} is given up: {e}");
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testdir::TestDir;
+    use kapel_wire::inbox::waiting_from_events;
     use kapel_wire::viewchange::record_request;
     use std::time::{Duration, Instant};
 
@@ -112,8 +136,8 @@ mod tests {
         let dir = TestDir::new("kapel-viewdesk", "settle")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let good = "DECISION: view\n{\"retelling\":\"blue\",\"requirements\":[46]}";
-        let rows = [(vec![good], "view_recorded"), (vec!["no", "no"], "view_gave_up")];
-        for (answers, outcome) in rows {
+        let rows = [(vec![good], "view_recorded", 0), (vec!["no", "no"], "view_gave_up", 1)];
+        for (answers, outcome, items) in rows {
             record_request(&mut core, "demo", "make it blue").map_err(|e| format!("{e:?}"))?;
             let request = oldest(core.events_after(0), "demo").ok_or("no request")?;
             let (number, id, nudged) = ("center-1".to_string(), request.id, false);
@@ -126,6 +150,21 @@ mod tests {
             let events = core.events_after(0);
             assert_eq!(events.iter().filter(|e| e.event().kind == outcome).count(), 1);
             assert_eq!(oldest(events, "demo"), None);
+            let mine = |core: &Core| {
+                let id = format!("view-gave-up-{}", call.id);
+                let waiting = waiting_from_events(core.events_after(0));
+                waiting
+                    .into_iter()
+                    .filter(|i| i.id == id && i.kind == "view_question")
+                    .collect::<Vec<_>>()
+            };
+            let open = mine(&core);
+            assert_eq!(open.len(), items);
+            if items > 0 {
+                assert!(open[0].title.contains("the first line must be `DECISION: view`"));
+                give_up(&mut core, "demo", &call.id, "center-1", "again");
+                assert_eq!(mine(&core).len(), 1);
+            }
         }
         Ok(())
     }
