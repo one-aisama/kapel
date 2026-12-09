@@ -37584,3 +37584,35 @@ files = ["crates/kapel/src/wire_rebaseline.rs", "crates/kapel/src/wire_baserevie
 size = 80
 check = "cargo test -p kapel wire_rebaseline"
 what = """In crates/kapel/src/wire_rebaseline.rs record_rebaseline, a refusal from recovered_view_word (crates/kapel/src/wire_basereview.rs, text `no word of the owner on the recovered view recovered@<sha>`) leaves nothing for the owner to see, so the re-baseline is refused again and again. Make it raise a Yes/No inbox question (InboxItem::question as raise_waiting does) titled `Recovered requirements: is this how you see it?` with the target recovered@<sha> as its subject, unless an open item on that target exists; the owner's answer is then a View word on that target, which recovered_view_word accepts. To get the target without parsing text, add `pub fn recovered_target(repo: &Path) -> Option<String>` in wire_basereview.rs (the same recovered@sha as recovered_view_word computes) and use it. Tests first (fail before): a refused re-baseline of an Existing project whose recovered file has no word leaves one open inbox item on the target; a second refusal adds no second item; after the owner's yes word the check passes."""
+
+# ---------- units added by a sub-center for item P-018: SC-180: a gate step with no result says why; a missing mutation tool raises the missing-tool item
+
+[[unit]]
+id = "U-3401"
+item = "P-018"
+title = "A mutant command that does not run gives its reason and its missing tool"
+deps = []
+files = ["crates/kapel/src/mutantlist.rs"]
+size = 90
+check = "cargo test -p kapel mutantlist"
+what = """In crates/kapel/src/mutantlist.rs, `exit_of` runs a mutant command through run_gate_report with a sandbox that has no build folder, so a command that writes the report of a missing tool (the file named by KAPEL_TOOL_REPORT, as the shipped coverage script does before it exits 69) leaves no name, and every failure is the one text `a mutant command did not run` (live: a Python project without coverage got that text six times at the gate and no item). Change exit_of: (1) when the sandbox has no build folder, make a folder for reports beside `folder` (its name with the extension `mutant-reports`), give a clone of the sandbox `build = Some(BuildDir{var:"KAPEL_BUILD", path})`, and remove the folder after the run; a sandbox that has a build folder is used as it is. (2) Give the error a reason: when report.missing_tools is not empty the error is `missing tool: ` followed by the names joined with `, ` (add `pub const MISSING: &str = "missing tool: "` and `pub fn missing_tools_of(error: &str) -> Vec<String>` that reads them back, empty for any other error); else the first report.unstarted text as `a mutant command did not run: <text>`; else a crash as `a mutant command did not run: crashed with exit <n>`; else `a mutant command did not run: no exit (a timeout, a stop, or a missing tool that did not name itself)`. The busy error stays BUSY. Tests first (they fail before): a command that appends `missing-tool: coverage` to the file named by $KAPEL_TOOL_REPORT and exits 69 gives Err(MISSING + `coverage`) and missing_tools_of gives [`coverage`]; the same command with `exit 69` only gives an error that starts with `a mutant command did not run: no exit`; the existing error test `no-such-command` still passes; missing_tools_of of the busy text is empty."""
+
+[[unit]]
+id = "U-3402"
+item = "P-018"
+title = "A missing tool at the mutants step reaches the gate run's missing tools"
+deps = ["U-3401"]
+files = ["crates/kapel/src/gatejob.rs"]
+size = 80
+check = "cargo test -p kapel gatejob"
+what = """In crates/kapel/src/gatejob.rs `mutants_exit` returns (Option<i32>, bool) and drops the error of run_in_clone after printing it. Make it return a small struct MutantsEnd {exit: Option<i32>, busy: bool, missing: Vec<String>, why: Option<String>}: `why` is the error text when the run failed and was not busy; `missing` is mutantlist::missing_tools_of(error). `mutants_step` (used by retryplace) keeps returning a StepResult from `.exit`. In the gate thread where the mutants step is pushed (run.gate.steps.push), also do run.missing_tools.extend(missing) then sort and dedup, so the unit's gate finish records the missing-tool item through record_unit_missing_tools as it does for any other step (its tool_setting is mutants, so the item offers install or switching the check off). Tests first (fail before): a green gate whose [mutants] coverage command writes `missing-tool: coverage` to $KAPEL_TOOL_REPORT and exits 69 gives the step `mutants` with exit None and run.missing_tools == [`coverage`]; a command that fails for another reason leaves missing_tools empty; the existing mutants gate tests pass."""
+
+[[unit]]
+id = "U-3403"
+item = "P-018"
+title = "The reason of a mutants step with no result is journaled"
+deps = ["U-3402"]
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/findingsjournal.rs"]
+size = 70
+check = "cargo test -p kapel gatejob"
+what = """A mutants step with no exit leaves gate_tests_finished with exit null and a gate_result no_result with failed_steps [] and no reason anywhere. In crates/kapel/src/findingsjournal.rs add `pub(crate) fn tell_no_result(to: &Sender<Told>, (unit, commit): (&str, &str), step: &str, why: &str)` that sends Told::Ended(StepEnd{exit: None, tail: format!(`no result: {why}\n`), ..}) so the journal gets a gate_step_output event for the step with exit null and that text (the same event the unstarted steps get). In gatejob.rs, when MutantsEnd.why is Some and the findings sender exists, call it for the step `mutants`, and also push Unstarted{step: `mutants`, text: why} into run.unstarted. Tests first (fail before): the findingsjournal function journals one gate_step_output with exit null and the text; a gate whose coverage command exits 69 with no report journals a gate_step_output for `mutants` whose output starts with `no result: a mutant command did not run`."""
