@@ -150,14 +150,17 @@ fn program_event(project: &str, kind: &str, data: Value) -> Event {
     }
 }
 
-/// The last non-empty output line of the latest install of the tool, when that install failed.
+/// The last non-empty output line of the latest install of the tool, when that install failed
+/// and ended after the latest told miss of the tool.
 fn failed_install_line(events: &[Recorded], project: &str, tool: &str) -> Option<String> {
-    let ends = events.iter().map(Recorded::event);
-    let mut ends = ends.filter(|e| e.kind == "tool_install_ended" && e.project == project);
-    let data = ends
-        .rfind(|e| e.data.as_ref().is_some_and(|d| d["tool"] == tool))?
-        .data
-        .as_ref()?;
+    let of_tool = |e: &&Event| e.project == project && e.data.as_ref().is_some_and(|d| d["tool"] == tool);
+    let events = events.iter().map(Recorded::event).filter(of_tool);
+    let mut events = events.filter(|e| matches!(e.kind.as_str(), TOOL_MISSING | "tool_install_ended"));
+    let last = events.next_back()?;
+    if last.kind != "tool_install_ended" {
+        return None;
+    }
+    let data = last.data.as_ref()?;
     if data["ok"] != false {
         return None;
     }
@@ -423,6 +426,37 @@ mod tests {
         assert!(kapel_env::toolneed::install_failed(&title), "{title}");
         assert!(
             title.contains("error: no space left. Either install: cargo-mutants"),
+            "{title}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_old_failed_install_does_not_stay_in_a_later_title() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-toolmiss", "oldfail")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let tools = ["cargo-mutants".to_owned()];
+        let data = data_with_tool(Some(json!({"ok": false, "output": "error: old"})));
+        core.record(program_event("p", "tool_install_ended", data))?;
+        record_missing_tools(&mut core, "p", &tools);
+        let first = waiting_from_events(core.events_after(0))
+            .first()
+            .ok_or("no item")?
+            .title
+            .clone();
+        assert!(first.contains("error: old"), "{first}");
+        let item = "tool/p/cargo-mutants";
+        let answered = json!({"item_id": item});
+        core.record(program_event("p", "inbox_item_answered", answered))?;
+        record_missing_tools(&mut core, "p", &tools);
+        let title = waiting_from_events(core.events_after(0))
+            .first()
+            .ok_or("no item")?
+            .title
+            .clone();
+        assert!(!title.contains("error: old"), "{title}");
+        assert!(
+            title.starts_with("The gate could not install cargo-mutants."),
             "{title}"
         );
         Ok(())
