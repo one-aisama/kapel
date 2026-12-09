@@ -15,7 +15,6 @@ use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_project::projectsystem::current_system;
-use kapel_reqs::doc::Heading;
 use kapel_sessions::hardguard::{Launch, ReadGuard};
 use kapel_sessions::rolemodel::ModelRole;
 use kapel_sessions::start::Started;
