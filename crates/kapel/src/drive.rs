@@ -450,6 +450,10 @@ impl Driver {
             feed.close_sessions(&numbers);
             feed.left_queue(&units);
         }
+        // Journaled by one feed, as `Serving::drain` does.
+        if let Some(feed) = self.feeds.first() {
+            feed.hand_installs(shared.take_installs());
+        }
     }
 
     /// Keeps the folder of the project, for the pages of the served core (R-127).
@@ -1746,6 +1750,67 @@ mod tests {
         stop.store(true, Ordering::Relaxed);
         server.join().unwrap().unwrap();
         assert_eq!(reached, ["7"]);
+    }
+
+    #[test]
+    fn an_install_of_the_pages_reaches_a_feed_through_the_loop_hand_on() {
+        use crate::pageslive::HostLive;
+        use kapel_pages::live::Live;
+        let dir = crate::testdir::TestDir::new("kapel-drive", "installs").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let mk = |feed: &OwnerStops| {
+            let inputs = GiveOutInputs {
+                base_tip: None,
+                env_version_checked: true,
+                known_requirements: Vec::new(),
+            };
+            let driver = Driver::new(
+                kapel_plan::parse_plan(PLAN).unwrap(),
+                "demo".into(),
+                inputs,
+                Settings::default(),
+                Vec::new(),
+                Box::new(StandIn),
+                Box::new(Script(VecDeque::new(), Vec::new())),
+            );
+            driver.with_stops(feed.clone())
+        };
+        let harmless = kapel_runs::local::Limiter {
+            prefix: vec!["true".to_owned()],
+            ..Default::default()
+        };
+        let ended = |core: &Core| {
+            core.events_after(0)
+                .iter()
+                .filter(|r| r.event().kind == "tool_install_ended")
+                .count()
+        };
+        for round in 0..2 {
+            let feed = OwnerStops::default();
+            let mut drivers = vec![mk(&feed)];
+            let serving = Serving::default();
+            if round == 1 {
+                share_stops(&mut drivers);
+            }
+            let stops = drivers[0]
+                .stops()
+                .filter(|_| round == 1)
+                .unwrap_or_else(|| serving.stops());
+            let mut live = HostLive::new(Arc::new(Host::new().unwrap()))
+                .with_project("demo".into(), dir.to_path_buf())
+                .with_stops(stops)
+                .with_limiter(harmless.clone());
+            assert_eq!(live.tool_answered(&mut core, "demo", "cargo-mutants", true), Ok(()));
+            // Only what the loop does each tick: the hand-on, then the feed's turn.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while ended(&core) <= round && Instant::now() < deadline {
+                serving.drain(&mut drivers);
+                drivers[0].hand_on_stops();
+                feed.reap_installs(&mut core);
+                std::thread::yield_now();
+            }
+            assert_eq!(ended(&core), round + 1);
+        }
     }
 
     #[test]
