@@ -37682,3 +37682,45 @@ files = ["crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/centercu
 size = 80
 check = "cargo test -p kapel-wire"
 what = """accepted_breaches() in crates/kapel-wire/src/centerapply.rs follows, besides the cut lineage, the units added by a compose decision: a center_decision with outcome compose recorded on a unit's case lists the new unit ids in ids; those units inherit the accepted breaches of the unit of that case, and the chain goes on through later cuts and composes (a compose is older than a cut of its unit, so one pass from the newest event finds the line). Add a separate lineage function next to cut_lineage in crates/kapel-wire/src/centercutapply.rs that also follows compose; cuts_in_a_row keeps using the cut-only lineage, so the cut counter does not change. Withdraw and duplicate leave no unit-to-unit link in the journal (a duplicate mark merges plan items; a withdraw only drops the unit), so they are not followed. Tests first (fail before the fix): a unit made by a compose decision on U-1's case finds U-1's accepted breach; a part cut from that composed unit finds it too; an unrelated unit finds none; the cut count of the composed unit stays 0."""
+
+# ---------- units added by a sub-center for item P-022: SC-182: unit ids with a dot, center sees start_failed, rework vs cut hint, reason for building without safety nets
+
+[[unit]]
+id = "U-3410"
+item = "P-022"
+title = "A unit id may hold a dot"
+deps = []
+files = ["crates/kapel-wire/src/unitclone.rs", "crates/kapel/src/remoteclone.rs", "crates/kapel/src/dropped.rs", "crates/kapel-wire/src/centerapply.rs"]
+size = 70
+check = "cargo test -p kapel-wire unitclone"
+what = """R-015, R-014. Live check: unit ids like fix-0.5.0-1 are refused as 'bad unit name'. One shared check, a pub fn in kapel-wire (unitclone.rs, e.g. is_unit_name): ASCII letters, digits, '-', '_' and '.'; not starting with '-' or '.'; no '..'; not ending with '.' or '.lock'; not empty. Use it in unitclone.rs check_names (the unit part), in kapel remoteclone.rs plain_name and in kapel dropped.rs plain (replace the three local checks; keep the base and project rules otherwise). Tests (fail before): create_unit_folder makes branch unit/fix-0.5.0-1; 'a..b', '.x', 'x.lock', 'x.', '-x' are refused; plain_name and the dropped check agree with the shared check; a composed correction unit of version 0.5.0 reaches a started run (test near centerapply.rs line 690 style)."""
+
+[[unit]]
+id = "U-3411"
+item = "P-022"
+title = "The center reads a unit's failed starts"
+deps = []
+files = ["crates/kapel-wire/src/centerfacts.rs"]
+size = 25
+check = "cargo test -p kapel-wire centerfacts"
+what = """R-091, R-119. Add start_failed to KINDS in centerfacts.rs (the array length follows). Test: a stuck case after a start_failed event of the unit shows its reason line in the case prompt (the line list 'What the journal says')."""
+
+[[unit]]
+id = "U-3412"
+item = "P-022"
+title = "The center is told that a rework keeps the check and a cut changes it"
+deps = ["U-3411"]
+files = ["crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/centerreply.rs"]
+size = 25
+check = "cargo test -p kapel-wire"
+what = """R-091, R-043. In the PREAMBLE of centerfacts.rs say: a rework keeps the unit's check and files; to change them, cut the unit, because each part carries its own check. The refusal in centerreply.rs (the rework refusal near line 130, the one that points to other ways out) adds the same way out. Tests: the case prompt holds the sentence; the refusal text holds it."""
+
+[[unit]]
+id = "U-3413"
+item = "P-022"
+title = "Building without safety nets asks the owner's reason"
+deps = []
+files = ["crates/kapel-tui/src/pages/notices.rs"]
+size = 40
+check = "cargo test -p kapel-tui notices"
+what = """R-018, R-124. In kapel-tui pages/notices.rs reason_option also covers an item whose id starts with hot-spots- : its option 'build without safety nets' is the reason option, so choosing it opens the reason entry and the answer carries the typed text (live/notices.rs answer_with_reason path). Tests (fail before): choosing that option of such an item opens the reason entry; the reply carries the typed text; the other option of that item answers at once."""
