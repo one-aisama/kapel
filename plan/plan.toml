@@ -38532,3 +38532,15 @@ files = ["crates/kapel-wire/src/session.rs"]
 size = 90
 check = "cargo test -p kapel-wire -- session"
 what = """Speed only, behaviour unchanged. `registry_of(core)` in session.rs folds the whole journal on every call (six calls in every project turn, about 4 ms each on a 7 MB journal, measured). Keep a process-wide cache (`static` behind a `Mutex`, a map keyed by the journal path of the core, `core.path()`) holding the registry folded so far, the number of events folded, and a copy of the first and of the last folded event. A call reuses the cache only when the core holds at least that many events and the events at the first and at the last folded place equal the copies (so a rolled-back batch or a journal started again at the same path is never mixed up); then it applies only `events[folded..]` with `Registry::apply` and returns a clone. Otherwise it folds the whole journal and stores the result. Tests: (1) a registry from a cached call after more events were recorded equals `Registry::from_events` of the whole journal (compare entries, states, anomalies through the public accessors); (2) a batch that records a `session_created` and fails (rolled back) leaves the next call equal to `from_events` of the journal as it is; (3) two cores at different paths do not share an entry. Existing tests stay green."""
+
+# ---------- units added by a sub-center for item P-109: SC-196: the center desk copies the whole journal on every project turn (about 11 ms of a 130 ms project turn, measured after the first cuts)
+
+[[unit]]
+id = "U-3488"
+item = "P-109"
+title = "Center desk turn: copy the journal only when a session is launched or retold"
+deps = []
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 30
+check = "cargo test -p kapel -- centerdesk"
+what = """Speed only, behaviour unchanged. `advance` of the center desk in centerdesk.rs starts with `let events = core.events_after(0).to_vec();`, a copy of the whole journal on every serve turn, although in a quiet turn it only reads (`center_turn`, `limited_session`, `open_cases`, the pending wave and report folds). Use the borrowed slice `core.events_after(0)` for those reads and copy it (`to_vec()`) only right before a call that also takes the core mutably: `self.call(...)` and `self.retell(...)` in the last part, and in the branch of an open session whose connection is limited, before `record_end` (it must see the journal as it was before that record, as now). The copy that exists today for those calls keeps the same content. Existing tests stay green unchanged. This file is also changed by another sub-center (parent texts); the change is the smallest possible: only the lines of `advance`."""
