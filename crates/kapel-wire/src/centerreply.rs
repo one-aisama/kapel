@@ -158,10 +158,10 @@ pub fn handle_answer(
                 Err(ApplyError::Refused(reason.to_string()))
             }
             Decision::Compose { units } => none(apply_compose(core, project, session, plan, case, &units)),
-            Decision::Rework { note } => {
+            Decision::Rework { note, accepted } => {
                 let outcome = (ItemOutcome::Continue, note.as_str());
                 with_outcome(core, project, session, plan, case, outcome, |core| {
-                    apply_rework(core, project, session, case, &note)
+                    apply_rework(core, project, session, case, &note, &accepted)
                 })
             }
             Decision::Wait { after, reason } => none(apply_wait(core, project, session, plan, case, &after, &reason)),

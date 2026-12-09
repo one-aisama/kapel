@@ -79,7 +79,7 @@ fn apply(
     // As for the center, a question, a no-rule and an uncomposed case accept neither of the two.
     let unit_case = !matches!(case.kind, CaseKind::Question | CaseKind::NoRule | CaseKind::Uncomposed);
     match decision {
-        Decision::Rework { note } if unit_case => apply_rework(core, project, owner, case, &note),
+        Decision::Rework { note, accepted } if unit_case => apply_rework(core, project, owner, case, &note, &accepted),
         Decision::Cut { reason, parts } if unit_case => {
             apply_cut(core, project, owner, plan, case, &reason, &parts).map(|()| Vec::new())
         }

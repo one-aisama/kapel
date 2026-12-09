@@ -69,9 +69,44 @@ pub fn launch_center(
         if let Some(extra) = extra {
             prompt = format!("{prompt}\n{extra}");
         }
+        if let Some(line) = lacking_line(parts, &case.unit) {
+            prompt = format!("{prompt}\n{line}");
+        }
         prompt
     };
     launch_prompted(parts, events, (case.seq, &case.unit), uncomposed, connection, prompt)
+}
+
+/// The line that tells the center what the branch of `unit` holds that main lacks; none without own commits,
+/// without a branch or when git fails.
+fn lacking_line(parts: &CenterParts, unit: &str) -> Option<String> {
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&parts.repo)
+            .args(args)
+            .output();
+        let output = output.ok().filter(|output| output.status.success())?;
+        String::from_utf8(output.stdout).ok()
+    };
+    let branch = format!("unit/{unit}");
+    let tip = unitdirs::main_tip(&parts.repo, &parts.project.main_branch)?;
+    let count: u32 = git(&["rev-list", "--count", &format!("{tip}..{branch}")])?
+        .trim()
+        .parse()
+        .ok()?;
+    if count == 0 {
+        return None;
+    }
+    let added = git(&["diff", "--name-only", "--diff-filter=A", &tip, &branch])?;
+    let mut files: Vec<&str> = added.lines().collect();
+    files.sort_unstable();
+    let more = if files.len() > 20 { ", ..." } else { "" };
+    files.truncate(20);
+    let files = files.join(", ");
+    Some(format!(
+        "Unit {unit} has {count} commits not on main; main lacks: {files}{more}. A cut or a withdraw drops them."
+    ))
 }
 
 /// Fills the own folder `shown` of the center of an uncomposed case with a clone of the tip of main; returns the
@@ -587,6 +622,65 @@ roles.reviewer = { model = "model-b", effort = "high" }
             std::fs::read_to_string(Path::new(&record.folder).join("a.txt"))?,
             "tracked\n"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_center_of_a_unit_case_is_told_what_its_branch_holds_that_main_lacks()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-centerlacks-{}", std::process::id())));
+        drop(std::fs::remove_dir_all(&dir.0));
+        let repo = dir.0.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        std::fs::write(repo.join("a.txt"), "tracked\n")?;
+        let git = |args: &[&str]| -> Result<(), Box<dyn std::error::Error>> {
+            let mut git = std::process::Command::new("git");
+            git.args(["-c", "user.name=t", "-c", "user.email=t@localhost"]);
+            let out = git.arg("-C").arg(&repo).args(args).output()?;
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            Ok(())
+        };
+        git(&["init", "-q", "-b", "main"])?;
+        git(&["add", "."])?;
+        git(&["commit", "-q", "--no-gpg-sign", "-m", "start"])?;
+        git(&["branch", "unit/U-2"])?;
+        git(&["checkout", "-q", "-b", "unit/U-1"])?;
+        std::fs::write(repo.join("words.py"), "print(1)\n")?;
+        git(&["add", "."])?;
+        git(&["commit", "-q", "--no-gpg-sign", "-m", "words"])?;
+        let seen_file = dir.0.join("line.seen");
+        let script = format!("read\nread-note\tmain lacks\t{}\n", seen_file.display());
+        let claude = install(&dir.0, "claude", &script)?;
+        let parts = CenterParts {
+            repo,
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(PROJECT)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
+            requirements: String::new(),
+            claude: claude.to_string_lossy().into_owned(),
+            host: Arc::new(Host::new()?),
+            pin: None,
+        };
+        let case = Case {
+            unit: "U-1".into(),
+            kind: CaseKind::Stuck,
+            seq: 5,
+        };
+        launch_center(&parts, &[], &case, None, None)?;
+        let deadline = Instant::now() + LIMIT;
+        while !seen_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let seen = std::fs::read_to_string(&seen_file)?;
+        assert!(
+            seen.contains("Unit U-1 has 1 commits not on main; main lacks: words.py."),
+            "{seen}"
+        );
+        assert_eq!(lacking_line(&parts, "U-2"), None);
         Ok(())
     }
 }

@@ -115,11 +115,22 @@ fn reopens(case: &Case) -> bool {
     matches!(case.kind, CaseKind::SafetyNet | CaseKind::GiveOutRefused)
 }
 
+/// Whether the give-up only records that another central session was still open (`HandoverError::AnotherOpen`).
+fn gave_up_for_busy(event: &Event) -> bool {
+    let reason = event
+        .data
+        .as_ref()
+        .and_then(|d| d.get("reason"))
+        .and_then(Value::as_str);
+    let reason = reason.unwrap_or("");
+    reason.starts_with("central session ") && reason.ends_with(" is still open")
+}
+
 /// How often the center gave up the case.
 fn gave_up(events: &[Recorded], project: &str, case: &Case) -> usize {
     let same = events.iter().map(Recorded::event);
     let same = same.filter(|e| e.project == project && e.unit.as_deref() == Some(case.unit.as_str()));
-    same.filter(|e| e.kind == "center_gave_up" && e.cause == Some(case.seq))
+    same.filter(|e| e.kind == "center_gave_up" && e.cause == Some(case.seq) && !gave_up_for_busy(e))
         .count()
 }
 
@@ -130,6 +141,7 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
         let answered = |kinds: &[&str]| {
             events.iter().map(Recorded::event).any(|e| {
                 kinds.contains(&e.kind.as_str())
+                    && !(e.kind == "center_gave_up" && gave_up_for_busy(e))
                     && e.project == project
                     && e.unit.as_deref() == Some(case.unit.as_str())
                     && e.cause == Some(case.seq)
@@ -773,6 +785,41 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
                 assert_eq!(cases(&core, "kapel")?, want, "{event_kind} {project} {unit} {cause:?}");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_give_up_for_a_busy_central_session_does_not_close_a_case() -> R {
+        let busy = json!({"reason": "central session 7 is still open"});
+        let other = json!({"reason": "the analysis failed"});
+        let give_up = |core: &mut Core, cause: u64, data: &Value| -> R {
+            let mut event = draft_in("kapel", "center_gave_up", Role::Program, Some("U-1"), data.clone());
+            event.cause = Some(cause);
+            core.record(event)?;
+            Ok(())
+        };
+        for (name, stuck) in [("stuck", true), ("failed", false)] {
+            let (_dir, mut core) = journal(name)?;
+            let (seq, kind) = if stuck {
+                (moves(&mut core, "U-1", &[InList, Running, Stuck])?, "stuck")
+            } else {
+                moves(&mut core, "U-1", &[InList, Running])?;
+                record_run_started(&mut core, "kapel", RunId(1), "U-1", "d")?;
+                record_run_finished(&mut core, "kapel", RunId(1), "U-1", Some("d"), RunOutcome::NoResult)?;
+                (core.next_seq()? - 1, "run_failed")
+            };
+            give_up(&mut core, seq, &busy)?;
+            assert_eq!(cases(&core, "kapel")?, [format!("U-1 {kind} {seq}")], "{name}");
+            give_up(&mut core, seq, &other)?;
+            assert!(cases(&core, "kapel")?.is_empty(), "{name}");
+        }
+        let (_dir, mut core) = journal("answered")?;
+        moves(&mut core, "U-1", &[InList, Running, Stuck])?;
+        let release = json!({"unit_to_release": "U-1"});
+        note(&mut core, "unit_held", "kapel", "U-1", json!({}))?;
+        let answer = note(&mut core, "inbox_item_answered", "kapel", "", release)?;
+        give_up(&mut core, answer, &busy)?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 answered {answer}")]);
         Ok(())
     }
 

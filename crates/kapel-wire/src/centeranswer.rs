@@ -15,13 +15,17 @@ Do the unit again; the note is not blank:
 DECISION: rework
 {"note":"keep the old function and fix its bounds check"}
 
+Only for a case of kind answered: a rework may also carry accepted, 1 or more objects with a rule and 1 or more files; use it only when the owner's answer keeps a breach of a code rule, so review will not demand it:
+DECISION: rework
+{"note":"do as the owner says","accepted":[{"rule":"no-unwrap","files":["src/parse.rs"]}]}
+
 Cut the unit finer: 2 or more parts; each has a title, what, one or more files, a check and a size (estimated added lines of code and tests, above 0, not above the cut target):
 The dropped unit's commits are not kept; each part starts from the tip of main after the parts before it, so the what of each part states everything it builds, never a change to the dropped unit's code.
 A part may also state needs, a string holding a JSON object with the fields os, programs (a list) and min_memory_mb, and device only if a specific one is required, for example "needs":"{\"os\":\"windows\"}".
 DECISION: cut
 {"reason":"two things in one unit","parts":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"},{"title":"wiring","what":"call the parser","files":["src/lib.rs"],"size":40,"check":"cargo test"}]}
 
-Only for a case of kind uncomposed, which accepts only compose or ask, and for a case of kind declined_version, which accepts compose or answer: compose the units of the plan item (for a declined version, of its correction), 1 or more, each with the fields of a part of a cut, and optionally "kind" (fix, feature or breaking), the kind of change of the unit; left out, the unit takes the strongest kind of the other units of its plan item:
+Only for a case of kind uncomposed, which accepts only compose or ask, and for a case of kind declined_version, which accepts compose or answer: compose the units of the plan item (for a declined version, of its correction), 1 or more, each with the fields of a part of a cut, and optionally "requirements" (a list of requirement ids the unit builds; a part of a cut that leaves it out takes the list of the cut unit) and "kind" (fix, feature or breaking), the kind of change of the unit; left out, the unit takes the strongest kind of the other units of its plan item:
 DECISION: compose
 {"units":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"}]}
 
@@ -106,6 +110,17 @@ pub struct Part {
     /// The kind of change, for a composed unit; left out, the unit takes the kind of its plan item (R-151).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<ChangeKind>,
+    /// The requirement ids the part builds; left out, a cut part takes those of the cut unit (R-149).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirements: Option<Vec<String>>,
+}
+
+/// A breach of a code rule that the owner's answer keeps in some files of the unit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Accepted {
+    pub rule: String,
+    pub files: Vec<String>,
 }
 
 /// What the center decided about a unit that waits for it.
@@ -113,6 +128,7 @@ pub struct Part {
 pub enum Decision {
     Rework {
         note: String,
+        accepted: Vec<Accepted>,
     },
     /// The unit is replaced by finer ones (R-035).
     Cut {
@@ -162,6 +178,8 @@ pub enum Decision {
 #[serde(deny_unknown_fields)]
 struct Rework {
     note: String,
+    #[serde(default)]
+    accepted: Vec<Accepted>,
 }
 
 #[derive(Deserialize)]
@@ -229,9 +247,16 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
     let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
     match first.trim_end() {
         "DECISION: rework" => {
-            let Rework { note } = object(rest)?;
+            let Rework { note, accepted } = object(rest)?;
+            for one in &accepted {
+                filled("rule", one.rule.clone())?;
+                if one.files.is_empty() || one.files.iter().any(|f| f.trim().is_empty()) {
+                    return Err("the files of an accepted breach must be 1 or more non-blank paths".to_string());
+                }
+            }
             Ok(Decision::Rework {
                 note: filled("note", note)?,
+                accepted,
             })
         }
         "DECISION: cut" => cut(object(rest)?),
@@ -397,6 +422,7 @@ mod tests {
     fn both_decisions_are_read() {
         let rework = Decision::Rework {
             note: "split it".to_string(),
+            accepted: vec![],
         };
         let withdraw = Decision::Withdraw {
             reason: "not needed".to_string(),
@@ -422,6 +448,7 @@ mod tests {
             check: "cargo test".to_string(),
             needs: None,
             kind: None,
+            requirements: None,
         }
     }
 
@@ -491,6 +518,7 @@ mod tests {
             "for a case of kind counter_due, which accepts only answer",
             "state what you did about the due counter action",
             "each part starts from the tip of main after the parts before it",
+            "\"requirements\" (a list of requirement ids the unit builds",
         ];
         for key in keys {
             assert!(ANSWER_FORMAT.contains(key), "{key}");
@@ -508,6 +536,7 @@ mod tests {
         }
         let variants = [
             "rework",
+            "rework",
             "cut",
             "compose",
             "wait",
@@ -520,6 +549,35 @@ mod tests {
         ];
         let want = variants.map(|v| format!("DECISION: {v}"));
         assert_eq!(read, want);
+    }
+
+    #[test]
+    fn an_accepted_breach_is_read_and_a_bad_one_refused() {
+        let text = |accepted: &str| format!("DECISION: rework\n{{\"note\":\"n\",\"accepted\":{accepted}}}");
+        let good = text(r#"[{"rule":"r","files":["a.rs","b.rs"]}]"#);
+        let accepted = vec![Accepted {
+            rule: "r".to_string(),
+            files: vec!["a.rs".to_string(), "b.rs".to_string()],
+        }];
+        assert_eq!(
+            parse_decision(&good),
+            Ok(Decision::Rework {
+                note: "n".to_string(),
+                accepted
+            })
+        );
+        refused(&[&text(r#"[{"rule":" ","files":["a.rs"]}]"#)], "rule is blank");
+        refused(
+            &[
+                &text(r#"[{"rule":"r","files":[]}]"#),
+                &text(r#"[{"rule":"r","files":[" "]}]"#),
+            ],
+            "1 or more",
+        );
+        refused(
+            &[&text(r#"[{"rule":"r","files":["a"],"why":"x"}]"#)],
+            "bad decision JSON",
+        );
     }
 
     #[test]
