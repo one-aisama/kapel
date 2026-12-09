@@ -16,6 +16,7 @@ DECISION: rework
 {"note":"keep the old function and fix its bounds check"}
 
 Cut the unit finer: 2 or more parts; each has a title, what, one or more files, a check and a size (estimated added lines of code and tests, above 0, not above the cut target):
+The dropped unit's commits are not kept; each part starts from the tip of main after the parts before it, so the what of each part states everything it builds, never a change to the dropped unit's code.
 A part may also state needs, a string holding a JSON object with the fields os, programs (a list) and min_memory_mb, and device only if a specific one is required, for example "needs":"{\"os\":\"windows\"}".
 DECISION: cut
 {"reason":"two things in one unit","parts":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"},{"title":"wiring","what":"call the parser","files":["src/lib.rs"],"size":40,"check":"cargo test"}]}
@@ -489,6 +490,7 @@ mod tests {
             "a gap in no numbered rule is not written as a GAP",
             "for a case of kind counter_due, which accepts only answer",
             "state what you did about the due counter action",
+            "each part starts from the tip of main after the parts before it",
         ];
         for key in keys {
             assert!(ANSWER_FORMAT.contains(key), "{key}");
