@@ -9,6 +9,7 @@ use kapel_project::registry::registry;
 use crate::projectfiles::read_local;
 use crate::remoteclone::core_git;
 use crate::seedfolder::AS_KAPEL;
+use crate::stepattempt::UNITS_EXCLUDE;
 
 /// The changed paths a commit left out, each with whether it is new (else modified).
 pub(crate) type LeftOut = Vec<(String, bool)>;
@@ -48,9 +49,10 @@ fn status(repo: &Path, specs: &[&str]) -> Result<Vec<(String, String)>, String> 
 
 /// Commits the changes under `kept` but not under `excluded`; what else is changed or staged stays as it is.
 pub(crate) fn commit_only(repo: &Path, kept: &[String], excluded: &[String]) -> Result<LeftOut, String> {
-    let specs: Vec<&str> = kept.iter().chain(excluded).map(String::as_str).collect();
+    let mut specs: Vec<&str> = kept.iter().chain(excluded).map(String::as_str).collect();
+    specs.push(UNITS_EXCLUDE);
     let ours = status(repo, &specs)?;
-    let left = status(repo, &[])?
+    let left = status(repo, &[UNITS_EXCLUDE])?
         .into_iter()
         .filter(|entry| !ours.contains(entry))
         .map(|(xy, path)| {
@@ -126,6 +128,31 @@ mod tests {
             assert_eq!(left, [("added.rs".to_owned(), true), ("source.rs".to_owned(), false)]);
             assert_eq!(status, "A  added.rs\n M source.rs\n");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn unit_folders_stay_out_of_the_commit_of_an_existing_project() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir::new("existing-unit-folders")?;
+        core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        let nested = dir.0.join(".kapel/units/U-002");
+        std::fs::create_dir_all(&nested)?;
+        core_git(&nested, &["init", "-q", "-b", "main"])?;
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        core_git(
+            &nested,
+            &[&identity[..], &["commit", "-q", "--allow-empty", "-m", "x"]].concat(),
+        )?;
+        std::fs::create_dir_all(dir.0.join(".kapel/units/U-001"))?;
+        std::fs::write(dir.0.join(".kapel/units/U-001/x"), "x")?;
+        std::fs::write(dir.0.join(".kapel/units/U-001.base"), "base")?;
+        std::fs::create_dir_all(dir.0.join(".kapel/rules"))?;
+        std::fs::write(dir.0.join(".kapel/rules/a.toml"), "a")?;
+        std::fs::write(dir.0.join(".git/info/exclude"), "")?;
+        let left = commit_only(&dir.0, &[":(literal).kapel".to_owned()], &[])?;
+        let files = String::from_utf8(core_git(&dir.0, &["ls-tree", "-r", "--name-only", "HEAD"])?)?;
+        assert!(files.contains("rules/a.toml\n") && !files.contains("units"), "{files}");
+        assert!(left.iter().all(|(path, _)| !path.contains("units")), "{left:?}");
         Ok(())
     }
 }
