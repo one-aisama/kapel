@@ -69,13 +69,23 @@ fn open_line(core: &mut Core, project: &str, unit: &str) -> Result<(), LoopError
 /// Whether the item of a tool the unit's gate missed was answered or withdrawn, with no gate queued again since.
 /// Only the latest miss of each tool counts: a tool missed again after its answer waits for the next one.
 pub fn answered(events: &[Recorded], project: &str, unit: &str) -> bool {
-    let (mut answers, mut seen) = (Vec::new(), Vec::new());
+    let (mut answers, mut seen, mut installs, mut running) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for event in events.iter().rev().map(Recorded::event) {
         let Some(data) = &event.data else { continue };
         let own = event.project == project && event.unit.as_deref() == Some(unit);
         // An answer or withdrawal is found by its item id, which names the project.
         if matches!(event.kind.as_str(), "inbox_item_answered" | "inbox_item_withdrawn") {
             answers.extend(data["item_id"].as_str());
+        } else if event.project == project
+            && matches!(event.kind.as_str(), "tool_install_started" | "tool_install_ended")
+            && let Some(tool) = data["tool"].as_str()
+            && !installs.contains(&tool)
+        {
+            // The latest install event of the tool: a started one with no end after it is still running.
+            installs.push(tool);
+            if event.kind == "tool_install_started" {
+                running.push(tool);
+            }
         } else if own && event.kind == "gate_queued_again" {
             break;
         } else if own
@@ -84,7 +94,7 @@ pub fn answered(events: &[Recorded], project: &str, unit: &str) -> bool {
             && !seen.contains(&tool)
         {
             seen.push(tool);
-            if answers.contains(&format!("tool/{project}/{tool}").as_str()) {
+            if answers.contains(&format!("tool/{project}/{tool}").as_str()) && !running.contains(&tool) {
                 return true;
             }
         }
@@ -156,6 +166,29 @@ mod tests {
         core.record(program_event("p", "gate_queued_again", Some("U-2")))?;
         core.record(program_event("q", "gate_queued_again", Some("U-1")))?;
         assert!(answered(core.events_after(0), "p", "U-1"));
+        Ok(())
+    }
+
+    fn install(core: &mut Core, kind: &str, ok: bool) -> Outcome {
+        let mut event = program_event("p", kind, None);
+        event.data = Some(json!({"tool": "zip", "ok": ok}));
+        core.record(event)?;
+        Ok(())
+    }
+
+    #[test]
+    fn an_answer_waits_for_the_install_to_end() -> Outcome {
+        for ok in [true, false] {
+            let dir = TestDir::new("kapel-toolregate", "install")?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            missed(&mut core, "p", "U-1", "zip")?;
+            answer(&mut core, "tool/p/zip")?;
+            assert!(answered(core.events_after(0), "p", "U-1"), "self-installed");
+            install(&mut core, "tool_install_started", true)?;
+            assert!(!answered(core.events_after(0), "p", "U-1"));
+            install(&mut core, "tool_install_ended", ok)?;
+            assert!(answered(core.events_after(0), "p", "U-1"));
+        }
         Ok(())
     }
 
