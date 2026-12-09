@@ -38077,3 +38077,15 @@ files = ["crates/kapel/src/viewrebase.rs"]
 size = 80
 check = "cargo test -p kapel viewrebase"
 what = """In crates/kapel/src/viewrebase.rs the retry key drops the global owner-word count: the key is (view id, requirements sha, word count) where the word count is the project's owner words (stepmail owner_words) only after the last finished review ended with Stop::Waiting (keep a flag set on Waiting, cleared on any other outcome), else 0. Tests first: after a refusal an owner word of another project does not start a new review; after a Waiting stop an owner word of the project does; a changed requirements file does after a refusal."""
+
+# ---------- units added by a sub-center for item P-109: Windows check of main red: two toolrun tests run unix-only programs (env, true, bash)
+
+[[unit]]
+id = "U-3447"
+item = "P-109"
+title = "toolrun tests: run portable commands so they pass on Windows"
+deps = []
+files = ["crates/kapel/src/toolrun.rs"]
+size = 30
+check = "cargo test -p kapel --lib -- toolrun"
+what = """R-125. In crates/kapel/src/toolrun.rs tests only (no production change): the two failing tests a_green_install_is_journaled_as_started_then_ended_ok and a_failed_install_journals_the_last_ten_lines spawn env, true and bash, which Windows does not have (the check saw 'program not found'). Make them portable the way crates/kapel/tests/detach.rs does with cfg!(windows): on Windows use the default Limiter (no env prefix) and the command cmd /C exit 0 for the green test, and cmd /C with twelve echo line<N> joined by & then exit 1 for the red test; on other systems keep the present commands. The asserts stay the same (ok true; ok false and a tail from line3 to line12). Test lines may end with a carriage return on Windows: the journaled tail comes from str::lines, which drops it."""
