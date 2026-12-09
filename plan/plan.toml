@@ -38608,3 +38608,15 @@ files = ["crates/kapel-wire/src/centerfacts.rs"]
 size = 50
 check = "cargo test -p kapel-wire centerfacts"
 what = """In the center's case facts for a merge refused because the checkout of the main branch is not clean (kapel-wire mergerun.rs error, centerfacts.rs facts): the facts name each file and the likely cause (a requirements edit waiting for the re-baseline review, or other). Test first: facts of such a case hold the file name and the cause sentence."""
+
+# ---------- units added by a sub-center for item P-020: Planner gap: after a core restart every refusal since the last baseline is told again
+
+[[unit]]
+id = "U-3495"
+item = "P-020"
+title = "A refused re-baseline is told once: the newest refusal only, and only while the requirements still have its text"
+deps = ["U-3493"]
+files = ["crates/kapel/src/stepkeeper.rs"]
+size = 40
+check = "cargo test -p kapel stepkeeper"
+what = """In stepkeeper.rs tell_refused looks only at the last rebaseline_refused after the latest baseline_made and tells it only when its requirements_sha256 equals the sha of the project's current requirements file; if the sha differs nothing is told (the session changed the text and a new review follows). Keep the once-per-seq set. Test first: three refusals with one sha after a baseline and a fresh keeper (a restart): the outbox holds exactly one message with the newest review text; after the requirements file changes a fresh keeper tells nothing."""
