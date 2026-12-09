@@ -472,7 +472,9 @@ impl Pending {
                         return Err("the gate thread panicked".to_owned());
                     };
                     gatetests::finished(core, ctx, unit, &self.commit, &run.gate);
-                    crate::wire_toolmiss::record_unit_missing_tools(core, ctx.project, unit, &run.missing_tools);
+                    let device = Some(self.device.as_str()).filter(|device| *device != LOCAL_DEVICE);
+                    let tools = &run.missing_tools;
+                    crate::wire_toolmiss::record_unit_missing_tools(core, ctx.project, unit, tools, device);
                     note_missed_steps(core, ctx.project, &run.missing_tools, &run.gate);
                     // The local run journals its own reasons; a device run has none on the way.
                     for missed in run.unstarted.iter().filter(|_| self.device != LOCAL_DEVICE) {
