@@ -38586,3 +38586,25 @@ files = ["crates/kapel-wire/src/centerfacts.rs"]
 size = 30
 check = "cargo test -p kapel-wire centerfacts"
 what = """In centerfacts.rs rebaseline_part the text says the review text was also told to the project's creation session, which fixes the requirements and is reviewed again; the center answers by text only (DECISION: answer), it does not edit. Test first: the rebaseline facts contain that sentence."""
+
+# ---------- units added by a sub-center for item P-020: SC-L7: every merge refused because the creation session's view edit of the requirements file stays uncommitted while the re-baseline review refuses
+
+[[unit]]
+id = "U-3493"
+item = "P-020"
+title = "The creation session's requirement edit is committed when its turn ends"
+deps = ["U-3491"]
+files = ["crates/kapel/src/stepkeeper.rs"]
+size = 90
+check = "cargo test -p kapel stepkeeper"
+what = """In stepkeeper.rs: after a creation session's turn that changed the requirements file while a view is pending, the step keeper commits that file with the message 'requirements: the owner's view <id>, waiting for review' (one commit per edited content; nothing when the file is unchanged or already committed), so the main checkout is clean. The baseline still advances only when the re-baseline review passes; viewrebase keeps comparing the requirements sha with the last baseline entry. Test first: a pending view, a turn end with an edited requirements file gives one commit and a clean checkout; a second pass adds no commit; the merge of another unit is not refused for the unclean checkout."""
+
+[[unit]]
+id = "U-3494"
+item = "P-020"
+title = "A merge refused for an unclean checkout names the file and its cause in the center's case facts"
+deps = ["U-3492"]
+files = ["crates/kapel-wire/src/centerfacts.rs"]
+size = 50
+check = "cargo test -p kapel-wire centerfacts"
+what = """In the center's case facts for a merge refused because the checkout of the main branch is not clean (kapel-wire mergerun.rs error, centerfacts.rs facts): the facts name each file and the likely cause (a requirements edit waiting for the re-baseline review, or other). Test first: facts of such a case hold the file name and the cause sentence."""
