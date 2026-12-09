@@ -34,6 +34,7 @@ pub fn known_parents(events: &[Recorded], project: &str, requirements: &[String]
         let (prefix, field) = match e.kind.as_str() {
             "version_published" => ("version", "version"),
             "owner_remark" => ("remark", "id"),
+            "view_impact" => ("view", "id"),
             _ => continue,
         };
         if let Some(id) = e.data.as_ref().and_then(|d| d.get(field)?.as_str()) {
