@@ -103,15 +103,23 @@ pub fn record_owner_item(
     Ok(item)
 }
 
-/// The item a plan change holds; `None` for a change without a title or with a bad field.
+/// The item a plan change holds: the top-level fields, or the `entry` of the program's own items when the
+/// change has no title; `None` for a change with a bad field.
 fn read_item(id: &str, data: &Value) -> Option<Item> {
+    let top = data.get("title").is_some();
+    let src = if top { data } else { data.get("entry")? };
+    let view = match src.get("view") {
+        Some(v) => v.as_bool()?,
+        None if top => return None,
+        None => false,
+    };
     Some(Item {
         id: id.to_string(),
-        title: data.get("title")?.as_str()?.to_string(),
-        parent: serde_json::from_value(data.get("parent")?.clone()).ok()?,
-        wave: u32::try_from(data.get("wave")?.as_u64()?).ok()?,
+        title: src.get("title")?.as_str()?.to_string(),
+        parent: serde_json::from_value(src.get("parent").or_else(|| data.get("parent"))?.clone()).ok()?,
+        wave: u32::try_from(src.get("wave")?.as_u64()?).ok()?,
         unclear: false,
-        view: data.get("view")?.as_bool()?,
+        view,
     })
 }
 
@@ -138,6 +146,7 @@ pub fn with_items(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFi
 mod tests {
     use super::*;
     use crate::centerplan::with_cuts;
+    use crate::planjournal::record_item_added;
     use crate::testdir::TestDir;
     use crate::versions::publish_version;
     use kapel_merge::version::Version;
@@ -235,6 +244,37 @@ mod tests {
         let before = core.events_after(0).len();
         assert!(add(&mut core, "kapel", missing).is_err());
         assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[test]
+    fn an_item_recorded_by_the_program_reaches_the_plan_view_until_removed() -> R {
+        let dir = TestDir::new("owneritems", "entry")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let base = plan()?;
+        let item = Item {
+            id: "RULE-1".to_string(),
+            title: "convert the rule".to_string(),
+            parent: vec!["R-033".to_string()],
+            wave: 3,
+            unclear: false,
+            view: false,
+        };
+        record_item_added(&mut core, "kapel", &base, &item)?;
+        let events = core.events_after(0);
+        assert_eq!(
+            with_items(&base, events, "kapel").items,
+            [base.items[0].clone(), item.clone()]
+        );
+        assert_eq!(
+            with_cuts(&base, events, "kapel").items,
+            [base.items[0].clone(), item.clone()]
+        );
+        let requirements = ["R-033".to_string()];
+        let seen = crate::planview::view(&base, events, "kapel", &requirements);
+        assert!(seen.plan.items.iter().any(|i| i.id == "RULE-1"));
+        change(&mut core, "kapel", "removed", "RULE-1", None)?;
+        assert_eq!(with_items(&base, core.events_after(0), "kapel"), base);
         Ok(())
     }
 }
