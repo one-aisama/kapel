@@ -4,7 +4,7 @@ use crate::live::Live;
 use crate::viewaction::{asked_view, confirmed};
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
-use kapel_env::toolneed::{install_command, nothing_to_install, off_value, tool_setting};
+use kapel_env::toolneed::{install_command, install_failed, nothing_to_install, off_value, tool_setting};
 use kapel_journal::Recorded;
 use kapel_link::{Done, Reply};
 use kapel_model::Role;
@@ -201,9 +201,11 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
     }
     // The second answer on a missing tool or an unread history switches the check off, as does the only answer of a
     // check with nothing to analyse; a refused change leaves the item waiting.
+    let failed = crate::notices::missing_tool(id, kind.machine_name()) && install_failed(&item.title);
     let switched = if crate::notices::missing_tool(id, kind.machine_name()) {
         let setting = tool_setting(&item.subject);
-        if setting.is_none() && matches!(reply, Reply::Choice { index: 1, .. }) {
+        let second = if failed { 2 } else { 1 };
+        if setting.is_none() && matches!(reply, Reply::Choice { index, .. } if index == second) {
             let tool = &item.subject;
             return Err(refused(format!("no check can be switched off for the tool {tool}")));
         }
@@ -212,7 +214,7 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
         crate::notices::unread_history(id, kind.machine_name()).then_some("safety_nets")
     };
     let nothing = crate::notices::missing_tool(id, kind.machine_name()) && nothing_to_install(&item.subject);
-    let off_index = u32::from(!nothing);
+    let off_index = if failed { 2 } else { u32::from(!nothing) };
     if let Reply::Choice { index, text } = &reply
         && *index == off_index
         && let Some(setting) = switched
@@ -239,7 +241,9 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
         Reply::Yes { text } => (None, text.clone(), Some(Verdict::Yes), None),
         Reply::No { reason } => (None, reason.clone(), Some(Verdict::No), Some(reason.clone())),
         Reply::Text { text } => (None, text.clone(), None, None),
-        Reply::Choice { index: 0, text } if seen => (None, text.clone(), None, None),
+        Reply::Choice { index, text } if seen && (*index == 0 || failed && *index == 1) => {
+            (None, text.clone(), None, None)
+        }
         Reply::Choice { index, text } => (usize::try_from(*index).ok(), text.clone(), None, None),
         _ => return Err(refused("this reply does not fit an inbox item")),
     };
@@ -271,8 +275,13 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
     }
     if crate::notices::missing_tool(id, kind.machine_name()) && !nothing && picked_first {
         let tool = text("subject");
-        live.tool_answered(core, &text("project"), &tool, install_command(&tool).is_some())
-            .map_err(after_record)?;
+        live.tool_answered(
+            core,
+            &text("project"),
+            &tool,
+            failed || install_command(&tool).is_some(),
+        )
+        .map_err(after_record)?;
     }
     if system_waits {
         systemwaits::answered(core, id).map_err(|e| after_record(refused(e)))?;
@@ -979,6 +988,36 @@ mod tests {
             .and_then(|e| e.data.clone());
         let data = data.ok_or("no change")?;
         assert_eq!((&data["name"], &data["became"]), (&json!("mutants"), &json!("none")));
+        assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        for tool in ["c8", "cargo-clippy", "pytest", "xz"] {
+            let id = format!("tool/p/{tool}");
+            let item = InboxItem::new(&id, "p", InboxKind::DeviceNeeded, "The install failed: no space", tool);
+            kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
+        }
+        let again = ["Try the install again", "I installed it myself"];
+        let listed = crate::notices::notifications(core.events_after(0), 0);
+        assert_eq!(listed[0].options, [again[0], again[1], "Switch the check off"]);
+        assert_eq!(listed[3].options, again);
+        answer(&mut core, &mut host, "inbox/tool/p/c8", &choice(0, again[0]), 8).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(host.tools[2], ("c8".to_string(), true));
+        answer(&mut core, &mut host, "inbox/tool/p/xz", &choice(1, again[1]), 8).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(host.tools.len(), 3);
+        let changes = |core: &Core| {
+            core.events_after(0)
+                .iter()
+                .filter(|r| r.event().kind == "declared_setting_changed")
+                .count()
+        };
+        let before = changes(&core);
+        let by_hand = choice(1, again[1]);
+        answer(&mut core, &mut host, "inbox/tool/p/cargo-clippy", &by_hand, 8).map_err(|e| format!("{e:?}"))?;
+        assert_eq!((host.tools.len(), changes(&core)), (3, before));
+        crate::declared::set(&mut core, "p", "mutants", "all", "back", 8).map_err(|e| format!("{e:?}"))?;
+        let before = changes(&core);
+        assert!(answer(&mut core, &mut host, "inbox/tool/p/pytest", &choice(2, " "), 9).is_err());
+        assert_eq!(changes(&core), before);
+        answer(&mut core, &mut host, "inbox/tool/p/pytest", &choice(2, "no tests"), 9).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(changes(&core), before + 1);
         assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
         for id in ["hot-spots-p-1", "hot-spots-p-2"] {
             let item = InboxItem::new(id, "p", InboxKind::CenterQuestion, "t", "p");
