@@ -118,7 +118,7 @@ impl StepKeeper {
             self.take_up(core.events_after(0), project);
             self.lost.take_if(|number| host.runs(number));
         }
-        self.tell_view(core.events_after(0), project);
+        self.tell_view(core.events_after(0), project, host);
         if let Some(run) = self.running.take_if(|run| run.is_finished()) {
             self.returned(core, project, run)?;
         }
@@ -175,26 +175,28 @@ impl StepKeeper {
         if finished && crate::viewpending::pending(events, project).is_none() {
             return;
         }
-        let created = events.iter().rev().map(|r| r.event());
-        let latest = created
-            .filter(|e| e.kind == "session_created" && e.project == project)
-            .filter_map(|e| e.data.as_ref()?.get("number")?.as_str())
-            .find(|number| number.starts_with("creation-"));
-        if let Some(number) = latest {
+        if let Some(number) = latest_creation(events, project) {
             self.turn_ended(number);
             self.lost = Some(number.into());
         }
     }
 
-    /// Tells every creation session once what a confirmed view changes; with no session the view stays untold.
-    fn tell_view(&mut self, events: &[Recorded], project: &str) {
+    /// Tells every creation session once what a confirmed view changes; with no session it takes up the latest one.
+    fn tell_view(&mut self, events: &[Recorded], project: &str, host: &Host) {
         let file = crate::projectfiles::read_local(&self.folder)
             .map_or("docs/requirements.md".into(), |(_, f)| f.requirements);
         let Some((id, text)) = crate::viewtell::message(events, project, &file) else {
             return;
         };
-        if self.sessions.is_empty() || self.views_told.contains(&id) {
+        if self.views_told.contains(&id) {
             return;
+        }
+        if self.sessions.is_empty() {
+            let Some(number) = latest_creation(events, project) else {
+                return;
+            };
+            self.turn_ended(number);
+            self.lost = Some(number.to_string()).filter(|number| !host.runs(number));
         }
         for session in self.sessions.values_mut() {
             session.outbox.push(text.clone());
@@ -494,6 +496,15 @@ fn record_skeleton_end(core: &mut Core, project: &str, exit: Option<i32>, text: 
             None
         }
     }
+}
+
+/// The number of the latest creation session of the project.
+fn latest_creation<'a>(events: &'a [Recorded], project: &str) -> Option<&'a str> {
+    let created = events.iter().rev().map(|r| r.event());
+    let latest = created
+        .filter(|e| e.kind == "session_created" && e.project == project)
+        .filter_map(|e| e.data.as_ref()?.get("number")?.as_str());
+    latest.into_iter().find(|number| number.starts_with("creation-"))
 }
 
 #[cfg(test)]
@@ -1375,12 +1386,13 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let (dir, core) = crate::viewtell::tests::told_view("keeper", true, false)?;
         let mut keeper = StepKeeper::new(dir.join("none"), "claude".into(), Limiter::default());
-        keeper.tell_view(core.events_after(0), "p");
+        let host = Host::new()?;
+        keeper.tell_view(core.events_after(0), "p", &host);
         assert!(keeper.views_told.is_empty());
         keeper.turn_ended("creation-1");
         keeper.turn_ended("creation-2");
         for _ in 0..2 {
-            keeper.tell_view(core.events_after(0), "p");
+            keeper.tell_view(core.events_after(0), "p", &host);
         }
         assert!(keeper.sessions.values().all(|s| s.outbox.len() == 1));
         assert!(
@@ -1433,6 +1445,28 @@ mod tests {
         keeper.advance(&mut core, "p", &Host::new()?)?;
         assert_eq!(keeper.lost.as_deref(), Some("creation-2"));
         let outbox = &keeper.sessions["creation-2"].outbox;
+        assert!(outbox.iter().any(|text| text.contains("Blue it is")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_view_confirmed_while_the_core_runs_takes_up_the_latest_creation_session()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core) = crate::viewtell::tests::told_view("keeper-late", false, false)?;
+        add_session(&mut core, "p", "creation-1", true)?;
+        let mut keeper = StepKeeper::new(dir.join("none"), "claude".into(), Limiter::default());
+        let host = Host::new()?;
+        keeper.advance(&mut core, "p", &host)?;
+        assert!(keeper.lost.is_none() && keeper.sessions.is_empty());
+        let event = Event {
+            kind: "view_impact".into(),
+            data: Some(serde_json::json!({"id": "view-1"})),
+            ..kapel_project::steplog::step_event("p", Step::BaseVersion, core.events_after(0)[0].event().who.clone())
+        };
+        core.record(event)?;
+        keeper.advance(&mut core, "p", &host)?;
+        assert_eq!(keeper.lost.as_deref(), Some("creation-1"));
+        let outbox = &keeper.sessions["creation-1"].outbox;
         assert!(outbox.iter().any(|text| text.contains("Blue it is")));
         Ok(())
     }
