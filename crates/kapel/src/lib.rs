@@ -125,6 +125,7 @@ pub mod remoteconnect;
 pub mod remotedeps;
 pub mod remoteenv;
 pub mod remotefeed;
+pub mod remotefetch;
 pub mod remotefile;
 pub mod remotefiles;
 pub mod remotefollow;

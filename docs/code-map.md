@@ -834,6 +834,7 @@
 | `crates/kapel/src/remotedeps.rs` | The shell script that installs the Python dependencies of a project on a remote Linux device (R-077, R-110). |
 | `crates/kapel/src/remoteenv.rs` | The environment package of a project on an ssh device, kept in a bare repository there (R-083, R-037, R-061). |
 | `crates/kapel/src/remotefeed.rs` | Reads the hand-in of an executor, from the local unit folder or from a remote one (R-058, R-005). |
+| `crates/kapel/src/remotefetch.rs` | The history of an existing repository in a device folder fetched into the core repository (R-142, R-116). |
 | `crates/kapel/src/remotefile.rs` | A file written to and removed from an ssh device (R-005, R-061). |
 | `crates/kapel/src/remotefiles.rs` | The files of a remote device read over ssh, for the narrow code tools and the read guard (R-093, R-005). |
 | `crates/kapel/src/remotefollow.rs` | Brings the main branch of a device folder to a new tip when its checkout is clean (R-142). |
