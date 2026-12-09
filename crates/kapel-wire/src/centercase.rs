@@ -97,14 +97,49 @@ pub struct Case {
 /// then one per held spot that the plan has no safety-net item for,
 /// then one per declined version, in journal order.
 pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
+    cases_given_up(events, project, plan, REOPENED)
+}
+
+/// A held unit's case is opened again after a give-up at most this many times (R-014).
+const REOPENED: usize = 3;
+
+/// The safety-net and refused-give-out cases whose center gave up `REOPENED` times without a decision;
+/// they are no longer open, the owner is told (R-014).
+pub fn exhausted_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
+    let all = cases_given_up(events, project, plan, usize::MAX);
+    let all = all.into_iter().filter(reopens);
+    all.filter(|case| gave_up(events, project, case) >= REOPENED).collect()
+}
+
+fn reopens(case: &Case) -> bool {
+    matches!(case.kind, CaseKind::SafetyNet | CaseKind::GiveOutRefused)
+}
+
+/// How often the center gave up the case.
+fn gave_up(events: &[Recorded], project: &str, case: &Case) -> usize {
+    let same = events.iter().map(Recorded::event);
+    let same = same.filter(|e| e.project == project && e.unit.as_deref() == Some(case.unit.as_str()));
+    same.filter(|e| e.kind == "center_gave_up" && e.cause == Some(case.seq))
+        .count()
+}
+
+/// The cases of `open_cases`, where a reopened kind is handled after `limit` give-ups.
+fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: usize) -> Vec<Case> {
     let state = State::from_events(events);
     let handled = |case: &Case| {
-        events.iter().map(Recorded::event).any(|e| {
-            matches!(e.kind.as_str(), "center_decision" | "center_gave_up")
-                && e.project == project
-                && e.unit.as_deref() == Some(case.unit.as_str())
-                && e.cause == Some(case.seq)
-        })
+        let answered = |kinds: &[&str]| {
+            events.iter().map(Recorded::event).any(|e| {
+                kinds.contains(&e.kind.as_str())
+                    && e.project == project
+                    && e.unit.as_deref() == Some(case.unit.as_str())
+                    && e.cause == Some(case.seq)
+            })
+        };
+        if reopens(case) {
+            answered(&["center_decision"]) || gave_up(events, project, case) >= limit
+        } else {
+            answered(&["center_decision", "center_gave_up"])
+        }
     };
     let no_rules = no_rules(events, project, plan);
     let view = with_cuts(plan, events, project);
@@ -952,7 +987,7 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
     }
 
     #[test]
-    fn a_held_spot_is_one_case_until_its_item_is_in_the_view_or_the_center_gave_up() -> R {
+    fn a_held_spot_is_one_case_until_its_item_is_in_the_view_or_the_center_decided() -> R {
         let (_dir, mut core) = journal("safetynet")?;
         let spot = json!({"spot": "a.rs"});
         let first = note(&mut core, SAFETY_NET_HELD, "kapel", "U-1", spot.clone())?;
@@ -964,9 +999,65 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
         let item = json!({"id": "S", "title": "Safety net: a.rs"});
         note(&mut core, "plan_item_added", "kapel", "", item)?;
         assert_eq!(cases(&core, "kapel")?, both[1..]);
-        let mut gave_up = draft_in("kapel", "center_gave_up", Role::Program, Some("b.rs"), json!({}));
-        gave_up.cause = Some(other);
+        let mut decided = draft_in("kapel", "center_decision", Role::Program, Some("b.rs"), json!({}));
+        decided.cause = Some(other);
+        core.record(decided)?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_given_up_held_case_is_open_again_until_the_third_give_up() -> R {
+        let text = "wave=1\nunit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,check='cargo test'}]";
+        let plan = parse_plan(text).map_err(|e| format!("{e:?}"))?;
+        for kind in [CaseKind::SafetyNet, CaseKind::GiveOutRefused] {
+            let (_dir, mut core) = journal(kind.name())?;
+            moves(&mut core, "U-1", &[InList])?;
+            let (unit, seq) = match kind {
+                CaseKind::SafetyNet => (
+                    "a.rs",
+                    note(&mut core, SAFETY_NET_HELD, "kapel", "U-1", json!({"spot": "a.rs"}))?,
+                ),
+                _ => {
+                    let data = json!({"conditions": ["size"], "reasons": ["why size"]});
+                    ("U-1", note(&mut core, "give_out_refused", "kapel", "U-1", data)?)
+                }
+            };
+            let case = Case {
+                unit: unit.to_string(),
+                kind,
+                seq,
+            };
+            let open = |core: &Core| open_cases(core.events_after(0), "kapel", &plan);
+            let spent = |core: &Core| exhausted_cases(core.events_after(0), "kapel", &plan);
+            for given_up in 0..3 {
+                assert_eq!(open(&core), std::slice::from_ref(&case), "{kind:?} {given_up}");
+                assert!(spent(&core).is_empty(), "{kind:?} {given_up}");
+                let mut event = draft_in("kapel", "center_gave_up", Role::Program, Some(unit), json!({}));
+                event.cause = Some(seq);
+                core.record(event)?;
+            }
+            assert!(open(&core).is_empty(), "{kind:?}");
+            assert_eq!(spent(&core), std::slice::from_ref(&case), "{kind:?}");
+            let mut event = draft_in("kapel", "center_decision", Role::Program, Some(unit), json!({}));
+            event.cause = Some(seq);
+            core.record(event)?;
+            assert!(spent(&core).is_empty(), "{kind:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_center_decision_after_a_give_up_closes_a_held_case_for_good() -> R {
+        let (_dir, mut core) = journal("decided-after")?;
+        let spot = note(&mut core, SAFETY_NET_HELD, "kapel", "U-1", json!({"spot": "a.rs"}))?;
+        let mut gave_up = draft_in("kapel", "center_gave_up", Role::Program, Some("a.rs"), json!({}));
+        gave_up.cause = Some(spot);
         core.record(gave_up)?;
+        assert_eq!(cases(&core, "kapel")?, [format!("a.rs safety_net {spot}")]);
+        let mut decided = draft_in("kapel", "center_decision", Role::Program, Some("a.rs"), json!({}));
+        decided.cause = Some(spot);
+        core.record(decided)?;
         assert!(cases(&core, "kapel")?.is_empty());
         Ok(())
     }
