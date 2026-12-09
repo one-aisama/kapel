@@ -59,6 +59,8 @@ pub struct StepKeeper {
     /// The sets of left-out paths already sent to a session.
     left_told: HashSet<LeftOut>,
     taken_up: bool,
+    /// The ids of the confirmed views already told to the creation sessions.
+    views_told: HashSet<String>,
     /// The creation session found at the start that no process runs: it is continued once for its mail.
     lost: Option<String>,
     pub(crate) pause: Duration,
@@ -87,6 +89,7 @@ impl StepKeeper {
             announced: 0,
             left_told: HashSet::new(),
             taken_up: false,
+            views_told: HashSet::new(),
             lost: None,
             pause: RETRY_PAUSE,
             structure: None,
@@ -115,6 +118,7 @@ impl StepKeeper {
             self.take_up(core.events_after(0), project);
             self.lost.take_if(|number| host.runs(number));
         }
+        self.tell_view(core.events_after(0), project);
         if let Some(run) = self.running.take_if(|run| run.is_finished()) {
             self.returned(core, project, run)?;
         }
@@ -179,6 +183,22 @@ impl StepKeeper {
             self.turn_ended(number);
             self.lost = Some(number.into());
         }
+    }
+
+    /// Tells every creation session once what a confirmed view changes; with no session the view stays untold.
+    fn tell_view(&mut self, events: &[Recorded], project: &str) {
+        let file = crate::projectfiles::read_local(&self.folder)
+            .map_or("docs/requirements.md".into(), |(_, f)| f.requirements);
+        let Some((id, text)) = crate::viewtell::message(events, project, &file) else {
+            return;
+        };
+        if self.sessions.is_empty() || self.views_told.contains(&id) {
+            return;
+        }
+        for session in self.sessions.values_mut() {
+            session.outbox.push(text.clone());
+        }
+        self.views_told.insert(id);
     }
 
     /// Tells the creation sessions once per stale baseline and records the structure update when its file is tied to it.
@@ -1345,6 +1365,28 @@ mod tests {
             waiting[0].title.starts_with("Gate has no result: "),
             "{}",
             waiting[0].title
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_pending_view_is_told_once_to_each_session_and_to_none_when_there_is_none()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, core) = crate::viewtell::tests::told_view("keeper", true, false)?;
+        let mut keeper = StepKeeper::new(dir.join("none"), "claude".into(), Limiter::default());
+        keeper.tell_view(core.events_after(0), "p");
+        assert!(keeper.views_told.is_empty());
+        keeper.turn_ended("creation-1");
+        keeper.turn_ended("creation-2");
+        for _ in 0..2 {
+            keeper.tell_view(core.events_after(0), "p");
+        }
+        assert!(keeper.sessions.values().all(|s| s.outbox.len() == 1));
+        assert!(
+            keeper
+                .sessions
+                .values()
+                .all(|s| s.outbox[0].contains("docs/requirements.md"))
         );
         Ok(())
     }
