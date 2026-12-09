@@ -577,6 +577,7 @@ pub(crate) fn spawn_remote_try(
         };
         // A failed removal must not change the result of the run.
         drop(std::fs::remove_dir_all(&ask.folder));
+        crate::mergejob::remove_reports(&ask.folder);
         run
     })
 }
