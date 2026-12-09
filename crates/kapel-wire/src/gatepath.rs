@@ -28,6 +28,8 @@ pub struct GateInput<'a> {
     pub env_version: &'a str,
     /// The parent requirements of the unit's plan item, as "R-<n>".
     pub parents: &'a [String],
+    /// True when `parents` is the unit's own list: each of them is asked for.
+    pub own: bool,
 }
 
 /// Why the gate path did not settle the unit.
@@ -108,7 +110,7 @@ pub fn diff_steps(
         let applicable = codegate::touches_code(&change.diff, &judged, &marks);
         findings.trace = if applicable {
             let document = codegate::requirements_at(input.repo, input.base);
-            codegate::trace_findings(&marks, &document, input.parents, &change.diff)
+            codegate::trace_findings(&marks, &document, input.parents, input.own, &change.diff)
         } else {
             vec!["not applicable: the unit changes no source or test file".to_string()]
         };
@@ -205,6 +207,7 @@ mod tests {
         limits: kapel_plan::Settings,
         accept: bool,
         parents: Vec<String>,
+        own: bool,
     }
 
     impl Unit {
@@ -232,6 +235,7 @@ mod tests {
                 limits: Default::default(),
                 accept: true,
                 parents: Vec::new(),
+                own: false,
             })
         }
 
@@ -274,6 +278,7 @@ mod tests {
                 commit: &self.tip,
                 env_version: "1",
                 parents: &self.parents,
+                own: self.own,
             };
             let settled = settle_unit_gate(
                 &mut self.core,
@@ -314,6 +319,7 @@ mod tests {
             commit: "tip",
             env_version: "1",
             parents: &[],
+            own: false,
         };
         let before = core.events_after(0).len();
         let store = OsResultStore::default();
@@ -390,6 +396,7 @@ mod tests {
             commit: &unit.tip,
             env_version: "1",
             parents: &[],
+            own: false,
         };
         let before = unit.core.events_after(0).len();
         let tip = Fingerprint::of(&unit.tip, "1");

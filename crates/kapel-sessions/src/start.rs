@@ -182,10 +182,10 @@ fn requirements_line(plan: &PlanFile, unit: &Unit, marks: &[TestMarkSpec]) -> St
         let number = id.strip_prefix("R-").unwrap_or("");
         !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
     };
-    let item = plan.items.iter().find(|item| item.id == unit.item);
-    let ids: Vec<&str> = item
-        .into_iter()
-        .flat_map(|item| item.parent.iter().filter(is_requirement))
+    let ids: Vec<&str> = kapel_plan::asked_requirements(plan, &unit.id)
+        .ids
+        .iter()
+        .filter(is_requirement)
         .map(String::as_str)
         .collect();
     if ids.is_empty() {

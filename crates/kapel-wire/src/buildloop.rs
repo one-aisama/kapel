@@ -304,8 +304,10 @@ pub fn step(
             gate,
             verdict,
         } => {
+            let asked = kapel_plan::asked_requirements(ctx.plan, &unit);
             let input = GateInput {
-                parents: kapel_plan::asked_requirements(ctx.plan, &unit),
+                parents: asked.ids,
+                own: asked.own,
                 project: ctx.project,
                 unit: &unit,
                 repo: &repo,
