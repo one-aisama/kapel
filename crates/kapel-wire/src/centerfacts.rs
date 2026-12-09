@@ -226,6 +226,21 @@ fn declined_part(events: &[Recorded], case: &Case) -> String {
     )
 }
 
+/// The review text of a refused re-baseline and what to decide (R-028).
+fn rebaseline_part(events: &[Recorded], case: &Case) -> String {
+    if case.kind != CaseKind::RebaselineRefused {
+        return String::new();
+    }
+    let refused = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let data = refused.and_then(|e| e.data.as_ref()).unwrap_or(&Value::Null);
+    format!(
+        "The review refused to make a new baseline of the requirements:\n{}\n\
+         Fix the requirements (the session or center that changed them), or DECISION: answer, then \
+         {{\"text\":\"why nothing is changed\"}}.\n",
+        data["review"].as_str().unwrap_or_default()
+    )
+}
+
 /// The owner's answer of an answered case, and how to carry an accepted breach (R-048).
 fn answered_part(events: &[Recorded], case: &Case) -> String {
     if case.kind != CaseKind::Answered {
@@ -398,6 +413,7 @@ pub fn case_prompt(
     text += &runner_part(case);
     text += &declined_part(events, case);
     text += &answered_part(events, case);
+    text += &rebaseline_part(events, case);
     text += &dependency_part(events, project, plan, case);
     text += &refused_part(events, project, case);
     text += &counter_part(events, project);
@@ -481,6 +497,24 @@ because each part carries its own check";
             "{text}"
         );
         assert!(text.contains("never another unit's branch"), "{text}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_rebaseline_case_shows_the_review_text_and_what_to_decide() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "rebaseline")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"requirements_sha256": "abc", "review": "R-9 is vague"});
+        core.record(draft_in("web", "rebaseline_refused", Role::Program, None, data))?;
+        let case = Case {
+            unit: "rebaseline:abc".to_string(),
+            kind: CaseKind::RebaselineRefused,
+            seq: core.events_after(0).last().ok_or("no event")?.event().seq,
+        };
+        let text = rebaseline_part(core.events_after(0), &case);
+        for part in ["R-9 is vague", "Fix the requirements", "DECISION: answer"] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
         Ok(())
     }
 

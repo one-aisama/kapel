@@ -101,7 +101,10 @@ pub fn handle_answer(
             Decision::Answer { text }
                 if matches!(
                     case.kind,
-                    CaseKind::CounterRefused | CaseKind::CounterDue | CaseKind::DeclinedVersion
+                    CaseKind::CounterRefused
+                        | CaseKind::CounterDue
+                        | CaseKind::DeclinedVersion
+                        | CaseKind::RebaselineRefused
                 ) =>
             {
                 none(apply_text_answer(core, project, session, case, &text))
@@ -112,6 +115,10 @@ pub fn handle_answer(
             _ if matches!(case.kind, CaseKind::CounterRefused | CaseKind::CounterDue) => {
                 let reason = format!("a {} case accepts only answer", case.kind.name());
                 Err(ApplyError::Refused(reason))
+            }
+            _ if case.kind == CaseKind::RebaselineRefused => {
+                let reason = "a rebaseline_refused case accepts only answer";
+                Err(ApplyError::Refused(reason.to_string()))
             }
             _ if case.kind == CaseKind::DeclinedVersion => {
                 let reason = "a declined_version case accepts only compose or answer";
@@ -705,6 +712,27 @@ mod tests {
         let decision = events.find(|e| e.kind == "center_decision").ok_or("no decision")?;
         let want = json!({"outcome": "answer", "text": "nothing to change", "case": "declined_version"});
         assert_eq!(decision.data, Some(want));
+        assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_rebaseline_case_takes_an_answer_and_refuses_a_compose() -> R {
+        let (_dir, mut core, plan, _) = stuck("rebaseline", &[])?;
+        let data = json!({"requirements_sha256": "abc", "review": "R-9 is vague"});
+        core.record(draft_in("web", "rebaseline_refused", Role::Program, None, data))?;
+        let case = open_cases(core.events_after(0), "web", &plan).pop().ok_or("no case")?;
+        assert_eq!(case.kind, CaseKind::RebaselineRefused);
+        let unit = r#"{"title": "t", "what": "w", "files": ["a.rs"], "size": 5, "check": "cargo test"}"#;
+        let compose = format!("DECISION: compose\n{{\"units\": [{unit}]}}");
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, &compose);
+        assert!(
+            matches!(&got, Reply::Retry(m) if m.contains("rebaseline_refused")),
+            "{got:?}"
+        );
+        let answer = "DECISION: answer\n{\"text\": \"nothing to change\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, answer);
+        assert_eq!(got, Reply::Done(Vec::new()));
         assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
         Ok(())
     }
