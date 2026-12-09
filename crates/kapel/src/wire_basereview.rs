@@ -27,6 +27,12 @@ use std::time::Duration;
 /// What every error of the reviewer run starts with: the reviewer failed, not the requirements.
 pub const REVIEWER_FAILED: &str = "the reviewer could not give a verdict: ";
 
+/// The target `recovered@<sha>` of the recovered requirements file of `repo`, when it can be read.
+pub fn recovered_target(repo: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(repo.join(".kapel/recovered.toml")).ok()?;
+    Some(format!("recovered@{:x}", Sha256::digest(text)))
+}
+
 /// For a project of kind Existing: the recovered requirements file must be sound and the owner must have
 /// said a view word on it that is not No; other projects pass. Before the first baseline such a word on the
 /// current retelling counts too (R-111).
