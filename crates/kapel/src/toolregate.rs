@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use serde_json::json;
+
 use kapel_core::core::Core;
 use kapel_journal::{Recorded, State};
 use kapel_model::{Role, UnitStatus};
@@ -23,9 +25,12 @@ pub(crate) fn queue_answered(core: &mut Core, project: &str, plan: &PlanFile, un
     let state = State::from_events(core.events_after(0));
     for unit in plan.units.iter().map(|u| u.id.as_str()) {
         let events = core.events_after(0);
-        if state.status_in(project, unit) != Some(UnitStatus::AtGate) || !answered(events, project, unit) {
+        if state.status_in(project, unit) != Some(UnitStatus::AtGate) {
             continue;
         }
+        let Some(tool) = answered_tool(events, project, unit) else {
+            continue;
+        };
         let commit = (events.iter().rev().map(Recorded::event))
             .filter(|e| e.project == project && e.kind == "result_handed_in")
             .filter_map(|e| e.data.as_ref().filter(|d| d["unit"] == unit))
@@ -38,7 +43,7 @@ pub(crate) fn queue_answered(core: &mut Core, project: &str, plan: &PlanFile, un
         if answers.0.is_none() {
             continue;
         }
-        match open_line(core, project, unit) {
+        match open_line(core, project, unit, &tool) {
             Ok(()) => {
                 reviews.handed_in(unit, &commit, &base);
                 reviews.restore(unit, answers);
@@ -49,9 +54,11 @@ pub(crate) fn queue_answered(core: &mut Core, project: &str, plan: &PlanFile, un
 }
 
 /// Notes why, makes the unit running and starts the line its gate result ends.
-fn open_line(core: &mut Core, project: &str, unit: &str) -> Result<(), LoopError> {
+fn open_line(core: &mut Core, project: &str, unit: &str, tool: &str) -> Result<(), LoopError> {
     core.batch(|core| {
-        core.record(program_event(project, "gate_queued_again", Some(unit)))?;
+        let mut event = program_event(project, "gate_queued_again", Some(unit));
+        event.data = Some(json!({"reason": format!("the owner answered the missing tool {tool}")}));
+        core.record(event)?;
         let proof = MoveProof {
             merged: false,
             full_run_green: false,
@@ -69,6 +76,11 @@ fn open_line(core: &mut Core, project: &str, unit: &str) -> Result<(), LoopError
 /// Whether the item of a tool the unit's gate missed was answered or withdrawn, with no gate queued again since.
 /// Only the latest miss of each tool counts: a tool missed again after its answer waits for the next one.
 pub fn answered(events: &[Recorded], project: &str, unit: &str) -> bool {
+    answered_tool(events, project, unit).is_some()
+}
+
+/// The tool of the latest answered item that `answered` finds.
+fn answered_tool(events: &[Recorded], project: &str, unit: &str) -> Option<String> {
     let (mut answers, mut seen, mut installs, mut running) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for event in events.iter().rev().map(Recorded::event) {
         let Some(data) = &event.data else { continue };
@@ -95,11 +107,11 @@ pub fn answered(events: &[Recorded], project: &str, unit: &str) -> bool {
         {
             seen.push(tool);
             if answers.contains(&format!("tool/{project}/{tool}").as_str()) && !running.contains(&tool) {
-                return true;
+                return Some(tool.to_owned());
             }
         }
     }
-    false
+    None
 }
 
 #[cfg(test)]
@@ -228,6 +240,12 @@ mod tests {
         answer(&mut core, "tool/p/zip")?;
         queue_answered(&mut core, "p", &plan, &dir.join(""), &mut reviews);
         assert!(open_run(core.events_after(0), "p", "U-1").is_some());
+        let again = (core.events_after(0).iter().map(Recorded::event)).find(|e| e.kind == "gate_queued_again");
+        let reason = again.and_then(|e| e.data.as_ref()).and_then(|d| d["reason"].as_str());
+        assert!(
+            reason.is_some_and(|r| r.contains("zip") && !r.contains("restarted")),
+            "{reason:?}"
+        );
         assert!(!reviews.waits_for_review("U-1"));
         let ctx = ReviewCtx {
             repo: &dir.join(""),
