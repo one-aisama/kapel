@@ -94,7 +94,7 @@ The repository already exists. Name its real build, linter and test commands in 
 The commands run in a sandbox on a fresh clone of the main branch. \
 Write the key `languages` into .kapel/project.toml: the languages of the repository in lower case \
 (rust, python, typescript). Write no manifest, no stand-in test and no other project file. \
-A requirements file, setup.py or setup.cfg counts as the Python manifest.";
+The step does not require a Python manifest: do not write one and do not ask the owner for one.";
 
 const PLAN_EVIDENCE: &str = r#"
 Write its evidence to the file plan/plan.toml with items and units. Every item names at least one existing requirement as parent. Every unit has a non-empty files list and a check command, and its size (estimated lines of code and tests) is at most 100, the largest the plan allows. Every requirement whose Check is a test has a plan item. When the scenarios name commands the product is run with, one unit wires them into the project's entry point (replacing the skeleton's placeholder entry point) and lists in deps every unit whose code it calls. A check is a command the core runs, never a sentence. Units without a dependency between them are built at the same time, each in its own branch that does not hold the others' code; a unit that imports, calls, runs or tests what another unit writes, a check of the whole test suite included, names that unit in deps. Each unit has kind (fix, feature or breaking) and, when users see the change, change (its line in the list of changes) and change_group (added, changed, deprecated, removed, fixed or security). An example of the format, not of the content:
@@ -509,6 +509,30 @@ mod tests {
                 "the stack the repository already uses",
                 "recommended is 0",
                 "The owner answers yes or no",
+            ] {
+                assert_eq!(note.contains(words), !new, "{words}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_skeleton_note_of_an_existing_project_asks_for_no_manifest() -> Result<(), Box<dyn std::error::Error>> {
+        for (project, kind) in [("demo", ProjectKind::New), ("old", ProjectKind::Existing)] {
+            let (_dir, mut core) = demo(&format!("skeleton-{project}"))?;
+            if kind == ProjectKind::Existing {
+                add_existing(&mut core)?;
+            }
+            for step in Step::all().into_iter().take_while(|step| *step != Step::Skeleton) {
+                core.record(steplog::step_event(project, step, owner()))?;
+            }
+            let note = step_note(project, core.events_after(0));
+            let new = kind == ProjectKind::New;
+            assert_eq!(note.contains("the step refuses without it"), new, "{note}");
+            assert!(!note.contains("counts as the Python manifest"), "{note}");
+            for words in [
+                "does not require a Python manifest",
+                "do not write one and do not ask the owner for one",
             ] {
                 assert_eq!(note.contains(words), !new, "{words}");
             }
