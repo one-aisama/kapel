@@ -37862,3 +37862,142 @@ files = ["crates/kapel-wire/src/gateresult.rs", "crates/kapel-pages/src/journalp
 size = 95
 check = "cargo test -p kapel-wire gateresult"
 what = """In crates/kapel-wire/src/gateresult.rs record_gate_result, when the outcome is no_result add to the gate_result event data `no_result_steps`: a list of objects {step, reason}, one per step of the unit that has a gate_step_output event with exit null recorded after the unit's previous gate_result (the latest one per step name); reason is that event's output without the `no result: ` or `step did not start: ` prefix, trimmed. With no such event the list is empty (outcome and failed_steps stay as they are). Where the unit page shows the gate result of a unit (find it in crates/kapel-pages, journalpage.rs or the page that renders gate_result data), show each no-result step with its reason as a line. Tests first (fail before): a journal holding a gate_step_output for `mutants` with exit null and output `no result: a mutant command did not run: x`, then record_gate_result with a no-result mark, gives gate_result data whose no_result_steps is [{step: mutants, reason: `a mutant command did not run: x`}]; a red or green mark gives no such list; a gate_step_output from before the previous gate_result of the unit is not listed; the page text names `mutants` and the reason."""
+
+# Item added by a sub-center for the center: SC-186: the last blockers of the window's daily use: a core that starts slowly, an upgrade under a running window, cut notification options, answers bound to the item seen, an install answer that does what it says
+[[item]]
+id = "P-109"
+title = "Window daily use: a starting core is waited for, notifications are readable and safe to answer, the install answer works"
+parent = ["R-125", "R-124", "R-010"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-109: SC-186: the last blockers of the window's daily use: a core that starts slowly, an upgrade under a running window, cut notification options, answers bound to the item seen, an install answer that does what it says
+
+[[unit]]
+id = "U-3427"
+item = "P-109"
+title = "Window start: wait while the core process lives, up to 120 s, then show the log tail"
+deps = []
+files = ["crates/kapel/src/tuicore.rs"]
+size = 90
+check = "cargo test -p kapel -- tuicore"
+what = """R-125, R-010. crates/kapel/src/tuicore.rs launch() waits for the core socket only 5 s (20 s on Windows) and then kills the core; a core with a big journal needs longer. Change launch(): keep waiting while the core process lives (Started::may_be_running), give up when the process exits or after 120 s, then kill it (only on the timeout) and return an error that holds the last lines (at most 10) of the core log file (a missing or empty log gives the plain text). Factor the log tail into a small function `log_tail(log: &Path) -> String` that later units reuse. The relay start on Windows keeps its own short deadline for the relay answer only; the socket wait is the same on all systems. Tests, failing before: a fake core (a script that sleeps 30 s, Unix only) whose socket is bound by the test only after 7 s: launch returns Ok and the process was not killed; a fake core that exits at once with text in its log: launch returns an error holding that text; log_tail of a file of 30 lines gives the last 10."""
+
+[[unit]]
+id = "U-3428"
+item = "P-109"
+title = "Window start: the core is started from the installed program path, not from the running image"
+deps = ["U-3427"]
+files = ["crates/kapel/src/tuicore.rs", "crates/kapel/src/main.rs"]
+size = 60
+check = "cargo test -p kapel -- tuicore"
+what = """R-125, R-010. After an upgrade replaced the kapel program, an open window failed to start the core with 'No such file or directory (os error 2)': std::env::current_exe (passed as `program` in crates/kapel/src/main.rs, Command::Tui) names the image of the running window, which on Linux then ends with ' (deleted)'. Add `pub fn installed_program() -> io::Result<PathBuf>` in crates/kapel/src/tuicore.rs: it takes current_exe and, when its name ends with ' (deleted)', strips that suffix; the result must exist as a file, else the error names the path. Resolve it at each start (TuiCore.program is already called per start). Use it in main.rs in place of current_exe. Tests, failing before: a pure helper `strip_replaced(path)` turns 'x/kapel (deleted)' into 'x/kapel' and leaves 'x/kapel' as it is; installed_program in a test process gives an existing file; an error names the missing path."""
+
+[[unit]]
+id = "U-3429"
+item = "P-109"
+title = "Window: a starting core is shown with the seconds, and its failure is said without blocking the window"
+deps = []
+files = ["crates/kapel-tui/src/nocore.rs", "crates/kapel-tui/src/screen/home.rs", "locales/tui/shell.en.toml", "locales/tui/shell.ru.toml"]
+size = 90
+check = "cargo test -p kapel-tui -- nocore home"
+what = """R-125, R-129. Add to the CoreAccess trait (crates/kapel-tui/src/nocore.rs) three methods with defaults that keep every implementer working: `begin_start(&mut self) -> Result<(), String>` (default: calls start()), `starting_secs(&self) -> Option<u64>` (default None; Some(seconds since the start began) while a started core has not answered yet) and `start_failed(&mut self) -> Option<String>` (default None; Some(reason) once the started core exited or gave up). App::start_core uses begin_start; App::retry, while starting_secs is Some, asks start_failed and on Some says shell.core_start_failed with it. crates/kapel-tui/src/screen/home.rs shows, instead of 'no core', the text shell.core_starting with the seconds while starting_secs is Some (add the key to locales/tui/shell.en.toml and shell.ru.toml; Russian text in the ru file only). Tests, failing before: a stand-in access with starting_secs Some(7) renders the starting text with 7 on the home page; one whose start_failed gives Some('boom') says the failure and one that has none says nothing."""
+
+[[unit]]
+id = "U-3430"
+item = "P-109"
+title = "Window: TuiCore starts the core without blocking and reports its seconds and failure"
+deps = ["U-3427", "U-3428", "U-3429"]
+files = ["crates/kapel/src/tuicore.rs", "crates/kapel/src/main.rs", "crates/kapel/tests/tui_core_start.rs"]
+size = 100
+check = "cargo test -p kapel -- tuicore"
+what = """R-125, R-010. Implement the three new CoreAccess methods (begin_start, starting_secs, start_failed; see the unit that adds them) for TuiCore in crates/kapel/src/tuicore.rs. Add a field `pending: Option<(Started, Instant)>` (Started is in crates/kapel/src/detach.rs; keep it public enough) set by begin_start (which starts the core with start_core and returns at once, with the same errors as start() for a socket that already answers: Ok and no pending); starting_secs gives the seconds since the start; connect() clears pending (and reaps the core) once the core answers; start_failed gives Some(reason + log tail) when the process has exited (not may_be_running) and, after 120 s without a socket, kills it and gives Some(the same). start() stays as it was for the other callers. Update the TuiCore struct literals (crates/kapel/src/main.rs, crates/kapel/tests/tui_core_start.rs, the unit tests) with pending: None. Tests, failing before: begin_start with a fake core that opens its socket after 7 s returns at once, starting_secs is Some, and connect succeeds after 7 s with the process alive; a fake core that exits gives start_failed Some holding its log text."""
+
+[[unit]]
+id = "U-3431"
+item = "P-109"
+title = "The typed /quit closes the window on one Enter"
+deps = []
+files = ["crates/kapel-tui/src/screen/slash.rs"]
+size = 30
+check = "cargo test -p kapel-tui -- slash quit"
+what = """R-124, R-121. Live check: /quit needed Enter three times (the slash list, then a quit window that asks twice). The owner who typed /quit and pressed Enter has said it: in crates/kapel-tui/src/screen/slash.rs the command /quit sets app.quit = true at once instead of opening Page::Quit. The Menu entry Quit and Ctrl+C keep their current behaviour and the Quit page stays (two presses from the menu). Update the test that expects Page::Quit for /quit. Tests, failing before: typing /quit and one Enter makes app.quit true; the menu entry still opens the Quit page and needs two presses."""
+
+[[unit]]
+id = "U-3432"
+item = "P-109"
+title = "Notifications: the options of an item wrap and are never cut at the screen edge"
+deps = []
+files = ["crates/kapel-tui/src/pages/notices.rs", "crates/kapel-tui/src/draw/body.rs"]
+size = 100
+check = "cargo test -p kapel-tui -- notices body"
+what = """R-124. In the window (crates/kapel-tui/src/pages/notices.rs) the answers of an item are one Keys row, which draw_keys (crates/kapel-tui/src/draw/window.rs) cuts at the right edge: a question with three long options showed only the first and '...and 2 Change the check to one th'. Fix: when all the answers do not fit in TEXT_W together, give every answer its own Keys row (key and the first line of its word wrapped to the width left) followed by Text rows for the rest of the word, indented under the word; a short set keeps its one row. The scrolling extent of the selected item in crates/kapel-tui/src/draw/body.rs list() must reach the LAST Keys row before the next Item (it now stops at the first one). Mouse hits on every Keys row still answer. Tests, failing before: an item with three options of 80 characters each on an 80-column screen shows every word to its end (render_text contains each last word); the window with short options is unchanged."""
+
+[[unit]]
+id = "U-3433"
+item = "P-109"
+title = "Notifications: the list keeps its order while the owner works; new items go to the end"
+deps = []
+files = ["crates/kapel-tui/src/live/notices.rs", "crates/kapel-tui/src/live.rs"]
+size = 70
+check = "cargo test -p kapel-tui -- live"
+what = """R-124. Live check: new items were inserted into the window's list while the owner typed, so a key landed on another row. In crates/kapel-tui/src/live/notices.rs Live::notices() must return the items in the order they were first seen by this window: keep in Live (crates/kapel-tui/src/live.rs; a RefCell<Vec<String>> of ids, since notices takes &self) the ids seen so far; known ids keep their place, unseen ids are appended in the order the core gave them, ids that left the core's list stay out. Tests, failing before: with a link that first gives [a, b] and then [c, a, b] (c new), notices() gives [a, b] then [a, b, c]; an item that left and came back keeps a place after the others."""
+
+[[unit]]
+id = "U-3434"
+item = "P-109"
+title = "Notifications: an answer or an Enter is bound to the item the owner saw, not to a row number"
+deps = ["U-3432"]
+files = ["crates/kapel-tui/src/pages/notices.rs", "crates/kapel-tui/src/app.rs", "locales/tui/notices.en.toml", "locales/tui/notices.ru.toml"]
+size = 90
+check = "cargo test -p kapel-tui -- notices"
+what = """R-124. In crates/kapel-tui/src/pages/notices.rs action() and enter() take the item by `notices().nth(win.sel)` at the key, so an item that left between the last draw and the key moves the row under the owner's key. Keep in App (crates/kapel-tui/src/app.rs) a `seen_notices: RefCell<Vec<String>>` that Notices::view fills with the ids of the rows it drew (view takes &App); action() and enter() take the id at win.sel from that snapshot, then find that id in the current list; when the id is no longer there they say notices.refused-like text (use the existing key notices.no_option or add notices.gone in both locale files) and answer nothing. report() clears the snapshot after an answer, so keys before the next draw use the live list. Tests, failing before: draw, then the source removes the first item, then press 1 on the selected second row: the answer goes to the second item by id (not to what is now at that row); an item gone gives the toast and no answer."""
+
+[[unit]]
+id = "U-3435"
+item = "P-109"
+title = "Install commands known to the program: a tool is installable only when it has one"
+deps = []
+files = ["crates/kapel-env/src/toolneed.rs"]
+size = 40
+check = "cargo test -p kapel-env -- toolneed"
+what = """R-125, R-158. In crates/kapel-env/src/toolneed.rs add `pub fn install_command(tool: &str) -> Option<&'static [&'static str]>`: the program and arguments that install the tool, for the tools Kapel can install by one plain command: cargo-mutants ['cargo','install','cargo-mutants','--locked'], cargo-llvm-cov ['cargo','install','cargo-llvm-cov','--locked'], cargo-clippy ['rustup','component','add','clippy']; None for every other name (the gate installs bandit, eslint, c8 and coverage by itself with pinned files; the owner installs the rest). Tests, failing before: each listed tool has its command, bandit, zip and an empty name have none, no command holds a shell metacharacter or a space inside one word."""
+
+[[unit]]
+id = "U-3436"
+item = "P-109"
+title = "Missing-tool item: Install the tool only for a tool with an install command, else the owner says he installed it"
+deps = ["U-3435"]
+files = ["crates/kapel-pages/src/notices.rs", "crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/live.rs"]
+size = 100
+check = "cargo test -p kapel-pages -- answer notices"
+what = """R-124, R-125. crates/kapel-pages/src/notices.rs lists 'Install the tool' for every missing tool (except those with nothing to install). Change: use install_command (kapel-env toolneed) - a tool that has one is offered 'Install the tool'; any other tool is offered `I installed {tool} myself, check again` (the tool name in the word). Option 0 stays the install-or-self-installed option, 'Switch the check off' stays the next one when the tool has a setting. Add to the Live trait (crates/kapel-pages/src/live.rs) a hook `tool_answered(&mut self, core: &mut Core, project: &str, tool: &str, install: bool) -> Result<(), Refusal>` with an Ok default; crates/kapel-pages/src/answer.rs calls it after the answer is recorded for a missing-tool item answered with option 0 (install is true only when install_command(tool) is Some) and maps its failure through after_record. Update the existing missing-tool test in answer.rs: listed options for a tool with a command, one without (the word names it), and the hook called with the right flag."""
+
+[[unit]]
+id = "U-3437"
+item = "P-109"
+title = "Running an install command through the limiter, journaled as started and ended"
+deps = []
+files = ["crates/kapel/src/toolrun.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel -- toolrun"
+what = """R-125, R-010. New crates/kapel/src/toolrun.rs (module added to crates/kapel/src/lib.rs): `pub fn run_install(core_path: ..., project: &str, tool: &str, command: &[&str], limiter: &Limiter)` runs the command through the run limiter (kapel_runs::local::Limiter, as the gate runs its commands) on this device in a thread, never in the caller; it journals `tool_install_started` (data tool) before and `tool_install_ended` (data tool, ok, and the last 10 lines of output on failure) after, as program events (see crates/kapel/src/toolregate.rs and recover::program_event for the shape), with a 20 minute limit. The caller gets the thread handle; the command is never run through a shell. Tests, failing before: with a limiter stand-in that runs 'true' the journal holds started then ended with ok true; with 'false' ended has ok false and the output tail; the call returns before the command ends."""
+
+[[unit]]
+id = "U-3438"
+item = "P-109"
+title = "The gate waits for an install in progress before it is queued again"
+deps = ["U-3437"]
+files = ["crates/kapel/src/toolregate.rs"]
+size = 60
+check = "cargo test -p kapel -- toolregate"
+what = """R-125. crates/kapel/src/toolregate.rs answered(): a tool item answered while the tool's install is running (the latest tool_install_started of the tool in the project has no tool_install_ended after it) is not yet answered for the gate; once the install ended, ok or not, the item counts as answered and the gate is queued again (a failed install makes the gate miss the tool again and tell the owner again). Tests, failing before: answered is false between started and ended, true after ended (ok true and ok false) and true when no install event exists (the self-installed answer)."""
+
+[[unit]]
+id = "U-3439"
+item = "P-109"
+title = "The core runs the install when the owner answers Install the tool"
+deps = ["U-3436", "U-3437", "U-3438"]
+files = ["crates/kapel/src/pageslive.rs"]
+size = 60
+check = "cargo test -p kapel -- pageslive"
+what = """R-125. In crates/kapel/src/pageslive.rs implement Live::tool_answered (hook from the units before): when install is true, take install_command(tool) (kapel-env toolneed) and call crate::toolrun::run_install with the host's limiter for the project and return Ok at once (the install runs in its thread); when install is false nothing runs (the owner installed it himself and the answer alone queues the gate again). A tool whose project is not served here is refused with the plain text of the other hooks. Test, failing before: through the Live trait on a test host, tool_answered with install true for cargo-mutants journals tool_install_started; with install false it journals nothing."""
