@@ -28,6 +28,7 @@ use kapel_wire::centerfacts::{NO_SHELL, case_prompt};
 use kapel_wire::centerplan::with_cuts;
 use kapel_wire::rolemodel::system_role_models;
 use kapel_wire::systemgift::{started_version, system_gift};
+use kapel_wire::unitclone::create_unit_folder;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -53,7 +54,9 @@ pub fn launch_center(
     extra: Option<&str>,
 ) -> Result<SessionRecord, String> {
     let uncomposed = case.kind == CaseKind::Uncomposed;
+    let code = uncomposed.then(|| main_clone(parts, events, case.seq));
     let prompt = |shown: &str| {
+        let shown = code.as_deref().unwrap_or(shown);
         let parents = if uncomposed {
             item_parents(parts, events, &case.unit)
         } else {
@@ -66,6 +69,19 @@ pub fn launch_center(
         prompt
     };
     launch_prompted(parts, events, (case.seq, &case.unit), uncomposed, connection, prompt)
+}
+
+/// Fills the own folder of the center of an uncomposed case with a clone of the tip of main; returns the folder
+/// where the center reads the code: the clone, or the main folder when it cannot be made.
+fn main_clone(parts: &CenterParts, events: &[Recorded], seq: u64) -> String {
+    let number = next_name(&format!("center-{seq}"), events);
+    let folder = parts.units.join(&number);
+    let tip = unitdirs::main_tip(&parts.repo, &parts.project.main_branch);
+    let made = tip
+        .ok_or(())
+        .and_then(|tip| create_unit_folder(&parts.repo, &folder, &number, &tip).map_err(drop));
+    let shown = if made.is_ok() { folder } else { parts.repo.clone() };
+    shown.to_string_lossy().into_owned()
 }
 
 /// Starts a fresh center session whose lines carry `unit` and whose number is built on `seq`, in the folder of
@@ -521,6 +537,47 @@ roles.reviewer = { model = "model-b", effort = "high" }
         let seen = std::fs::read_to_string(&seen_file)?;
         assert!(seen.contains(NO_SHELL), "{seen}");
         assert!(seen.find("look") < seen.find(NO_SHELL), "{seen}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_folder_of_an_uncomposed_case_holds_the_tracked_files_of_main() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-centerclone-{}", std::process::id())));
+        drop(std::fs::remove_dir_all(&dir.0));
+        let repo = dir.0.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        std::fs::write(repo.join("a.txt"), "tracked\n")?;
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .output()
+        };
+        git(&["init", "-b", "main"])?;
+        git(&["add", "."])?;
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "start"])?;
+        let claude = install(&dir.0, "claude", "drain\n")?;
+        let parts = CenterParts {
+            repo,
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(PROJECT)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
+            requirements: String::new(),
+            claude: claude.to_string_lossy().into_owned(),
+            host: Arc::new(Host::new()?),
+            pin: None,
+        };
+        let case = Case {
+            unit: String::new(),
+            kind: CaseKind::Uncomposed,
+            seq: 7,
+        };
+        launch_center(&parts, &[], &case, None, None)?;
+        assert_eq!(
+            std::fs::read_to_string(parts.units.join("center-7").join("a.txt"))?,
+            "tracked\n"
+        );
         Ok(())
     }
 }
