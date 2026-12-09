@@ -37192,3 +37192,15 @@ files = ["crates/kapel/src/wire_skeleton.rs", "crates/kapel/src/wire_steps.rs"]
 size = 60
 check = "cargo test -p kapel wire_skeleton"
 what = """Tests first: run_skeleton with existing=true on a Python tip with no pyproject.toml, requirements*.txt or setup.py gives no manifest:python id (fails before the fix); with existing=false it is still refused. Then lacks_python_manifest is asked only for a new project (drop the existing argument and the old-manifest list from it) and the doc comments of run_skeleton and the function say an existing project is never asked for a manifest. The test only_an_existing_project_passes_the_skeleton_step_with_requirements_txt_alone in wire_steps.rs is renamed and extended with the no-manifest case for an existing project."""
+
+# ---------- units added by a sub-center for item P-097: Third live check F2: the Skeleton note of an existing project must not ask the session for a manifest (decision 2)
+
+[[unit]]
+id = "U-3366"
+item = "P-097"
+title = "Existing-project Skeleton note asks for no manifest"
+deps = []
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 40
+check = "cargo test -p kapel stepnotes"
+what = """Tests first in stepnotes.rs: the Skeleton note of an existing project says the step does not require a Python manifest and the session must not write one nor ask the owner for one, and no longer says a requirements file, setup.py or setup.cfg counts as the manifest (fails before the change). Then change EXISTING_SKELETON_EVIDENCE accordingly; the new-project note stays as it is."""
