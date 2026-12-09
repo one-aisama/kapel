@@ -37426,3 +37426,75 @@ files = ["crates/kapel-wire/src/centerhandover.rs"]
 size = 50
 check = "cargo test -p kapel-wire centerhandover"
 what = """R-141, R-056. Live defect (third live check, center cases): a central session was created and called, the core restarted and recorded session_dropped for it (who.session set) before it had a session_init; its registry state is None, which another_open in crates/kapel-wire/src/centerhandover.rs counts as open, so every later central launch failed with 'central session ... is still open' and the project's center cases stalled. Fix narrowly in another_open (check_next uses it): a central session whose registry state is None and for which the journal holds a session_dropped event (kind session_dropped, who.session equal to its number) does not count as open. Do NOT change crates/kapel-sessions (registry.rs and the state table stay as they are: the ssh device flow drops a not-yet-started session as a normal step and starts it again). Tests first, failing before, in centerhandover.rs tests, from the live events: a central session created, then session_dropped by a restart before any session_init, then a new central session record: check_next gives no AnotherOpen and another_open is None; a created and never dropped central session with state None still blocks (AnotherOpen); a started central session still open still blocks. Draft: the dropped unit's branch unit/U-3383 holds a registry change that must NOT be taken."""
+
+# ---------- units added by a sub-center for item P-057: SC-176: which requirements a unit's tests must name at the traceability gate (planning pass 16, point 1)
+
+[[unit]]
+id = "U-3386"
+item = "P-057"
+title = "a unit without its own list is asked for at least one test-checked parent of its item"
+deps = []
+files = ["crates/kapel-plan/src/asked.rs", "crates/kapel-plan/src/lib.rs", "crates/kapel-reqs/src/tracegate.rs", "crates/kapel-wire/src/codegate.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel/src/feed.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-149: today the traceability gate reds every parent of the unit's item that no added test names, so a unit of an item whose requirements are spread over several units can never pass. Change it to: a unit is asked for at least one test-checked parent of its item. (1) New module asked.rs in kapel-plan (add it to lib.rs): pub fn asked_requirements<'a>(plan: &'a PlanFile, unit: &str) -> &'a [String] returning the parents of the unit's plan item (empty when the unit or item is unknown); this one helper is where the parents for the gate come from. (2) kapel-reqs tracegate.rs: add pub fn checked(document, parents) -> Vec<u32> (the parents whose Check says test). (3) kapel-wire codegate.rs trace_findings: when the parents hold test-checked requirements, return no finding if at least one of them is named by a test of some mark; otherwise keep today's finding line for every test-checked parent (same text: 'R-NNN has no test naming it in this unit'); no test-checked parent gives nothing, as today. (4) The GateInput makers kapel-wire buildloop.rs (around line 308) and kapel feed.rs (around line 281) take their parents from asked_requirements instead of their own lookup. Tests that fail before: a unit naming one of two test-checked parents passes; naming none still reds both; asked_requirements returns the item's parents."""
+
+[[unit]]
+id = "U-3387"
+item = "P-057"
+title = "a plan unit may name its own requirements"
+deps = []
+files = ["crates/kapel-plan/src/types.rs", "crates/kapel-plan/src/validate.rs", "crates/kapel-plan/src/tasks.rs"]
+size = 60
+check = "cargo test -p kapel-plan"
+what = """R-149, R-035: kapel-plan types.rs Unit gets an optional list field `requirements: Vec<String>` (serde default, empty means none; write it out only when not empty if the plan writer serialises units). validate.rs refuses a unit whose list holds an id that is not a parent of the unit's item (a plan issue naming the unit and the id). Fix every place that builds a Unit literal. Tests that fail before: a plan with a unit listing a parent parses and validates; a plan with a unit listing a non-parent id gets the issue."""
+
+[[unit]]
+id = "U-3388"
+item = "P-057"
+title = "the executor task asks for the requirements its tests check"
+deps = ["U-3386"]
+files = ["crates/kapel-sessions/src/start.rs"]
+size = 40
+check = "cargo test -p kapel-sessions"
+what = """R-149, R-058: in kapel-sessions start.rs requirements_line, take the requirement ids from kapel_plan::asked::asked_requirements and say that the unit's tests must name at least one of them that is checked by a test, and name every one of them that the unit's tests check (wording like 'those your tests check'), instead of 'for each of them'. Keep the mark forms and the rest of the line. Update the existing prompt tests. Test that fails before: the new wording is in the prompt."""
+
+[[unit]]
+id = "U-3389"
+item = "P-057"
+title = "the gate asks a unit with its own list for exactly those requirements"
+deps = ["U-3386", "U-3387"]
+files = ["crates/kapel-plan/src/asked.rs", "crates/kapel-wire/src/codegate.rs", "crates/kapel-wire/src/gatepath.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/handindiff.rs", "crates/kapel/src/wire_weakening.rs", "crates/kapel-sessions/src/start.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-149: change asked_requirements in kapel-plan asked.rs to return a small struct Asked { ids: &[String], own: bool }: the unit's own `requirements` list with own = true when the unit has one, else the item's parents with own = false. GateInput (kapel-wire gatepath.rs) gets a field `own: bool` next to parents; the makers (kapel-wire buildloop.rs, kapel feed.rs, and the GateInput literals in handindiff.rs, wire_weakening.rs and the gatepath tests) fill both from the helper; start.rs follows the new return type. trace_findings takes the flag: with own the finding is given for every listed test-checked requirement that no test names (all of them), without own the at-least-one rule stays. Tests that fail before: a unit with a list of two is red while one of them is unnamed; a unit without a list passes with one parent named."""
+
+[[unit]]
+id = "U-3390"
+item = "P-057"
+title = "the executor task names the unit's own requirements"
+deps = ["U-3389"]
+files = ["crates/kapel-sessions/src/start.rs"]
+size = 40
+check = "cargo test -p kapel-sessions"
+what = """R-149, R-058: in kapel-sessions start.rs requirements_line, when the unit has its own list (Asked.own), the line names exactly those requirements and says that the unit's tests must name every one of them whose Check is a test; without a list the wording of the earlier unit stays. Test that fails before: a unit with a list gets the 'every one' wording with only its ids; a unit without gets the 'those your tests check' wording."""
+
+[[unit]]
+id = "U-3391"
+item = "P-057"
+title = "the Plan step refuses an item whose units leave a test-checked parent named by none"
+deps = ["U-3387"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/stepnotes.rs"]
+size = 60
+check = "cargo test -p kapel wire_steps"
+what = """R-149, R-035: in kapel wire_steps.rs, beside the 'R-NNN has no plan item' refusal: when at least one unit of an item lists requirements, every test-checked parent of the item must be named by at least one unit's list, else refuse with 'R-NNN of P-NNN is named by no unit'. Items whose units list none are not checked. In stepnotes.rs the plan step note asks the center to give each unit its requirements list when an item has several units. Tests that fail before: the refusal fires for an unnamed test-checked parent, not for a named one, not for items without lists; the note text carries the request."""
+
+[[unit]]
+id = "U-3392"
+item = "P-057"
+title = "cut parts and composed units carry requirements"
+deps = ["U-3387"]
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerplan.rs"]
+size = 60
+check = "cargo test -p kapel-wire centerplan"
+what = """R-149, R-035: in kapel-wire centeranswer.rs the Part gets an optional `requirements` list (serde default) and the cut/compose answer format text names it; centerplan.rs chain() writes it to the new unit; a part without a list takes the cut unit's list (empty when the cut unit has none). Tests that fail before: a part with a list carries it into the plan unit; a part without a list takes the cut unit's list; the answer format names the field."""
