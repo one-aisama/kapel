@@ -54,15 +54,18 @@ pub fn launch_center(
     extra: Option<&str>,
 ) -> Result<SessionRecord, String> {
     let uncomposed = case.kind == CaseKind::Uncomposed;
-    let code = uncomposed.then(|| main_clone(parts, events, case.seq));
     let prompt = |shown: &str| {
-        let shown = code.as_deref().unwrap_or(shown);
+        let shown = if uncomposed {
+            main_clone(parts, shown)
+        } else {
+            shown.to_string()
+        };
         let parents = if uncomposed {
             item_parents(parts, events, &case.unit)
         } else {
             unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit)
         };
-        let mut prompt = case_prompt(events, &parts.project.name, &parts.plan, case, &parents, shown);
+        let mut prompt = case_prompt(events, &parts.project.name, &parts.plan, case, &parents, &shown);
         if let Some(extra) = extra {
             prompt = format!("{prompt}\n{extra}");
         }
@@ -71,16 +74,17 @@ pub fn launch_center(
     launch_prompted(parts, events, (case.seq, &case.unit), uncomposed, connection, prompt)
 }
 
-/// Fills the own folder of the center of an uncomposed case with a clone of the tip of main; returns the folder
-/// where the center reads the code: the clone, or the main folder when it cannot be made.
-fn main_clone(parts: &CenterParts, events: &[Recorded], seq: u64) -> String {
-    let number = next_name(&format!("center-{seq}"), events);
-    let folder = parts.units.join(&number);
+/// Fills the own folder `shown` of the center of an uncomposed case with a clone of the tip of main; returns the
+/// folder where the center reads the code: the clone, or the main folder when it cannot be made.
+fn main_clone(parts: &CenterParts, shown: &str) -> String {
+    let folder = Path::new(shown);
+    let name = folder.file_name().map(|name| name.to_string_lossy().into_owned());
     let tip = unitdirs::main_tip(&parts.repo, &parts.project.main_branch);
-    let made = tip
+    let made = name
+        .zip(tip)
         .ok_or(())
-        .and_then(|tip| create_unit_folder(&parts.repo, &folder, &number, &tip).map_err(drop));
-    let shown = if made.is_ok() { folder } else { parts.repo.clone() };
+        .and_then(|(name, tip)| create_unit_folder(&parts.repo, folder, &name, &tip).map_err(drop));
+    let shown = if made.is_ok() { folder } else { &parts.repo };
     shown.to_string_lossy().into_owned()
 }
 
@@ -547,16 +551,20 @@ roles.reviewer = { model = "model-b", effort = "high" }
         let repo = dir.0.join("repo");
         std::fs::create_dir_all(&repo)?;
         std::fs::write(repo.join("a.txt"), "tracked\n")?;
-        let git = |args: &[&str]| {
-            std::process::Command::new("git")
-                .arg("-C")
-                .arg(&repo)
-                .args(args)
-                .output()
+        let git = |args: &[&str]| -> Result<(), Box<dyn std::error::Error>> {
+            let mut git = std::process::Command::new("git");
+            git.args(["-c", "user.name=t", "-c", "user.email=t@localhost"]);
+            let out = git.arg("-C").arg(&repo).args(args).output()?;
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            Ok(())
         };
-        git(&["init", "-b", "main"])?;
+        git(&["init", "-q", "-b", "main"])?;
         git(&["add", "."])?;
-        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "start"])?;
+        git(&["commit", "-q", "--no-gpg-sign", "-m", "start"])?;
         let claude = install(&dir.0, "claude", "drain\n")?;
         let parts = CenterParts {
             repo,
@@ -573,9 +581,10 @@ roles.reviewer = { model = "model-b", effort = "high" }
             kind: CaseKind::Uncomposed,
             seq: 7,
         };
-        launch_center(&parts, &[], &case, None, None)?;
+        // The folder name may carry a copy number: other tests in the process use the number 7 too.
+        let record = launch_center(&parts, &[], &case, None, None)?;
         assert_eq!(
-            std::fs::read_to_string(parts.units.join("center-7").join("a.txt"))?,
+            std::fs::read_to_string(Path::new(&record.folder).join("a.txt"))?,
             "tracked\n"
         );
         Ok(())
