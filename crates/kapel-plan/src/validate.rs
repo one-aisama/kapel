@@ -16,6 +16,7 @@ pub enum PlanIssue {
     DependencyCycle(String),
     BlankChange(String),
     ChangeGroupWithoutChange(String),
+    UnitRequirementNotParent { unit: String, requirement: String },
 }
 
 impl fmt::Display for PlanIssue {
@@ -30,6 +31,9 @@ impl fmt::Display for PlanIssue {
             Self::BlankChange(id) => write!(f, "{id}: the line for the list of changes is blank"),
             Self::ChangeGroupWithoutChange(id) => {
                 write!(f, "{id}: change group without a line for the list of changes")
+            }
+            Self::UnitRequirementNotParent { unit, requirement } => {
+                write!(f, "{unit}: requirement {requirement} is not a parent of its item")
             }
         }
     }
@@ -137,6 +141,19 @@ pub fn validate_plan(plan: &PlanFile, known_parents: &[String]) -> Vec<PlanIssue
             _ => {}
         }
     }
+    for u in &plan.units {
+        let parents = plan.items.iter().find(|i| i.id == u.item).map(|i| &i.parent);
+        for r in u
+            .requirements
+            .iter()
+            .filter(|r| !parents.is_some_and(|p| p.contains(r)))
+        {
+            out.push(PlanIssue::UnitRequirementNotParent {
+                unit: u.id.clone(),
+                requirement: r.clone(),
+            });
+        }
+    }
     cycles(plan, &mut out);
     out
 }
@@ -200,6 +217,7 @@ mod tests {
             kind: None,
             change: None,
             change_group: None,
+            requirements: vec![],
         }
     }
 
@@ -234,6 +252,20 @@ mod tests {
             ]
         );
         assert!(got[0].to_string().contains("blank") && got[1].to_string().contains("without"));
+    }
+
+    #[test]
+    fn unit_requirements_must_be_parents_of_its_item() {
+        let mut ok = unit("U-1", "P-1", &[]);
+        ok.requirements = vec!["R-001".into()];
+        let mut bad = unit("U-2", "P-1", &[]);
+        bad.requirements = vec!["R-002".into()];
+        let want = PlanIssue::UnitRequirementNotParent {
+            unit: "U-2".into(),
+            requirement: "R-002".into(),
+        };
+        assert_eq!(check(vec![ok, bad]), [want.clone()]);
+        assert_eq!(want.to_string(), "U-2: requirement R-002 is not a parent of its item");
     }
 
     #[test]

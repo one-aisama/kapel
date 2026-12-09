@@ -116,6 +116,7 @@ mod tests {
             kind: None,
             change: None,
             change_group: None,
+            requirements: vec![],
         }
     }
 

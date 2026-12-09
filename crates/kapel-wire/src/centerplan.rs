@@ -209,6 +209,7 @@ fn chain(item: &str, mut deps: Vec<String>, ids: &[String], parts: Vec<Part>) ->
         kind: part.kind,
         change: None,
         change_group: None,
+        requirements: vec![],
     });
     units.collect()
 }

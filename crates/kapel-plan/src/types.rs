@@ -106,6 +106,9 @@ pub struct Unit {
     /// The group of the line in the list of changes; needs `change` (R-151).
     #[serde(default)]
     pub change_group: Option<ChangeGroup>,
+    /// The requirements the unit itself names; each is a parent of its item (R-149).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requirements: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -233,6 +236,14 @@ unit = [
             .unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(p.units[0].size_limit, Some(120));
         assert_eq!(p.units[1].size_limit, None);
+    }
+
+    #[test]
+    fn unit_requirements_field_reads_and_is_optional() {
+        let text = PLAN.replace("size = 50,", "size = 50, requirements = [\"R-001\"],");
+        let p = parse_plan(&text).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(p.units[0].requirements, ["R-001"]);
+        assert!(p.units[1].requirements.is_empty());
     }
 
     #[test]
