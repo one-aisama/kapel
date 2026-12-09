@@ -1280,7 +1280,7 @@ mod tests {
         while !live.installs.iter().all(|install| install.is_finished()) {
             std::thread::yield_now();
         }
-        live.reap_installs(&mut core);
+        assert_eq!(live.tool_answered(&mut core, "demo", "cargo-mutants", false), Ok(()));
         let ended = |core: &Core| {
             let events = core.events_after(0);
             events.iter().filter(|r| r.event().kind == "tool_install_ended").count()
