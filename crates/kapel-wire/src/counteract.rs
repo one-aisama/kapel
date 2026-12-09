@@ -110,6 +110,7 @@ mod tests {
     use super::*;
     use crate::centercase::{CaseKind, exhausted_cases, open_cases};
     use crate::centerheld::record_exhausted_items;
+    use crate::inbox::waiting_from_events;
     use crate::testdir::TestDir;
     use kapel_plan::{PlanFile, parse_plan};
 
@@ -184,9 +185,15 @@ mod tests {
         assert!(open_cases(core.events_after(0), "p", &plan).is_empty());
         assert_eq!(exhausted_cases(core.events_after(0), "p", &plan).len(), 1);
         assert_eq!(record_exhausted_items(&mut core, "p", &plan)?, 1);
-        // The owner's answer releases the unit: the center gets an answered case.
+        // The owner's answer releases the unit: the item carries the unit to release.
         let seq = exhausted_cases(core.events_after(0), "p", &plan)[0].seq;
-        let data = json!({"item_id": format!("held-p-{seq}-given-up"), "unit_to_release": "U-1"});
+        let items = waiting_from_events(core.events_after(0));
+        let [item] = items.as_slice() else {
+            return Err(format!("not one item: {items:?}").into());
+        };
+        assert_eq!(item.id, format!("held-p-{seq}-given-up"));
+        assert_eq!(item.waits_unit.as_deref(), Some("U-1"));
+        let data = json!({"item_id": item.id, "unit_to_release": item.waits_unit});
         core.record(draft_in("p", "inbox_item_answered", Role::Program, None, data))?;
         let cases = open_cases(core.events_after(0), "p", &plan);
         assert_eq!(cases.iter().map(|c| c.kind).collect::<Vec<_>>(), [CaseKind::Answered]);
