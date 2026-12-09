@@ -11,7 +11,7 @@ use kapel_device::Os;
 use kapel_gate::steps::Gate;
 use kapel_gate::steps::StepResult;
 use kapel_model::RunOutcome as Outcome;
-use kapel_runs::local::{GateRun, Limiter, Step};
+use kapel_runs::local::{GateRun, Limiter, Step, Unstarted};
 use kapel_runs::sandbox::Sandbox;
 use kapel_wire::unitclone::create_unit_folder;
 
@@ -64,24 +64,34 @@ pub(crate) fn spawn_retry_gate(
             system_gate(&remote, &repo, &unit, &commit, &steps, (&cancel, judge.as_ref()))
         }));
         // A panicked gate leaves no steps, which is no result.
-        let (mut gate, missing_tools) = gate.unwrap_or_else(|_| (Gate::planned(Vec::<String>::new()), Vec::new()));
+        let (mut gate, mut missing_tools) = gate.unwrap_or_else(|_| (Gate::planned(Vec::<String>::new()), Vec::new()));
+        let mut unstarted_all = Vec::new();
         let wanted = |ask: &MutantAsk| {
             let changed = crate::touched::changed(&ask.repo, &ask.base, &ask.commit);
             ask.pick.skipped(changed.as_deref()).is_none()
         };
         if let Some(ask) = mutants.filter(|_| gate.outcome() == Outcome::Green).filter(wanted) {
             let made = create_unit_folder(&ask.repo, &ask.folder, &unit, &commit);
-            let step = made.map_or_else(
+            let (step, unstarted, missing) = made.map_or_else(
                 |error| {
                     eprintln!("kapel: no mutants for unit {unit:?}: {error}");
-                    StepResult {
+                    let step = StepResult {
                         name: "mutants".to_owned(),
                         exit: None,
-                    }
+                    };
+                    let unstarted = Unstarted {
+                        step: step.name.clone(),
+                        text: error.to_string(),
+                    };
+                    (step, Some(unstarted), Vec::new())
                 },
                 |()| mutants_step(&ask, &cancel),
             );
             gate.steps.push(step);
+            unstarted_all.extend(unstarted);
+            missing_tools.extend(missing);
+            missing_tools.sort();
+            missing_tools.dedup();
             // A failed removal must not change the result of the gate.
             drop(std::fs::remove_dir_all(&ask.folder));
         }
@@ -90,7 +100,7 @@ pub(crate) fn spawn_retry_gate(
             prepare_output: None,
             crashed: Vec::new(),
             limiter_busy: false,
-            unstarted: Vec::new(),
+            unstarted: unstarted_all,
             missing_tools,
         }
     })
@@ -271,6 +281,72 @@ mod tests {
             let outcome = if want == 0 { RunOutcome::Green } else { RunOutcome::Red };
             assert_eq!(done.gate.outcome(), outcome, "{step} {mutant}");
             assert!(!fixture.0.join("mutants-clone").exists());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_retry_of_the_mutants_keeps_its_reason_and_missing_tools() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::mutantlist::ListAsk;
+        use kapel_project::fastchecks::Mutants;
+        let missing = r#"echo 'missing-tool: coverage' > "$KAPEL_TOOL_REPORT"; exit 69"#;
+        let cases = [
+            (missing, "missing tool: coverage", vec!["coverage".to_owned()]),
+            ("exit 69", "a mutant command did not run", Vec::new()),
+        ];
+        for (number, (coverage, text, tools)) in cases.into_iter().enumerate() {
+            let fixture = Fixture::new(&format!("retrywhy-{number}"), LOCAL_SH);
+            let (base, repo) = (fixture.commit(), fixture.0.join("repo"));
+            std::fs::write(repo.join("x"), "one\n")?;
+            let identity = ["-c", "user.name=t", "-c", "user.email=t@localhost"];
+            let commit = ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "two"];
+            core_git(&repo, &["add", "x"])?;
+            core_git(&repo, &[&identity[..], &commit[..]].concat())?;
+            let commit = String::from_utf8(core_git(&repo, &["rev-parse", "HEAD"])?)?
+                .trim()
+                .to_owned();
+            let ask = MutantAsk {
+                list: ListAsk {
+                    project: "demo".into(),
+                    limiter: Limiter::default(),
+                    timeout: 30,
+                },
+                repo: repo.clone(),
+                folder: fixture.0.join("mutants-clone"),
+                base,
+                commit: commit.clone(),
+                commands: Mutants {
+                    coverage: coverage.into(),
+                    candidates: "printf 'x:1:y\\n'".into(),
+                    run: "true".into(),
+                    timeout: 30,
+                },
+                store: fixture.0.join("U-1.mutants.json"),
+                pick: Default::default(),
+            };
+            let run = Step {
+                name: "s".into(),
+                run: "true".into(),
+                heavy: false,
+                timeout_secs: 60,
+            };
+            let thread = spawn_retry_gate(
+                Arc::new(fixture.remote()),
+                repo,
+                "U-1".into(),
+                commit,
+                vec![run],
+                (Arc::default(), None),
+                Some(ask),
+            );
+            let done = thread.join().map_err(|_| "the gate thread failed")?;
+            let last = done.gate.steps.last().map(|one| (one.name.as_str(), one.exit));
+            assert_eq!(last, Some(("mutants", None)), "{coverage}");
+            assert_eq!(done.missing_tools, tools, "{coverage}");
+            let [one] = done.unstarted.as_slice() else {
+                return Err(format!("{:?}", done.unstarted).into());
+            };
+            assert!(one.step == "mutants" && one.text.starts_with(text), "{one:?}");
         }
         Ok(())
     }

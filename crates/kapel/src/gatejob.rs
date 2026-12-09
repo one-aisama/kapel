@@ -447,18 +447,19 @@ pub(crate) fn keyed(mut commands: Vec<String>, mutants: Option<(&Mutants, &Mutan
     commands
 }
 
-/// The `mutants` step of `ask` in its clone, which the caller made and removes (R-056).
-pub(crate) fn mutants_step(ask: &MutantAsk, cancel: &AtomicBool) -> StepResult {
-    StepResult {
-        name: "mutants".to_owned(),
-        exit: {
-            let end = mutants_exit(ask, cancel, None);
-            if let Some(why) = &end.why {
-                eprintln!("kapel: no result for the mutants of {}: {why}", ask.commit);
-            }
-            end.exit
-        },
+/// The `mutants` step of `ask` in its clone, which the caller made and removes (R-056), with the
+/// reason it gave no result, if any, and the tools it missed.
+pub(crate) fn mutants_step(ask: &MutantAsk, cancel: &AtomicBool) -> (StepResult, Option<Unstarted>, Vec<String>) {
+    let end = mutants_exit(ask, cancel, None);
+    if let Some(why) = &end.why {
+        eprintln!("kapel: no result for the mutants of {}: {why}", ask.commit);
     }
+    let name = "mutants".to_owned();
+    let unstarted = end.why.map(|text| Unstarted {
+        step: name.clone(),
+        text,
+    });
+    (StepResult { name, exit: end.exit }, unstarted, end.missing)
 }
 
 /// How the `mutants` step ended: its exit, whether the limiter was too busy to run it (R-072), the
