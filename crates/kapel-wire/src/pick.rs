@@ -581,4 +581,40 @@ mod tests {
         let events = [("other", "view_redirected", "U-1"), ("demo", "view_redirected", "U-9")];
         assert_eq!(given_after("other", &events).as_deref(), Some("U-1"));
     }
+
+    #[test]
+    fn a_running_or_merged_unit_with_a_redirect_stays_in_the_plan() {
+        let dir = TestDir::new("pick", "other-status").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let plan = parse_plan(PLAN).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+            now_ms: 0,
+        };
+        let given = give_out_ready(&mut core, &ctx, UsageReading { percent: 10 }).unwrap();
+        assert_eq!(given.unit.as_deref(), Some("U-1"));
+        note(&mut core, "demo", "view_redirected", "U-1");
+        note(&mut core, "demo", "view_redirected", "U-2");
+        let ids = |core: &Core| -> Vec<String> { without_held(core, &ctx).units.into_iter().map(|u| u.id).collect() };
+        assert_eq!(statuses(&core, "demo")["U-1"], UnitStatus::Running);
+        assert_eq!(ids(&core), ["U-1"]);
+        let proof = MoveProof {
+            merged: true,
+            full_run_green: true,
+        };
+        for to in [UnitStatus::AtGate, UnitStatus::InMergeQueue, UnitStatus::Merged] {
+            record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof).unwrap();
+        }
+        assert_eq!(statuses(&core, "demo")["U-1"], UnitStatus::Merged);
+        assert_eq!(ids(&core), ["U-1"]);
+    }
 }
