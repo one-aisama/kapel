@@ -196,6 +196,7 @@ pub(crate) fn spawn_judged_run(
         };
         // A failed removal must not change the result of the run.
         drop(std::fs::remove_dir_all(&folder));
+        crate::mergejob::remove_reports(&folder);
         run
     })
 }

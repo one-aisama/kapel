@@ -209,6 +209,7 @@ fn check_flagged(
     };
     // A failed removal must not hide how the merge ended.
     remove_merge_folder(&ask.repo, &ask.folder).ok();
+    remove_reports(&ask.folder);
     checked
 }
 
@@ -330,8 +331,26 @@ pub(crate) fn merge_sandbox(base: Sandbox, project: &str, folder: &Path) -> Opti
         let path = store.merge_build();
         let var = "CARGO_TARGET_DIR".to_owned();
         sandbox.build = Some(BuildDir { var, path });
+    } else {
+        // The lists and the report of a missing tool lie in a build folder of their own.
+        let path = reports_folder(folder);
+        std::fs::create_dir_all(&path).ok()?;
+        sandbox.build = Some(BuildDir {
+            var: "KAPEL_BUILD".to_owned(),
+            path,
+        });
     }
     Some(sandbox)
+}
+
+fn reports_folder(folder: &Path) -> PathBuf {
+    folder.with_extension("reports")
+}
+
+/// Removes the build folder that [`merge_sandbox`] made for a folder without a cargo manifest.
+pub(crate) fn remove_reports(folder: &Path) {
+    // A failed removal must not change the result of the gate.
+    drop(std::fs::remove_dir_all(reports_folder(folder)));
 }
 
 /// Settles what the merge thread found, on the thread of the loop: a green merge moves the main
@@ -1145,9 +1164,49 @@ pub(crate) mod tests {
         let temp = Temp::forked("no-manifest", "unit.rs")?;
         let mut base = Sandbox::default();
         base.host.data_home = temp.0.join("data");
-        let sandbox = merge_sandbox(base, "demo", &temp.0.join("repo")).ok_or("no sandbox")?;
-        assert!(sandbox.build.is_none());
+        let folder = temp.0.join("repo");
+        let sandbox = merge_sandbox(base, "demo", &folder).ok_or("no sandbox")?;
+        let build = sandbox.build.ok_or("no build folder")?;
+        assert_eq!(build.var, "KAPEL_BUILD");
+        assert_eq!(build.path, folder.with_extension("reports"));
+        assert!(build.path.is_dir());
         assert!(!temp.0.join("data").exists());
+        remove_reports(&folder);
+        assert!(!build.path.exists());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_merge_gate_of_a_folder_without_a_manifest_gets_the_lists() -> Outcome {
+        use kapel_runs::prepare::Prepare;
+        use std::os::unix::fs::PermissionsExt;
+        let temp = Temp::forked("lists", "unit.rs")?;
+        let folder = temp.0.join("repo");
+        fs::write(folder.join("requirements.txt"), "requests==2.0.0\n")?;
+        let tools = temp.0.join("tools");
+        fs::create_dir_all(&tools)?;
+        let script = "#!/bin/sh\ncase \"$*\" in\n*querybatch*) printf '{\"results\":[{}]}\\n200';;\n*) printf '{}\\n200';;\nesac\n";
+        fs::write(tools.join("curl"), script)?;
+        fs::set_permissions(tools.join("curl"), fs::Permissions::from_mode(0o755))?;
+        fs::write(tools.join("bandit"), "#!/bin/sh\n")?;
+        fs::set_permissions(tools.join("bandit"), fs::Permissions::from_mode(0o755))?;
+        let mut base = Sandbox::default();
+        let old = std::env::var_os("PATH").unwrap_or_default();
+        base.host.path = std::env::join_paths(std::iter::once(tools).chain(std::env::split_paths(&old)))?;
+        base.host.data_home = temp.0.join("data");
+        base.prepare = vec![Prepare::Lists];
+        let sandbox = merge_sandbox(base, "demo", &folder).ok_or("no sandbox")?;
+        let run = r#"test -f "$KAPEL_ADVISORY_LIST" && test -f "$KAPEL_REGISTRY_LIST""#;
+        let step = Step {
+            name: "lists".to_owned(),
+            run: run.to_owned(),
+            heavy: false,
+            timeout_secs: 60,
+        };
+        let report = run_gate_report(&folder, &[step], &Limiter::default(), &sandbox);
+        remove_reports(&folder);
+        assert_eq!(report.gate.steps[0].exit, Some(0));
         Ok(())
     }
 
