@@ -18,7 +18,7 @@ use kapel_project::card::ProjectKind;
 use kapel_project::fastchecks::Mutants;
 use kapel_project::localproject::LocalProject;
 use kapel_project::registry::registry;
-use kapel_runs::local::{GateRun, Limiter, Step, run_gate_telling};
+use kapel_runs::local::{GateRun, Limiter, Step, Unstarted, run_gate_telling};
 use kapel_runs::sandbox::{BuildDir, Sandbox};
 use kapel_wire::declaredvalue::effective_settings;
 use kapel_wire::knownredlog::{known_findings, known_red};
@@ -412,6 +412,13 @@ pub(crate) fn spawn_gate_telling(
             };
             if let Some(why) = &end.why {
                 eprintln!("kapel: no result for the mutants of {commit}: {why}");
+                if let Some(to) = &findings {
+                    findingsjournal::tell_no_result(to, (&unit, &commit), &name, why);
+                }
+                run.unstarted.push(Unstarted {
+                    step: name.clone(),
+                    text: why.clone(),
+                });
             }
             run.limiter_busy |= end.busy;
             run.missing_tools.extend(end.missing);
@@ -809,6 +816,56 @@ mod tests {
             assert_eq!(got, [("check", Some(0)), ("mutants", None)]);
             assert_eq!(run.missing_tools, want);
         }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_mutants_step_with_no_result_journals_its_reason() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new("noresult")?;
+        let base = temp.git(&["rev-parse", "HEAD"])?;
+        std::fs::write(temp.0.join("repo/x"), "one\n")?;
+        temp.git(&["add", "x"])?;
+        temp.git(&["commit", "-q", "-m", "x"])?;
+        let commit = temp.git(&["rev-parse", "HEAD"])?;
+        let units = temp.0.join("units");
+        std::fs::create_dir_all(&units)?;
+        std::fs::write(units.join("U-1.base"), base)?;
+        let mutants = Mutants {
+            coverage: "exit 69".to_owned(),
+            candidates: "echo x:1:c".to_owned(),
+            run: "true".to_owned(),
+            timeout: 30,
+        };
+        let journal = crate::findingsjournal::FindingsJournal::default();
+        let thread = spawn_gate_telling(
+            temp.0.join("repo"),
+            units,
+            "U-1".to_owned(),
+            commit,
+            vec![step("check", "true", false, 30)],
+            Limiter::default(),
+            "demo".to_owned(),
+            Arc::default(),
+            None,
+            Suites::default(),
+            Some(journal.sender()),
+            Some(mutants),
+            MutantPick::default(),
+            FromJournal::default(),
+        );
+        thread.join().map_err(|_| "the gate thread panicked")?;
+        let mut core = kapel_core::core::Core::open(&temp.0.join("j.jsonl"))?;
+        journal.record(&mut core, "demo");
+        let events = core.events_after(0).iter().map(|recorded| recorded.event());
+        let found = events
+            .filter(|event| event.kind == "gate_step_output")
+            .filter_map(|event| event.data.clone())
+            .find(|data| data["step"] == "mutants");
+        let found = found.ok_or("no gate_step_output for mutants")?;
+        assert_eq!(found["exit"], serde_json::Value::Null);
+        let text = found["output"].as_str().unwrap_or_default();
+        assert!(text.starts_with("no result: a mutant command did not run"), "{text}");
         Ok(())
     }
 
