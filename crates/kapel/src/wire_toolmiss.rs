@@ -1,7 +1,7 @@
 //! A tool a gate run reported as missing is journaled and told to the owner once per owner answer.
 
 use kapel_core::core::{Core, CoreError};
-use kapel_env::toolneed::{install_note, nothing_to_install, off_value, tool_setting};
+use kapel_env::toolneed::{INSTALL_FAILED, install_note, nothing_to_install, off_value, tool_setting};
 use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
@@ -150,6 +150,21 @@ fn program_event(project: &str, kind: &str, data: Value) -> Event {
     }
 }
 
+/// The last non-empty output line of the latest install of the tool, when that install failed.
+fn failed_install_line(events: &[Recorded], project: &str, tool: &str) -> Option<String> {
+    let ends = events.iter().map(Recorded::event);
+    let mut ends = ends.filter(|e| e.kind == "tool_install_ended" && e.project == project);
+    let data = ends
+        .rfind(|e| e.data.as_ref().is_some_and(|d| d["tool"] == tool))?
+        .data
+        .as_ref()?;
+    if data["ok"] != false {
+        return None;
+    }
+    let mut lines = data["output"].as_str()?.lines().map(str::trim);
+    lines.rfind(|line| !line.is_empty()).map(str::to_owned)
+}
+
 /// The event and the item are written together, so a told tool always has its item.
 fn tell(core: &mut Core, project: &str, tool: &String, device: Option<&str>) -> Result<(), CoreError> {
     let id = item_id(project, tool);
@@ -178,7 +193,10 @@ fn tell(core: &mut Core, project: &str, tool: &String, device: Option<&str>) -> 
                 ),
                 None => format!("To go on, {note} (the device card names the tool)"),
             };
-            format!("The gate could not install {tool}. {answer}")
+            match failed_install_line(core.events_after(0), project, tool) {
+                Some(line) => format!("{INSTALL_FAILED}{line}. {answer}"),
+                None => format!("The gate could not install {tool}. {answer}"),
+            }
         }
     };
     // The closed list of kinds (R-017) has the device as the nearest one for a missing tool.
@@ -374,6 +392,50 @@ mod tests {
                 assert!(title.contains(part), "{title}");
             }
             assert!(!title.contains("install"), "{title}");
+        }
+        Ok(())
+    }
+
+    fn told_title(ended: Option<Value>) -> Result<String, Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-toolmiss", "failed")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        if let Some(data) = ended {
+            let mut event = program_event("p", "tool_install_ended", data);
+            event.data = Some(data_with_tool(event.data));
+            core.record(event)?;
+        }
+        record_missing_tools(&mut core, "p", &["cargo-mutants".to_owned()]);
+        let waiting = waiting_from_events(core.events_after(0));
+        Ok(waiting.first().ok_or("no item")?.title.clone())
+    }
+
+    fn data_with_tool(data: Option<Value>) -> Value {
+        let mut data = data.unwrap_or_default();
+        data["tool"] = json!("cargo-mutants");
+        data
+    }
+
+    #[test]
+    fn a_failed_install_is_told_with_the_last_line_of_its_output() -> Result<(), Box<dyn std::error::Error>> {
+        let output = "first\nsecond\n  error: no space left  \n\n";
+        let title = told_title(Some(json!({"ok": false, "output": output})))?;
+        assert!(title.starts_with(kapel_env::toolneed::INSTALL_FAILED), "{title}");
+        assert!(kapel_env::toolneed::install_failed(&title), "{title}");
+        assert!(
+            title.contains("error: no space left. Either install: cargo-mutants"),
+            "{title}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn no_install_or_a_good_one_gives_the_old_title() -> Result<(), Box<dyn std::error::Error>> {
+        for ended in [None, Some(json!({"ok": true}))] {
+            let title = told_title(ended)?;
+            assert!(
+                title.starts_with("The gate could not install cargo-mutants."),
+                "{title}"
+            );
         }
         Ok(())
     }
