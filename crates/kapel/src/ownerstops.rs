@@ -3,8 +3,12 @@
 use std::collections::HashSet;
 use std::mem::take;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread::JoinHandle;
+
+use kapel_core::core::Core;
 
 use crate::host::Host;
+use crate::toolrun::Ended;
 
 /// A unit that left the merge queue: its project and its id, which other projects may use too (R-060).
 pub type Left = (String, String);
@@ -14,7 +18,11 @@ type Pending = (Vec<String>, Vec<Left>);
 
 /// The stops waiting for the feed; every clone shares them.
 #[derive(Clone, Default)]
-pub struct OwnerStops(Arc<Mutex<Pending>>, Arc<OnceLock<String>>);
+pub struct OwnerStops(
+    Arc<Mutex<Pending>>,
+    Arc<OnceLock<String>>,
+    Arc<Mutex<Vec<JoinHandle<Ended>>>>,
+);
 
 impl OwnerStops {
     /// The sessions whose processes the run must stop.
@@ -50,6 +58,35 @@ impl OwnerStops {
         }
     }
 
+    /// Hands running installs to the feed that shares these stops.
+    pub fn hand_installs(&self, installs: Vec<JoinHandle<Ended>>) {
+        self.installs().extend(installs);
+    }
+
+    /// Takes the installs handed on and not yet journaled.
+    pub(crate) fn take_installs(&self) -> Vec<JoinHandle<Ended>> {
+        take(&mut *self.installs())
+    }
+
+    /// Journals the end of every handed install whose thread has finished; the others stay.
+    pub(crate) fn reap_installs(&self, core: &mut Core) {
+        let (done, running) = self
+            .take_installs()
+            .into_iter()
+            .partition(|install| install.is_finished());
+        self.hand_installs(running);
+        for install in done {
+            // A thread that panicked gives no end to journal.
+            if let Ok(ended) = install.join() {
+                ended(core);
+            }
+        }
+    }
+
+    fn installs(&self) -> MutexGuard<'_, Vec<JoinHandle<Ended>>> {
+        self.2.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn pending(&self) -> MutexGuard<'_, Pending> {
         // Two lists stay usable whatever a panicking holder of the lock did.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
@@ -73,6 +110,34 @@ mod tests {
         stops.clone().left_queue(std::slice::from_ref(&left));
         assert_eq!(stops.take(), (vec!["7".to_owned()], vec![left]));
         assert_eq!(stops.take(), Pending::default());
+    }
+
+    #[test]
+    fn handles_handed_on_are_taken_by_the_feed_and_a_finished_one_gives_its_end() {
+        let stops = OwnerStops::default();
+        stops.clone().hand_installs(vec![std::thread::spawn(|| {
+            Box::new(|core: &mut Core| {
+                drop(core.record(crate::recover::program_event("demo", "tool_install_ended", None)));
+            }) as Ended
+        })]);
+        let dir = std::env::temp_dir().join(format!("kapel-ownerstops-ended-{}", std::process::id()));
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        let Ok(mut core) = Core::open(&dir.join("journal.jsonl")) else {
+            return;
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let ended = |core: &Core| {
+            core.events_after(0)
+                .iter()
+                .any(|e| e.event().kind == "tool_install_ended")
+        };
+        while !ended(&core) && Instant::now() < deadline {
+            stops.reap_installs(&mut core);
+            std::thread::yield_now();
+        }
+        assert!(ended(&core));
+        assert!(stops.take_installs().is_empty());
+        drop(std::fs::remove_dir_all(&dir));
     }
 
     #[test]

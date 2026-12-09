@@ -419,6 +419,7 @@ impl Feed for LocalFeed {
         let quiet = crate::archivequiet::close(core.events_after(0), name, host, &mut self.stopped);
         let mut signals = Vec::new();
         if quiet.is_none() {
+            self.stops.reap_installs(core);
             signals = lostfeed::signals(core, name, host, &mut self.finished);
             signals.extend(self.resume.signals(core, name, &parts.plan));
             self.resume.reopen(&parts.units, &mut self.reviews);

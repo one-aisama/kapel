@@ -27,10 +27,16 @@ impl Serving {
     pub(crate) fn drain(&self, drivers: &mut Vec<Driver>) {
         // Taken before the drivers: a stop for a driver added just now must not be taken without it.
         let (numbers, units) = self.stops.take();
+        let installs = self.stops.take_installs();
         drivers.append(&mut self.added());
         for feed in drivers.iter().filter_map(Driver::feed_stops) {
             feed.close_sessions(&numbers);
             feed.left_queue(&units);
+        }
+        // Journaled by one feed; with no feed they wait here for the next tick.
+        match drivers.iter().find_map(Driver::feed_stops) {
+            Some(feed) => feed.hand_installs(installs),
+            None => self.stops.hand_installs(installs),
         }
     }
 

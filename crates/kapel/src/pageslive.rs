@@ -821,9 +821,12 @@ impl Live for HostLive {
             return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
         }
         if let (true, Some(command)) = (install, install_command(tool)) {
-            // The install ends in its thread; a later hook journals its end.
-            self.installs
-                .push(run_install(core, project, tool, command, &self.limiter));
+            // The install ends in its thread; the feed of the stops, or a later hook, journals its end.
+            let install = run_install(core, project, tool, command, &self.limiter);
+            match &self.stops {
+                Some(stops) => stops.hand_installs(vec![install]),
+                None => self.installs.push(install),
+            }
         }
         Ok(())
     }
