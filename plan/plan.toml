@@ -38376,3 +38376,15 @@ files = ["README.md"]
 size = 40
 check = "cargo test -p kapel-gate"
 what = """R-109, R-111. The Use section of README.md, drafted on branch unit/U-3472 (`git show unit/U-3472:README.md`); take that Use section and fix two review findings. (1) The install command must be `cargo install --path crates/kapel --bin kapel`, because the package also holds a test-only stand-in binary that a plain install would put into the cargo bin directory; keep the one-binary wording. (2) The settings paragraph names wrong keys for ssh devices: crates/kapel-device/src/sshconfig.rs `device()` requires id, user, address, key, root, projects and env_version (kind is optional and defaults to own; unknown keys are refused); list the required keys exactly as that file reads them, or point to config/devices.example.toml, and check where the devices live (devices.toml or config.toml) in that file before writing it. Re-check every other claim of the section against the source. English only, no machine, user or folder names, no four-part dotted numbers, no Cyrillic. Remove `not ready for use yet` from Status only if the steps work as written."""
+
+# ---------- units added by a sub-center for item P-095: Planning pass 21 (1): a wait on a done unit changes nothing
+
+[[unit]]
+id = "U-3474"
+item = "P-095"
+title = "A wait on a unit that is done or merged is refused"
+deps = []
+files = ["crates/kapel-wire/src/centerwait.rs"]
+size = 30
+check = "cargo test -p kapel-wire centerwait"
+what = """In the dependency loop of the center wait (centerwait.rs), a dependency whose status is Done or Merged is refused with: unit <dep> is done: its work is on main, so a wait changes nothing; cut the unit, withdraw it or ask. Failing test first: a stuck unit, then a wait on a Done unit gives Refused, nothing is recorded and the status stays Stuck. Evidence: live four wasted rounds of a stuck unit waiting on a done unit (requirements decisions, Planning pass 21, point 1)."""
