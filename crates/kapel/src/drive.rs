@@ -1754,48 +1754,91 @@ mod tests {
 
     #[test]
     fn an_install_of_the_pages_reaches_a_feed_through_the_loop_hand_on() {
+        use crate::feed::{FeedParts, LocalFeed};
         use crate::pageslive::HostLive;
+        use crate::recover::program_event;
         use kapel_pages::live::Live;
         let dir = crate::testdir::TestDir::new("kapel-drive", "installs").unwrap();
+        std::fs::write(dir.join("U-1.base"), "b0").unwrap();
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: dir.to_path_buf(),
+            units: dir.to_path_buf(),
+            project: kapel_project::localproject::parse_project(project).unwrap(),
+            plan: kapel_plan::parse_plan(PLAN).unwrap(),
+            host: Arc::new(Host::new().unwrap()),
+            limiter: toml::from_str("").unwrap(),
+            assumed: None,
+        })
+        .without_recovery();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
-        let mk = |feed: &OwnerStops| {
-            let inputs = GiveOutInputs {
-                base_tip: None,
-                env_version_checked: true,
-                known_requirements: Vec::new(),
-            };
-            let driver = Driver::new(
-                kapel_plan::parse_plan(PLAN).unwrap(),
-                "demo".into(),
-                inputs,
-                Settings::default(),
-                Vec::new(),
-                Box::new(StandIn),
-                Box::new(Script(VecDeque::new(), Vec::new())),
-            );
-            driver.with_stops(feed.clone())
-        };
         let harmless = kapel_runs::local::Limiter {
             prefix: vec!["true".to_owned()],
             ..Default::default()
         };
-        let ended = |core: &Core| {
-            core.events_after(0)
-                .iter()
-                .filter(|r| r.event().kind == "tool_install_ended")
-                .count()
+        let count = |core: &Core, kind: &str| {
+            let events = core.events_after(0);
+            events.iter().filter(|r| r.event().kind == kind).count()
         };
         for round in 0..2 {
-            let feed = OwnerStops::default();
-            let mut drivers = vec![mk(&feed)];
+            let mut put = |kind: &str, unit: Option<&str>, data: serde_json::Value| {
+                let mut event = program_event("demo", kind, unit);
+                event.data = Some(data);
+                core.record(event).unwrap();
+            };
+            put(
+                "result_handed_in",
+                Some("U-1"),
+                serde_json::json!({"unit": "U-1", "commit": "c1"}),
+            );
+            put(
+                "gate_tool_missing",
+                Some("U-1"),
+                serde_json::json!({"tool": "cargo-mutants"}),
+            );
+            put(
+                kapel_journal::state::STATUS_KIND,
+                Some("U-1"),
+                serde_json::json!({"status": "at_gate"}),
+            );
+            put(
+                "inbox_item_answered",
+                None,
+                serde_json::json!({"item_id": "tool/demo/cargo-mutants"}),
+            );
+            crate::reviewanswers::record(&mut core, "demo", "U-1", "c1", "2", false, true, "fine");
+            let mut drivers = vec![
+                Driver::new(
+                    kapel_plan::parse_plan(PLAN).unwrap(),
+                    "demo".into(),
+                    GiveOutInputs {
+                        base_tip: None,
+                        env_version_checked: true,
+                        known_requirements: Vec::new(),
+                    },
+                    Settings::default(),
+                    Vec::new(),
+                    Box::new(StandIn),
+                    Box::new(Script(VecDeque::new(), Vec::new())),
+                )
+                .with_stops(feed.stops()),
+            ];
             let serving = Serving::default();
+            let mut stops = serving.stops();
             if round == 1 {
                 share_stops(&mut drivers);
+                stops = drivers[0].stops().unwrap();
             }
-            let stops = drivers[0]
-                .stops()
-                .filter(|_| round == 1)
-                .unwrap_or_else(|| serving.stops());
             let mut live = HostLive::new(Arc::new(Host::new().unwrap()))
                 .with_project("demo".into(), dir.to_path_buf())
                 .with_stops(stops)
@@ -1803,13 +1846,14 @@ mod tests {
             assert_eq!(live.tool_answered(&mut core, "demo", "cargo-mutants", true), Ok(()));
             // Only what the loop does each tick: the hand-on, then the feed's turn.
             let deadline = Instant::now() + Duration::from_secs(10);
-            while ended(&core) <= round && Instant::now() < deadline {
+            while count(&core, "gate_queued_again") <= round && Instant::now() < deadline {
                 serving.drain(&mut drivers);
                 drivers[0].hand_on_stops();
-                feed.reap_installs(&mut core);
+                feed.signals(&mut core);
                 std::thread::yield_now();
             }
-            assert_eq!(ended(&core), round + 1);
+            assert_eq!(count(&core, "tool_install_ended"), round + 1);
+            assert_eq!(count(&core, "gate_queued_again"), round + 1);
         }
     }
 
