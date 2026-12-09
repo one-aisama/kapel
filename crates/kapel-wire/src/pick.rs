@@ -14,7 +14,7 @@ use kapel_model::{Role, UnitStatus};
 use kapel_plan::{Condition, MoveProof, PlanFile, Refusal, RefusalKind, UsageReading, ready_units};
 use kapel_project::archiveeffects::gives_out;
 use kapel_project::systemuse::given_out_event;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The statuses of the units of `project` by unit id.
 pub(crate) fn statuses(core: &Core, project: &str) -> HashMap<String, UnitStatus> {
@@ -89,7 +89,9 @@ fn without_held(core: &Core, ctx: &LoopContext) -> PlanFile {
     let (held, known) = (held(core.events_after(0), ctx.project), statuses(core, ctx.project));
     let waiting = |id: &str| matches!(known.get(id), None | Some(UnitStatus::InList | UnitStatus::WaitsSlot));
     let mut open = ctx.plan.clone();
-    open.units.retain(|u| !held.contains(&u.item) || !waiting(&u.id));
+    let redirected = redirected_units(core, ctx.project);
+    open.units
+        .retain(|u| !waiting(&u.id) || !(held.contains(&u.item) || redirected.contains(&u.id)));
     let spots = held_spots(core, ctx.project);
     let covered = covered_spots(ctx.plan, &known);
     let title = |u: &kapel_plan::Unit| {
@@ -114,6 +116,25 @@ fn without_held(core: &Core, ctx: &LoopContext) -> PlanFile {
         !waits_for_net
     });
     open
+}
+
+/// The units of the project whose last `view_redirected` has no later `center_decision` or `center_gave_up` (R-046).
+fn redirected_units(core: &Core, project: &str) -> HashSet<String> {
+    let mut held = HashSet::new();
+    for e in core
+        .events_after(0)
+        .iter()
+        .map(|r| r.event())
+        .filter(|e| e.project == project)
+    {
+        let Some(unit) = e.unit.clone() else { continue };
+        match e.kind.as_str() {
+            "view_redirected" => held.insert(unit),
+            "center_decision" | "center_gave_up" => held.remove(&unit),
+            _ => false,
+        };
+    }
+    held
 }
 
 /// The hot spots that `safety_net_held` events of the project name.
@@ -463,5 +484,101 @@ mod tests {
         }
         let last = give_out_ready(&mut core, &ctx, reading).unwrap();
         assert_eq!(last.unit.as_deref(), Some("U-1"));
+    }
+
+    /// Records one event of `kind` for `unit` of `project`.
+    fn note(core: &mut Core, project: &str, kind: &str, unit: &str) {
+        core.record(draft_in(
+            project,
+            kind,
+            Role::Program,
+            Some(unit),
+            serde_json::json!({}),
+        ))
+        .unwrap();
+    }
+
+    /// Gives out one unit of the two-unit plan with independent files and says which one it was.
+    fn given_after(name: &str, events: &[(&str, &str, &str)]) -> Option<String> {
+        let dir = TestDir::new("pick", &format!("redirected-{name}")).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let unit = |id: &str, file: &str| {
+            format!(
+                "[[unit]]\nid = \"{id}\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = [\"{file}\"]\nsize = 50\ncheck = \"cargo test\"\nwhat = \"w\"\n"
+            )
+        };
+        let head = "wave = 1\nitem = [{ id = \"P-1\", title = \"t\", parent = [\"R-1\"], wave = 1 }]\n";
+        let plan = parse_plan(&[head, &unit("U-1", "a.rs"), &unit("U-2", "b.rs")].concat()).unwrap();
+        let package = Package {
+            version: Version(1),
+            elements: vec![Element {
+                id: "a".into(),
+                kind: ElementKind::Guard,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text: "x".into(),
+            }],
+            docs: vec![],
+        };
+        let reg = register_next(&[], "demo", ProjectKind::Existing, &package).unwrap();
+        let who = Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        };
+        core.record(registration_event(&reg, who).unwrap()).unwrap();
+        for (project, kind, id) in events {
+            note(&mut core, project, kind, id);
+        }
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+            now_ms: 0,
+        };
+        give_out_ready(&mut core, &ctx, UsageReading { percent: 10 })
+            .unwrap()
+            .unit
+    }
+
+    #[test]
+    fn a_redirected_unit_is_held_and_the_next_ready_one_is_given_out() {
+        assert_eq!(
+            given_after("held", &[("demo", "view_redirected", "U-1")]).as_deref(),
+            Some("U-2")
+        );
+    }
+
+    #[test]
+    fn a_center_decision_or_giving_up_releases_the_redirected_unit() {
+        for kind in ["center_decision", "center_gave_up"] {
+            let events = [("demo", "view_redirected", "U-1"), ("demo", kind, "U-1")];
+            assert_eq!(given_after(kind, &events).as_deref(), Some("U-1"), "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_second_redirect_after_the_decision_holds_the_unit_again() {
+        let events = [
+            ("demo", "view_redirected", "U-1"),
+            ("demo", "center_decision", "U-1"),
+            ("demo", "view_redirected", "U-1"),
+        ];
+        assert_eq!(given_after("again", &events).as_deref(), Some("U-2"));
+    }
+
+    #[test]
+    fn a_redirect_of_another_project_or_unit_holds_nothing() {
+        let events = [("other", "view_redirected", "U-1"), ("demo", "view_redirected", "U-9")];
+        assert_eq!(given_after("other", &events).as_deref(), Some("U-1"));
     }
 }
