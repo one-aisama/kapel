@@ -167,8 +167,7 @@ mod tests {
         let dir = TestDir::new("kapel-toolrun", "red")?;
         let path = dir.join("j.jsonl");
         let script = "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo line$i; done; exit 1";
-        let echoes: Vec<String> = (1..=12).map(|n| format!("echo line{n}")).collect();
-        let win = format!("{} & exit 1", echoes.join(" & "));
+        let win = (1..=12).map(|n| format!("echo line{n}&")).collect::<String>() + "exit 1";
         let command: &[&str] = if cfg!(windows) {
             &["cmd", "/C", &win]
         } else {
