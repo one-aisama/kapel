@@ -37297,3 +37297,15 @@ files = ["crates/kapel/src/centerlaunch.rs"]
 size = 50
 check = "cargo test -p kapel centerlaunch"
 what = """When an uncomposed case gets its own folder (centerlaunch.rs), fill it with a fresh clone of main's tip made the way a unit folder is (kapel-wire unitclone create_unit_folder, as skeletonrun.rs uses it). If the clone fails, 'Code:' names the main folder, as CenterDesk::case_text does (centerdesk.rs near 80-88). Test: the folder of an uncomposed case holds the tracked files of main; fails before the fix."""
+
+# ---------- units added by a sub-center for item P-107: Merge gate and full run of a project without a cargo manifest get no build folder, so no advisory or registry list is fetched and every dependency audit step exits 69 (live check, urgent).
+
+[[unit]]
+id = "U-3375"
+item = "P-107"
+title = "The merge gate of a project without a cargo manifest gets a reports and lists folder"
+deps = []
+files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/fullrunjob.rs", "crates/kapel/src/fullrunner.rs"]
+size = 60
+check = "cargo test -p kapel mergejob"
+what = """merge_sandbox (crates/kapel/src/mergejob.rs) gives a folder without Cargo.toml a build folder like the unit gate does (gatejob.rs): BuildDir var KAPEL_BUILD, path = folder.with_extension("reports"), made with create_dir_all (None when it cannot be made). Add pub(crate) fn remove_reports(folder) (remove_dir_all of that path, error ignored) and call it after remove_merge_folder in mergejob.rs, and after the folder removal in fullrunjob.rs (line ~198) and fullrunner.rs (line ~579), so with_lists and the missing-tool report work in merge gates and full runs. Turn the test a_folder_without_a_cargo_manifest_names_no_build_folder into one that expects KAPEL_BUILD at folder.with_extension("reports"), the folder existing, no project store made, and remove_reports removing it. Add a linux test: a repo folder with requirements.txt (requests==2.0.0), Sandbox host.path prefixed with a folder holding a stand-in curl shell script (querybatch requests answer {"results":[{}]}, others {}), prepare = [Prepare::Lists]; merge_sandbox then run_gate_report with a step test -f "$KAPEL_ADVISORY_LIST" && test -f "$KAPEL_REGISTRY_LIST" exits 0. The tests must fail before the fix."""
