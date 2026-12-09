@@ -120,7 +120,7 @@ fn the_old_rules_of_an_added_repository_are_sorted_when_its_requirements_pass() 
     assert_eq!(items.len(), 3);
     for (n, item) in items.iter().enumerate() {
         assert_eq!(item["parent"], json!(["kapel:R-114"]));
-        assert_eq!(item["title"], format!("Make a check of the rule r{n}"));
+        assert_eq!(item["title"], format!("Make a check of the rule r{n}: one line"));
     }
 
     assert!(data("rule_removed").is_empty());
