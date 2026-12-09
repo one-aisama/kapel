@@ -38478,3 +38478,45 @@ files = ["crates/kapel/src/centerlaunch.rs"]
 size = 60
 check = "cargo test -p kapel --lib centerlaunch"
 what = """In crates/kapel/src/centerlaunch.rs the function item_parents (the parents of an item not yet composed, read from the plan view with cuts) keeps its own R-NNN-only lookup, so the case prompt of a RULE or old-rule item shows no parent text. Make it build each parent through unitdirs::parent_text (the items of the plan view give the id and title pairs, the rules come from unitdirs::rule_texts of the parts), so the one resolver serves all callers. Test in the same file's tests: a case on an item with the parent [kapel:R-114] and one with a rule id shows the parent text in the case prompt; both fail before the change."""
+
+# ---------- units added by a sub-center for item P-109: SC-196: a core serving projects spends its serve turn folding the journal (live check 4: one thread at full CPU with 2 projects and a 7 MB journal); measured per part on a release build, the largest parts are cut
+
+[[unit]]
+id = "U-3483"
+item = "P-109"
+title = "Re-baseline step: read the journal without copying it on every turn"
+deps = []
+files = ["crates/kapel/src/viewrebase.rs"]
+size = 25
+check = "cargo test -p kapel -- viewrebase"
+what = """Speed only, behaviour unchanged. In the re-baseline step of the center view (`advance` of the keeper in viewrebase.rs) the whole journal is copied with `core.events_after(0).to_vec()` on every serve turn (about 11 ms of a 7 MB journal per project turn, measured) although the copy is needed only when a pull or a re-baseline thread is started. Take `let events = core.events_after(0);` as a borrowed slice for the reads (`pending`, `from_journal`, `entries`, `owner_words`) and copy (`events.to_vec()`) only where it moves into `thread::spawn` (the pull thread and the `make_rebaseline` thread). The `Stop::Waiting` branch above it may keep its own copy. The existing tests of the file stay green unchanged. This file is also changed by another sub-center (re-baseline); the change is the smallest possible: only these lines of `advance`."""
+
+[[unit]]
+id = "U-3484"
+item = "P-109"
+title = "Lost lines: settle without copying the journal on every turn"
+deps = []
+files = ["crates/kapel/src/lostline.rs"]
+size = 80
+check = "cargo test -p kapel -- lostline"
+what = """Speed only, behaviour unchanged. `settle_lost` in lostline.rs copies the whole journal (`core.events_after(0).to_vec()`) on every serve turn, builds the unit state from it and walks every run ever returned as device lost (about 19 ms per project turn on a 7 MB journal, measured), although it records something only for a run that was lost and is still open. Split it in two phases: (1) with the borrowed slice `core.events_after(0)` collect, for each lost run that is still to be settled, what the second phase needs (run number, unit, device, id, whether the unit is Running and whether `active_now` lists the line, and the failures count); this phase writes nothing; (2) apply them with `core.batch` as now, in the same order, giving the same `LostLine` list and the same events. The state fold (`State::from_events`) and `active_now` are computed only when a candidate reaches the point where they are asked. No copy of the journal remains. Add one test: a core with several lost runs, one of them still open and running, gives the same `LostLine` and the same recorded events as before (compare with the expected list); the existing tests stay green."""
+
+[[unit]]
+id = "U-3485"
+item = "P-109"
+title = "Cached sub-centers: one pass over the journal instead of one per live sub-center"
+deps = []
+files = ["crates/kapel/src/subwake.rs"]
+size = 40
+check = "cargo test -p kapel -- subwake"
+what = """Speed only, behaviour unchanged. `cached` in subwake.rs walks the whole journal once for each live sub-center (about 9 ms per project turn, measured). Make one pass: collect the set of session numbers named by a report event of this project with reason cache, then keep the live sub-centers that are in the set, in the order of `live_subcenters`. Add a test with two live sub-centers of which only the second has a report of reason cache, and one report of another reason for the first: only the second is returned."""
+
+[[unit]]
+id = "U-3486"
+item = "P-109"
+title = "Session registry: fold the journal step by step, one event at a time"
+deps = []
+files = ["crates/kapel-sessions/src/registry.rs"]
+size = 90
+check = "cargo test -p kapel-sessions"
+what = """Preparation for a cached registry (speed). `Registry::from_events` in registry.rs keeps its fold state in local variables (entries, anomalies, the open permission counts and the owner word target). Move that state into the struct (add fields `open: BTreeMap<String, usize>` and `worded: Option<String>` to `Registry`, both private) and move the body of the loop into `pub fn apply(&mut self, recorded: &Recorded)`; `from_events` becomes a default registry with `apply` called for each event. Derive `Clone` on `Registry` and on the types it holds (`Entry`, `Anomaly`, `SessionRecord` and whatever else it needs). Behaviour is unchanged: all existing tests stay green; add a test that folding a journal in two parts with `apply` (the second call continuing the same registry) gives the same entries, states, history and anomalies as `from_events` on the whole, with a permission request and an owner word spanning the split."""
