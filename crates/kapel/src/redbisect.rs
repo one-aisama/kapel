@@ -15,6 +15,7 @@ use kapel_wire::fullrun::Merge as Journaled;
 
 use crate::fullrunjob::{full_steps, spawn_full_run};
 use crate::fullrunner::{RemoteTry, spawn_remote_try};
+use crate::gatejob::FromJournal;
 use crate::remoteclone::RemoteRepo;
 use crate::suite::Suites;
 
@@ -67,7 +68,14 @@ pub fn spawn_bisect(
                         project,
                         unit: "bisect".to_owned(),
                     };
-                    spawn_remote_try(Arc::clone(remote), ask, steps, limiter, waited, suites.clone())
+                    spawn_remote_try(
+                        Arc::clone(remote),
+                        ask,
+                        steps,
+                        limiter,
+                        waited,
+                        (suites.clone(), FromJournal::default()),
+                    )
                 }
                 None => spawn_full_run(
                     repo,
