@@ -63,7 +63,12 @@ pub fn launch_center(
         let parents = if uncomposed {
             item_parents(parts, events, &case.unit)
         } else {
-            unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit)
+            unitdirs::parent_texts(
+                &parts.plan,
+                &parts.requirements,
+                &unitdirs::rule_texts(&parts.repo, &parts.project),
+                &case.unit,
+            )
         };
         let mut prompt = case_prompt(events, &parts.project.name, &parts.plan, case, &parents, &shown);
         if let Some(extra) = extra {

@@ -118,7 +118,12 @@ impl CenterDesk {
         if !folder.is_dir() {
             folder = parts.repo.clone();
         }
-        let parents = crate::unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit);
+        let parents = crate::unitdirs::parent_texts(
+            &parts.plan,
+            &parts.requirements,
+            &crate::unitdirs::rule_texts(&parts.repo, &parts.project),
+            &case.unit,
+        );
         let folder = folder.to_string_lossy();
         case_prompt(events, &parts.project.name, &parts.plan, case, &parents, &folder)
     }

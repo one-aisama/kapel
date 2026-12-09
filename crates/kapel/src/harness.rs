@@ -275,7 +275,12 @@ impl Harness for LocalHarness {
     }
 
     fn parents(&mut self, unit: &str) -> Vec<ParentText> {
-        unitdirs::parent_texts(&self.parts.plan, &self.parts.requirements, unit)
+        unitdirs::parent_texts(
+            &self.parts.plan,
+            &self.parts.requirements,
+            &unitdirs::rule_texts(&self.parts.repo, &self.parts.project),
+            unit,
+        )
     }
 
     fn base(&mut self, unit: &str) -> Option<String> {
