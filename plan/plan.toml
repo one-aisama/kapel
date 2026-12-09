@@ -38333,3 +38333,15 @@ files = ["crates/kapel-pages/src/notices.rs", "crates/kapel-pages/src/answer.rs"
 size = 70
 check = "cargo test -p kapel-pages"
 what = """R-125, R-124. Planning pass 20 point 5, second half. Depends on the unit that adds toolneed::install_failed. In crates/kapel-pages/src/notices.rs notifications(): for a missing-tool item whose title satisfies kapel_env::toolneed::install_failed, the options are 'Try the install again', 'I installed it myself' and 'Switch the check off' (the last only when the tool has a setting, as now). In crates/kapel-pages/src/answer.rs: for such an item choice 0 runs live.tool_answered(.., install = true) (as 'Install the tool' does), choice 1 is only the answer, and the switch-off choice index is 2 (off_index) so the setting is written as now; the other tool items keep their options and indexes. Tests first, failing before: a listed failed-install item has the three options (and two without a setting); choosing index 0 calls tool_answered with install true; choosing index 1 does not; choosing index 2 switches the check off with a reason and a blank reason is refused; the plain item still switches off at index 1."""
+
+# ---------- units added by a sub-center for item P-020: SC-193 unit 1: a given-up view change reaches the owner (planning pass 20, point 5)
+
+[[unit]]
+id = "U-3471"
+item = "P-020"
+title = "A given-up view change is told to the owner"
+deps = []
+files = ["crates/kapel/src/viewdesk.rs"]
+size = 50
+check = "cargo test -p kapel viewdesk"
+what = """R-046, R-017, R-014. In crates/kapel/src/viewdesk.rs, give_up (the view_gave_up record is read nowhere today): after the record is made, raise one owner item of kind InboxKind::ViewQuestion built with kapel_word::InboxItem::question and recorded with kapel_wire::inbox::record_item: id `view-gave-up-<request id>`, title `Your view change was not retold: <reason>; send it again`, subject the request id, 2 options `I will send it again` and `Drop the change` (recommended 0), no waits_unit. Raise it only once: skip it when an inbox item with that id was ever recorded in the journal. A failure is only printed, like the failure of the record above. Do not touch centerdesk.rs. Tests first, failing before the change, table-driven in the existing tests of viewdesk.rs: a twice-bad answer (view_gave_up) leaves exactly one open owner item of kind view_question whose title holds the reason; a second give_up call for the same request adds no second item; a good answer raises none."""
