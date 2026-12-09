@@ -207,6 +207,7 @@ pub mod verdictfile;
 mod viewdesk;
 pub mod viewpending;
 pub mod viewrebase;
+pub mod viewtell;
 pub mod wavekeeper;
 pub mod windowdevice;
 pub mod winfiles;
