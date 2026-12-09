@@ -105,6 +105,27 @@ pub fn log_tail(log: &Path) -> String {
     lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n")
 }
 
+/// The path without the ' (deleted)' suffix that Linux adds to the image of a program replaced while it runs.
+fn strip_replaced(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|name| name.strip_suffix(" (deleted)")) {
+        Some(kept) => PathBuf::from(kept),
+        None => path,
+    }
+}
+
+/// The installed `kapel` program: the running image, or its path after an upgrade replaced it; it must exist.
+pub fn installed_program() -> io::Result<PathBuf> {
+    let path = strip_replaced(std::env::current_exe()?);
+    if path.is_file() {
+        Ok(path)
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("program {} does not exist", path.display()),
+        ))
+    }
+}
+
 /// Starts `serve` of `program` for the `projects` and waits for its socket while the core lives, up to `SOCKET_WAIT`;
 /// a core that is still not there then is killed. An error holds the tail of the core log. Prints nothing.
 pub fn launch(program: &Path, journal: &Path, socket: &Path, projects: &[PathBuf], log: &Path) -> io::Result<u32> {
@@ -148,6 +169,31 @@ mod tests {
     use crate::testdir::TestDir;
     use kapel_core::channel::{UnixListener, owner_only};
     use std::io::BufRead;
+
+    #[test]
+    fn replaced_image_name_loses_its_suffix() {
+        assert_eq!(
+            strip_replaced(PathBuf::from("x/kapel (deleted)")),
+            PathBuf::from("x/kapel")
+        );
+        assert_eq!(strip_replaced(PathBuf::from("x/kapel")), PathBuf::from("x/kapel"));
+    }
+
+    #[test]
+    fn installed_program_is_an_existing_file() -> io::Result<()> {
+        assert!(installed_program()?.is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn missing_program_error_names_the_path() {
+        let missing = PathBuf::from("/nonexistent-dir/kapel");
+        let text = io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("program {} does not exist", missing.display()),
+        );
+        assert!(text.to_string().contains("/nonexistent-dir/kapel"));
+    }
 
     fn core_at(dir: &TestDir) -> TuiCore {
         TuiCore {
