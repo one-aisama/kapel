@@ -19,7 +19,16 @@ pub struct Reject {
 /// The external parents that exist: the requirements, the project's published versions and owner's remarks.
 pub fn known_parents(events: &[Recorded], project: &str, requirements: &[String]) -> Vec<String> {
     let mut known = requirements.to_vec();
-    known.extend(["kapel:R-090", "kapel:R-112", "kapel:R-114", "kapel:R-150"].map(String::from));
+    known.extend(
+        [
+            "kapel:R-090",
+            "kapel:R-096",
+            "kapel:R-112",
+            "kapel:R-114",
+            "kapel:R-150",
+        ]
+        .map(String::from),
+    );
     for e in events.iter().map(Recorded::event).filter(|e| e.project == project) {
         let (prefix, field) = match e.kind.as_str() {
             "version_published" => ("version", "version"),
@@ -186,6 +195,7 @@ item = [
         let want = [
             "R-1",
             "kapel:R-090",
+            "kapel:R-096",
             "kapel:R-112",
             "kapel:R-114",
             "kapel:R-150",
