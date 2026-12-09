@@ -4,8 +4,10 @@ use crate::base::draft_in;
 use crate::buildloop::{LoopError, Signal};
 use crate::centeracts;
 use crate::centeranswer::{ANSWER_FORMAT, Decision, parse_decision};
+use crate::centeranswer::{Part, check_cut};
 use crate::centerapply::{
-    ApplyError, apply_answer, apply_correction, apply_rework, apply_text_answer, give_up, record_decision,
+    ApplyError, apply_answer, apply_correction, apply_rework, apply_text_answer, check_folder, give_up,
+    record_composed, record_decision,
 };
 use crate::centerask::apply_ask;
 use crate::centercase::{Case, CaseKind};
@@ -20,6 +22,7 @@ use crate::duplicate::{DuplicateError, mark};
 use crate::editfork::apply_mark;
 use crate::fixplan::with_fixes;
 use crate::itemoutcome::{self, ItemOutcomeError, OutcomeAsk};
+use crate::plan::plan_change_event;
 use crate::research::record_asked;
 use crate::scripting::after_decision;
 use crate::status::record_move_in;
@@ -105,6 +108,7 @@ pub fn handle_answer(
                         | CaseKind::CounterDue
                         | CaseKind::DeclinedVersion
                         | CaseKind::RebaselineRefused
+                        | CaseKind::ViewFinished
                 ) =>
             {
                 none(apply_text_answer(core, project, session, case, &text))
@@ -112,12 +116,19 @@ pub fn handle_answer(
             Decision::Compose { units } if case.kind == CaseKind::DeclinedVersion => {
                 none(apply_correction(core, project, session, plan, case, &units))
             }
+            Decision::Compose { units } if case.kind == CaseKind::ViewFinished => {
+                none(apply_view_correction(core, project, session, plan, case, &units))
+            }
             _ if matches!(case.kind, CaseKind::CounterRefused | CaseKind::CounterDue) => {
                 let reason = format!("a {} case accepts only answer", case.kind.name());
                 Err(ApplyError::Refused(reason))
             }
             _ if case.kind == CaseKind::RebaselineRefused => {
                 let reason = "a rebaseline_refused case accepts only answer";
+                Err(ApplyError::Refused(reason.to_string()))
+            }
+            _ if case.kind == CaseKind::ViewFinished => {
+                let reason = "a view_finished case accepts only compose or answer";
                 Err(ApplyError::Refused(reason.to_string()))
             }
             _ if case.kind == CaseKind::DeclinedVersion => {
@@ -253,6 +264,46 @@ pub fn handle_answer(
         }
         Err(ApplyError::Failed(reason) | ApplyError::Refused(reason)) => gave_up(core, &reason),
     }
+}
+
+/// Records the plan item that corrects the finished code a confirmed view affects and its composed units, in one
+/// batch (R-046). Its parent is `view:<id>` of the case unit, as the correction of a declined version has
+/// `version:<x>`; the plan view knows that parent from the `view_impact` event of the id.
+fn apply_view_correction(
+    core: &mut Core,
+    project: &str,
+    session: &str,
+    plan: &PlanFile,
+    case: &Case,
+    units: &[Part],
+) -> Result<(), ApplyError> {
+    check_cut(units, plan.settings.cut_target_lines).map_err(ApplyError::Refused)?;
+    let folder = check_folder(core, project);
+    for (n, unit) in units.iter().enumerate() {
+        crate::checkcmd::startable_in(&unit.check, folder.as_deref())
+            .map_err(|why| ApplyError::Refused(format!("part {n}: {why}")))?;
+    }
+    let id = case.unit.strip_prefix("view:").unwrap_or(&case.unit);
+    let (item, parent) = (format!("fix-{id}"), [case.unit.clone()]);
+    core.batch(|core| {
+        let mut event = plan_change_event(project, "added", &item, &parent, Role::Center);
+        if let Some(data) = &mut event.data {
+            data["title"] = json!(format!("Correct finished code for view {id}"));
+            data["wave"] = json!(plan.wave);
+            data["view"] = json!(true);
+        }
+        core.record(event)?;
+        record_composed(
+            core,
+            project,
+            session,
+            plan,
+            case,
+            &item,
+            units,
+            json!({"outcome": "compose", "item": item}),
+        )
+    })
 }
 
 /// Applies a decision and records the outcome of the item of the case's unit, in one batch (R-043, R-044).
@@ -712,6 +763,63 @@ mod tests {
         let decision = events.find(|e| e.kind == "center_decision").ok_or("no decision")?;
         let want = json!({"outcome": "answer", "text": "nothing to change", "case": "declined_version"});
         assert_eq!(decision.data, Some(want));
+        assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_view_finished_case_takes_compose_with_the_view_parent_and_an_answer() -> R {
+        let (_dir, mut core, plan, other) = stuck("viewfinished", &[])?;
+        let data = json!({"id": "view-1", "finished_code": ["U-9"]});
+        core.record(draft_in("web", "view_impact", Role::Program, None, data))?;
+        let case = open_cases(core.events_after(0), "web", &plan).pop().ok_or("no case")?;
+        assert_eq!((case.unit.as_str(), case.kind), ("view:view-1", CaseKind::ViewFinished));
+        let unit = r#"{"title": "t", "what": "w", "files": ["a.rs"], "size": 5, "check": "cargo test"}"#;
+        let compose = format!("DECISION: compose\n{{\"units\": [{unit}]}}");
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &other, false, false, &compose);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("compose")), "{got:?}");
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, &compose);
+        assert_eq!(got, Reply::Done(Vec::new()));
+        let events = core.events_after(0);
+        let mut changes = events.iter().map(|r| r.event()).filter(|e| e.kind == "plan_change");
+        let item = changes.next().and_then(|e| e.data.as_ref()).ok_or("no item")?;
+        assert_eq!(item["parent"], json!(["view:view-1"]));
+        let unit = changes.next().and_then(|e| e.data.as_ref()).ok_or("no unit")?;
+        assert_eq!(
+            (&unit["item"], &unit["parent"]),
+            (&json!("fix-view-1-1"), &json!(["fix-view-1"]))
+        );
+        let decision = events.iter().map(|r| r.event()).find(|e| e.kind == "center_decision");
+        assert_eq!(decision.and_then(|e| e.cause), Some(case.seq));
+        let view = crate::planview::view(&plan, events, "web", &[]);
+        assert!(
+            view.rejects.iter().all(|r| r.item != "fix-view-1"),
+            "{:?}",
+            view.rejects
+        );
+        let unit = view
+            .plan
+            .units
+            .iter()
+            .find(|u| u.id == "fix-view-1-1")
+            .ok_or("no unit")?;
+        assert_eq!(unit.item, "fix-view-1");
+        assert!(view.plan.items.iter().any(|i| i.id == "fix-view-1"));
+        assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_text_answer_closes_a_view_finished_case_without_units() -> R {
+        let (_dir, mut core, plan, _) = stuck("viewanswer", &[])?;
+        let data = json!({"id": "view-1", "finished_code": ["U-9"]});
+        core.record(draft_in("web", "view_impact", Role::Program, None, data))?;
+        let case = open_cases(core.events_after(0), "web", &plan).pop().ok_or("no case")?;
+        let answer = "DECISION: answer\n{\"text\": \"the code stands\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, answer);
+        assert_eq!(got, Reply::Done(Vec::new()));
+        let mut kinds = core.events_after(0).iter().map(|r| r.event().kind.clone());
+        assert!(kinds.all(|k| k != "plan_change"));
         assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
         Ok(())
     }
