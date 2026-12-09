@@ -56,9 +56,13 @@ fn list(
     let items = view.rows.iter().enumerate().filter(|(_, r)| r.kind == Kind::Item);
     let sel_row = items.map(|(i, _)| i).nth(sel).unwrap_or(0);
     // The item reaches down to its answer keys, over the lines of text between them.
-    let mut below = view.rows.iter().enumerate().skip(sel_row + 1);
-    let end = below.find(|(_, r)| matches!(r.kind, Kind::Keys | Kind::Item));
-    let last = end.filter(|(_, r)| r.kind == Kind::Keys).map_or(sel_row, |(i, _)| i);
+    let below = view.rows.iter().enumerate().skip(sel_row + 1);
+    let own = below.take_while(|(_, r)| r.kind != Kind::Item);
+    let last = own
+        .filter(|(_, r)| r.kind == Kind::Keys)
+        .map(|(i, _)| i)
+        .last()
+        .unwrap_or(sel_row);
     let off = if selectable == 0 {
         sel.min(view.rows.len().saturating_sub(list_h))
     } else {
@@ -138,6 +142,20 @@ mod tests {
         let area = Rect::new(1, 0, 42, h);
         body(&mut buf, &FR, area, view, sel, &mut hits, &mut marks);
         (buf, hits, marks)
+    }
+
+    #[test]
+    fn the_selected_item_scrolls_to_its_last_answer_row() {
+        let two = |n: &str| item(vec![c(n.to_owned())]);
+        let answer = |k: &str| keys(&[(k.to_owned(), "word".to_owned())]);
+        let view = View {
+            rows: vec![two("x"), two("a"), answer("1"), text("more"), answer("2"), two("b")],
+            ..View::default()
+        };
+        let (_, hits, _) = drawn(&view, 1, 4);
+        let shown: Vec<_> = hits.iter().map(|(_, h)| *h).collect();
+        assert!(shown.contains(&Hit::Answer(1, '1')), "{hits:?}");
+        assert!(shown.contains(&Hit::Answer(1, '2')), "{hits:?}");
     }
 
     #[test]

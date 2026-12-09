@@ -3,7 +3,7 @@
 use crate::app::{App, Edit, EditKind};
 use crate::data::Refusal;
 use crate::data::notices::{Notice, NoticeKind, Target};
-use crate::draw::rows::{Table, c, cols, cs, item, keys, text, text_cells};
+use crate::draw::rows::{Row, Table, c, cols, cs, item, keys, text, text_cells};
 use crate::draw::view::{View, hints};
 use crate::draw::widgets::{width, wrap};
 use crate::pages::{Page, PageImpl, Win};
@@ -55,7 +55,7 @@ impl PageImpl for Notices {
                 rows.extend(wrapped.map(|line| text_cells(vec![cs(line, theme::bright())])));
             }
             rows.extend(lines.flat_map(|line| wrap(line, TEXT_W)).map(text));
-            rows.push(keys(&answers));
+            rows.extend(answer_rows(&answers));
         }
         let [select, answer, yes, no, go, close] = [
             "notices.hint_select",
@@ -206,6 +206,28 @@ fn report(app: &mut App, notice: &Notice, word: &str, result: Result<(), Refusal
     }
 }
 
+/// The answer rows of an item: one row when all fit together, else a row for every answer, its
+/// word wrapped and the rest of it on text rows indented under the word.
+fn answer_rows(answers: &[(String, String)]) -> Vec<Row> {
+    let all: usize = answers.iter().map(|(k, w)| width_of(k) + width_of(w) + 5).sum();
+    if all <= TEXT_W {
+        return vec![keys(answers)];
+    }
+    let mut rows = Vec::new();
+    for (key, word) in answers {
+        let indent = width_of(key) + 1;
+        // Keys rows and the rows under them start 2 columns in.
+        let mut lines = wrap(word, TEXT_W.saturating_sub(indent + 2)).into_iter();
+        rows.push(keys(&[(key.clone(), lines.next().unwrap_or_default())]));
+        rows.extend(lines.map(|line| text(format!("{}{line}", " ".repeat(indent + 2)))));
+    }
+    rows
+}
+
+fn width_of(s: &str) -> usize {
+    usize::from(width(s))
+}
+
 /// The answer keys of an item with their words, in the order of the options.
 fn answers(notice: &Notice) -> Vec<(String, String)> {
     if notice.kind.by_digit() {
@@ -240,6 +262,57 @@ mod tests {
         let shown = render_text(&mut app, 160, 48);
         assert!(shown.contains(&t("notices.empty")));
         assert!(shown.contains(&format!("{}0", t("shell.notices"))));
+    }
+
+    fn long_options_item(options: Vec<String>) -> App {
+        let mut sample = Sample::default();
+        sample.notices.pending.insert(
+            0,
+            Notice {
+                id: "inbox/owner-request/1/5".to_owned(),
+                source: "shop-bot".to_owned(),
+                text: "which?".to_owned(),
+                kind: NoticeKind::Question,
+                options,
+                target: Target::Session("cart".to_owned()),
+            },
+        );
+        let mut app = App::new(Box::new(sample));
+        ctrl(&mut app, 'w');
+        app
+    }
+
+    #[test]
+    fn long_options_wrap_and_are_shown_to_their_end() {
+        let words = ["first", "second", "third"];
+        let options = words.map(|w| format!("{} {w}end", "long words ".repeat(7))).to_vec();
+        let mut app = long_options_item(options);
+        let shown = render_text(&mut app, 80, 40);
+        for w in words {
+            assert!(shown.contains(&format!("{w}end")), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_line_that_fills_the_wrap_width_is_not_cut() {
+        let option = format!("{}bbbbbb tail", "aaaaa ".repeat(8));
+        let mut app = long_options_item(vec![option; 3]);
+        let shown = render_text(&mut app, 80, 40);
+        assert!(shown.contains("aaaaa bbbbbb"), "{shown}");
+        assert!(shown.contains("tail"), "{shown}");
+    }
+
+    #[test]
+    fn short_options_keep_one_row() {
+        let rows = answer_rows(&answers(&Notice {
+            id: "x".to_owned(),
+            source: String::new(),
+            text: String::new(),
+            kind: NoticeKind::Question,
+            options: vec!["a".to_owned(), "b".to_owned()],
+            target: Target::Project(String::new()),
+        }));
+        assert_eq!(rows.len(), 1);
     }
 
     #[test]
