@@ -68,6 +68,18 @@ pub struct CenterDesk {
     view: Option<ViewCall>,
     /// The last journal seq and plan unit count at which the exhausted-items pass found nothing to record.
     checked: Option<(u64, usize)>,
+    /// The open cases and pending reviews with the journal seq and plan unit count they were folded at.
+    folded: Option<((u64, usize), Folded)>,
+    /// How many times the journal was folded into cases and reviews.
+    #[cfg(test)]
+    folds: usize,
+}
+
+/// What one fold of the journal found: the open cases, the pending wave review and the pending report.
+struct Folded {
+    cases: Vec<Case>,
+    review: Option<Review>,
+    report: Option<Report>,
 }
 
 impl CenterDesk {
@@ -78,6 +90,9 @@ impl CenterDesk {
             open: None,
             view: None,
             checked: None,
+            folded: None,
+            #[cfg(test)]
+            folds: 0,
         }
     }
 
@@ -167,17 +182,38 @@ impl CenterDesk {
             CenterTurn::Start { connection, after } => Some((connection, after)),
             CenterTurn::NoConnection | CenterTurn::Wait { .. } | CenterTurn::Keep(_) => return,
         };
-        let cases = open_cases(&events, &project, &self.parts.plan);
-        // A wave is reviewed only when no unit case is open, whoever owns it (R-043).
-        let review = cases.is_empty().then(|| wavereview::pending(&events, &project));
-        let report = cases.is_empty().then(|| reportcase::pending(&events, &project));
+        let at = (events.last().map_or(0, |r| r.event().seq), self.parts.plan.units.len());
+        if self.folded.as_ref().is_none_or(|(kept, _)| *kept != at) {
+            let cases = open_cases(&events, &project, &self.parts.plan);
+            // A wave is reviewed only when no unit case is open, whoever owns it (R-043).
+            let review = cases
+                .is_empty()
+                .then(|| wavereview::pending(&events, &project))
+                .flatten();
+            let report = cases
+                .is_empty()
+                .then(|| reportcase::pending(&events, &project))
+                .flatten();
+            self.folded = Some((at, Folded { cases, review, report }));
+            #[cfg(test)]
+            {
+                self.folds += 1;
+            }
+        }
+        let Some((_, kept)) = &self.folded else {
+            return;
+        };
         // A case of a live sub-center is the sub-center's until it escalates it (R-016).
-        let mut cases = cases.into_iter();
-        let case = cases.find(|case| case_owner(core, &project, &self.parts.plan, case).is_none());
+        let case = kept
+            .cases
+            .iter()
+            .find(|case| case_owner(core, &project, &self.parts.plan, case).is_none())
+            .cloned();
+        let (review, report) = (kept.review.clone(), kept.report.clone());
         if let Some(subject) = case
             .map(Subject::Unit)
-            .or(review.flatten().map(Subject::Wave))
-            .or(report.flatten().map(Subject::Report))
+            .or(review.map(Subject::Wave))
+            .or(report.map(Subject::Report))
         {
             self.call(core, &events, subject, next);
         } else if let Some(request) = viewdesk::oldest(&events, &project) {
@@ -1315,6 +1351,43 @@ mod tests {
             core.record(gave_up)?;
         }
         Ok((dir, core, CenterDesk::new(parts, 80)))
+    }
+
+    #[test]
+    fn the_cases_are_folded_once_over_an_unchanged_journal_and_again_when_the_plan_changes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, mut parts) = stuck_unit("fold-once")?;
+        parts.plan = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!(desk.folds, 1);
+        let mut plan = desk.parts.plan.clone();
+        plan.units = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?.units;
+        desk.replan(&plan);
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!(
+            (desk.folds, desk.open.is_some()),
+            (2, true),
+            "a case that appeared is found"
+        );
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_journal_event_folds_the_cases_again_and_a_report_that_appeared_is_found()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, mut parts) = stuck_unit("fold-event")?;
+        parts.plan = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        let report = event("demo", "research_report", Role::Program, None, json!({"text": "late"}));
+        core.record(report)?;
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!((desk.folds, desk.open.is_some()), (2, true));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
     }
 
     #[test]
