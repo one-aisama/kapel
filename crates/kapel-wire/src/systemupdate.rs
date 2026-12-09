@@ -427,4 +427,108 @@ mod tests {
         assert_eq!(offers(&core), 3);
         Ok(())
     }
+
+    const FOUR: [&str; 4] = [
+        "dependency-audit-gate",
+        "dependency-audit-skeleton",
+        "dependency-age-gate",
+        "dependency-age-skeleton",
+    ];
+
+    fn four(version: u32, suffix: &str) -> Value {
+        let texts: Vec<(&str, String)> = FOUR.iter().map(|id| (*id, format!("{id} {suffix}"))).collect();
+        let texts: Vec<(&str, &str)> = texts.iter().map(|(id, text)| (*id, text.as_str())).collect();
+        let mut value = file(version, &texts);
+        for element in value["package"]["elements"].as_array_mut().into_iter().flatten() {
+            element["class"] = json!("security");
+        }
+        value
+    }
+
+    fn say_yes(core: &mut Core, at_ms: u64) -> Result<(), Box<dyn std::error::Error>> {
+        let subject = Subject {
+            project: "kapel".into(),
+            target: "default".into(),
+        };
+        let word = OwnerWord {
+            kind: WordKind::SecurityBan,
+            text: "yes".into(),
+            subject,
+            at_ms,
+            verdict: Some(Verdict::Yes),
+            reason: None,
+            plan_change: None,
+        };
+        core.record(word_event(&word))?;
+        Ok(())
+    }
+
+    fn open_items(core: &Core) -> Vec<String> {
+        waiting_from_events(core.events_after(0))
+            .into_iter()
+            .map(|i| i.id)
+            .collect()
+    }
+
+    fn kinds(core: &Core, kind: &str) -> usize {
+        core.events_after(0).iter().filter(|r| r.event().kind == kind).count()
+    }
+
+    fn recorded_texts(core: &Core) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+        let elements = &store.get("default").ok_or("no system")?.system().package.elements;
+        Ok(elements.iter().map(|e| e.text.clone()).collect())
+    }
+
+    #[test]
+    fn four_shipped_security_elements_are_accepted_by_four_yes_answers() -> R {
+        let dir = TestDir::new("systemupdate", "fouryes")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        apply_authored(&mut core, "system-1", None, &four(1, "old").to_string())?;
+        let shipped: System = serde_json::from_value(four(1, "new"))?;
+        assert_eq!(update_or_offer(&mut core, &shipped)?, Update::NeedsWord);
+        let items = open_items(&core);
+        assert_eq!(items.len(), 4);
+        for (at, item) in (1..).zip(&items) {
+            say_yes(&mut core, at)?;
+            answered(&mut core, item)?;
+        }
+        let want: Vec<String> = shipped.package.elements.iter().map(|e| e.text.clone()).collect();
+        assert_eq!(recorded_texts(&core)?, want);
+        assert_eq!(kinds(&core, "system_authored"), 4);
+        let before = core.events_after(0).to_vec();
+        assert_eq!(update_or_offer(&mut core, &shipped)?, Update::Unchanged);
+        assert_eq!(core.events_after(0), before);
+        assert_eq!(offers(&core), 4);
+        Ok(())
+    }
+
+    #[test]
+    fn a_reused_word_fails_one_of_four_and_leaves_its_item_open() -> R {
+        let dir = TestDir::new("systemupdate", "fourreused")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        apply_authored(&mut core, "system-1", None, &four(1, "old").to_string())?;
+        let shipped: System = serde_json::from_value(four(1, "new"))?;
+        update_or_offer(&mut core, &shipped)?;
+        let items = open_items(&core);
+        assert_eq!(items.len(), 4);
+        say_yes(&mut core, 1)?;
+        answered(&mut core, &items[0])?;
+        let Err(reason) = answered(&mut core, &items[1]) else {
+            return Err("a reused word was accepted".into());
+        };
+        assert!(!reason.is_empty());
+        for (at, item) in (2..).zip(&items[2..]) {
+            say_yes(&mut core, at)?;
+            answered(&mut core, item)?;
+        }
+        let texts = recorded_texts(&core)?;
+        assert_eq!(texts[1], "dependency-audit-skeleton old");
+        assert_eq!(texts.iter().filter(|t| t.ends_with("new")).count(), 3);
+        assert_eq!(kinds(&core, "system_authored"), 3);
+        assert_eq!(kinds(&core, "system_session_failed"), 1);
+        assert_eq!(kinds(&core, "inbox_item_answered"), 0);
+        assert!(open_items(&core).contains(&items[1]));
+        Ok(())
+    }
 }
