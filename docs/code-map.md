@@ -274,6 +274,7 @@
 | `crates/kapel-reqs/src/kindsfound.rs` | Project kinds found by the analysis of an existing project, each marked confirmed or assumed (R-111). |
 | `crates/kapel-reqs/src/lib.rs` | Kapel requirements: reading, form and wording check of a project's requirements document (R-025). |
 | `crates/kapel-reqs/src/outline.rs` | Whether a plan is detailed for the near wave only and in outline beyond it (R-034). |
+| `crates/kapel-reqs/src/own.rs` | The program's own requirement text by id, from its embedded requirements file. |
 | `crates/kapel-reqs/src/ready.rs` | "Ready" belongs to a version: it is in the stable channel and has the owner's yes on its number (R-042). |
 | `crates/kapel-reqs/src/recovered.rs` | A requirement recovered from code carries one of three marks and links to the code (R-111). |
 | `crates/kapel-reqs/src/redirect.rs` | A new view of the owner: the record of the center, and its impact after the yes of the owner (R-046). |
