@@ -125,8 +125,8 @@ impl ViewRebase {
                 Err(_) => eprintln!("re-baseline review stopped unexpectedly"),
             }
         }
-        let events = core.events_after(0).to_vec();
-        let view = pending(&events, project);
+        let events = core.events_after(0);
+        let view = pending(events, project);
         if self.running.is_some() {
             if let Some(view) = &view {
                 self.trace(format!("re-baseline of {} waits: its review is still running", view.id));
@@ -156,14 +156,14 @@ impl ViewRebase {
                 }
                 return;
             }
-            let (id, folder, events) = (view.id.clone(), folder.to_path_buf(), events.clone());
+            let (id, folder, events) = (view.id.clone(), folder.to_path_buf(), events.to_vec());
             let handle = thread::spawn(move || {
                 pull_tree(&remote, &from, &folder).and_then(|()| commit_folder(&folder, &events).map(drop))
             });
             self.pulling = Some((id, handle));
             return;
         }
-        let Ok(files) = load_project_or(folder, |name| from_journal(&events, name)) else {
+        let Ok(files) = load_project_or(folder, |name| from_journal(events, name)) else {
             if let Some(view) = &view {
                 self.trace(format!(
                     "re-baseline of {} waits: the project files do not load",
@@ -173,7 +173,7 @@ impl ViewRebase {
             return;
         };
         let sha = format!("{:x}", Sha256::digest(&files.requirements));
-        let last = entries(project, &events).pop();
+        let last = entries(project, events).pop();
         if last.as_ref().is_none_or(|entry| entry.sha == sha) {
             if let Some(view) = &view {
                 let number = last.map_or(0, |entry| entry.number);
@@ -183,7 +183,7 @@ impl ViewRebase {
             return;
         }
         let id = view.as_ref().map(|view| view.id.clone()).unwrap_or_default();
-        let words = owner_words(project, &events);
+        let words = owner_words(project, events);
         let key = (id, sha, words);
         // The word count tells keys apart only while the last review waited for the owner.
         let same = |tried: &Key| tried.0 == key.0 && tried.1 == key.1 && (!self.waited || tried.2 == key.2);
@@ -201,7 +201,7 @@ impl ViewRebase {
             },
         };
         self.tried = Some(key);
-        let (folder, env) = (folder.to_path_buf(), Arc::clone(env));
+        let (folder, env, events) = (folder.to_path_buf(), Arc::clone(env), events.to_vec());
         let who = Who {
             role: Role::Program,
             session: None,
