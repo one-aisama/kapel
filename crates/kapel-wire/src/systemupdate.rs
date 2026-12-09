@@ -4,12 +4,14 @@ use kapel_core::core::Core;
 use kapel_env::change::Actor;
 use kapel_journal::{KAPEL_WIDE, Who};
 use kapel_model::Role;
-use kapel_system::authored::steps;
+use kapel_system::authored::{Step, steps};
+use kapel_system::edit::Edit;
 use kapel_system::record::Author;
 use kapel_system::system::System;
+use sha2::{Digest, Sha256};
 
 use crate::systemauthored::{NotApplied, take, word_needed};
-use crate::systemwaits::{ITEM_PREFIX, wait_for_word};
+use crate::systemwaits::{ITEM_PREFIX, wait_for_element, wait_for_word};
 use crate::systemword::{Asked, systems_from_journal};
 
 /// The session prefix that marks a change made by the program.
@@ -79,6 +81,9 @@ pub fn update_to_shipped(core: &mut Core, shipped: &System) -> Result<Update, St
 /// once per shipped package version: an answered or dropped offer is never raised again (R-155, R-021, R-088).
 pub fn update_or_offer(core: &mut Core, shipped: &System) -> Result<Update, String> {
     let update = update_to_shipped(core, shipped)?;
+    if update == Update::NeedsWord {
+        return offer_security_steps(core, shipped);
+    }
     let reason = match update {
         Update::NeedsWord => "the shipped default system is newer than the one recorded",
         Update::OwnerChanged => "the shipped default system is newer than your changed system",
@@ -113,6 +118,68 @@ pub fn update_or_offer(core: &mut Core, shipped: &System) -> Result<Update, Stri
         wait_for_word(core, &number, &shipped.name, &text, reason)?;
     }
     Ok(update)
+}
+
+/// Applies the steps that need no word in one batch and offers each other step as its own item, numbered by its
+/// element and the hash of the shipped text, so the package version does not matter (R-155, R-021, R-088).
+fn offer_security_steps(core: &mut Core, shipped: &System) -> Result<Update, String> {
+    let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+    let stored = store.get(&shipped.name).ok_or("no system")?;
+    let steps = steps(stored.system(), shipped).map_err(|e| e.to_string())?;
+    let session = format!("{SHIPPED}{}", shipped.version().0);
+    let who = Who {
+        role: Role::Center,
+        session: Some(session),
+        env: None,
+        model: None,
+    };
+    let author = Author::new(who).map_err(|e| format!("{e:?}"))?;
+    let asked = Asked {
+        project: KAPEL_WIDE,
+        actor: &Actor::Center,
+        author: &author,
+    };
+    let why = "the shipped default system is newer";
+    let waiting = core
+        .batch(|core| {
+            let mut waiting = Vec::new();
+            for step in steps {
+                match take(core, asked, &shipped.name, &step, why) {
+                    Ok(()) => {}
+                    Err(error) if word_needed(&step, &error).is_some() => waiting.push(step),
+                    Err(error) => return Err(NotApplied::from(error)),
+                }
+            }
+            Ok(waiting)
+        })
+        .map_err(|refused| refused.reason)?;
+    let text = serde_json::to_string(shipped).map_err(|e| e.to_string())?;
+    for step in waiting {
+        let id = match &step {
+            Step::Guard { id, .. } | Step::Edit(Edit::RemoveHook { id }) => id.clone(),
+            Step::AddGuard(element) => element.id.clone(),
+            Step::Edit(Edit::PutHook(hook)) => hook.part.id.clone(),
+            Step::Edit(_) => continue,
+        };
+        let shipped_text = shipped
+            .package
+            .elements
+            .iter()
+            .find(|e| e.id == id)
+            .map_or(id.as_str(), |e| &e.text);
+        let hash = format!("{:x}", Sha256::digest(shipped_text));
+        let number = format!("shipped-{id}-{}", &hash[..12]);
+        let item = format!("{ITEM_PREFIX}{number}");
+        let offered = core.events_after(0).iter().map(|r| r.event()).any(|event| {
+            let held = event.data.as_ref().and_then(|data| data["id"].as_str());
+            event.kind == "inbox_item_added" && held == Some(item.as_str())
+        });
+        if !offered {
+            let reason = "the shipped default system changes a security element";
+            wait_for_element(core, &number, &shipped.name, &id, &text, reason)?;
+        }
+    }
+    Ok(Update::NeedsWord)
 }
 
 #[cfg(test)]
@@ -239,7 +306,7 @@ mod tests {
         assert_eq!(update_or_offer(&mut core, &shipped)?, Update::NeedsWord);
         let waiting = waiting_from_events(core.events_after(0));
         assert_eq!(waiting.len(), 1);
-        assert_eq!(waiting[0].id, "system-word/shipped-2");
+        assert!(waiting[0].id.starts_with("system-word/shipped-s-"));
         Ok(())
     }
 
@@ -269,6 +336,7 @@ mod tests {
         )?;
         let shipped: System = serde_json::from_value(with_security(2, "new", true, "same"))?;
         update_or_offer(&mut core, &shipped)?;
+        let item = waiting_from_events(core.events_after(0))[0].id.clone();
         let subject = Subject {
             project: "kapel".into(),
             target: "default".into(),
@@ -284,7 +352,7 @@ mod tests {
             plan_change: None,
         };
         core.record(word_event(&word))?;
-        answered(&mut core, "system-word/shipped-2")?;
+        answered(&mut core, &item)?;
         assert_eq!(update_or_offer(&mut core, &shipped)?, Update::NeedsWord);
         assert_eq!(offers(&core), 1);
         Ok(())
@@ -317,6 +385,46 @@ mod tests {
         let newer: System = serde_json::from_value(file(2, &[("a", "new")]))?;
         update_or_offer(&mut core, &newer)?;
         assert_eq!(offers(&core), 1);
+        Ok(())
+    }
+
+    fn three(version: u32, a: &str, b: &str, plain: &str) -> Value {
+        let mut value = file(version, &[("a", a), ("b", b), ("p", plain)]);
+        value["package"]["elements"][0]["class"] = json!("security");
+        value["package"]["elements"][1]["class"] = json!("security");
+        value
+    }
+
+    #[test]
+    fn each_changed_security_element_is_offered_by_its_own_text() -> R {
+        let dir = TestDir::new("systemupdate", "elements")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        apply_authored(&mut core, "system-1", None, &three(1, "a0", "b0", "p0").to_string())?;
+        let shipped: System = serde_json::from_value(three(2, "a1", "b1", "p1"))?;
+        assert_eq!(update_or_offer(&mut core, &shipped)?, Update::NeedsWord);
+        let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+        let texts: Vec<&str> = store
+            .get("default")
+            .ok_or("no system")?
+            .system()
+            .package
+            .elements
+            .iter()
+            .map(|e| e.text.as_str())
+            .collect();
+        assert_eq!(texts, ["a0", "b0", "p1"]);
+        let ids: Vec<String> = waiting_from_events(core.events_after(0))
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+        assert!(ids[0].starts_with("system-word/shipped-a-") || ids[1].starts_with("system-word/shipped-a-"));
+        assert_eq!(update_or_offer(&mut core, &shipped)?, Update::NeedsWord);
+        assert_eq!(offers(&core), 2);
+        let again: System = serde_json::from_value(three(2, "a2", "b1", "p1"))?;
+        assert_eq!(update_or_offer(&mut core, &again)?, Update::NeedsWord);
+        assert_eq!(offers(&core), 3);
         Ok(())
     }
 }
