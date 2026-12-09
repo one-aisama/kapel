@@ -5,7 +5,7 @@ use crate::session::{record_created, registry_of};
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Recorded, Who};
 use kapel_model::Role;
-use kapel_sessions::{Registry, SessionRecord, SessionState, created_event};
+use kapel_sessions::{Registry, SessionRecord, created_event};
 
 /// The event that links a finished central session to the one that continues it.
 pub const HANDOVER: &str = "center_handover";
@@ -145,7 +145,7 @@ mod tests {
     use crate::session::record_created;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
-    use kapel_sessions::{Effort, Permissions, RoleVariant, SystemRef};
+    use kapel_sessions::{Effort, Permissions, RoleVariant, SessionState, SystemRef};
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
