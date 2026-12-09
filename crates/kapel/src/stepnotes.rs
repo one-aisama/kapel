@@ -97,7 +97,7 @@ Write the key `languages` into .kapel/project.toml: the languages of the reposit
 The step does not require a Python manifest: do not write one and do not ask the owner for one.";
 
 const PLAN_EVIDENCE: &str = r#"
-Write its evidence to the file plan/plan.toml with items and units. Every item names at least one existing requirement as parent. Every unit has a non-empty files list and a check command, and its size (estimated lines of code and tests) is at most 100, the largest the plan allows. Every requirement whose Check is a test has a plan item. When the scenarios name commands the product is run with, one unit wires them into the project's entry point (replacing the skeleton's placeholder entry point) and lists in deps every unit whose code it calls. A check is a command the core runs, never a sentence. Units without a dependency between them are built at the same time, each in its own branch that does not hold the others' code; a unit that imports, calls, runs or tests what another unit writes, a check of the whole test suite included, names that unit in deps. Each unit has kind (fix, feature or breaking) and, when users see the change, change (its line in the list of changes) and change_group (added, changed, deprecated, removed, fixed or security). An example of the format, not of the content:
+Write its evidence to the file plan/plan.toml with items and units. Every item names at least one existing requirement as parent. Every unit has a non-empty files list and a check command, and its size (estimated lines of code and tests) is at most 100, the largest the plan allows. Every requirement whose Check is a test has a plan item. When the scenarios name commands the product is run with, one unit wires them into the project's entry point (replacing the skeleton's placeholder entry point) and lists in deps every unit whose code it calls. When an item has several units, give each unit its requirements list: every test-checked parent of the item is named by at least one unit. A check is a command the core runs, never a sentence. Units without a dependency between them are built at the same time, each in its own branch that does not hold the others' code; a unit that imports, calls, runs or tests what another unit writes, a check of the whole test suite included, names that unit in deps. Each unit has kind (fix, feature or breaking) and, when users see the change, change (its line in the list of changes) and change_group (added, changed, deprecated, removed, fixed or security). An example of the format, not of the content:
 ```toml
 wave = 1
 [[item]]
@@ -343,6 +343,7 @@ mod tests {
         let note = evidence(Step::Plan);
         for words in [
             "Every requirement whose Check is a test has a plan item",
+            "When an item has several units, give each unit its requirements list",
             "scenarios name commands the product is run with, one unit wires them",
             "replacing the skeleton's placeholder entry point",
             "lists in deps every unit whose code it calls",
