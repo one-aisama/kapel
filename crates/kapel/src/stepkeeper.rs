@@ -1514,7 +1514,7 @@ mod tests {
         let mut keeper = StepKeeper::new(dir.join("none"), "claude".into(), Limiter::default());
         let host = Host::new()?;
         let who = core.events_after(0)[0].event().who.clone();
-        let mut refuse = |core: &mut Core, review: &str| {
+        let refuse = |core: &mut Core, review: &str| {
             let event = Event {
                 kind: "rebaseline_refused".into(),
                 data: Some(serde_json::json!({"review": review})),
