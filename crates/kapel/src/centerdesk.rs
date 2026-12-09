@@ -13,7 +13,7 @@ use kapel_wire::buildloop::Signal;
 use kapel_wire::centerapply::{ApplyError, give_up};
 use kapel_wire::centercase::{Case, open_cases};
 use kapel_wire::centerfacts::case_prompt;
-use kapel_wire::centerhandover::start_next_center;
+use kapel_wire::centerhandover::{HandoverError, another_open, start_next_center};
 use kapel_wire::centerreply::{Reply, handle_answer};
 use kapel_wire::centerreports::{mark_read, reports_text};
 use kapel_wire::centerturn::{CenterRef, CenterTurn, center_turn};
@@ -33,6 +33,22 @@ use kapel_wire::wavereview::{self, Review};
 use kapel_word::{InboxItem, InboxKind};
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Why a launched center session was not recorded.
+enum Launch {
+    /// Another central session of the project is still open: the case waits.
+    Busy,
+    Failed(String),
+}
+
+impl From<Launch> for String {
+    fn from(launch: Launch) -> String {
+        match launch {
+            Launch::Busy => HandoverError::AnotherOpen(String::new()).to_string(),
+            Launch::Failed(reason) => reason,
+        }
+    }
+}
 
 /// What a center session is called about.
 enum Subject {
@@ -173,6 +189,13 @@ impl CenterDesk {
         next: Option<(String, Option<CenterRef>)>,
     ) {
         let project = self.parts.project.name.clone();
+        // Another open central session blocks a next one: the case stays open for a later turn.
+        let previous = next
+            .as_ref()
+            .and_then(|(_, after)| after.as_ref().map(|a| a.number.as_str()));
+        if next.is_some() && another_open(events, &project, previous).is_some() {
+            return;
+        }
         let connection = next.as_ref().map(|(connection, _)| connection.clone());
         let mut text = self.hand_over(events, next.as_ref());
         let own = !matches!(subject, Subject::Report(_));
@@ -195,10 +218,13 @@ impl CenterDesk {
                 launch_prompted(&self.parts, events, (report.seq, ""), true, connection, |_| prompt)
             }
         };
-        let started = launched.and_then(|record| self.record_launched(core, record, next.as_ref()));
+        let started = launched
+            .map_err(Launch::Failed)
+            .and_then(|record| self.record_launched(core, record, next.as_ref()));
         let number = match started {
             Ok(number) => number,
-            Err(reason) => {
+            Err(Launch::Busy) => return,
+            Err(Launch::Failed(reason)) => {
                 self.record_give_up(core, "", &subject, &reason);
                 return;
             }
@@ -248,15 +274,18 @@ impl CenterDesk {
         core: &mut Core,
         record: SessionRecord,
         next: Option<&(String, Option<CenterRef>)>,
-    ) -> Result<String, String> {
+    ) -> Result<String, Launch> {
         let project = &self.parts.project.name;
         let recorded = if let Some((_, after)) = next {
             let previous = after.as_ref().map(|a| a.number.as_str());
-            start_next_center(core, project, &record, previous).map_err(|e| e.to_string())
+            start_next_center(core, project, &record, previous).map_err(|e| match e {
+                HandoverError::AnotherOpen(_) => Launch::Busy,
+                other => Launch::Failed(other.to_string()),
+            })
         } else {
             record_created(core, &record, project)
                 .map(drop)
-                .map_err(|e| e.to_string())
+                .map_err(|e| Launch::Failed(e.to_string()))
         };
         if let Err(reason) = recorded {
             self.parts.host.close(&record.number);
@@ -277,7 +306,7 @@ impl CenterDesk {
         let connection = next.as_ref().map(|(connection, _)| connection.clone());
         let text = self.hand_over(events, next.as_ref());
         let started = viewdesk::launch(&self.parts, events, number, &request, connection, text.as_deref())
-            .and_then(|record| self.record_launched(core, record, next.as_ref()));
+            .and_then(|record| self.record_launched(core, record, next.as_ref()).map_err(String::from));
         match started {
             Ok(number) => {
                 let (id, nudged) = (request.id, false);
@@ -1070,6 +1099,58 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(seen().contains(&wanted), "{}", seen());
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_case_waits_while_another_central_session_is_open() -> Result<(), Box<dyn std::error::Error>> {
+        use kapel_sessions::{Effort, Permissions, RoleVariant, SystemRef};
+        let (dir, mut core, parts) = stuck_unit("busy")?;
+        list_connections(&mut core)?;
+        let rec = |number: &str| SessionRecord {
+            number: number.into(),
+            device: "d1".into(),
+            folder: "f".into(),
+            role: Role::Center,
+            model: "m".into(),
+            effort: Effort::Low,
+            permissions: Permissions::Default,
+            system: SystemRef {
+                name: "s".into(),
+                package_version: "1".into(),
+            },
+            variant: RoleVariant::Executor,
+            resumes: None,
+            started_by: None,
+            connection: Some("a".into()),
+        };
+        // `c1` stays open; `c2`, recorded after it, is ended, so the turn starts a next session.
+        for number in ["c1", "c2"] {
+            record_created(&mut core, &rec(number), "demo")?;
+        }
+        let end = |core: &mut Core, number: &str, kind: &str| -> Result<(), Box<dyn std::error::Error>> {
+            let mut event = created_event(&rec(number), "demo");
+            event.kind = kind.into();
+            core.append(event.into_event(core.next_seq()?))?;
+            Ok(())
+        };
+        end(&mut core, "c2", "session_init")?;
+        end(&mut core, "c2", "session_dropped")?;
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!(
+            (called(&core, "center_gave_up"), called(&core, "center_called")),
+            (0, 0)
+        );
+        assert_eq!((called(&core, "session_created"), desk.open.is_none()), (2, true));
+        end(&mut core, "c1", "session_init")?;
+        end(&mut core, "c1", "session_dropped")?;
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!(
+            (called(&core, "center_gave_up"), called(&core, "center_called")),
+            (0, 1)
+        );
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
