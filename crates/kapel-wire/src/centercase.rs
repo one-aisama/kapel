@@ -59,6 +59,8 @@ pub enum CaseKind {
     GiveOutRefused,
     /// A re-baseline review that refused the changed requirements: the case's unit field holds `rebaseline:<sha256>` (R-028).
     RebaselineRefused,
+    /// Finished code that a changed view affects: the case's unit field holds `view:<id>` (R-046).
+    ViewFinished,
 }
 
 impl CaseKind {
@@ -82,6 +84,7 @@ impl CaseKind {
             Self::DependencyDropped => "dependency_dropped",
             Self::GiveOutRefused => "give_out_refused",
             Self::RebaselineRefused => "rebaseline_refused",
+            Self::ViewFinished => "view_finished",
         }
     }
 }
@@ -98,7 +101,8 @@ pub struct Case {
 /// then one per item of the current wave that has no unit, in item order,
 /// then one per proposed edit and one per refused or due counter signal, in journal order,
 /// then one per held spot that the plan has no safety-net item for,
-/// then one per declined version, in journal order.
+/// then one per declined version, one per refused re-baseline and one per view impact with finished code,
+/// each in journal order.
 pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
     cases_given_up(events, project, plan, REOPENED)
 }
@@ -278,6 +282,17 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
             seq: e.seq,
         })
     });
+    let impacts = events.iter().map(Recorded::event);
+    let impacts = impacts.filter(|e| e.kind == "view_impact" && e.project == project);
+    let finished = impacts.filter_map(|e| {
+        let data = e.data.as_ref()?;
+        let code = data.get("finished_code")?.as_array()?;
+        (!code.is_empty()).then(|| Case {
+            unit: format!("view:{}", data["id"].as_str().unwrap_or_default()),
+            kind: CaseKind::ViewFinished,
+            seq: e.seq,
+        })
+    });
     cases
         .chain(
             uncomposed
@@ -286,6 +301,7 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
                 .chain(held)
                 .chain(declined)
                 .chain(rebaselines)
+                .chain(finished)
                 .filter(|case| !handled(case)),
         )
         .collect()
@@ -1036,6 +1052,32 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
             event.cause = Some(cause);
             core.record(event)?;
             assert_eq!(cases(&core, "kapel")?, left);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn finished_code_of_a_view_impact_is_a_case_until_the_center_decides() -> R {
+        let (_dir, mut core) = journal("view_finished")?;
+        let none = json!({"id": "view-1", "finished_code": []});
+        note(&mut core, "view_impact", "kapel", "", none)?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        let data = json!({"id": "view-2", "finished_code": ["U-1"]});
+        let seq = note(&mut core, "view_impact", "kapel", "", data)?;
+        let open = format!("view:view-2 view_finished {seq}");
+        assert_eq!(cases(&core, "kapel")?, [open]);
+        assert!(cases(&core, "other")?.is_empty());
+        for cause in [seq + 1, seq] {
+            let mut event = draft_in(
+                "kapel",
+                "center_decision",
+                Role::Program,
+                Some("view:view-2"),
+                json!({}),
+            );
+            event.cause = Some(cause);
+            core.record(event)?;
+            assert_eq!(cases(&core, "kapel")?.len(), usize::from(cause != seq));
         }
         Ok(())
     }
