@@ -474,6 +474,14 @@ impl Pending {
                     gatetests::finished(core, ctx, unit, &self.commit, &run.gate);
                     crate::wire_toolmiss::record_unit_missing_tools(core, ctx.project, unit, &run.missing_tools);
                     note_missed_steps(core, ctx.project, &run.missing_tools, &run.gate);
+                    // The local run journals its own reasons; a device run has none on the way.
+                    for missed in run.unstarted.iter().filter(|_| self.device != LOCAL_DEVICE) {
+                        let output = format!("no result: {}", missed.text);
+                        let data = serde_json::json!({"step": missed.step, "exit": null, "output": output});
+                        let mut event = program_event(ctx, "gate_step_output", unit, data);
+                        event.commit = Some(self.commit.clone());
+                        record(core, event);
+                    }
                     withdraw_found_tools(core, ctx.project, &run.gate);
                     if is_busy(&run) {
                         self.slot_busy(core, ctx, unit);
@@ -1289,6 +1297,100 @@ mod tests {
                 ("unit_gate_ran", device),
             ];
             assert_eq!(named, want);
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_reason_of_a_device_step_with_no_result_is_journaled_once() -> R {
+        use crate::mutantlist::ListAsk;
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        use kapel_runs::local::Unstarted;
+        for (label, device) in [("device", true), ("local", false)] {
+            let (mut temp, fixture) = (Temp::new(label)?, Fixture::new(&format!("reviews-{label}"), LOCAL_SH));
+            let (commit, repo) = (fixture.commit(), fixture.0.join("repo"));
+            temp.write(
+                "result_handed_in",
+                "executor",
+                json!({"unit": "U-1", "commit": commit, "session": "1"}),
+            )?;
+            temp.write(
+                "session_created",
+                "reviewer",
+                json!({"number": "2", "role": "reviewer"}),
+            )?;
+            let ctx = ReviewCtx { repo: &repo, ..ctx() };
+            let mut reviews = Reviews::default();
+            if device {
+                reviews.set_fleet([("dev-a".to_owned(), Arc::new(fixture.remote()))].into());
+                reviews.set_mutants(Some(MutantAsk {
+                    list: ListAsk {
+                        project: "p".into(),
+                        limiter: Default::default(),
+                        timeout: 30,
+                    },
+                    repo: PathBuf::new(),
+                    folder: temp.0.join("mutants"),
+                    base: String::new(),
+                    commit: String::new(),
+                    commands: kapel_project::fastchecks::Mutants {
+                        coverage: "c".into(),
+                        candidates: "d".into(),
+                        run: "r".into(),
+                        timeout: 30,
+                    },
+                    store: PathBuf::new(),
+                    pick: Default::default(),
+                }));
+            }
+            reviews.handed_in("U-1", &commit, &commit);
+            reviews.answer(&mut temp.1, &ctx, "U-1", "2", Some("VERDICT: pass\nfine"));
+            let steps = |_, _: &str, _| {
+                let step = Step {
+                    name: "test".into(),
+                    run: "true".into(),
+                    heavy: false,
+                    timeout_secs: 60,
+                };
+                vec![(step, false)]
+            };
+            let mut spawned = 0;
+            let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>, _| {
+                spawned += 1;
+                let mut run = green_run();
+                if device {
+                    run.gate.steps[0].exit = None;
+                } else {
+                    let (step, text) = ("mutants".to_owned(), "the limiter is gone".to_owned());
+                    run.unstarted.push(Unstarted { step, text });
+                }
+                std::thread::spawn(move || run)
+            };
+            let mut signals = Vec::new();
+            while signals.is_empty() {
+                signals = reviews.advance_reusing(&mut temp.1, &ctx, &|_, _| Vec::new(), &steps, &mut spawn);
+                std::thread::yield_now();
+            }
+            let events = temp.1.events_after(0).iter().map(Recorded::event);
+            let told: Vec<_> = events.filter(|e| e.kind == "gate_step_output").collect();
+            let told: Vec<_> = told.iter().map(|e| (e.commit.as_deref(), e.data.as_ref())).collect();
+            if device {
+                let [(commit_of, Some(data))] = told.as_slice() else {
+                    return Err(format!("{told:?}").into());
+                };
+                assert_eq!(
+                    (*commit_of, &data["step"], &data["exit"]),
+                    (Some(commit.as_str()), &json!("mutants"), &Value::Null)
+                );
+                assert!(
+                    data["output"]
+                        .as_str()
+                        .is_some_and(|text| text.starts_with("no result: "))
+                );
+            } else {
+                assert!(told.is_empty());
+            }
         }
         Ok(())
     }
