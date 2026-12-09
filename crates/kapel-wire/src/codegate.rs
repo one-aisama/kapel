@@ -19,7 +19,7 @@ use kapel_journal::Recorded;
 use kapel_model::{Role, RunOutcome};
 use kapel_project::localproject::DeclaredSign;
 use kapel_project::systemuse::system_of_unit;
-use kapel_reqs::tracegate::lacking;
+use kapel_reqs::tracegate::{checked, lacking};
 use serde::Deserialize;
 use serde::de::Error as _;
 use serde_json::json;
@@ -216,7 +216,7 @@ pub fn touches_code(diff: &[FileDiff], languages: &[LanguageSigns], marks: &[Tes
     })
 }
 
-/// The finding of every parent requirement that no added text of any mark's files names (R-149).
+/// The finding of every test-checked parent when no added text of any mark's files names one of them (R-149).
 pub fn trace_findings(marks: &[TestMarkSpec], document: &str, parents: &[String], diff: &[FileDiff]) -> Vec<String> {
     let numbers: Vec<u32> = parents
         .iter()
@@ -235,10 +235,16 @@ pub fn trace_findings(marks: &[TestMarkSpec], document: &str, parents: &[String]
         lacking(document, &numbers, &files.collect::<Vec<_>>(), &mark.marker)
     };
     let per_mark: Vec<Vec<u32>> = marks.iter().map(lacking).collect();
-    let all = numbers
+    let all: Vec<&u32> = numbers
         .iter()
-        .filter(|n| per_mark.iter().all(|found| found.contains(n)));
-    all.map(|n| format!("finding: requirements | R-{n:03} has no test naming it in this unit"))
+        .filter(|n| per_mark.iter().all(|found| found.contains(n)))
+        .collect();
+    // A unit is asked for at least one test-checked parent: one named parent settles it.
+    if all.len() < checked(document, &numbers).len() {
+        return Vec::new();
+    }
+    all.into_iter()
+        .map(|n| format!("finding: requirements | R-{n:03} has no test naming it in this unit"))
         .collect()
 }
 
@@ -358,6 +364,33 @@ mod tests {
             old: files(old),
             new: files(new),
         })
+    }
+
+    fn trace(parents: &[&str], added: &str) -> Vec<String> {
+        let document = "### R-001 A\n- What: a\n- Check: test: a\n- Source: n\n- Origin: derived\n\n\
+                        ### R-002 B\n- What: b\n- Check: test: b\n- Source: n\n- Origin: derived\n";
+        let mark = TestMarkSpec {
+            language: "rust".into(),
+            extensions: vec!["rs".into()],
+            marker: "covers:".into(),
+        };
+        let line = kapel_code::diff::Line {
+            number: 1,
+            text: added.into(),
+        };
+        let file = FileDiff {
+            new_path: Some("a.rs".into()),
+            added: vec![line],
+            ..FileDiff::default()
+        };
+        let parents: Vec<String> = parents.iter().map(|p| (*p).to_owned()).collect();
+        trace_findings(&[mark], document, &parents, &[file])
+    }
+
+    #[test]
+    fn one_named_test_checked_parent_of_two_passes_and_none_reds_both() {
+        assert!(trace(&["R-001", "R-002"], "// covers: R-002").is_empty());
+        assert_eq!(trace(&["R-001", "R-002"], "fn a() {}").len(), 2);
     }
 
     fn exits(steps: &[StepResult]) -> Vec<(&str, Option<i32>)> {

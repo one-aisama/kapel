@@ -276,8 +276,6 @@ impl LocalFeed {
                         self.note(core, kind, unit, data);
                         signals.push(Signal::NoHandIn { unit: unit.clone() });
                     } else {
-                        let item = parts.plan.units.iter().find(|u| u.id == *unit).map(|u| &u.item);
-                        let item = parts.plan.items.iter().find(|i| Some(&i.id) == item);
                         let input = GateInput {
                             project: &parts.project.name,
                             unit,
@@ -285,7 +283,7 @@ impl LocalFeed {
                             base: &base,
                             commit: &commit,
                             env_version: &parts.project.env_version,
-                            parents: item.map_or(&[], |i| i.parent.as_slice()),
+                            parents: kapel_plan::asked_requirements(&parts.plan, unit),
                         };
                         let (limits, open) = (&parts.plan.settings, turn.closed.is_none());
                         match self
