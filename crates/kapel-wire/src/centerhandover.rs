@@ -5,7 +5,7 @@ use crate::session::{record_created, registry_of};
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Recorded, Who};
 use kapel_model::Role;
-use kapel_sessions::{Registry, SessionRecord, SessionState, created_event};
+use kapel_sessions::{Registry, SessionRecord, created_event};
 
 /// The event that links a finished central session to the one that continues it.
 pub const HANDOVER: &str = "center_handover";
@@ -61,8 +61,17 @@ pub fn another_open(events: &[Recorded], project: &str, previous: Option<&str>) 
     let registry = Registry::from_events(events);
     let mut centers = registry.by_project_role(project, Role::Center);
     centers.retain(|e| is_center(&e.record));
+    let dropped_unstarted = |number: &str| {
+        events
+            .iter()
+            .map(Recorded::event)
+            .any(|e| e.kind == "session_dropped" && e.who.session.as_deref() == Some(number))
+    };
     let other = centers.iter().find(|e| {
-        let open = e.state.is_none_or(|s: SessionState| !s.is_terminal());
+        let open = match e.state {
+            None => !dropped_unstarted(&e.record.number),
+            Some(s) => !s.is_terminal(),
+        };
         open && Some(e.record.number.as_str()) != previous && !is_placeholder(e, project)
     });
     other.map(|e| e.record.number.clone())
@@ -136,7 +145,7 @@ mod tests {
     use crate::session::record_created;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
-    use kapel_sessions::{Effort, Permissions, RoleVariant, SystemRef};
+    use kapel_sessions::{Effort, Permissions, RoleVariant, SessionState, SystemRef};
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -260,6 +269,31 @@ mod tests {
         assert_eq!(named(&core, None), Some("2".into()));
         assert_eq!(named(&core, Some("2")), None);
         assert_eq!(another_open(core.events_after(0), "q", None), None);
+        Ok(())
+    }
+
+    #[test]
+    fn unstarted_dropped_center_does_not_block() -> R {
+        let dir = TestDir::new("handover", "unstarted")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        record_created(&mut core, &center("1", "a"), "p")?;
+        assert_eq!(another_open(core.events_after(0), "p", None), Some("1".into()));
+        record_kind(&mut core, &center("1", "a"), "session_dropped")?;
+        record_created(&mut core, &center("2", "b"), "p")?;
+        let events = core.events_after(0);
+        assert_eq!(another_open(events, "p", Some("2")), None);
+        assert!(check_next(events, "p", &center("2", "b"), Some("2")).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn started_center_still_blocks() -> R {
+        let dir = TestDir::new("handover", "started")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        record_created(&mut core, &center("1", "a"), "p")?;
+        record_kind(&mut core, &center("1", "a"), "session_init")?;
+        let got = check_next(core.events_after(0), "p", &center("2", "b"), None);
+        assert!(matches!(got, Err(HandoverError::AnotherOpen(n)) if n == "1"));
         Ok(())
     }
 
