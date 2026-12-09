@@ -27,7 +27,10 @@ const PREAMBLE: &str = "You are the center of this project's build; one unit wai
 You only read and decide, the program carries the decision out.
 Decide one of:
 - rework: the executor works again with your note.
-- cut: split the unit into 2 or more smaller parts; the old unit is dropped.
+- cut: split the unit into 2 or more smaller parts; the old unit is dropped. \
+The dropped unit's commits are not kept; each part starts from the tip of main after the parts before it, \
+so the what of each part states everything it builds, never a change to the dropped unit's code; \
+an executor always starts from its own base, never another unit's branch.
 - wait: the unit waits for other units of the plan, where a rework is accepted.
 - withdraw: the unit is not needed; for an item that carries the owner's view only after the owner's word.
 - duplicate: the item of this unit duplicates another item of the plan; the unit is dropped.
@@ -416,6 +419,23 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
         assert!(text.contains(&want), "{text}");
         assert!(text.contains(NO_SHELL), "{text}");
         assert_eq!(programs_note(""), "");
+        Ok(())
+    }
+
+    #[test]
+    fn the_cut_line_says_the_parts_start_from_main_without_the_dropped_commits() -> Result<(), String> {
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 1,
+        };
+        let text = case_prompt(&[], "mine", &plan, &case, &[], "/code");
+        assert!(
+            text.contains("The dropped unit's commits are not kept; each part starts from the tip of main"),
+            "{text}"
+        );
+        assert!(text.contains("never another unit's branch"), "{text}");
         Ok(())
     }
 
