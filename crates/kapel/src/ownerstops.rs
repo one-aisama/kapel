@@ -113,31 +113,50 @@ mod tests {
     }
 
     #[test]
-    fn handles_handed_on_are_taken_by_the_feed_and_a_finished_one_gives_its_end() {
-        let stops = OwnerStops::default();
-        stops.clone().hand_installs(vec![std::thread::spawn(|| {
+    fn handles_handed_on_are_taken_by_the_feed_and_a_finished_one_gives_its_end()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kapel-ownerstops-ended-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: dir.clone(),
+            units: dir.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        feed.stops().hand_installs(vec![std::thread::spawn(|| {
             Box::new(|core: &mut Core| {
                 drop(core.record(crate::recover::program_event("demo", "tool_install_ended", None)));
             }) as Ended
         })]);
-        let dir = std::env::temp_dir().join(format!("kapel-ownerstops-ended-{}", std::process::id()));
-        assert!(std::fs::create_dir_all(&dir).is_ok());
-        let Ok(mut core) = Core::open(&dir.join("journal.jsonl")) else {
-            return;
-        };
-        let deadline = Instant::now() + Duration::from_secs(10);
         let ended = |core: &Core| {
             core.events_after(0)
                 .iter()
                 .any(|e| e.event().kind == "tool_install_ended")
         };
+        let deadline = Instant::now() + Duration::from_secs(10);
         while !ended(&core) && Instant::now() < deadline {
-            stops.reap_installs(&mut core);
-            std::thread::yield_now();
+            feed.signals(&mut core);
+            std::thread::sleep(Duration::from_millis(10));
         }
         assert!(ended(&core));
-        assert!(stops.take_installs().is_empty());
-        drop(std::fs::remove_dir_all(&dir));
+        assert!(feed.stops().take_installs().is_empty());
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
     }
 
     #[test]
