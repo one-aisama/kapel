@@ -183,6 +183,7 @@ fn requirements_line(plan: &PlanFile, unit: &Unit, marks: &[TestMarkSpec]) -> St
         !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
     };
     let ids: Vec<&str> = asked_requirements(plan, &unit.id)
+        .ids
         .iter()
         .filter(is_requirement)
         .map(String::as_str)

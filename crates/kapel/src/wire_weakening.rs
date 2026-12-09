@@ -383,6 +383,7 @@ mod tests {
             commit: &commit,
             env_version: "e",
             parents: &[],
+            own: false,
         };
         let tip = Fingerprint::of(&commit, "e");
         let facts = ReviewerFacts {

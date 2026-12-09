@@ -11,7 +11,7 @@ mod validate;
 mod wave;
 mod withdraw;
 pub use affects::affects;
-pub use asked::asked_requirements;
+pub use asked::{Asked, asked_requirements};
 pub use cutcheck::{CutRefusal, check_cut};
 pub use giveout::{Condition, GiveOutFacts, Refusal, RefusalKind, give_out_check, give_out_check_with_usage};
 pub use moves::{DoneMissing, MoveError, MoveProof, check_move};

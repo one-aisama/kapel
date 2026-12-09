@@ -216,8 +216,15 @@ pub fn touches_code(diff: &[FileDiff], languages: &[LanguageSigns], marks: &[Tes
     })
 }
 
-/// The finding of every test-checked parent when no added text of any mark's files names one of them (R-149).
-pub fn trace_findings(marks: &[TestMarkSpec], document: &str, parents: &[String], diff: &[FileDiff]) -> Vec<String> {
+/// The finding of every test-checked requirement no added text of any mark's files names; for parents (not `own`)
+/// only when none of them is named (R-149).
+pub fn trace_findings(
+    marks: &[TestMarkSpec],
+    document: &str,
+    parents: &[String],
+    own: bool,
+    diff: &[FileDiff],
+) -> Vec<String> {
     let numbers: Vec<u32> = parents
         .iter()
         .filter_map(|p| p.strip_prefix("R-")?.parse().ok())
@@ -239,8 +246,8 @@ pub fn trace_findings(marks: &[TestMarkSpec], document: &str, parents: &[String]
         .iter()
         .filter(|n| per_mark.iter().all(|found| found.contains(n)))
         .collect();
-    // A unit is asked for at least one test-checked parent: one named parent settles it.
-    if all.len() < checked(document, &numbers).len() {
+    // A unit without a list of its own is asked for at least one test-checked parent: one named parent settles it.
+    if !own && all.len() < checked(document, &numbers).len() {
         return Vec::new();
     }
     all.into_iter()
@@ -366,7 +373,7 @@ mod tests {
         })
     }
 
-    fn trace(parents: &[&str], added: &str) -> Vec<String> {
+    fn trace(parents: &[&str], own: bool, added: &str) -> Vec<String> {
         let document = "### R-001 A\n- What: a\n- Check: test: a\n- Source: n\n- Origin: derived\n\n\
                         ### R-002 B\n- What: b\n- Check: test: b\n- Source: n\n- Origin: derived\n";
         let mark = TestMarkSpec {
@@ -384,13 +391,23 @@ mod tests {
             ..FileDiff::default()
         };
         let parents: Vec<String> = parents.iter().map(|p| (*p).to_owned()).collect();
-        trace_findings(&[mark], document, &parents, &[file])
+        trace_findings(&[mark], document, &parents, own, &[file])
     }
 
     #[test]
     fn one_named_test_checked_parent_of_two_passes_and_none_reds_both() {
-        assert!(trace(&["R-001", "R-002"], "// covers: R-002").is_empty());
-        assert_eq!(trace(&["R-001", "R-002"], "fn a() {}").len(), 2);
+        assert!(trace(&["R-001", "R-002"], false, "// covers: R-002").is_empty());
+        assert_eq!(trace(&["R-001", "R-002"], false, "fn a() {}").len(), 2);
+    }
+
+    #[test]
+    fn a_listed_requirement_left_unnamed_is_red_even_when_another_is_named() {
+        let found = trace(&["R-001", "R-002"], true, "// covers: R-002");
+        assert_eq!(
+            found,
+            ["finding: requirements | R-001 has no test naming it in this unit"]
+        );
+        assert!(trace(&["R-001", "R-002"], true, "// covers: R-001 R-002").is_empty());
     }
 
     fn exits(steps: &[StepResult]) -> Vec<(&str, Option<i32>)> {
