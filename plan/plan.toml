@@ -38388,3 +38388,25 @@ files = ["crates/kapel-wire/src/centerwait.rs"]
 size = 30
 check = "cargo test -p kapel-wire centerwait"
 what = """In the dependency loop of the center wait (centerwait.rs), a dependency whose status is Done or Merged is refused with: unit <dep> is done: its work is on main, so a wait changes nothing; cut the unit, withdraw it or ask. Failing test first: a stuck unit, then a wait on a Done unit gives Refused, nothing is recorded and the status stays Stuck. Evidence: live four wasted rounds of a stuck unit waiting on a done unit (requirements decisions, Planning pass 21, point 1)."""
+
+# ---------- units added by a sub-center for item P-020: Planning pass 21 (2)(3): an unchanged no-result commit is not reworked; the center sees it and the dependencies
+
+[[unit]]
+id = "U-3475"
+item = "P-020"
+title = "A rework of an unchanged commit that gave no result twice is refused"
+deps = []
+files = ["crates/kapel-wire/src/centerapply.rs"]
+size = 50
+check = "cargo test -p kapel-wire centerapply"
+what = """In centerapply.rs, apply_rework on a RunFailed case is refused when the unit's last two gate results are no_result on the same commit. Reason: commit <c> gave no result twice with no change: <reasons>; a rework without a code change cannot help; cut, wait, withdraw, or ask when the cause is outside the code. Reasons come from the gate result events (failed steps, no_result_steps). Expose a small pub helper in this file that returns the unchanged no-result commit and its reasons for a unit (or None), so the case facts can reuse it. Failing tests first: two no_result gate results on one commit then rework is Refused with nothing recorded; two on different commits, or a red one between them, is allowed. Evidence: requirements decisions, Planning pass 21, point 2."""
+
+[[unit]]
+id = "U-3476"
+item = "P-020"
+title = "The center sees an unchanged no-result commit and the unit's dependencies"
+deps = ["U-3475"]
+files = ["crates/kapel-wire/src/centerfacts.rs"]
+size = 60
+check = "cargo test -p kapel-wire centerfacts"
+what = """In centerfacts.rs: (a) a RunFailed fact naming the unchanged no-result commit and its reasons, using the helper from the previous unit; (b) one line per dependency of the unit (from the plan) with its status, so the center sees a done dependency; (c) the preamble lets the answer ask name a gate that cannot run for a cause outside the code. Failing tests first for each of the three. If this passes about 100 lines, cut it. Evidence: requirements decisions, Planning pass 21, points 2 and 3."""
