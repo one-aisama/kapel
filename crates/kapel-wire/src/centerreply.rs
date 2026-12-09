@@ -301,7 +301,7 @@ fn apply_view_correction(
             case,
             &item,
             units,
-            json!({"outcome": "compose"}),
+            json!({"outcome": "compose", "item": item}),
         )
     })
 }
@@ -797,6 +797,15 @@ mod tests {
             "{:?}",
             view.rejects
         );
+        let unit = view
+            .plan
+            .units
+            .iter()
+            .find(|u| u.id == "fix-view-1-1")
+            .ok_or("no unit")?;
+        assert_eq!(unit.item, "fix-view-1");
+        assert!(view.plan.items.iter().any(|i| i.id == "fix-view-1"));
+        assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
         Ok(())
     }
 
