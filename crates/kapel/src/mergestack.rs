@@ -464,8 +464,8 @@ mod tests {
             roles.executor = { model = "model-a", effort = "medium" }
             roles.reviewer = { model = "model-b", effort = "high" }
         "#;
-        let plan = "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"\n\
-            [[unit]]\nid = \"U-2\"\nitem = \"P-2\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
+        let plan =
+            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
         let parts = FeedParts {
             repo: temp.0.join("repo"),
             units: temp.0.join("units"),
@@ -796,8 +796,8 @@ mod tests {
             gate = [{ name = \"a\", run = \"true\", timeout = 60 }]\n\
             roles.executor = { model = \"model-a\", effort = \"medium\" }\n\
             roles.reviewer = { model = \"model-b\", effort = \"high\" }\n";
-        let plan =
-            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
+        let plan = "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"\n\
+            [[unit]]\nid = \"U-2\"\nitem = \"P-2\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
         let parts = FeedParts {
             repo: temp.0.join("repo"),
             units: temp.0.join("units"),
@@ -845,6 +845,10 @@ mod tests {
         }
         assert!(matches!(signals[..], [Signal::Merged { .. }]));
         assert_eq!(stack.device_dirty, Some(vec!["shared".to_owned()]));
+        write(
+            &mut core,
+            program_event(&parts, STATUS_KIND, "U-1", json!({"status": UnitStatus::Merged})),
+        );
         temp.git(&["checkout", "-q", "-b", "unit/U-2"])?;
         std::fs::write(temp.0.join("repo/two.rs"), "two")?;
         temp.git(&["add", "two.rs"])?;
@@ -869,7 +873,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(stack.device_dirty.is_none() && temp.0.join("dev/unit.rs").exists());
-        assert!(!stack.running.is_empty() || temp.git(&["branch", "--merged", "main"])?.contains("unit/U-2"));
+        assert!(
+            stack.running.iter().any(|run| run.unit == "U-2")
+                || temp.git(&["branch", "--merged", "main"])?.contains("unit/U-2")
+        );
         Ok(())
     }
 
