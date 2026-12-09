@@ -38035,3 +38035,45 @@ files = ["crates/kapel-wire/src/guardcrash.rs", "crates/kapel-wire/src/planintak
 size = 60
 check = "cargo test -p kapel-wire -- guardcrash planintake"
 what = """R-096, R-032, decisions pass 15 (1). In guardcrash.rs open_fix_item the item's parent becomes kapel:R-096; in planintake.rs known_parents add kapel:R-096 to the fixed list beside kapel:R-090 and the others; update the test a_check_killed_by_a_signal_blocks_the_unit_and_returns_the_package in crates/kapel/tests/guard_crash.rs to expect ["kapel:R-096"]. Tests: a crashed guard check records GUARD-n with parent kapel:R-096 and the plan view keeps it (not rejected); no item carries the plain R-096. Draft: the dropped unit's code is on branch unit/U-3421 (`git show unit/U-3421:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-076: Planning pass 18: a refused re-baseline review reaches the center and is retried only on a real change (R-028, R-046)
+
+[[unit]]
+id = "U-3443"
+item = "P-076"
+title = "A refused re-baseline review is a center case kind"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 60
+check = "cargo test -p kapel-wire centercase"
+what = """In crates/kapel-wire/src/centercase.rs add CaseKind::RebaselineRefused (name "rebaseline_refused"). open_cases gives one case per journal event of kind "rebaseline_refused" of the project, with the unit field "rebaseline:<requirements_sha256 of the event data>" and seq of the event; it is handled by center_decision or center_gave_up like the declined-version case. Test first: an event rebaseline_refused with data {requirements_sha256, review} gives one open case of that kind; a center_decision on it closes it."""
+
+[[unit]]
+id = "U-3444"
+item = "P-076"
+title = "The center sees and answers a refused re-baseline case"
+deps = ["U-3443"]
+files = ["crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/centerreply.rs"]
+size = 70
+check = "cargo test -p kapel-wire center"
+what = """In crates/kapel-wire/src/centerfacts.rs add a part for CaseKind::RebaselineRefused that prints the review text of the event (data.review) and says: fix the requirements (the session or center that changed them), or DECISION: answer with the reason nothing is changed. In crates/kapel-wire/src/centerreply.rs accept Decision::Answer for this kind through apply_text_answer and refuse any other decision with a message naming the kind. Tests first: the facts text holds the review text; an answer closes the case; a compose is refused."""
+
+[[unit]]
+id = "U-3445"
+item = "P-076"
+title = "A refused re-baseline review is journaled and opens a center case"
+deps = ["U-3443"]
+files = ["crates/kapel/src/viewrebase.rs"]
+size = 70
+check = "cargo test -p kapel viewrebase"
+what = """In crates/kapel/src/viewrebase.rs, on Stop::Refused(text) record, through the core, an event of kind "rebaseline_refused" for the project with data {requirements_sha256: sha of the requirements file, review: text}, like stepkeeper record_failed_review does for base_review_failed; keep the eprintln. Test first (stand-in claude that refuses): after advance calls the journal holds one rebaseline_refused event and open_cases gives one RebaselineRefused case holding the text; a second advance with nothing changed adds no second record."""
+
+[[unit]]
+id = "U-3446"
+item = "P-076"
+title = "A re-baseline review is retried only when the requirements or the pending view change"
+deps = ["U-3445"]
+files = ["crates/kapel/src/viewrebase.rs"]
+size = 80
+check = "cargo test -p kapel viewrebase"
+what = """In crates/kapel/src/viewrebase.rs the retry key drops the global owner-word count: the key is (view id, requirements sha, word count) where the word count is the project's owner words (stepmail owner_words) only after the last finished review ended with Stop::Waiting (keep a flag set on Waiting, cleared on any other outcome), else 0. Tests first: after a refusal an owner word of another project does not start a new review; after a Waiting stop an owner word of the project does; a changed requirements file does after a refusal."""
