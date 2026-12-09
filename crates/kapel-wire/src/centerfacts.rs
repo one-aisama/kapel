@@ -39,7 +39,7 @@ set withdraw_item true to ask to withdraw the item of this unit.
 ";
 
 /// The kinds of events about a unit that the center reads.
-const KINDS: [&str; 22] = [
+const KINDS: [&str; 23] = [
     "executor_question",
     "executor_question_answered",
     "gate_result",
@@ -62,6 +62,7 @@ const KINDS: [&str; 22] = [
     "view_redirected",
     "gate_step_output",
     "unit_held",
+    "start_failed",
 ];
 /// The kinds journaled under a fixed project name: the project of such an event is not compared.
 const FIXED_PROJECT: [&str; 4] = [
@@ -719,6 +720,27 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
             .ok_or("no line")?;
         assert!(line.ends_with(r#"the last words","step":"clippy"}"#), "{line}");
         assert!((1900..=LINE_CHARS).contains(&line.chars().count()), "{line}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_start_of_the_unit_shows_its_reason_in_a_stuck_case() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "start-failed")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"reason": "no free slot"});
+        core.record(draft_in("mine", "start_failed", Role::Program, Some("U-1"), data))?;
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 1,
+        };
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        let (_, journal) = text.split_once("## What the journal says\n").ok_or("no section")?;
+        assert!(
+            journal.contains("start_failed {\"reason\":\"no free slot\"}\n"),
+            "{text}"
+        );
         Ok(())
     }
 
