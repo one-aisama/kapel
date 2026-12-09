@@ -128,7 +128,7 @@ fn record(core: &mut Core, id: &DeviceId, missing: &[&str]) -> Result<(), CoreEr
     let reasons: Vec<String> = missing.iter().map(|name| format!("{name}_missing")).collect();
     record_outcome(core, id, "device_rejected", json!({ "reason": reasons.join(",") }))?;
     let title = format!(
-        "Commands not found on this device: {}. Start Kapel again after they are installed or put on the PATH",
+        "The device failed to run: {}. Start Kapel again after they work or are put on the PATH",
         missing.join(", ")
     );
     match waiting {
@@ -200,7 +200,8 @@ mod tests {
         let items = waiting_from_events(core.events_after(0));
         let named: Vec<_> = items.iter().map(|i| (i.id.as_str(), i.kind.as_str())).collect();
         assert_eq!(named, [(ITEM, "device_needed")]);
-        assert!(items[0].title.contains("claude") && items[0].title.contains("PATH"));
+        assert!(items[0].title.contains("failed to run: claude") && !items[0].title.contains("not found"));
+        assert!(items[0].title.contains("PATH"));
         assert!(data_of(&core, "device_confirmed").is_empty() && data_of(&core, ADDED).is_empty());
         // A child sh writes the script, so this process never holds it open for writing.
         let write = r#"printf '#!/bin/sh\necho "2.1.0 (Claude Code)"\n' > "$1" && chmod +x "$1""#;
