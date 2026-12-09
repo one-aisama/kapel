@@ -38444,3 +38444,15 @@ files = ["crates/kapel/src/viewrebase.rs"]
 size = 80
 check = "cargo test -p kapel --lib viewrebase"
 what = """Live state (loglens view-1): the creation session edited four requirements whose Origin is owner's view, make_rebaseline returned Stop::Waiting([1, 2, 5, 12]) because no View word covers their new text, four view questions were raised and nobody answered them; the only trace was the inbox. In crates/kapel/src/viewrebase.rs, in the Stop::Waiting arm of advance, after raise_waiting, record one journal event of kind rebaseline_waiting (step_event of the project, program role) whose data hold the requirements sha256 and the waiting requirement numbers, and trace the same line with the helper trace from the previous unit; record it only once per (sha, waiting numbers): a second advance after the same Waiting stop adds no event. Test in the same file, shaped like the live state: a project whose requirements file holds owner's-view requirements with no View word, a pending view impact, advance until the review stops: exactly one rebaseline_waiting event with the waiting numbers exists, the questions exist, and after an owner word on one of them a new waiting stop records a new event with the remaining numbers. The test fails before the change."""
+
+# ---------- units added by a sub-center for item P-020: SC-195 part B: the program's own requirement text for a kapel:R-NNN parent
+
+[[unit]]
+id = "U-3480"
+item = "P-020"
+title = "The program's own requirement text by id, from its embedded requirements file"
+deps = []
+files = ["crates/kapel-reqs/src/own.rs", "crates/kapel-reqs/src/lib.rs"]
+size = 55
+check = "cargo test -p kapel-reqs own"
+what = """Plan items made by the program take parents of the form kapel:R-NNN (rule sorting, guards, scripts); their parent text for the reviewer start is the text of that requirement in the program's own requirements file. New module crates/kapel-reqs/src/own.rs (declare it in lib.rs, module list only): `pub fn own_requirement(id: &str) -> Option<String>` takes `kapel:R-NNN` (or bare `R-NNN`) and returns the full block text of that requirement, parsed with the existing doc parser from the requirements file embedded with include_str (the same file wording.rs already embeds in its test). Unknown or malformed ids give None. Tests in own.rs: kapel:R-114 gives a text that starts with the heading line of R-114 and holds its What line; the bare form gives the same; kapel:R-999999 and a blank id give None."""
