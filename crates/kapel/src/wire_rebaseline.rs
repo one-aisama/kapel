@@ -46,7 +46,9 @@ pub(crate) fn raise_waiting(core: &mut Core, project: &str, requirements: &str, 
             continue;
         }
         let id = format!("step/{project}/{}", events.last().map_or(0, |r| r.event().seq) + 1);
-        let title = format!("R-{number:03} {name}: is this how you see it?");
+        let what = block.what.as_deref().unwrap_or_default();
+        let check = block.check.as_deref().unwrap_or_default();
+        let title = format!("R-{number:03} {name}: is this how you see it?\n{what}\n{check}");
         let options = vec!["Yes".into(), "No".into()];
         let item =
             InboxItem::question(&id, project, &title, &target, options, 0, None).map_err(|e| format!("{e:?}"))?;
@@ -421,7 +423,10 @@ pub(crate) mod tests {
         }
         let items = waiting_from_events(core.events_after(0));
         assert_eq!(items.len(), 1);
-        let id = items.first().ok_or("item")?.id.clone();
+        let item = items.first().ok_or("item")?;
+        let want = "R-001 Add: is this how you see it?\na task is added\ntest: add one";
+        assert_eq!(item.title, want);
+        let id = item.id.clone();
         let reply = Reply::Yes { text: "yes".into() };
         answer(&mut core, &mut NoLive, &format!("inbox/{id}"), &reply, 1).map_err(|e| format!("{e:?}"))?;
         assert!(record_rebaseline(&dir.0, &mut core, who(), "more", "needed", &pass).is_ok());
