@@ -419,6 +419,27 @@ mod tests {
         assert_eq!(*sent.borrow(), [expected]);
     }
 
+    #[test]
+    fn building_without_safety_nets_sends_the_typed_reason() {
+        let options = ["read the history again", "build without safety nets"];
+        let item = item("inbox/hot-spots-p-1", NotificationKind::Question, None, &options);
+        let (source, sent) = live(Ok(Page::Notifications(vec![item])), Ok(Done { seq: None }));
+        let mut app = App::new(Box::new(source));
+        ctrl(&mut app, 'w');
+        typed(&mut app, "2");
+        typed(&mut app, "no history here");
+        press(&mut app, &[KeyCode::Enter]);
+        let reply = Reply::Choice {
+            index: 1,
+            text: "no history here".to_owned(),
+        };
+        let expected = Action::Answer {
+            notification: "inbox/hot-spots-p-1".to_owned(),
+            reply,
+        };
+        assert_eq!(*sent.borrow(), [expected]);
+    }
+
     fn asks_then_sends(id: &str, kind: NotificationKind, options: &[&str], key: &str, reply: Reply) {
         let label = "notices.reason_entry_no";
         let (source, sent) = live(
