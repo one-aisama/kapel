@@ -8,6 +8,7 @@ use kapel_journal::{Event, KAPEL_WIDE, Recorded, Who};
 use kapel_model::Role;
 use kapel_system::authored::{Step, steps};
 use kapel_system::change::ChangeError;
+use kapel_system::edit::Edit;
 use kapel_system::guard::GuardError;
 use kapel_system::record::Author;
 use kapel_system::replayguard::{Breach, Rule};
@@ -91,13 +92,36 @@ impl From<LiveError> for NotApplied {
 /// Creates the written system, or rewrites the stored system `name` into it; a refusal records nothing.
 /// Returns the name of the system.
 pub fn apply_authored(core: &mut Core, number: &str, name: Option<&str>, text: &str) -> Result<String, NotApplied> {
-    apply(core, number, name, text, None)
+    apply(core, number, name, text, None, None)
 }
 
 /// `apply_authored` where a step that needs the owner's word cites the word of this journal reference;
 /// one word covers one step (R-021, R-088).
 pub fn apply_by_word(core: &mut Core, number: &str, name: &str, text: &str, word: &str) -> Result<String, NotApplied> {
-    apply(core, number, Some(name), text, Some(word))
+    apply(core, number, Some(name), text, Some(word), None)
+}
+
+/// `apply_by_word` limited to the steps of the rewrite that touch the element `element_id`; the word covers them.
+/// A rewrite with no step left for the element changes nothing and is Ok (already applied).
+pub fn apply_element_by_word(
+    core: &mut Core,
+    number: &str,
+    name: &str,
+    text: &str,
+    element_id: &str,
+    word: &str,
+) -> Result<String, NotApplied> {
+    apply(core, number, Some(name), text, Some(word), Some(element_id))
+}
+
+fn touches(step: &Step, id: &str) -> bool {
+    match step {
+        Step::Guard { id: of, .. } => of == id,
+        Step::AddGuard(element) => element.id == id,
+        Step::Edit(Edit::PutHook(hook)) => hook.part.id == id,
+        Step::Edit(Edit::RemoveHook { id: of }) => of == id,
+        Step::Edit(_) => false,
+    }
 }
 
 fn apply(
@@ -106,6 +130,7 @@ fn apply(
     name: Option<&str>,
     text: &str,
     word: Option<&str>,
+    only: Option<&str>,
 ) -> Result<String, NotApplied> {
     let written: System = serde_json::from_str(text).map_err(|e| format!("the text is not a system: {e}"))?;
     written.package.validate().map_err(|error| match error {
@@ -131,7 +156,13 @@ fn apply(
     };
     let store = systems_from_journal(core.events_after(0)).map_err(|e| e.to_string())?;
     let stored = store.get(name).ok_or_else(|| format!("there is no system {name}"))?;
-    let steps = steps(stored.system(), &written).map_err(|e| e.to_string())?;
+    let mut steps = steps(stored.system(), &written).map_err(|e| e.to_string())?;
+    if let Some(id) = only {
+        steps.retain(|step| touches(step, id));
+        if steps.is_empty() {
+            return Ok(name.to_string());
+        }
+    }
     if steps.is_empty() {
         return Err(format!("nothing changed in system {name}").into());
     }
@@ -328,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    fn one_word_does_not_cover_a_rewrite_that_switches_off_two_security_elements() -> R {
+    fn two_security_elements_are_switched_off_each_by_its_own_word() -> R {
         let dir = TestDir::new("systemauthored", "twochanges")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut both = file("web");
@@ -339,26 +370,38 @@ mod tests {
         let mut off = both.clone();
         off["package"]["elements"][0]["enabled"] = json!(false);
         off["package"]["elements"][1]["enabled"] = json!(false);
-        let word = OwnerWord {
-            kind: WordKind::SecurityBan,
-            text: "yes".into(),
-            subject: Subject {
-                project: "kapel".into(),
-                target: "web".into(),
-            },
-            at_ms: 7,
-            verdict: Some(Verdict::Yes),
-            reason: None,
-            plan_change: None,
+        let off = off.to_string();
+        let mut said = |at_ms: u64| -> Result<String, CoreError> {
+            let word = OwnerWord {
+                kind: WordKind::SecurityBan,
+                text: "yes".into(),
+                subject: Subject {
+                    project: "kapel".into(),
+                    target: "web".into(),
+                },
+                at_ms,
+                verdict: Some(Verdict::Yes),
+                reason: None,
+                plan_change: None,
+            };
+            Ok(format!("J-{}", core.record(word_event(&word))?.event().seq))
         };
-        let word = format!("J-{}", core.record(word_event(&word))?.event().seq);
+        let (first, other) = (said(7)?, said(8)?);
+        apply_element_by_word(&mut core, "system-2", "web", &off, "secrets", &first)?;
         let before = core.events_after(0).to_vec();
-        let refused = apply_by_word(&mut core, "system-2", "web", &off.to_string(), &word);
-        assert!(refused.is_err_and(|e| e.reason.contains("the cited word is already used")));
+        let again = apply_element_by_word(&mut core, "system-3", "web", &off, "more", &first);
+        assert!(again.is_err_and(|e| e.reason.contains("the cited word is already used")));
         assert_eq!(core.events_after(0), before);
+        apply_element_by_word(&mut core, "system-3", "web", &off, "more", &other)?;
         let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
         let web = store.get("web").ok_or("no web")?.system();
-        assert_eq!(serde_json::to_value(web)?, both);
+        assert_eq!(
+            serde_json::to_value(web)?["package"]["elements"],
+            serde_json::from_str::<Value>(&off)?["package"]["elements"]
+        );
+        let before = core.events_after(0).to_vec();
+        apply_element_by_word(&mut core, "system-4", "web", &off, "more", &other)?;
+        assert_eq!(core.events_after(0), before);
         Ok(())
     }
 
