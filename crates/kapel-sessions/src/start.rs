@@ -13,7 +13,7 @@ use kapel_env::codeprompt::prompt_section_for;
 use kapel_env::coderules::CodeRules;
 use kapel_env::datadecl::TestMarkSpec;
 use kapel_model::{Role, UnitStatus};
-use kapel_plan::{PlanFile, Unit};
+use kapel_plan::{PlanFile, Unit, asked_requirements};
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -182,10 +182,9 @@ fn requirements_line(plan: &PlanFile, unit: &Unit, marks: &[TestMarkSpec]) -> St
         let number = id.strip_prefix("R-").unwrap_or("");
         !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
     };
-    let item = plan.items.iter().find(|item| item.id == unit.item);
-    let ids: Vec<&str> = item
-        .into_iter()
-        .flat_map(|item| item.parent.iter().filter(is_requirement))
+    let ids: Vec<&str> = asked_requirements(plan, &unit.id)
+        .iter()
+        .filter(is_requirement)
         .map(String::as_str)
         .collect();
     if ids.is_empty() {
@@ -194,9 +193,10 @@ fn requirements_line(plan: &PlanFile, unit: &Unit, marks: &[TestMarkSpec]) -> St
     let ids = ids.join(", ");
     let forms = mark_forms(unit, marks, &ids);
     format!(
-        "\nRequirements: {ids} (docs of the project). For each of them whose Check is a test, the commit of this \
-unit must add, in a test file, a comment line of exactly this form next to the test the unit adds or changes: \
-{forms}. \
+        "\nRequirements: {ids} (docs of the project). The unit's tests must name at least one of them whose \
+Check is a test, and name every one of them that the unit's tests check (those your tests check): the commit of \
+this unit must add, in a test file, a comment line of exactly this form next to the test the unit adds or changes, \
+with the ids of those your tests check: {forms}. \
 A mark that is already in the file does not count, so add the line again."
     )
 }
@@ -378,9 +378,10 @@ end the turn with a final text whose first line is UNCLEAR: followed by the ques
         let plan = parse_plan(&format!("{PLAN}{item}")).expect("plan");
         let statuses = HashMap::from([("U-001".to_string(), UnitStatus::Running)]);
         let got = start_executor(request(), "p", "U-001", &plan, &statuses, &rules(&[]), None).expect("started");
-        let line = "Requirements: R-001, R-002 (docs of the project). For each of them whose Check is a test, the \
-commit of this unit must add, in a test file, a comment line of exactly this form next to the test the unit adds or \
-changes: `# covers: R-001, R-002` in Python, `// covers: R-001, R-002` in Rust and TypeScript. A mark that is \
+        let line = "Requirements: R-001, R-002 (docs of the project). The unit's tests must name at least one of them \
+whose Check is a test, and name every one of them that the unit's tests check (those your tests check): the commit \
+of this unit must add, in a test file, a comment line of exactly this form next to the test the unit adds or changes, \
+with the ids of those your tests check: `# covers: R-001, R-002` in Python, `// covers: R-001, R-002` in Rust and TypeScript. A mark that is \
 already in the file does not count, so add the line again.";
         let want = TASK.replace("Check: run it", &format!("Check: run it\n{line}"));
         assert_eq!(got.prompt, want);
@@ -405,7 +406,8 @@ already in the file does not count, so add the line again.";
             got.expect("started").prompt
         };
         let prompt = named(&[rust, go.clone()]);
-        assert!(prompt.contains("changes: `checks: R-001` in rust (after its comment sign). A mark"));
+        assert!(prompt.contains("check: `checks: R-001` in rust (after its comment sign). A mark"));
+        assert!(prompt.contains("those your tests check") && !prompt.contains("For each of them"));
         assert!(!prompt.contains("covers:") && !prompt.contains("proves:"));
         assert!(named(&[go]).contains("`proves: R-001` in go"));
     }
