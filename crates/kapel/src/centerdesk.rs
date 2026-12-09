@@ -221,9 +221,11 @@ impl CenterDesk {
             .or(review.map(Subject::Wave))
             .or(report.map(Subject::Report))
         {
-            self.call(core, &events.to_vec(), subject, next);
+            let events = events.to_vec();
+            self.call(core, &events, subject, next);
         } else if let Some(request) = viewdesk::oldest(events, &project) {
-            self.retell(core, &events.to_vec(), request, next);
+            let events = events.to_vec();
+            self.retell(core, &events, request, next);
         }
     }
 
