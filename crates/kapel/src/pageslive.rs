@@ -21,12 +21,14 @@ use crate::pagessshfolders;
 use crate::projectfiles::{load_project, load_project_or, read_local};
 use crate::runmirror::RunMirror;
 use crate::systemsession::launch_system_session;
+use crate::toolrun::{Ended, run_install};
 use crate::windowdevice::WindowDevices;
 use crate::wire_rules::load_rules;
 use crate::wire_versions::answer_version;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_device::{DeviceCard, Os, SshDevice};
+use kapel_env::toolneed::install_command;
 use kapel_journal::{Event, Recorded};
 use kapel_link::{
     Ask, Conversation, DeviceCheck, DeviceDraft, Document, Folders, Machine, NewProject, SessionDefaults,
@@ -44,6 +46,7 @@ use kapel_wire::planrebuild::from_journal;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 
 /// A device that is not an ssh device of the local config has a folder browser only if it is this one.
 fn this_device(device: &str) -> Result<(), Refusal> {
@@ -156,6 +159,8 @@ pub struct HostLive {
     pub window: Option<WindowDevices>,
     /// The run limiter of the local config, read at start; the release checks of a version answer go through it.
     limiter: Limiter,
+    /// The installs started by tool answers; each gives the write of its end back to the core.
+    installs: Vec<JoinHandle<Ended>>,
 }
 
 impl HostLive {
@@ -174,6 +179,7 @@ impl HostLive {
             local_check: None,
             window: None,
             limiter: Limiter::default(),
+            installs: Vec::new(),
         }
     }
 
@@ -181,6 +187,20 @@ impl HostLive {
     pub fn with_local_check(mut self, claude: String, config_text: String) -> HostLive {
         self.local_check = Some((claude, config_text));
         self
+    }
+
+    /// Journals the end of every install whose thread has finished; the others stay for a later call.
+    fn reap_installs(&mut self, core: &mut Core) {
+        let (done, running) = std::mem::take(&mut self.installs)
+            .into_iter()
+            .partition(|install| install.is_finished());
+        self.installs = running;
+        for install in done {
+            // A thread that panicked gives no end to journal.
+            if let Ok(ended) = install.join() {
+                ended(core);
+            }
+        }
     }
 
     /// Gives the run limiter the full runner is built with (R-152).
@@ -438,6 +458,7 @@ impl Live for HostLive {
     }
 
     fn recheck_local(&mut self, core: &mut Core) {
+        self.reap_installs(core);
         let Some((claude, config)) = &self.local_check else {
             return;
         };
@@ -784,12 +805,26 @@ impl Live for HostLive {
     }
 
     fn version_answered(&mut self, core: &mut Core, project: &str, version: &str) -> Result<(), Refusal> {
+        self.reap_installs(core);
         let Some(folder) = self.folder(project) else {
             return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
         };
         let files = load_project_or(folder, |name| from_journal(core.events_after(0), name));
         let files = files.map_err(Refusal::Refused)?;
         answer_version(core, &files.file, &files.repo, version, &self.limiter).map_err(Refusal::Refused)?;
+        Ok(())
+    }
+
+    fn tool_answered(&mut self, core: &mut Core, project: &str, tool: &str, install: bool) -> Result<(), Refusal> {
+        self.reap_installs(core);
+        if self.folder(project).is_none() {
+            return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
+        }
+        if let (true, Some(command)) = (install, install_command(tool)) {
+            // The install ends in its thread; a later hook journals its end.
+            self.installs
+                .push(run_install(core, project, tool, command, &self.limiter));
+        }
         Ok(())
     }
 
@@ -1215,6 +1250,43 @@ mod tests {
         let answered = live.version_answered(&mut core, "demo", &version.to_string());
         assert!(matches!(&answered, Err(Refusal::Refused(text)) if text.contains("The limiter is busy")));
         assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_tool_answer_installs_only_when_asked_to() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, repo) = sample("pagestool")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let harmless = Limiter {
+            prefix: vec!["true".to_owned()],
+            ..Limiter::default()
+        };
+        let mut live = HostLive::new(Arc::new(Host::new()?))
+            .with_project("demo".into(), repo)
+            .with_limiter(harmless);
+        let started = |core: &Core| {
+            let events = core.events_after(0);
+            events
+                .iter()
+                .filter(|r| r.event().kind == "tool_install_started")
+                .count()
+        };
+        assert_eq!(live.tool_answered(&mut core, "demo", "cargo-mutants", false), Ok(()));
+        assert_eq!(started(&core), 0);
+        assert_eq!(live.tool_answered(&mut core, "demo", "cargo-mutants", true), Ok(()));
+        assert_eq!(started(&core), 1);
+        let unserved = live.tool_answered(&mut core, "other", "cargo-mutants", true);
+        assert!(matches!(unserved, Err(Refusal::Unavailable(_))));
+        while !live.installs.iter().all(|install| install.is_finished()) {
+            std::thread::yield_now();
+        }
+        assert_eq!(live.tool_answered(&mut core, "demo", "cargo-mutants", false), Ok(()));
+        let ended = |core: &Core| {
+            let events = core.events_after(0);
+            events.iter().filter(|r| r.event().kind == "tool_install_ended").count()
+        };
+        assert_eq!(ended(&core), 1);
+        assert!(live.installs.is_empty());
         Ok(())
     }
 
