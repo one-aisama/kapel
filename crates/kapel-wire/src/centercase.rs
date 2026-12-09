@@ -555,6 +555,23 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
         })
     };
     let moved = latest(STATUS_KIND)?;
+    // A gate that waits for a missing tool waits for its owner item, not for the center (R-064).
+    let tool_waits = || {
+        let missed = events
+            .iter()
+            .rev()
+            .map(Recorded::event)
+            .find(|e| ours(e, "gate_tool_missing"));
+        let Some(missed) = missed.filter(|m| latest("gate_queued_again") < Some(m.seq)) else {
+            return false;
+        };
+        let tool = missed.data.as_ref().and_then(|d| d.get("tool")).and_then(Value::as_str);
+        let item = format!("tool/{project}/{}", tool.unwrap_or_default());
+        let settled = |e: &Event| {
+            matches!(e.kind.as_str(), "inbox_item_answered" | "inbox_item_withdrawn") && says(e, "item_id", &item)
+        };
+        tool.is_some() && last_seq(events, |e| e.seq > missed.seq && settled(e)).is_none()
+    };
     match status {
         UnitStatus::Stuck => case(CaseKind::Stuck, moved),
         // The repair of a rolled-back unit with a fix is the new unit, not a case (R-079).
@@ -565,7 +582,7 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
         {
             None
         }
-        UnitStatus::Running | UnitStatus::AtGate if open_run(events, project, unit).is_none() => {
+        UnitStatus::Running | UnitStatus::AtGate if open_run(events, project, unit).is_none() && !tool_waits() => {
             case(CaseKind::RunFailed, moved.max(latest(RUN_FINISHED)?))
         }
         UnitStatus::InMergeQueue => {
@@ -785,6 +802,31 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
         assert_eq!(cases(&core, "kapel")?, [format!("U-1 run_failed {gate}")]);
         record_run_started(&mut core, "kapel", RunId(3), "U-1", "d")?;
         assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_gate_waiting_for_a_missing_tool_opens_no_failed_run_case_until_the_answer() -> R {
+        let (_dir, mut core) = journal("tool")?;
+        moves(&mut core, "U-1", &[InList, Running])?;
+        record_run_started(&mut core, "kapel", RunId(1), "U-1", "d")?;
+        record_run_finished(&mut core, "kapel", RunId(1), "U-1", Some("d"), RunOutcome::NoResult)?;
+        let gate = moves(&mut core, "U-1", &[AtGate])?;
+        let miss = json!({"tool": "cargo-mutants"});
+        // A miss of another unit or project does not hide the case.
+        note(&mut core, "gate_tool_missing", "kapel", "U-2", miss.clone())?;
+        note(&mut core, "gate_tool_missing", "other", "U-1", miss.clone())?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 run_failed {gate}")]);
+        note(&mut core, "gate_tool_missing", "kapel", "U-1", miss)?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        let answer = json!({"item_id": "tool/kapel/cargo-mutants"});
+        note(&mut core, "inbox_item_answered", "kapel", "U-1", answer)?;
+        note(&mut core, "gate_queued_again", "kapel", "U-1", json!({}))?;
+        moves(&mut core, "U-1", &[Running])?;
+        record_run_started(&mut core, "kapel", RunId(2), "U-1", "d")?;
+        record_run_finished(&mut core, "kapel", RunId(2), "U-1", Some("d"), RunOutcome::NoResult)?;
+        let back = moves(&mut core, "U-1", &[AtGate])?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 run_failed {back}")]);
         Ok(())
     }
 
