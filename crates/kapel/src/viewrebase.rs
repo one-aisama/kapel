@@ -82,8 +82,36 @@ impl ViewRebase {
                 Ok(Err(Stop::Waiting(waiting))) => {
                     self.waited = true;
                     let events = core.events_after(0).to_vec();
-                    let raised = load_project_or(folder, |name| from_journal(&events, name))
-                        .and_then(|files| raise_waiting(core, project, &files.requirements, &waiting));
+                    let files = load_project_or(folder, |name| from_journal(&events, name));
+                    let raised = files.and_then(|files| {
+                        raise_waiting(core, project, &files.requirements, &waiting)?;
+                        let sha = format!("{:x}", Sha256::digest(&files.requirements));
+                        let data = json!({ "requirements_sha256": sha, "waiting": waiting });
+                        let known = core
+                            .events_after(0)
+                            .iter()
+                            .any(|r| r.event().kind == "rebaseline_waiting" && r.event().data.as_ref() == Some(&data));
+                        if known {
+                            return Ok(());
+                        }
+                        let numbers: Vec<_> = waiting.iter().map(|n| format!("R-{n:03}")).collect();
+                        self.trace(format!(
+                            "re-baseline waits for the owner's word on {}",
+                            numbers.join(", ")
+                        ));
+                        let who = Who {
+                            role: Role::Program,
+                            session: None,
+                            env: None,
+                            model: None,
+                        };
+                        let event = Event {
+                            kind: "rebaseline_waiting".into(),
+                            data: Some(data),
+                            ..step_event(project, Step::BaseVersion, who)
+                        };
+                        core.record(event).map(drop).map_err(|error| format!("{error:?}"))
+                    });
                     if let Err(error) = raised {
                         eprintln!("re-baseline waits, its questions failed: {error}");
                     }
@@ -501,6 +529,45 @@ mod tests {
         settle(&mut desk, &mut core, &dir, &env);
         let text = traced(&dir, &env, &mut core, &mut desk);
         assert_eq!(text, "re-baseline of view-1 waits: this review was already tried");
+        Ok(())
+    }
+
+    fn waiting_events(core: &Core) -> Vec<serde_json::Value> {
+        let kept = |r: &&kapel_journal::Recorded| r.event().kind == "rebaseline_waiting";
+        core.events_after(0)
+            .iter()
+            .filter(kept)
+            .filter_map(|r| r.event().data.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_waiting_stop_is_journaled_once_per_requirements_and_numbers() -> Outcome {
+        let dir = Dir::new("viewrebase-waiting-event")?;
+        let text = "### R-001 Add\n- What: a task is added\n- Check: test: add one\n- Source: notes\n- Origin: owner's view\n\n### R-002 Drop\n- What: a task is dropped\n- Check: test: drop one\n- Source: notes\n- Origin: owner's view\n";
+        std::fs::write(dir.0.join("requirements.md"), text)?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let env = Arc::new(stand_in(&dir.0, "pass")?);
+        let mut desk = ViewRebase::default();
+        impact(&mut core)?;
+        let asked = |core: &Core| {
+            let kept = |r: &&kapel_journal::Recorded| r.event().kind == "inbox_item_added";
+            core.events_after(0).iter().filter(kept).count()
+        };
+        let before = asked(&core);
+        settle(&mut desk, &mut core, &dir, &env);
+        settle(&mut desk, &mut core, &dir, &env);
+        let sha = format!("{:x}", Sha256::digest(text));
+        let first = json!({ "requirements_sha256": sha, "waiting": [1, 2] });
+        assert_eq!(waiting_events(&core), vec![first.clone()]);
+        assert_eq!(asked(&core) - before, 2);
+        let print = Sha256::digest("Add\na task is added\ntest: add one");
+        owner_word(&mut core, "demo", &format!("R-001@{print:x}"))?;
+        settle(&mut desk, &mut core, &dir, &env);
+        settle(&mut desk, &mut core, &dir, &env);
+        let second = json!({ "requirements_sha256": sha, "waiting": [2] });
+        assert_eq!(waiting_events(&core), vec![first, second]);
         Ok(())
     }
 }
