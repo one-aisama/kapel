@@ -38106,8 +38106,40 @@ what = """R-125, R-067. A unit gate may run on an ssh device and its missing too
 id = "U-3449"
 item = "P-109"
 title = "Install the tool runs on the device that missed it"
-deps = ["U-3448", "U-3439"]
+deps = ["U-3448", "U-3452"]
 files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/toolrun.rs"]
 size = 90
 check = "cargo test -p kapel -- toolrun"
 what = """R-125, R-067. After the unit that records the device of a miss and the unit that runs the install on answer: when the device of the tool's latest miss (the reader function of wire_toolmiss) is an ssh device, run the install command on that device through that device's limiter, the way device gate steps are run there (find how crates/kapel runs a gate step on an ssh device, for example remoterun.rs, and reuse it; never write a second ssh path). A miss on this machine keeps the local run. An unreachable device journals tool_install_ended with ok false and the reason, and the item stays answerable. First check whether the gate that is queued again always runs on this machine (crates/kapel/src/toolregate.rs opens its line on the local device); if it does, record that in the unit result and make no change. Tests, failing before: through the Live trait on a test host with a recorded ssh device, tool_answered runs the command through the device runner stand-in with that device (not locally); an unreachable device journals ended with ok false."""
+
+# ---------- cut of U-3439 by the center: over size: 186 added lines against the 170 limit (the install hook and the hand-on of finished installs to the feed are two things). U-3439 dropped; its draft is on unit/U-3439.
+
+[[unit]]
+id = "U-3450"
+item = "P-109"
+title = "The core runs the install when the owner answers Install the tool"
+deps = ["U-3436", "U-3437", "U-3438"]
+files = ["crates/kapel/src/pageslive.rs"]
+size = 60
+check = "cargo test -p kapel -- pageslive"
+what = """R-125. In crates/kapel/src/pageslive.rs implement Live::tool_answered: when install is true, take install_command (kapel-env toolneed) and call crate::toolrun::run_install with the host's limiter for the project, keep the returned handle in the host (installs) and return Ok at once; the end of a finished install is journaled where the host already reaps its handles (reap_installs, called from the owner hooks); when install is false nothing runs; a project not served here is refused with the plain text of the other hooks. Test, failing before: through the Live trait on a test host, tool_answered with install true for cargo-mutants journals tool_install_started and, after the install ended and a hook ran, tool_install_ended; with install false nothing is journaled. Take only the pageslive.rs part of the draft."""
+
+[[unit]]
+id = "U-3451"
+item = "P-109"
+title = "Finished installs are handed to the feed through the owner stops and journaled on its turn"
+deps = ["U-3450"]
+files = ["crates/kapel/src/ownerstops.rs", "crates/kapel/src/serving.rs", "crates/kapel/src/feed.rs"]
+size = 95
+check = "cargo test -p kapel -- ownerstops"
+what = """R-125, R-010. The end of an install is journaled only when an owner hook runs, so the gate of a unit stays blocked (toolregate::answered counts the install as running). Hand the host's running install handles on to a feed through the shared owner stops: OwnerStops::hand_installs in crates/kapel/src/ownerstops.rs, called from Serving::drain in crates/kapel/src/serving.rs; the feed (crates/kapel/src/feed.rs, signals) journals the ends of finished ones before queue_answered. Tests, failing before, in ownerstops.rs: handles handed on are taken by the feed and a finished one gives its tool_install_ended. Draft: the dropped unit's code is on branch unit/U-3439 (`git show unit/U-3439:<path>`); take only this part (not drive.rs)."""
+
+[[unit]]
+id = "U-3452"
+item = "P-109"
+title = "The share_stops path hands installs on too, and the whole path is tested"
+deps = ["U-3451"]
+files = ["crates/kapel/src/drive.rs"]
+size = 70
+check = "cargo test -p kapel -- drive"
+what = """R-125, R-010. Driver::hand_on_stops in crates/kapel/src/drive.rs calls the hand-on of running installs as Serving::drain does, so the path of share_stops also reaches the feed. Test, failing before (drive.rs, the production path): tool_answered with install true, then only drain, hand_on_stops and a feed turn run: tool_install_ended is journaled and the gate queued again without any further owner hook, for both the Serving path and the share_stops path. Draft: the dropped unit's code is on branch unit/U-3439 (`git show unit/U-3439:crates/kapel/src/drive.rs`); take only this part."""
