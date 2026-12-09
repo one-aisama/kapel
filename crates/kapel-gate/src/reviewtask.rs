@@ -68,6 +68,58 @@ pub fn rules_line(ids: &[&str]) -> String {
     )
 }
 
+/// A breach the owner accepted: the rule, the files it is accepted at, and who said so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Accepted {
+    pub rule: String,
+    pub files: Vec<String>,
+    pub word: String,
+}
+
+/// One line per accepted breach; an empty list gives an empty string.
+pub fn accepted_section(accepted: &[Accepted]) -> String {
+    accepted
+        .iter()
+        .map(|a| {
+            format!(
+                "Accepted by the owner ({}): {} at {} - not to be demanded\n",
+                a.word,
+                a.rule,
+                a.files.join(", ")
+            )
+        })
+        .collect()
+}
+
+/// Like `rules_line`, but a rule the owner accepted is written with the files it is not demanded at.
+pub fn rules_line_except(ids: &[&str], accepted: &[Accepted]) -> String {
+    if ids.is_empty() {
+        return String::new();
+    }
+    let written: Vec<String> = ids
+        .iter()
+        .map(|id| match accepted.iter().find(|a| a.rule == *id) {
+            Some(a) => format!("{id} (not at {})", a.files.join(", ")),
+            None => (*id).to_string(),
+        })
+        .collect();
+    format!(
+        "Rules that apply to this unit: {}; any other rule is not to be demanded.\n",
+        written.join(", ")
+    )
+}
+
+/// The titles of later units that depend on this one; no titles give an empty string.
+pub fn dependents_section(titles: &[&str]) -> String {
+    if titles.is_empty() {
+        return String::new();
+    }
+    format!(
+        "Later units that depend on this one (do not demand their work): {}\n",
+        titles.join("; ")
+    )
+}
+
 /// Text appended to a review task: the range under review and the answer format.
 pub fn answer_section(base: &str, commit: &str) -> String {
     format!(
@@ -183,6 +235,45 @@ mod tests {
             "Rules that apply to this unit: a, b; any other rule is not to be demanded.\n"
         );
         assert_eq!(rules_line(&[]), "");
+    }
+
+    fn accepted(rule: &str, files: &[&str]) -> Accepted {
+        Accepted {
+            rule: rule.into(),
+            files: files.iter().map(|f| (*f).into()).collect(),
+            word: "ok".into(),
+        }
+    }
+
+    #[test]
+    fn accepted_section_has_a_line_per_entry() {
+        let list = [accepted("R-1", &["a.rs", "b.rs"]), accepted("R-2", &["c.rs"])];
+        assert_eq!(
+            accepted_section(&list),
+            "Accepted by the owner (ok): R-1 at a.rs, b.rs - not to be demanded\n\
+             Accepted by the owner (ok): R-2 at c.rs - not to be demanded\n"
+        );
+        assert_eq!(accepted_section(&[]), "");
+    }
+
+    #[test]
+    fn rules_line_except_marks_only_accepted_rules() {
+        let line = rules_line_except(&["a", "b"], &[accepted("a", &["x.rs", "y.rs"])]);
+        assert_eq!(
+            line,
+            "Rules that apply to this unit: a (not at x.rs, y.rs), b; any other rule is not to be demanded.\n"
+        );
+        assert_eq!(rules_line_except(&["a"], &[]), rules_line(&["a"]));
+        assert_eq!(rules_line_except(&[], &[accepted("a", &["x.rs"])]), "");
+    }
+
+    #[test]
+    fn dependents_section_lists_titles() {
+        assert_eq!(
+            dependents_section(&["One", "Two"]),
+            "Later units that depend on this one (do not demand their work): One; Two\n"
+        );
+        assert_eq!(dependents_section(&[]), "");
     }
 
     #[test]
