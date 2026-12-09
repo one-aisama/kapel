@@ -474,7 +474,10 @@ mod tests {
         assert_eq!(core.events_after(0).len(), before);
         apply_rework(&mut core, "web", "s-1", &case, "n", std::slice::from_ref(&one)).map_err(|e| format!("{e:?}"))?;
         let want = ("no-unwrap".to_string(), one.files.clone(), word);
-        assert_eq!(accepted_breaches(core.events_after(0), "web", "U-1"), [want.clone()]);
+        assert_eq!(
+            accepted_breaches(core.events_after(0), "web", "U-1"),
+            std::slice::from_ref(&want)
+        );
         let cut = json!({"outcome": "cut", "ids": ["U-1-1"]});
         core.record(draft_in("web", "center_decision", Role::Center, Some("U-1"), cut))?;
         assert_eq!(accepted_breaches(core.events_after(0), "web", "U-1-1"), [want]);
