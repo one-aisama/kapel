@@ -25,12 +25,17 @@ pub fn record_exhausted_items(core: &mut Core, project: &str, plan: &PlanFile) -
         let mut item = InboxItem::new(&id, project, InboxKind::CenterQuestion, &title, &case.unit)
             .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
         item.options = match case.kind {
-            CaseKind::GiveOutRefused => ["cut it finer", "defer it", "answer and run it again"].as_slice(),
+            CaseKind::GiveOutRefused | CaseKind::Stuck => {
+                ["cut it finer", "defer it", "answer and run it again"].as_slice()
+            }
             _ => ["add the safety-net test", "defer the unit"].as_slice(),
         }
         .iter()
         .map(|o| o.to_string())
         .collect();
+        if case.kind == CaseKind::Stuck {
+            item.waits_unit = Some(case.unit.clone());
+        }
         record_item(core, &item)?;
         recorded += 1;
     }

@@ -107,12 +107,22 @@ const REOPENED: usize = 3;
 /// they are no longer open, the owner is told (R-014).
 pub fn exhausted_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
     let all = cases_given_up(events, project, plan, usize::MAX);
-    let all = all.into_iter().filter(reopens);
+    let all = all.into_iter().filter(|case| reopens(events, project, case));
     all.filter(|case| gave_up(events, project, case) >= REOPENED).collect()
 }
 
-fn reopens(case: &Case) -> bool {
-    matches!(case.kind, CaseKind::SafetyNet | CaseKind::GiveOutRefused)
+/// Whether the center's give-ups reopen the case: a safety-net or refused give-out case, or a stuck unit held after it.
+fn reopens(events: &[Recorded], project: &str, case: &Case) -> bool {
+    let held_after = || {
+        let held = events.iter().map(Recorded::event);
+        let mut held = held.filter(|e| e.kind == "unit_held" && e.project == project);
+        held.any(|e| e.unit.as_deref() == Some(case.unit.as_str()) && e.seq > case.seq)
+    };
+    match case.kind {
+        CaseKind::SafetyNet | CaseKind::GiveOutRefused => true,
+        CaseKind::Stuck => held_after(),
+        _ => false,
+    }
 }
 
 /// Whether the give-up only records that another central session was still open (`HandoverError::AnotherOpen`).
@@ -147,7 +157,7 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
                     && e.cause == Some(case.seq)
             })
         };
-        if reopens(case) {
+        if reopens(events, project, case) {
             answered(&["center_decision"]) || gave_up(events, project, case) >= limit
         } else {
             answered(&["center_decision", "center_gave_up"])
