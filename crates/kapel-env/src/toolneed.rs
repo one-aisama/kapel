@@ -47,6 +47,14 @@ pub fn off_value(setting: &str) -> &'static str {
     if setting == "mutants" { "none" } else { "off" }
 }
 
+/// The start of the title of a tool item whose install failed.
+pub const INSTALL_FAILED: &str = "The install failed: ";
+
+/// Whether the item title tells of a failed install.
+pub fn install_failed(title: &str) -> bool {
+    title.starts_with(INSTALL_FAILED)
+}
+
 /// The program and arguments that install `tool` by one plain command, None when Kapel does not install it.
 pub fn install_command(tool: &str) -> Option<&'static [&'static str]> {
     match tool {
@@ -156,6 +164,13 @@ mod tests {
             install_command("cargo-clippy"),
             Some(&["rustup", "component", "add", "clippy"][..])
         );
+    }
+
+    #[test]
+    fn only_the_prefixed_title_tells_of_a_failed_install() {
+        assert!(install_failed("The install failed: no space left. To go on"));
+        assert!(!install_failed("The gate could not install zip. To go on"));
+        assert!(!install_failed("A title. The install failed: late"));
     }
 
     #[test]
