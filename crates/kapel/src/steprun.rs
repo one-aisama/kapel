@@ -22,9 +22,15 @@ pub(crate) type Mirror = Option<(Arc<RemoteRepo>, String)>;
 /// Brings the device folder into the core folder: an existing repository starts the core's main at its own tip and
 /// its tree is not copied over it; a folder without history is copied as a tree (R-142, R-116).
 pub(crate) fn pull_device(remote: &RemoteRepo, from: &str, folder: &Path) -> Result<(), String> {
-    if let Some(tip) = fetch_history(remote, from, folder, "main")?
-        && core_git(folder, &["merge-base", "--is-ancestor", &tip, "HEAD"]).is_err()
-    {
+    let known = remote.git(
+        &["-C", from, "rev-parse", "--verify", "-q", "refs/heads/main^{commit}"],
+        &[],
+        b"",
+    )?;
+    let tip = String::from_utf8_lossy(&known.stdout).trim().to_string();
+    // A tip already in the core's main only needs the tree; the history is bundled when the tip is new.
+    let seen = known.code == 0 && core_git(folder, &["merge-base", "--is-ancestor", &tip, "HEAD"]).is_ok();
+    if !seen && let Some(tip) = fetch_history(remote, from, folder, "main")? {
         core_git(folder, &["reset", "-q", &tip])?;
         return core_git(folder, &["checkout", "-q", "--", "."]).map(drop);
     }
@@ -167,6 +173,18 @@ mod tests {
         let (_fixture, _, local) = pulled(false)?;
         assert!(local.join("a").is_file() && local.join("own").is_file());
         assert_eq!(core_git(&local, &["rev-list", "--count", "HEAD"])?, b"1\n");
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_later_attempt_brings_uncommitted_files_and_keeps_the_commit_id() -> Outcome {
+        let (fixture, device, local) = pulled(true)?;
+        std::fs::write(device.join("late"), "late")?;
+        pull_device(&fixture.remote(), &device.display().to_string(), &local)?;
+        assert!(local.join("late").is_file());
+        let tip = core_git(&device, &["rev-parse", "HEAD"])?;
+        assert_eq!(core_git(&local, &["rev-parse", "HEAD"])?, tip);
         Ok(())
     }
 }
