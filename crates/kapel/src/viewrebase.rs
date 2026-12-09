@@ -38,6 +38,8 @@ pub struct ViewRebase {
     pub(crate) blocked: bool,
     /// The pull and commit of the creation folder, in a thread of its own.
     pulling: Option<(String, JoinHandle<Result<(), String>>)>,
+    /// The last text printed by `trace`.
+    last_trace: String,
 }
 
 impl ViewRebase {
@@ -49,6 +51,14 @@ impl ViewRebase {
     /// Whether the creation folder is being pulled.
     pub fn pulling(&self) -> bool {
         self.pulling.is_some()
+    }
+
+    /// Prints a reason a pending view waits once to the core log; a repeated text is silent.
+    fn trace(&mut self, text: String) {
+        if self.last_trace != text {
+            eprintln!("{text}");
+            self.last_trace = text;
+        }
     }
 
     /// Joins a finished review and records its outcome, or starts one for the pending view or a committed edit; never waits for a review.
@@ -87,11 +97,14 @@ impl ViewRebase {
                 Err(_) => eprintln!("re-baseline review stopped unexpectedly"),
             }
         }
-        if self.running.is_some() {
-            return;
-        }
         let events = core.events_after(0).to_vec();
         let view = pending(&events, project);
+        if self.running.is_some() {
+            if let Some(view) = &view {
+                self.trace(format!("re-baseline of {} waits: its review is still running", view.id));
+            }
+            return;
+        }
         // On an ssh device the changed requirements are in the session folder there.
         if let (Some(view), Some((remote, from))) = (&view, mirror)
             && self.pulled.as_ref() != Some(&view.id)
@@ -109,6 +122,10 @@ impl ViewRebase {
             }
             // The step attempt's own pull works on the same folder: never both at once.
             if self.blocked || busy || self.pulling.is_some() {
+                if self.blocked {
+                    let text = format!("re-baseline of {} waits: the pull from the device failed", view.id);
+                    self.trace(text);
+                }
                 return;
             }
             let (id, folder, events) = (view.id.clone(), folder.to_path_buf(), events.clone());
@@ -119,10 +136,22 @@ impl ViewRebase {
             return;
         }
         let Ok(files) = load_project_or(folder, |name| from_journal(&events, name)) else {
+            if let Some(view) = &view {
+                self.trace(format!(
+                    "re-baseline of {} waits: the project files do not load",
+                    view.id
+                ));
+            }
             return;
         };
         let sha = format!("{:x}", Sha256::digest(&files.requirements));
-        if entries(project, &events).last().is_none_or(|entry| entry.sha == sha) {
+        let last = entries(project, &events).pop();
+        if last.as_ref().is_none_or(|entry| entry.sha == sha) {
+            if let Some(view) = &view {
+                let number = last.map_or(0, |entry| entry.number);
+                let why = format!("the requirements file is unchanged since baseline {number}");
+                self.trace(format!("re-baseline of {} waits: {why}", view.id));
+            }
             return;
         }
         let id = view.as_ref().map(|view| view.id.clone()).unwrap_or_default();
@@ -131,6 +160,9 @@ impl ViewRebase {
         // The word count tells keys apart only while the last review waited for the owner.
         let same = |tried: &Key| tried.0 == key.0 && tried.1 == key.1 && (!self.waited || tried.2 == key.2);
         if self.tried.as_ref().is_some_and(same) {
+            if !key.0.is_empty() {
+                self.trace(format!("re-baseline of {} waits: this review was already tried", key.0));
+            }
             return;
         }
         let (what, why) = match view {
@@ -415,6 +447,60 @@ mod tests {
         assert_eq!(refusals(&core), 1);
         settle(&mut desk, &mut core, &dir, &fail);
         assert_eq!(refusals(&core), 1);
+        Ok(())
+    }
+
+    fn traced(dir: &Dir, env: &Arc<StepEnv>, core: &mut Core, desk: &mut ViewRebase) -> String {
+        settle(desk, core, dir, env);
+        let first = desk.last_trace.clone();
+        desk.advance(core, "demo", &dir.0, env, None, false);
+        assert_eq!(desk.last_trace, first);
+        first
+    }
+
+    #[test]
+    fn an_unchanged_file_leaves_a_trace_once() -> Outcome {
+        let dir = Dir::new("viewrebase-trace-same")?;
+        let sha = format!(
+            "{:x}",
+            Sha256::digest(std::fs::read_to_string(dir.0.join("requirements.md"))?)
+        );
+        based(&dir, &sha)?;
+        let mut core = core_of(&dir)?;
+        let env = Arc::new(stand_in(&dir.0, "pass")?);
+        impact(&mut core)?;
+        let text = traced(&dir, &env, &mut core, &mut ViewRebase::default());
+        assert_eq!(
+            text,
+            "re-baseline of view-1 waits: the requirements file is unchanged since baseline 1"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_project_folder_that_does_not_load_leaves_a_trace() -> Outcome {
+        let dir = Dir::new("viewrebase-trace-load")?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let env = Arc::new(stand_in(&dir.0, "pass")?);
+        impact(&mut core)?;
+        std::fs::remove_file(dir.0.join("requirements.md"))?;
+        let text = traced(&dir, &env, &mut core, &mut ViewRebase::default());
+        assert_eq!(text, "re-baseline of view-1 waits: the project files do not load");
+        Ok(())
+    }
+
+    #[test]
+    fn the_tried_key_after_a_refused_review_leaves_a_trace() -> Outcome {
+        let dir = Dir::new("viewrebase-trace-tried")?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let env = Arc::new(stand_in(&dir.0, "fail")?);
+        impact(&mut core)?;
+        let mut desk = ViewRebase::default();
+        settle(&mut desk, &mut core, &dir, &env);
+        let text = traced(&dir, &env, &mut core, &mut desk);
+        assert_eq!(text, "re-baseline of view-1 waits: this review was already tried");
         Ok(())
     }
 }
