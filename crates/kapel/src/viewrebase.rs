@@ -8,11 +8,14 @@ use crate::viewpending::{pending, view_why};
 use crate::wire_rebaseline::{Made, Stop, make_rebaseline, raise_waiting};
 use crate::wire_steps::StepEnv;
 use kapel_core::core::Core;
-use kapel_journal::Who;
+use kapel_journal::{Event, Who};
 use kapel_model::Role;
 use kapel_project::baselinelog::entries;
+use kapel_project::steplog::step_event;
+use kapel_project::template::Step;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::word::words_from_events;
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::process::Command;
@@ -71,7 +74,12 @@ impl ViewRebase {
                         eprintln!("re-baseline waits, its questions failed: {error}");
                     }
                 }
-                Ok(Err(Stop::Refused(text))) => eprintln!("{text}"),
+                Ok(Err(Stop::Refused(text))) => {
+                    eprintln!("{text}");
+                    if let Err(error) = record_refused(core, project, folder, &text) {
+                        eprintln!("re-baseline refusal not recorded: {error}");
+                    }
+                }
                 Err(_) => eprintln!("re-baseline review stopped unexpectedly"),
             }
         }
@@ -157,6 +165,25 @@ fn committed_subject(repo: &Path, file: &str) -> Option<String> {
     git(&["log", "-1", "--format=%s"]).filter(|subject| !subject.is_empty())
 }
 
+/// Journals a refused review with the sha of the requirements, which opens a center case.
+fn record_refused(core: &mut Core, project: &str, folder: &Path, review: &str) -> Result<(), String> {
+    let events = core.events_after(0).to_vec();
+    let files = load_project_or(folder, |name| from_journal(&events, name))?;
+    let sha = format!("{:x}", Sha256::digest(&files.requirements));
+    let who = Who {
+        role: Role::Program,
+        session: None,
+        env: None,
+        model: None,
+    };
+    let event = Event {
+        kind: "rebaseline_refused".into(),
+        data: Some(json!({ "requirements_sha256": sha, "review": review })),
+        ..step_event(project, Step::BaseVersion, who)
+    };
+    core.record(event).map(drop).map_err(|error| format!("{error:?}"))
+}
+
 fn record_made(core: &mut Core, made: Made) -> Result<(), String> {
     for event in made.review {
         let seq = core.next_seq().map_err(|e| format!("{e:?}"))?;
@@ -170,11 +197,8 @@ mod tests {
     use super::*;
     use crate::wire_rebaseline::tests::{based, core_of, stand_in};
     use crate::wire_steps::tests::Dir;
-    use kapel_journal::Event;
-    use kapel_project::steplog::step_event;
-    use kapel_project::template::Step;
+    use kapel_wire::centercase::{CaseKind, open_cases};
     use kapel_wire::viewchange::{record_request, record_retelling};
-    use serde_json::json;
     use std::time::{Duration, Instant};
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -263,6 +287,35 @@ mod tests {
             .map(|e| (e.number, e.what, e.why));
         let expected = (2, "requirements changed".to_string(), "sharper wording".to_string());
         assert_eq!(last, Some(expected));
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_review_is_journaled_once_and_opens_a_case() -> Outcome {
+        let dir = Dir::new("viewrebase-refused")?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let env = Arc::new(stand_in(&dir.0, "fail")?);
+        let mut desk = ViewRebase::default();
+        impact(&mut core)?;
+        settle(&mut desk, &mut core, &dir, &env);
+        settle(&mut desk, &mut core, &dir, &env);
+        let refused: Vec<_> = core
+            .events_after(0)
+            .iter()
+            .filter(|r| r.event().kind == "rebaseline_refused")
+            .collect();
+        assert_eq!(refused.len(), 1);
+        let plan = kapel_plan::parse_plan("wave=1").map_err(|e| format!("{e:?}"))?;
+        let cases = open_cases(core.events_after(0), "demo", &plan);
+        assert_eq!(cases.len(), 1);
+        assert_eq!(cases[0].kind, CaseKind::RebaselineRefused);
+        let data = refused[0].event().data.as_ref().ok_or("data")?;
+        assert!(
+            data["review"]
+                .as_str()
+                .is_some_and(|text| text.contains("re-baseline refused"))
+        );
         Ok(())
     }
 }
