@@ -1,6 +1,6 @@
 //! One attempt on a creation step, run on its own thread (R-109, R-010).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -8,6 +8,7 @@ use kapel_journal::Recorded;
 use kapel_project::template::Step;
 
 use crate::remoteclone::{RemoteRepo, core_git};
+use crate::remotefetch::fetch_history;
 use crate::remotepull::pull_tree;
 use crate::stepattempt::{Attempt, attempt, commit_folder};
 use crate::wire_steps::StepEnv;
@@ -17,6 +18,18 @@ type Given = (Vec<u8>, Option<Attempt>);
 
 /// The device mirror of a remote project: the device and the folder of the creation session on it.
 pub(crate) type Mirror = Option<(Arc<RemoteRepo>, String)>;
+
+/// Brings the device folder into the core folder: an existing repository starts the core's main at its own tip and
+/// its tree is not copied over it; a folder without history is copied as a tree (R-142, R-116).
+pub(crate) fn pull_device(remote: &RemoteRepo, from: &str, folder: &Path) -> Result<(), String> {
+    if let Some(tip) = fetch_history(remote, from, folder, "main")? {
+        if core_git(folder, &["merge-base", "--is-ancestor", &tip, "HEAD"]).is_err() {
+            core_git(folder, &["reset", "-q", &tip])?;
+            return core_git(folder, &["checkout", "-q", "--", "."]).map(drop);
+        }
+    }
+    pull_tree(remote, from, folder)
+}
 
 /// An attempt of the session `number` that runs on its thread.
 pub(crate) struct Running {
@@ -43,7 +56,7 @@ impl Running {
     ) -> Running {
         let thread = std::thread::spawn(move || {
             if let Some((remote, from)) = mirror
-                && let Err(error) = pull_tree(&remote, &from, &folder)
+                && let Err(error) = pull_device(&remote, &from, &folder)
             {
                 return (Vec::new(), Some(Attempt::Refused(error)));
             }
@@ -78,6 +91,7 @@ impl Running {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::remoteclone::tests::{Fixture, LOCAL_SH};
     use crate::wire_steps::tests::Dir;
     use kapel_runs::local::Limiter;
     use std::time::Duration;
@@ -105,6 +119,53 @@ mod tests {
         let (again, outcome) = run(Some((step, tip.clone(), 0)))?;
         assert_eq!(again, tip);
         assert!(outcome.is_none(), "{outcome:?}");
+        Ok(())
+    }
+
+    /// Pulls a device folder with the file `a` (a repository when `repo`) into a core folder with its own commit.
+    #[cfg(unix)]
+    fn pulled(repo: bool) -> Result<(Fixture, PathBuf, PathBuf), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new("steprun-pull", LOCAL_SH);
+        let (device, local) = (fixture.0.join("device"), fixture.0.join("local"));
+        let commit = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@localhost",
+            "commit",
+            "-q",
+            "--no-gpg-sign",
+        ];
+        for (folder, name) in [(&device, "a"), (&local, "own")] {
+            std::fs::create_dir_all(folder)?;
+            std::fs::write(folder.join(name), name)?;
+            if repo || folder == &local {
+                core_git(folder, &["init", "-q", "-b", "main"])?;
+                core_git(folder, &["add", name])?;
+                core_git(folder, &[&commit[..], &["-m", name][..]].concat())?;
+            }
+        }
+        pull_device(&fixture.remote(), &device.display().to_string(), &local)?;
+        Ok((fixture, device, local))
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_existing_device_repository_keeps_its_commit_ids_in_the_core_main() -> Outcome {
+        let (_fixture, device, local) = pulled(true)?;
+        let head = |folder| core_git(folder, &["rev-parse", "HEAD"]);
+        assert_eq!(head(&local)?, head(&device)?);
+        assert!(local.join("a").is_file());
+        assert_eq!(core_git(&local, &["rev-list", "--count", "HEAD"])?, b"1\n");
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_plain_device_folder_is_copied_as_before() -> Outcome {
+        let (_fixture, _, local) = pulled(false)?;
+        assert!(local.join("a").is_file() && local.join("own").is_file());
+        assert_eq!(core_git(&local, &["rev-list", "--count", "HEAD"])?, b"1\n");
         Ok(())
     }
 }
