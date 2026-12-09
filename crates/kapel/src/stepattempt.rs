@@ -34,6 +34,9 @@ const SECRET_GLOBS: [&str; 13] = [
     "**/.npmrc",
 ];
 
+/// The pathspec that keeps the unit folders out of the program's commits, whatever the ignore files say.
+pub(crate) const UNITS_EXCLUDE: &str = ":(exclude).kapel/units";
+
 /// Commits the changes of the work tree as Kapel, likely secret files left out and unstaged; nothing to commit is fine.
 /// An existing project gets only its Kapel files committed and is given the paths left out (R-111).
 pub(crate) fn commit_folder(repo: &Path, events: &[Recorded]) -> Result<LeftOut, String> {
@@ -59,6 +62,8 @@ pub(crate) fn commit_folder(repo: &Path, events: &[Recorded]) -> Result<LeftOut,
         ]
         .concat(),
     )?;
+    // `add` refuses an exclude of an ignored folder, so the unit folders are unstaged after it.
+    core_git(repo, &["reset", "-q", "--", ".kapel/units"])?;
     if core_git(repo, &["diff", "--cached", "--name-only"])?.is_empty() {
         return Ok(LeftOut::new());
     }
@@ -196,6 +201,30 @@ mod tests {
         let dir = Dir::new(tag)?;
         core_git(&dir.0, &["init", "-q", "-b", "main"])?;
         Ok(dir)
+    }
+
+    #[test]
+    fn unit_folders_stay_out_of_the_commit_whatever_gitignore_says() -> Outcome {
+        let dir = project("unit-folders-out")?;
+        let nested = dir.0.join(".kapel/units/U-002");
+        std::fs::create_dir_all(&nested)?;
+        core_git(&nested, &["init", "-q", "-b", "main"])?;
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        core_git(
+            &nested,
+            &[&identity[..], &["commit", "-q", "--allow-empty", "-m", "x"]].concat(),
+        )?;
+        std::fs::create_dir_all(dir.0.join(".kapel/units/U-001"))?;
+        std::fs::write(dir.0.join(".kapel/units/U-001/x"), "x")?;
+        std::fs::write(dir.0.join(".kapel/units/U-001.base"), "base")?;
+        std::fs::write(dir.0.join("other.rs"), "fn main() {}")?;
+        std::fs::write(dir.0.join(".gitignore"), "target/\n")?;
+        std::fs::write(dir.0.join(".git/info/exclude"), "")?;
+        core_git(&dir.0, &["add", "-f", ".kapel/units/U-001/x"])?;
+        commit_folder(&dir.0, &[])?;
+        let files = String::from_utf8(core_git(&dir.0, &["ls-tree", "-r", "--name-only", "HEAD"])?)?;
+        assert!(files.contains("other.rs\n") && !files.contains("units"), "{files}");
+        Ok(())
     }
 
     #[test]
