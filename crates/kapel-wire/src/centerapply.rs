@@ -4,7 +4,7 @@ use crate::base::draft_in;
 use crate::buildloop::Signal;
 use crate::centeranswer::{Accepted, Part, check_cut};
 use crate::centercase::{Case, CaseKind};
-use crate::centercutapply::{cut_lineage, cuts_in_a_row};
+use crate::centercutapply::{breach_lineage, cuts_in_a_row};
 use crate::inbox::waiting_from_events;
 use crate::owneritems::{OwnerItem, OwnerItemError, record_owner_item};
 use crate::plan::record_plan_change;
@@ -58,9 +58,9 @@ pub fn rework_note(events: &[Recorded], project: &str, unit: &str) -> Option<Str
     data["note"].as_str().map(str::to_string)
 }
 
-/// The breaches the owner accepted for the unit and for every unit it was cut from: rule, files, word.
+/// The breaches the owner accepted for the unit and for every unit it was cut or composed from: rule, files, word.
 pub(crate) fn accepted_breaches(events: &[Recorded], project: &str, unit: &str) -> Vec<(String, Vec<String>, u64)> {
-    let lineage = cut_lineage(events, project, unit);
+    let lineage = breach_lineage(events, project, unit);
     let kept = events
         .iter()
         .map(Recorded::event)
@@ -514,6 +514,24 @@ mod tests {
         core.record(draft_in("web", "center_decision", Role::Center, Some("U-1"), cut))?;
         assert_eq!(accepted_breaches(core.events_after(0), "web", "U-1-1"), [want]);
         assert_eq!(accepted_breaches(core.events_after(0), "web", "U-2"), []);
+        Ok(())
+    }
+
+    #[test]
+    fn units_composed_from_a_case_inherit_the_accepted_breaches() -> R {
+        let (_dir, mut core, _case) = with_case("composed", &[InList, Running, Stuck])?;
+        let data = json!({"rule": "no-unwrap", "files": ["a.rs"], "word": 7});
+        core.record(draft_in("web", "breach_accepted", Role::Center, Some("U-1"), data))?;
+        let compose = json!({"outcome": "compose", "ids": ["P-1-1"]});
+        core.record(draft_in("web", "center_decision", Role::Center, Some("U-1"), compose))?;
+        let cut = json!({"outcome": "cut", "ids": ["P-1-1-1"]});
+        core.record(draft_in("web", "center_decision", Role::Center, Some("P-1-1"), cut))?;
+        let want = [("no-unwrap".to_string(), vec!["a.rs".to_string()], 7)];
+        let events = core.events_after(0);
+        assert_eq!(accepted_breaches(events, "web", "P-1-1"), want);
+        assert_eq!(accepted_breaches(events, "web", "P-1-1-1"), want);
+        assert_eq!(accepted_breaches(events, "web", "U-2"), []);
+        assert_eq!(cuts_in_a_row(events, "web", "P-1-1"), 0);
         Ok(())
     }
 
