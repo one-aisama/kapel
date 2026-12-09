@@ -1,8 +1,9 @@
 //! Runs an install command of a tool through the run limiter in a thread, journaled as started and ended (R-125, R-010).
 
+use std::collections::BTreeMap;
 use std::io::Read;
-use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -15,13 +16,27 @@ use crate::recover::program_event;
 /// Time limit of an install.
 const INSTALL_LIMIT: Duration = Duration::from_secs(20 * 60);
 
+/// How long the output is waited for after the command has ended or was killed.
+const OUTPUT_WAIT: Duration = Duration::from_secs(5);
+
 /// How many last lines of the output a failed install journals.
 const TAIL_LINES: usize = 10;
 
-/// Starts the install `command` of `tool` through `limiter` on this device, in a thread, and gives the thread back.
-/// The journal at `core_path` gets `tool_install_started` before and `tool_install_ended` after; no shell is used.
-pub fn run_install(core_path: &Path, project: &str, tool: &str, command: &[&str], limiter: &Limiter) -> JoinHandle<()> {
-    let core_path: PathBuf = core_path.to_path_buf();
+/// The journal write of `tool_install_ended`; the core that owns the journal runs it.
+pub type Ended = Box<dyn FnOnce(&mut Core) + Send>;
+
+/// Journals `tool_install_started` in `core`, then runs the install `command` of `tool` through `limiter` on this
+/// device in a thread. The thread gives back the `tool_install_ended` write for the core to run; no shell is used.
+pub fn run_install(
+    core: &mut Core,
+    project: &str,
+    tool: &str,
+    command: &[&str],
+    limiter: &Limiter,
+) -> JoinHandle<Ended> {
+    let mut started = program_event(project, "tool_install_started", None);
+    started.data = Some(json!({"tool": tool}));
+    drop(core.record(started));
     let (project, tool) = (project.to_owned(), tool.to_owned());
     let words: Vec<String> = limiter
         .prefix
@@ -31,13 +46,6 @@ pub fn run_install(core_path: &Path, project: &str, tool: &str, command: &[&str]
         .collect();
     let env = limiter.env.clone();
     thread::spawn(move || {
-        let mut core = match Core::open(&core_path) {
-            Ok(core) => core,
-            Err(error) => return eprintln!("kapel: the install of {tool} is not journaled: {error:?}"),
-        };
-        let mut started = program_event(&project, "tool_install_started", None);
-        started.data = Some(json!({"tool": tool}));
-        drop(core.record(started));
         let (ok, output) = run(&words, &env);
         let mut data = json!({"tool": tool, "ok": ok});
         if !ok {
@@ -46,64 +54,77 @@ pub fn run_install(core_path: &Path, project: &str, tool: &str, command: &[&str]
         }
         let mut ended = program_event(&project, "tool_install_ended", None);
         ended.data = Some(data);
-        drop(core.record(ended));
+        Box::new(move |core: &mut Core| drop(core.record(ended))) as Ended
     })
 }
 
-/// Runs the words as one program with its arguments; whether it exited with 0 in time, and its output.
-fn run(words: &[String], env: &std::collections::BTreeMap<String, String>) -> (bool, String) {
+/// Runs the words as one program in its own process group; whether it exited with 0 in time, and its output.
+fn run(words: &[String], env: &BTreeMap<String, String>) -> (bool, String) {
     let Some((program, args)) = words.split_first() else {
         return (false, "no command".to_owned());
     };
-    let spawned = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(args)
         .envs(env)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
-    let mut child = match spawned {
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => return (false, error.to_string()),
     };
-    let readers: Vec<JoinHandle<String>> = [
-        child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>),
-        child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|mut pipe| {
+    let (sender, received) = mpsc::channel();
+    let pipes: [Option<Box<dyn Read + Send>>; 2] = [
+        child.stdout.take().map(|p| Box::new(p) as _),
+        child.stderr.take().map(|p| Box::new(p) as _),
+    ];
+    for mut pipe in pipes.into_iter().flatten() {
+        let sender = sender.clone();
         thread::spawn(move || {
             let mut text = String::new();
             drop(pipe.read_to_string(&mut text));
-            text
-        })
-    })
-    .collect();
+            drop(sender.send(text));
+        });
+    }
+    drop(sender);
     let deadline = Instant::now() + INSTALL_LIMIT;
     let ok = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status.success(),
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
             _ => {
+                // The whole group: a child of the installer could hold the pipes open.
+                drop(
+                    Command::new("kill")
+                        .args(["-KILL", "--", &format!("-{}", child.id())])
+                        .status(),
+                );
                 drop(child.kill());
                 drop(child.wait());
                 break false;
             }
         }
     };
-    let output = readers
-        .into_iter()
-        .filter_map(|r| r.join().ok())
-        .collect::<Vec<_>>()
-        .join("\n");
-    (ok, output)
+    let end = Instant::now() + OUTPUT_WAIT;
+    let output: Vec<String> = std::iter::from_fn(|| {
+        received
+            .recv_timeout(end.saturating_duration_since(Instant::now()))
+            .ok()
+    })
+    .collect();
+    (ok, output.join("\n"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testdir::TestDir;
+    use std::path::Path;
+
+    type Res = Result<(), Box<dyn std::error::Error>>;
 
     fn ended(path: &Path) -> Result<Vec<(String, serde_json::Value)>, Box<dyn std::error::Error>> {
         let events = kapel_journal::read_all(path)?.events;
@@ -116,17 +137,22 @@ mod tests {
             .collect())
     }
 
+    fn install(path: &Path, tool: &str, command: &[&str], limiter: &Limiter) -> Res {
+        let mut core = Core::open(path)?;
+        let handle = run_install(&mut core, "p", tool, command, limiter);
+        handle.join().map_err(|_| "thread")?(&mut core);
+        Ok(())
+    }
+
     #[test]
-    fn a_green_install_is_journaled_as_started_then_ended_ok() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_green_install_is_journaled_as_started_then_ended_ok() -> Res {
         let dir = TestDir::new("kapel-toolrun", "green")?;
         let path = dir.join("j.jsonl");
         let limiter = Limiter {
             prefix: vec!["env".to_owned()],
             ..Limiter::default()
         };
-        run_install(&path, "p", "bandit", &["true"], &limiter)
-            .join()
-            .map_err(|_| "thread")?;
+        install(&path, "bandit", &["true"], &limiter)?;
         let events = ended(&path)?;
         assert_eq!(
             events[0],
@@ -140,13 +166,11 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_install_journals_the_last_ten_lines() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_failed_install_journals_the_last_ten_lines() -> Res {
         let dir = TestDir::new("kapel-toolrun", "red")?;
         let path = dir.join("j.jsonl");
         let script = "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo line$i; done; exit 1";
-        run_install(&path, "p", "c8", &["bash", "-c", script], &Limiter::default())
-            .join()
-            .map_err(|_| "thread")?;
+        install(&path, "c8", &["bash", "-c", script], &Limiter::default())?;
         let events = ended(&path)?;
         assert_eq!(events[1].1["ok"], false);
         let tail = events[1].1["output"].as_str().unwrap_or_default();
@@ -155,12 +179,18 @@ mod tests {
     }
 
     #[test]
-    fn the_call_returns_before_the_command_ends() -> Result<(), Box<dyn std::error::Error>> {
+    fn the_call_returns_before_the_command_ends_and_the_journal_stays_whole() -> Res {
         let dir = TestDir::new("kapel-toolrun", "async")?;
         let path = dir.join("j.jsonl");
-        let handle = run_install(&path, "p", "eslint", &["sleep", "1"], &Limiter::default());
+        let mut core = Core::open(&path)?;
+        let handle = run_install(&mut core, "p", "eslint", &["sleep", "1"], &Limiter::default());
         assert!(!handle.is_finished());
-        handle.join().map_err(|_| "thread")?;
+        drop(core.record(program_event("p", "during", None)));
+        handle.join().map_err(|_| "thread")?(&mut core);
+        drop(core.record(program_event("p", "after", None)));
+        let events = kapel_journal::read_all(&path)?.events;
+        let kinds: Vec<&str> = events.iter().map(|r| r.event().kind.as_str()).collect();
+        assert_eq!(kinds.iter().filter(|k| **k == "core_started").count(), 1, "{kinds:?}");
         assert_eq!(ended(&path)?.len(), 2);
         Ok(())
     }
