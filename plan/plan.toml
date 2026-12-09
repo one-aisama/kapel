@@ -37788,3 +37788,45 @@ files = ["crates/kapel-wire/src/systemupdate.rs"]
 size = 80
 check = "cargo test -p kapel-wire systemupdate"
 what = """R-155, R-021. Test only in systemupdate.rs tests (use the existing helpers; small helper changes allowed): an install holds a recorded default system with security elements dependency-audit-gate, dependency-audit-skeleton, dependency-age-gate, dependency-age-skeleton; the shipped system has the same package version and a changed text in all four. update_or_offer raises four items; the owner answers each with its own security word and systemwaits::answered for each item applies its element; afterwards the recorded system equals the shipped one for all four elements and a further update_or_offer changes nothing and raises nothing. Also: one of the four answered by a reused word fails with the reason, its item stays open, the other three stay applied. If a defect shows, fix it in the smallest place in systemupdate.rs or systemwaits.rs."""
+
+# ---------- units added by a sub-center for item P-073: SC-184: the program's RULE and GUARD plan items enter the plan (planning pass 17, point 7)
+
+[[unit]]
+id = "U-3420"
+item = "P-073"
+title = "Plan items written under entry are read into the plan view"
+deps = []
+files = ["crates/kapel-wire/src/owneritems.rs"]
+size = 70
+check = "cargo test -p kapel-wire owneritems"
+what = """R-087, R-032. In kapel-wire owneritems.rs read_item (used by with_items) reads only title, wave, view at the top of the plan_change data; the program's items (record_item_added in planjournal.rs, RULE-n of rulereport.rs, GUARD-n of guardcrash.rs) keep the item under data.entry (entry_kind item). read_item falls back to data.entry when the top-level title is missing (parent, wave, title; view false when absent; unclear false). Items already read from top-level data stay as they are. Test on a real journal: an item recorded with record_item_added reaches with_items, and through centerplan with_cuts/planview::view it is part of the plan view; a removed one does not come back. Test fails before the change."""
+
+[[unit]]
+id = "U-3421"
+item = "P-073"
+title = "Guard items hang under kapel:R-096 and the fixed parent list knows it"
+deps = ["U-3420"]
+files = ["crates/kapel-wire/src/guardcrash.rs", "crates/kapel-wire/src/planintake.rs"]
+size = 50
+check = "cargo test -p kapel-wire -- guardcrash planintake"
+what = """R-096, R-032, decisions pass 15 (1). In guardcrash.rs open_fix_item the item's parent becomes kapel:R-096 (the prefixed form of external requirement parents); in planintake.rs known_parents add kapel:R-096 to the fixed list beside kapel:R-090 and the others. Tests: a crashed guard check records GUARD-n with parent kapel:R-096 and the view keeps it (not rejected); a GUARD item with the old plain parent R-096 is not what is written any more. Tests fail before the change."""
+
+[[unit]]
+id = "U-3422"
+item = "P-073"
+title = "A RULE item's parent, the rule id, is a known parent in the plan view"
+deps = ["U-3421"]
+files = ["crates/kapel-wire/src/planintake.rs"]
+size = 60
+check = "cargo test -p kapel-wire planintake"
+what = """R-087, R-032. RULE-n items have the violated rule's id (for example no-unwrap) as parent (rulereport.rs). Once they enter the plan view (previous unit) planintake would reject them for an unknown parent. Make planintake known_parents also know the parents of the project's rule_item_added events (use rulereport::rule_items for the project). Test: after record_one of a violation of a known rule the RULE-1 item is in planview::view plan with no reject, and an item with an unrelated unknown parent is still rejected. Test fails before the change."""
+
+[[unit]]
+id = "U-3423"
+item = "P-073"
+title = "A second violation of the same rule adds to the existing RULE item"
+deps = []
+files = ["crates/kapel-wire/src/rulereport.rs"]
+size = 60
+check = "cargo test -p kapel-wire rulereport"
+what = """R-087. In rulereport.rs record_one: FollowUp::AlreadyPlanned currently does nothing after the violation record. Record one program event rule_item_violated in the project with data item (the existing item id), rule and place, so the second violation is attached to the item and no second item appears; the item itself (title, parent) stays unchanged. A clarified rule or a new item behaves as before. Tests: two violations of one rule at two places give one RULE-1 item and two rule_violated records and one rule_item_violated with the second place; a violation of another rule gives RULE-2. Tests fail before the change."""
