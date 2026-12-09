@@ -38456,3 +38456,25 @@ files = ["crates/kapel-reqs/src/own.rs", "crates/kapel-reqs/src/lib.rs"]
 size = 55
 check = "cargo test -p kapel-reqs own"
 what = """Plan items made by the program take parents of the form kapel:R-NNN (rule sorting, guards, scripts); their parent text for the reviewer start is the text of that requirement in the program's own requirements file. New module crates/kapel-reqs/src/own.rs (declare it in lib.rs, module list only): `pub fn own_requirement(id: &str) -> Option<String>` takes `kapel:R-NNN` (or bare `R-NNN`) and returns the full block text of that requirement, parsed with the existing doc parser from the requirements file embedded with include_str (the same file wording.rs already embeds in its test). Unknown or malformed ids give None. Tests in own.rs: kapel:R-114 gives a text that starts with the heading line of R-114 and holds its What line; the bare form gives the same; kapel:R-999999 and a blank id give None."""
+
+# ---------- units added by a sub-center for item P-026: SC-195 part B: the parent texts of rule items, program-made items and composed items (live check 4)
+
+[[unit]]
+id = "U-3481"
+item = "P-026"
+title = "Parent texts resolve rule ids, kapel:R-NNN ids and item ids, not only R-NNN"
+deps = ["U-3480"]
+files = ["crates/kapel/src/unitdirs.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/centerdesk.rs", "crates/kapel/src/centerlaunch.rs"]
+size = 100
+check = "cargo test -p kapel --lib unitdirs"
+what = """Live state: plan items RULE-n have the parent [rule id] (for example module-header), old-rule-n items the parent [kapel:R-114], and their composed child items the parent [the item id]; parent_texts in crates/kapel/src/unitdirs.rs knows only R-NNN blocks, so the parents of the reviewer start do not match the item parents and every such unit is stuck (the start refuses with the parent texts do not match). Change: add `pub fn parent_text(id: &str, items: &[(String, String)], requirements: &str, rules: &[(String, String)]) -> Option<ParentText>` in unitdirs.rs: an id R-NNN gives the requirement block of the project requirements (as now); kapel:R-NNN gives kapel_reqs::own::own_requirement; the id of a plan item (items holds id and title pairs, an item other than the one asking) gives its title as the text; any other id found in rules (id and text pairs, the project's code rules) gives the rule text; else None. parent_texts takes the extra argument `rules: &[(String, String)]` and builds every parent through parent_text, keeping the item order and leaving out an unknown id. Add `pub fn rule_texts(repo: &Path, file: &LocalProject) -> Vec<(String, String)>` reading the project's rules through the existing rule loader (an empty list when it fails). Its three callers (harness.rs parents, centerdesk.rs case_text, centerlaunch.rs case prompt of a composed unit) pass `&rule_texts(...)` of their parts. Tests in unitdirs.rs shaped like the live items: an item with parent [module-header] and a rule list gives the rule text; an item with parent [kapel:R-114] gives the R-114 text; a child item with the parent [old-rule-5841] gives that item's title; the existing order test still passes. The new tests fail before the change."""
+
+[[unit]]
+id = "U-3482"
+item = "P-026"
+title = "The center's uncomposed-unit case prompt names the same parent texts"
+deps = ["U-3481"]
+files = ["crates/kapel/src/centerlaunch.rs"]
+size = 60
+check = "cargo test -p kapel --lib centerlaunch"
+what = """In crates/kapel/src/centerlaunch.rs the function item_parents (the parents of an item not yet composed, read from the plan view with cuts) keeps its own R-NNN-only lookup, so the case prompt of a RULE or old-rule item shows no parent text. Make it build each parent through unitdirs::parent_text (the items of the plan view give the id and title pairs, the rules come from unitdirs::rule_texts of the parts), so the one resolver serves all callers. Test in the same file's tests: a case on an item with the parent [kapel:R-114] and one with a rule id shows the parent text in the case prompt; both fail before the change."""
