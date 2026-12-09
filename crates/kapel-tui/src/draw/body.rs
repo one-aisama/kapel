@@ -56,9 +56,13 @@ fn list(
     let items = view.rows.iter().enumerate().filter(|(_, r)| r.kind == Kind::Item);
     let sel_row = items.map(|(i, _)| i).nth(sel).unwrap_or(0);
     // The item reaches down to its answer keys, over the lines of text between them.
-    let mut below = view.rows.iter().enumerate().skip(sel_row + 1);
-    let end = below.find(|(_, r)| matches!(r.kind, Kind::Keys | Kind::Item));
-    let last = end.filter(|(_, r)| r.kind == Kind::Keys).map_or(sel_row, |(i, _)| i);
+    let below = view.rows.iter().enumerate().skip(sel_row + 1);
+    let own = below.take_while(|(_, r)| r.kind != Kind::Item);
+    let last = own
+        .filter(|(_, r)| r.kind == Kind::Keys)
+        .map(|(i, _)| i)
+        .last()
+        .unwrap_or(sel_row);
     let off = if selectable == 0 {
         sel.min(view.rows.len().saturating_sub(list_h))
     } else {
