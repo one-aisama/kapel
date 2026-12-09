@@ -25,7 +25,7 @@ A part may also state needs, a string holding a JSON object with the fields os, 
 DECISION: cut
 {"reason":"two things in one unit","parts":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"},{"title":"wiring","what":"call the parser","files":["src/lib.rs"],"size":40,"check":"cargo test"}]}
 
-Only for a case of kind uncomposed, which accepts only compose or ask, and for a case of kind declined_version, which accepts compose or answer: compose the units of the plan item (for a declined version, of its correction), 1 or more, each with the fields of a part of a cut, and optionally "kind" (fix, feature or breaking), the kind of change of the unit; left out, the unit takes the strongest kind of the other units of its plan item:
+Only for a case of kind uncomposed, which accepts only compose or ask, and for a case of kind declined_version, which accepts compose or answer: compose the units of the plan item (for a declined version, of its correction), 1 or more, each with the fields of a part of a cut, and optionally "requirements" (a list of requirement ids the unit builds; a part of a cut that leaves it out takes the list of the cut unit) and "kind" (fix, feature or breaking), the kind of change of the unit; left out, the unit takes the strongest kind of the other units of its plan item:
 DECISION: compose
 {"units":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"}]}
 
@@ -110,6 +110,9 @@ pub struct Part {
     /// The kind of change, for a composed unit; left out, the unit takes the kind of its plan item (R-151).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<ChangeKind>,
+    /// The requirement ids the part builds; left out, a cut part takes those of the cut unit (R-149).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirements: Option<Vec<String>>,
 }
 
 /// A breach of a code rule that the owner's answer keeps in some files of the unit.
@@ -445,6 +448,7 @@ mod tests {
             check: "cargo test".to_string(),
             needs: None,
             kind: None,
+            requirements: None,
         }
     }
 
@@ -514,6 +518,7 @@ mod tests {
             "for a case of kind counter_due, which accepts only answer",
             "state what you did about the due counter action",
             "each part starts from the tip of main after the parts before it",
+            "\"requirements\" (a list of requirement ids the unit builds",
         ];
         for key in keys {
             assert!(ANSWER_FORMAT.contains(key), "{key}");

@@ -656,6 +656,7 @@ mod tests {
             check: "./run_tests.sh".into(),
             needs: None,
             kind: None,
+            requirements: None,
         };
         for (name, exists) in [("absent", false), ("present", true)] {
             let dir = TestDir::new("centerapply", name)?;
