@@ -144,10 +144,13 @@ impl StepKeeper {
         let busy = self.running.is_some();
         self.rebase
             .advance(core, project, &self.folder, &self.env, mirror, busy);
-        if let Some(run) = self.structure.take_if(|run| run.is_finished()) {
+        // A failed review is told to a session: a returned run waits until one is known.
+        let known = self.structure.as_ref().is_some_and(|run| run.is_finished())
+            && self.take_latest(core.events_after(0), project, host);
+        if let Some(run) = self.structure.take_if(|run| known && run.is_finished()) {
             self.structure_returned(core, project, run)?;
         }
-        self.keep_structure(core, project)
+        self.keep_structure(core, project, host)
     }
 
     /// The lost session and the messages it holds; given only once, so a refused continuation is not tried again.
@@ -191,12 +194,8 @@ impl StepKeeper {
         if self.views_told.contains(&id) {
             return;
         }
-        if self.sessions.is_empty() {
-            let Some(number) = latest_creation(events, project) else {
-                return;
-            };
-            self.turn_ended(number);
-            self.lost = Some(number.to_string()).filter(|number| !host.runs(number));
+        if !self.take_latest(events, project, host) {
+            return;
         }
         for session in self.sessions.values_mut() {
             session.outbox.push(text.clone());
@@ -204,12 +203,25 @@ impl StepKeeper {
         self.views_told.insert(id);
     }
 
+    /// With no session known takes up the latest creation session; tells whether a session is known now.
+    fn take_latest(&mut self, events: &[Recorded], project: &str, host: &Host) -> bool {
+        if self.sessions.is_empty() {
+            let Some(number) = latest_creation(events, project) else {
+                return false;
+            };
+            self.turn_ended(number);
+            self.lost = Some(number.to_string()).filter(|number| !host.runs(number));
+        }
+        true
+    }
+
     /// Tells the creation sessions once per stale baseline and records the structure update when its file is tied to it.
-    fn keep_structure(&mut self, core: &mut Core, project: &str) -> Result<(), String> {
+    fn keep_structure(&mut self, core: &mut Core, project: &str, host: &Host) -> Result<(), String> {
         let Some(stale) = stale(project, core.events_after(0)) else {
             return Ok(());
         };
-        if self.announced < stale.baseline {
+        // With no session the notice waits: announced stays, so a later turn tells it.
+        if self.announced < stale.baseline && self.take_latest(core.events_after(0), project, host) {
             self.announced = stale.baseline;
             for session in self.sessions.values_mut() {
                 session.outbox.push(notice(&stale));
@@ -1492,6 +1504,23 @@ mod tests {
         keeper.take_up(core.events_after(0), "demo");
         assert_eq!(keeper.lost.as_deref(), Some("creation-1"));
         assert!(keeper.sessions["creation-1"].due);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_stale_structure_without_a_session_waits_for_the_creation_session() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::structurestale::tests::{baseline, setup};
+        let (dir, mut core) = setup("keeper-stale-waits")?;
+        add_session(&mut core, "p", "creation-1", false)?;
+        let mut keeper = StepKeeper::new(dir.join("none"), "claude".into(), Limiter::default());
+        let host = Host::new()?;
+        keeper.advance(&mut core, "p", &host)?;
+        assert!(keeper.sessions.is_empty());
+        baseline(&mut core, 2, &crate::viewpending::view_why("view-1"))?;
+        keeper.advance(&mut core, "p", &host)?;
+        let outbox = &keeper.sessions["creation-1"].outbox;
+        assert!(outbox.iter().any(|text| text.contains("R-001")));
         Ok(())
     }
 }
