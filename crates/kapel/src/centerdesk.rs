@@ -14,6 +14,7 @@ use kapel_wire::centerapply::{ApplyError, give_up};
 use kapel_wire::centercase::{Case, open_cases};
 use kapel_wire::centerfacts::case_prompt;
 use kapel_wire::centerhandover::{HandoverError, another_open, start_next_center};
+use kapel_wire::centerheld::record_exhausted_items;
 use kapel_wire::centerreply::{Reply, handle_answer};
 use kapel_wire::centerreports::{mark_read, reports_text};
 use kapel_wire::centerturn::{CenterRef, CenterTurn, center_turn};
@@ -118,6 +119,9 @@ impl CenterDesk {
         let now_ms = u64::try_from(now.as_millis()).unwrap_or(u64::MAX);
         if let Err(e) = count_system_counters(core, &project, now_ms) {
             eprintln!("kapel: cannot count the system counters of {project}: {e}");
+        }
+        if let Err(e) = record_exhausted_items(core, &project, &self.parts.plan) {
+            eprintln!("kapel: cannot tell the owner of the held cases of {project}: {e:?}");
         }
         let events = core.events_after(0).to_vec();
         let now_secs = now.as_secs();
@@ -1248,6 +1252,36 @@ mod tests {
         let registry = kapel_wire::session::registry_of(&core);
         let connection = registry.get(&next.number).and_then(|e| e.record.connection.clone());
         assert_eq!(connection.as_deref(), Some("b"));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn an_exhausted_held_case_gets_its_item_and_no_fourth_center_session() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, mut parts) = stuck_unit("exhausted")?;
+        parts.plan = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
+        let held = event(
+            "demo",
+            "safety_net_held",
+            Role::Program,
+            Some("U-1"),
+            json!({"spot": "a.rs"}),
+        );
+        let seq = core.record(held)?.event().seq;
+        for _ in 0..3 {
+            let mut gave_up = event("demo", "center_gave_up", Role::Program, None, json!({}));
+            gave_up.unit = Some("a.rs".into());
+            gave_up.cause = Some(seq);
+            core.record(gave_up)?;
+        }
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!(
+            (called(&core, "inbox_item_added"), called(&core, "center_called")),
+            (1, 0)
+        );
+        assert!(desk.open.is_none());
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
