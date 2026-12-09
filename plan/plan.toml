@@ -37616,3 +37616,35 @@ files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/findingsjournal.rs"]
 size = 70
 check = "cargo test -p kapel gatejob"
 what = """A mutants step with no exit leaves gate_tests_finished with exit null and a gate_result no_result with failed_steps [] and no reason anywhere. In crates/kapel/src/findingsjournal.rs add `pub(crate) fn tell_no_result(to: &Sender<Told>, (unit, commit): (&str, &str), step: &str, why: &str)` that sends Told::Ended(StepEnd{exit: None, tail: format!(`no result: {why}\n`), ..}) so the journal gets a gate_step_output event for the step with exit null and that text (the same event the unstarted steps get). In gatejob.rs, when MutantsEnd.why is Some and the findings sender exists, call it for the step `mutants`, and also push Unstarted{step: `mutants`, text: why} into run.unstarted. Tests first (fail before): the findingsjournal function journals one gate_step_output with exit null and the text; a gate whose coverage command exits 69 with no report journals a gate_step_output for `mutants` whose output starts with `no result: a mutant command did not run`."""
+
+# ---------- units added by a sub-center for item P-035: SC-180: an owner is asked only through an owner item; centers compose checks with the project's own test runner
+
+[[unit]]
+id = "U-3404"
+item = "P-035"
+title = "A rework that says the owner was asked, with no owner item raised, is no answer"
+deps = []
+files = ["crates/kapel-wire/src/centerapply.rs"]
+size = 80
+check = "cargo test -p kapel-wire centerapply"
+what = """Live: a center decision `rework` on a run_failed case wrote in its note that the owner had been asked whether to accept the unit on the hand-check or keep it blocked, but no owner item existed, so the unit waited on a question nobody could answer. In crates/kapel-wire/src/centerapply.rs `apply_rework`, before anything is recorded, refuse (ApplyError::Refused, so the case gets no answer and stays open) a note that claims the owner is asked or the owner's answer is pending when the project has no owner item for the unit raised since the case opened (an inbox_item_added event of the project whose unit is the case's unit and whose seq is above case.seq) and none still open for it. Add a pure helper `claims_owner_asked(note: &str) -> bool`: lower-cased note holds `owner` and one of `asked`, `pending`, `awaiting`, `waiting for the owner`, `has not arrived`, `not arrived`. The refusal text: `the note says the owner is asked, but no owner item was raised; raise one with DECISION: ask, or leave the owner out of the note`. A rework whose note does not claim it, or with an item raised, passes as before. Tests first (fail before): the two live notes (`The owner has been asked whether to accept this unit on the hand-check or keep it blocked, and that answer is pending.` and `The owner's answer to the pending question ... has not arrived.`) are claims and are refused with nothing recorded; the same rework passes when an inbox_item_added for the unit exists above the case seq; a plain note passes; a note on the word `power` is not a claim."""
+
+[[unit]]
+id = "U-3405"
+item = "P-035"
+title = "The center's case prompt names the project's gate commands"
+deps = []
+files = ["crates/kapel/src/centerlaunch.rs"]
+size = 60
+check = "cargo test -p kapel centerlaunch"
+what = """Live: the safety-net center composed `python3 -m pytest tests/test_text.py` for a project whose tests run with unittest, and the gate failed five times with `No module named pytest`. In crates/kapel/src/centerlaunch.rs `launch_center` appends lines to the case prompt (as lacking_line does). Add `fn gate_commands_line(project: &LocalProject) -> Option<String>`: none when project.gate is empty, else `The project's own gate commands (a check you compose runs through the same test runner; use no tool the project does not have): <name>: <run>; ...` with one `name: run` per gate step, joined with `; `. Append it to the prompt of every case. Tests first (fail before): a project with gate steps test (`./run_tests.sh`) and lint gives a line holding `test: ./run_tests.sh`; a project without gate steps gives None."""
+
+[[unit]]
+id = "U-3406"
+item = "P-035"
+title = "Safety-net, compose and cut case prompts say a check runs through the project's own runner"
+deps = []
+files = ["crates/kapel-wire/src/centerfacts.rs"]
+size = 50
+check = "cargo test -p kapel-wire centerfacts"
+what = """In crates/kapel-wire/src/centerfacts.rs add `const OWN_RUNNER: &str` = `A check you write runs through the project's own test runner (the test step of its gate); never name a tool the project does not have. A gate step that ends without an exit gives no result, and the reason is in the journal; when only the owner can fix it (a missing tool), an owner item is raised, and the owner is asked only through an owner item.` and a function `runner_part(case: &Case) -> String` returning it with a trailing newline for the case kinds of a safety net, an uncomposed item (compose) and a stuck or run_failed unit (cut), else an empty string. case_prompt appends runner_part after safety_net_part. Tests first (fail before): each of those case kinds shows the sentence in case_prompt; a case of another kind (for example answered) does not."""
