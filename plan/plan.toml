@@ -37648,3 +37648,15 @@ files = ["crates/kapel-wire/src/centerfacts.rs"]
 size = 50
 check = "cargo test -p kapel-wire centerfacts"
 what = """In crates/kapel-wire/src/centerfacts.rs add `const OWN_RUNNER: &str` = `A check you write runs through the project's own test runner (the test step of its gate); never name a tool the project does not have. A gate step that ends without an exit gives no result, and the reason is in the journal; when only the owner can fix it (a missing tool), an owner item is raised, and the owner is asked only through an owner item.` and a function `runner_part(case: &Case) -> String` returning it with a trailing newline for the case kinds of a safety net, an uncomposed item (compose) and a stuck or run_failed unit (cut), else an empty string. case_prompt appends runner_part after safety_net_part. Tests first (fail before): each of those case kinds shows the sentence in case_prompt; a case of another kind (for example answered) does not."""
+
+# ---------- units added by a sub-center for item P-094: SC-180: a core start that dies without a record leaves a trace at the next start
+
+[[unit]]
+id = "U-3407"
+item = "P-094"
+title = "A core start after a start with no stop says so"
+deps = []
+files = ["crates/kapel-core/src/core.rs", "crates/kapel-core/src/failures.rs"]
+size = 60
+check = "cargo test -p kapel-core"
+what = """Live: core_started (journal seq 14238) was followed by a start 56 seconds later with no core_stopped between, so a core that is killed (no chance to record) leaves no trace of its death. In crates/kapel-core/src/failures.rs let `core_started(torn_tail: bool)` stay and add `core_started_after(torn_tail: bool, unclean: bool) -> Event` whose data is {torn_tail} plus `"previous_ended": false` only when unclean is true. In core.rs `started` look at the latest core_started or core_stopped event already in the journal: when it is a core_started, record core_started_after(torn_tail, true); otherwise as before. Tests first (fail before): open a journal, open it again without a stop: the second core_started has previous_ended false; open, stop cleanly, open again: no such field; a first open has none."""
