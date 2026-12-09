@@ -157,6 +157,10 @@ pub fn apply_rework(
                 (Some(UnitStatus::Running), true)
             }
             Some(UnitStatus::Running) => (None, true),
+            // A redirected unit that has not started has no run to stop: the note reaches it at give-out.
+            None | Some(UnitStatus::InList | UnitStatus::WaitsSlot) if case.kind == CaseKind::Redirected => {
+                (None, false)
+            }
             _ => {
                 let reason = format!("unit {unit} cannot be reworked from the status {status:?}");
                 return Err(ApplyError::Refused(reason));
@@ -336,7 +340,7 @@ mod tests {
     use crate::status;
     use crate::testdir::TestDir;
     use crate::versions::publish_version;
-    use UnitStatus::{AtGate, InList, InMergeQueue, Merged, RolledBack, Running, Stuck, WaitsAnswer};
+    use UnitStatus::{AtGate, InList, InMergeQueue, Merged, RolledBack, Running, Stuck, WaitsAnswer, WaitsSlot};
     use kapel_journal::Event;
     use kapel_metrics::settings::Settings;
     use kapel_plan::parse_plan;
@@ -573,6 +577,40 @@ mod tests {
             assert_eq!(new.first().and_then(|e| e.data.clone()), Some(data), "row {row}");
             let state = State::from_events(core.events_after(0));
             assert_eq!(state.status_in("web", "U-1"), Some(status), "row {row}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_rework_on_a_redirected_case_of_a_unit_not_started_only_records_the_note() -> R {
+        for (row, path) in [&[InList][..], &[InList, WaitsSlot], &[]].into_iter().enumerate() {
+            let dir = TestDir::new("centerapply", &format!("redirected-{row}"))?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            moves(&mut core, path)?;
+            core.record(draft_in(
+                "web",
+                "view_redirected",
+                Role::Program,
+                Some("U-1"),
+                json!({"id": "v"}),
+            ))?;
+            let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+            let case = open_cases(core.events_after(0), "web", &plan)
+                .pop()
+                .ok_or("no open case")?;
+            assert_eq!(case.kind, CaseKind::Redirected, "row {row}");
+            let before = State::from_events(core.events_after(0)).status_in("web", "U-1");
+            let applied = apply_rework(&mut core, "web", "s-1", &case, "new view", &[]);
+            assert_eq!(applied, Ok(vec![]), "row {row}");
+            let data = Some(json!({"outcome": "rework", "note": "new view", "case": "redirected"}));
+            let last = core.events_after(0).last().map(Recorded::event);
+            assert_eq!(last.and_then(|e| e.data.clone()), data, "row {row}");
+            assert_eq!(State::from_events(core.events_after(0)).status_in("web", "U-1"), before);
+            assert_eq!(open_cases(core.events_after(0), "web", &plan), [], "row {row}");
+            assert_eq!(
+                rework_note(core.events_after(0), "web", "U-1").as_deref(),
+                Some("new view")
+            );
         }
         Ok(())
     }
