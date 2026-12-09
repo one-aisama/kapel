@@ -161,6 +161,9 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
         return with_ssh_desk(core, driver, &name, &config, &device);
     }
     let claude = "claude";
+    if let Err(error) = crate::unitsexclude::untrack_units(&project) {
+        eprintln!("kapel serve: unit folders are not untracked: {error}");
+    }
     let file = read_project(core, &project)?.0.file;
     let name = file.name;
     let config_text = local_config_text(&|name| std::env::var(name).ok())?;

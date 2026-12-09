@@ -4,6 +4,9 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
+use crate::remoteclone::core_git;
+use crate::seedfolder::AS_KAPEL;
+
 const LINE: &str = ".kapel/units/";
 
 /// Adds the units line to `.git/info/exclude` of `repo` when missing; a folder that is not a repository
@@ -33,6 +36,21 @@ pub(crate) fn keep_units_out(repo: &Path) -> Result<(), String> {
     text.push_str(LINE);
     text.push('\n');
     fs::write(&file, text).map_err(fail)
+}
+
+/// Stops tracking `.kapel/units` in `repo`, keeping the files on disk, with one commit by Kapel of that path
+/// only; returns whether it committed, nothing tracked there gets no commit.
+pub(crate) fn untrack_units(repo: &Path) -> Result<bool, String> {
+    keep_units_out(repo)?;
+    let tracked = core_git(repo, &["ls-files", ".kapel/units"])?;
+    if tracked.iter().all(u8::is_ascii_whitespace) {
+        return Ok(false);
+    }
+    core_git(repo, &["rm", "-r", "-q", "--cached", "--", ".kapel/units"])?;
+    let message = "Kapel: stop tracking unit folders";
+    let commit = ["commit", "-q", "-m", message];
+    core_git(repo, &[&AS_KAPEL[..], &commit].concat())?;
+    Ok(true)
 }
 
 #[cfg(all(test, unix))]
@@ -89,6 +107,43 @@ mod tests {
         fs::write(dir.join(".kapel/units/U-001/note.txt"), "x")?;
         let status = core_git(&dir, &["status", "--porcelain"])?;
         assert_eq!(String::from_utf8_lossy(&status), "");
+        Ok(())
+    }
+
+    #[test]
+    fn tracked_unit_folders_are_untracked_and_kept_on_disk() -> Outcome {
+        let dir = TestDir::new("kapel-unitsexclude", "untrack")?;
+        core_git(&dir, &["init", "-q", "-b", "main"])?;
+        let nested = dir.join(".kapel/units/U-001");
+        fs::create_dir_all(&nested)?;
+        core_git(&nested, &["init", "-q"])?;
+        let empty = [&AS_KAPEL[..], &["commit", "-q", "--allow-empty", "-m", "x"]].concat();
+        core_git(&nested, &empty)?;
+        fs::write(dir.join(".kapel/units/U-001.base"), "b")?;
+        core_git(&dir, &["add", "-f", ".kapel/units"])?;
+        core_git(&dir, &[&AS_KAPEL[..], &["commit", "-q", "-m", "units"]].concat())?;
+        assert!(untrack_units(&dir)?);
+        assert_eq!(core_git(&dir, &["ls-files", ".kapel/units"])?, b"");
+        assert!(nested.is_dir() && dir.join(".kapel/units/U-001.base").is_file());
+        let last = core_git(&dir, &["log", "-1", "--format=%s"])?;
+        assert_eq!(
+            String::from_utf8_lossy(&last).trim(),
+            "Kapel: stop tracking unit folders"
+        );
+        assert_eq!(core_git(&dir, &["status", "--porcelain"])?, b"");
+        Ok(())
+    }
+
+    #[test]
+    fn nothing_tracked_gets_no_commit() -> Outcome {
+        let dir = TestDir::new("kapel-unitsexclude", "nothing")?;
+        core_git(&dir, &["init", "-q", "-b", "main"])?;
+        core_git(
+            &dir,
+            &[&AS_KAPEL[..], &["commit", "-q", "--allow-empty", "-m", "x"]].concat(),
+        )?;
+        assert!(!untrack_units(&dir)?);
+        assert_eq!(core_git(&dir, &["rev-list", "--count", "HEAD"])?, b"1\n");
         Ok(())
     }
 }
