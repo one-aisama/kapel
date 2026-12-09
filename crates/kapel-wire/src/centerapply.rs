@@ -921,9 +921,14 @@ mod tests {
     #[test]
     fn two_no_results_on_one_commit_refuse_a_rework_and_other_runs_allow_it() -> R {
         for (name, runs, refused) in [
-            ("same", [("no_result", "c1"), ("no_result", "c1")], true),
-            ("moved", [("no_result", "c1"), ("no_result", "c2")], false),
-            ("red", [("no_result", "c1"), ("red", "c1")], false),
+            ("same", &[("no_result", "c1"), ("no_result", "c1")][..], true),
+            ("moved", &[("no_result", "c1"), ("no_result", "c2")][..], false),
+            ("red", &[("no_result", "c1"), ("red", "c1")][..], false),
+            (
+                "between",
+                &[("no_result", "c1"), ("red", "c1"), ("no_result", "c1")][..],
+                false,
+            ),
         ] {
             let (_dir, mut core, _) = with_case(name, &[InList, Running, Stuck])?;
             moves(&mut core, &[InList, Running])?;
