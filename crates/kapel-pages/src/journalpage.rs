@@ -141,7 +141,7 @@ mod tests {
         let expected = json!({"seq": second, "at_ms": core.events_after(0)[2].at_ms(), "kind": "run_finished",
             "project": "q", "unit": "U-1", "attempt": 2, "run": "3", "device": "d", "role": "executor",
             "session": "7", "harness": "h 1", "model": "no data", "outcome": "no result", "commit": "c",
-            "package_version": "1", "cause": first, "check": null});
+            "package_version": "1", "cause": first, "check": null, "no_result_steps": []});
         assert_eq!(full, expected);
         assert_eq!((&all.lines[1].harness, &all.lines[1].model), (&None, &None));
         let own = shown(&core, Some("p"), None, None).ok_or("no page")?;

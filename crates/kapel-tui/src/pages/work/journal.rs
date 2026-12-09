@@ -76,9 +76,9 @@ mod tests {
     #[test]
     fn each_no_result_step_of_an_event_is_its_own_line() {
         let mut journal = sample();
-        journal.lines[0].no_result_steps = vec!["mutants: x".to_owned(), "fmt: y".to_owned()];
+        journal.lines[2].no_result_steps = vec!["mutants: x".to_owned(), "fmt: y".to_owned()];
         let shown = drawn(&lines(&journal));
-        let at = shown.iter().position(|l| l.contains(&journal.lines[0].kind));
+        let at = shown.iter().position(|l| l.contains(&journal.lines[2].kind));
         let at = at.unwrap_or_default();
         assert!(shown[at + 1].contains("mutants: x") && shown[at + 2].contains("fmt: y"));
     }
