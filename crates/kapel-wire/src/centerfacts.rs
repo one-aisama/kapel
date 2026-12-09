@@ -1,6 +1,7 @@
 //! The task text of a center session: the preamble, the case, its unit, what the journal says and the answer format (R-091).
 
 use crate::centeranswer::ANSWER_FORMAT;
+use crate::centerapply::unchanged_no_result;
 use crate::centercase::{Case, CaseKind, dead_deps, fixed_conditions, latest_refusal};
 use crate::centerplan::with_cuts;
 use crate::checkcmd::device_programs;
@@ -16,7 +17,8 @@ use kapel_env::class::Class;
 use kapel_env::declared::{Domain, Value as Declared};
 use kapel_gate::fork::SmallEditLimits;
 use kapel_gate::reviewtask::ParentText;
-use kapel_journal::{Event, Recorded};
+use kapel_journal::{Event, Recorded, State};
+use kapel_model::UnitStatus;
 use kapel_plan::PlanFile;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -37,7 +39,8 @@ an executor always starts from its own base, never another unit's branch.
 - withdraw: the unit is not needed; for an item that carries the owner's view only after the owner's word.
 - duplicate: the item of this unit duplicates another item of the plan; the unit is dropped.
 - ask: the owner, only about how the product is built, money, risk to data or security, or release of a version; \
-set withdraw_item true to ask to withdraw the item of this unit.
+set withdraw_item true to ask to withdraw the item of this unit; \
+also ask when a gate cannot run for a cause outside the code (a missing tool, a full machine).
 ";
 
 /// The kinds of events about a unit that the center reads.
@@ -207,6 +210,17 @@ fn runner_part(case: &Case) -> String {
     match case.kind {
         CaseKind::SafetyNet | CaseKind::Uncomposed | CaseKind::Stuck | CaseKind::RunFailed => format!("{OWN_RUNNER}\n"),
         _ => String::new(),
+    }
+}
+
+/// The commit that gave no result twice with no change, and why, in a run-failed case.
+fn unchanged_part(events: &[Recorded], project: &str, case: &Case) -> String {
+    match unchanged_no_result(events, project, &case.unit).filter(|_| case.kind == CaseKind::RunFailed) {
+        Some((commit, reasons)) => format!(
+            "Commit {commit} gave no result twice with no change: {}\n",
+            reasons.join(", ")
+        ),
+        None => String::new(),
     }
 }
 
@@ -428,6 +442,11 @@ pub fn case_prompt(
         text += &format!("Unit {}: {}\nWhat: {}\n", unit.id, unit.title, unit.what);
         text += &format!("Files: {}\nSize: {}\n", unit.files.join(", "), unit.size);
         text += &format!("Check: {}\n", unit.check);
+        let state = State::from_events(events);
+        for dep in &unit.deps {
+            let status = state.status_in(project, dep).map_or("no status", UnitStatus::label);
+            text += &format!("Depends on {dep}: {status}\n");
+        }
         text += &format!("Cut target: {}\n", plan.settings.cut_target_lines);
         text += &outlinecheck::lines(events, project, &unit.item);
         if let Some(item) = plan.items.iter().find(|i| i.id == unit.item) {
@@ -457,6 +476,7 @@ pub fn case_prompt(
     text += &signal_part(events, case);
     text += &safety_net_part(events, case);
     text += &runner_part(case);
+    text += &unchanged_part(events, project, case);
     text += &declined_part(events, case);
     text += &answered_part(events, case);
     text += &rebaseline_part(events, case);
@@ -480,6 +500,7 @@ mod tests {
     use crate::helpwire::record_trigger;
     use crate::newprojectrecord::fixtures::{package, system};
     use crate::projectlife::switch_project_system;
+    use crate::status::record_move_in;
     use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
     use crate::viewchange::record_retelling;
@@ -488,6 +509,8 @@ mod tests {
     use kapel_env::class::{Element, ElementKind};
     use kapel_journal::Who;
     use kapel_model::Role;
+    use kapel_model::UnitStatus::{AtGate, Done, InList, InMergeQueue, Merged, Running};
+    use kapel_plan::MoveProof;
     use kapel_project::card::{ProjectKind, register};
     use kapel_project::registry::registration_event;
     use kapel_system::record::Author;
@@ -789,6 +812,83 @@ because each part carries its own check";
             assert!(text.contains(part), "{part}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_run_failed_case_names_the_unchanged_no_result_commit_and_its_reasons() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = TestDir::new("centerfacts", "unchanged")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let steps = json!([{"step": "mutants", "reason": "did not run"}]);
+        let data = json!({"outcome": "no_result", "failed_steps": [], "fingerprint": "c1", "no_result_steps": steps});
+        for _ in 0..2 {
+            core.record(draft_in(
+                "mine",
+                "gate_result",
+                Role::Program,
+                Some("U-1"),
+                data.clone(),
+            ))?;
+        }
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = |kind| Case {
+            unit: "U-1".to_string(),
+            kind,
+            seq: 0,
+        };
+        let said = "Commit c1 gave no result twice with no change: mutants: did not run";
+        let text = case_prompt(
+            core.events_after(0),
+            "mine",
+            &plan,
+            &case(CaseKind::RunFailed),
+            &[],
+            "/code",
+        );
+        assert!(text.contains(said), "{text}");
+        let text = case_prompt(
+            core.events_after(0),
+            "mine",
+            &plan,
+            &case(CaseKind::Stuck),
+            &[],
+            "/code",
+        );
+        assert!(!text.contains(said));
+        Ok(())
+    }
+
+    #[test]
+    fn each_dependency_of_the_unit_is_a_line_with_its_status() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "deps")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let proof = MoveProof {
+            merged: true,
+            full_run_green: true,
+        };
+        let path = [InList, Running, AtGate, InMergeQueue, Merged, Done];
+        for to in path {
+            record_move_in(&mut core, "mine", "U-0", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let plan = kapel_plan::parse_plan(&PLAN.replace(
+            "unit=[",
+            "unit=[{id='U-2',item='P-1',deps=['U-0','U-9'],title='t',what='w',files=[],size=1,check='c'},",
+        ))
+        .map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-2".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 0,
+        };
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        assert!(text.contains("Depends on U-0: done\n"), "{text}");
+        assert!(text.contains("Depends on U-9: no status\n"), "{text}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_preamble_lets_ask_name_a_gate_that_cannot_run_for_a_cause_outside_the_code() {
+        assert!(PREAMBLE.contains("also ask when a gate cannot run for a cause outside the code"));
     }
 
     #[test]
