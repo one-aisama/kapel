@@ -36,6 +36,15 @@ pub fn core_started(torn_tail: bool) -> Event {
     base("core_started", Role::Program, json!({"torn_tail": torn_tail}))
 }
 
+/// R-116: like [`core_started`]; `unclean` marks that the previous start never recorded a stop.
+pub fn core_started_after(torn_tail: bool, unclean: bool) -> Event {
+    let mut data = json!({"torn_tail": torn_tail});
+    if unclean {
+        data["previous_ended"] = json!(false);
+    }
+    base("core_started", Role::Program, data)
+}
+
 /// R-116: the core stopped on purpose.
 pub fn core_stopped_cleanly() -> Event {
     base("core_stopped", Role::Program, json!({}))
@@ -68,6 +77,15 @@ mod tests {
     use super::*;
 
     type R = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn started_after_adds_previous_ended_only_when_unclean() {
+        assert_eq!(
+            core_started_after(true, true).data,
+            Some(json!({"torn_tail": true, "previous_ended": false}))
+        );
+        assert_eq!(core_started_after(false, false).data, core_started(false).data);
+    }
 
     #[test]
     fn start_stop_and_crash_records_have_expected_shape() {

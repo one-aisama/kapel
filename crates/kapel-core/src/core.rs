@@ -1,6 +1,6 @@
 //! Core state: the journal opened, its events read, and the unit list rebuilt from them.
 
-use crate::failures::core_started;
+use crate::failures::core_started_after;
 use crate::protocol::{Response, UnitView};
 use kapel_journal::{Event, Journal, JournalError, KAPEL_WIDE, ReadError, Recorded, Secrets, State, Who, read_all};
 use kapel_model::Role;
@@ -127,7 +127,14 @@ impl Core {
 
     /// Appends `core_started` once per open (R-116); the gap to the last `core_stopped` is the downtime.
     fn started(mut self) -> Result<Self, CoreError> {
-        let event = core_started(self.torn_tail);
+        let last = self
+            .events
+            .iter()
+            .rev()
+            .map(|r| r.event().kind.as_str())
+            .find(|k| matches!(*k, "core_started" | "core_stopped"));
+        let unclean = last == Some("core_started");
+        let event = core_started_after(self.torn_tail, unclean);
         self.record(event)?;
         Ok(self)
     }
@@ -716,7 +723,31 @@ mod tests {
         let core = Core::open(&path)?;
         let e = core.events_after(1)[0].event();
         assert_eq!((e.seq, e.kind.as_str()), (2, "core_started"));
-        assert_eq!(e.data, Some(json!({"torn_tail": true})));
+        assert_eq!(e.data, Some(json!({"torn_tail": true, "previous_ended": false})));
+        Ok(())
+    }
+
+    #[test]
+    fn start_after_start_without_stop_says_previous_did_not_end() -> R {
+        let dir = tmp("unclean")?;
+        let path = dir.join("j.jsonl");
+        drop(Core::open(&path)?);
+        let core = Core::open(&path)?;
+        let data = core.events_after(1)[0].event().data.clone();
+        assert_eq!(data, Some(json!({"torn_tail": false, "previous_ended": false})));
+        Ok(())
+    }
+
+    #[test]
+    fn start_after_clean_stop_has_no_previous_ended() -> R {
+        let dir = tmp("clean")?;
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open(&path)?;
+        core.record(crate::failures::core_stopped_cleanly())?;
+        drop(core);
+        let core = Core::open(&path)?;
+        let data = core.events_after(2)[0].event().data.clone();
+        assert_eq!(data, Some(json!({"torn_tail": false})));
         Ok(())
     }
 
