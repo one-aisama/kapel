@@ -72,9 +72,25 @@ pub fn launch_center(
         if let Some(line) = lacking_line(parts, &case.unit) {
             prompt = format!("{prompt}\n{line}");
         }
+        if let Some(line) = gate_commands_line(&parts.project) {
+            prompt = format!("{prompt}\n{line}");
+        }
         prompt
     };
     launch_prompted(parts, events, (case.seq, &case.unit), uncomposed, connection, prompt)
+}
+
+/// The line that names the gate commands of the project, so a check the center composes uses only its tools; none
+/// when the project has no gate steps.
+fn gate_commands_line(project: &LocalProject) -> Option<String> {
+    if project.gate.is_empty() {
+        return None;
+    }
+    let steps: Vec<String> = project.gate.iter().map(|s| format!("{}: {}", s.name, s.run)).collect();
+    Some(format!(
+        "The project's own gate commands (a check you compose runs through the same test runner; use no tool the project does not have): {}",
+        steps.join("; ")
+    ))
 }
 
 /// The line that tells the center what the branch of `unit` holds that main lacks; none without own commits,
@@ -681,6 +697,20 @@ roles.reviewer = { model = "model-b", effort = "high" }
             "{seen}"
         );
         assert_eq!(lacking_line(&parts, "U-2"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn the_case_prompt_names_the_gate_commands_of_the_project() -> Result<(), Box<dyn std::error::Error>> {
+        let gated = format!(
+            "{PROJECT}\n[[gate]]\nname = \"test\"\nrun = \"./run_tests.sh\"\ntimeout = 60\n\n[[gate]]\nname = \"lint\"\nrun = \"./lint.sh\"\ntimeout = 60\n"
+        );
+        let line = gate_commands_line(&kapel_project::localproject::parse_project(&gated)?);
+        assert!(line.is_some_and(|l| l.contains("test: ./run_tests.sh; lint: ./lint.sh")));
+        assert_eq!(
+            gate_commands_line(&kapel_project::localproject::parse_project(PROJECT)?),
+            None
+        );
         Ok(())
     }
 }

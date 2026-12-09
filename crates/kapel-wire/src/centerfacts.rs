@@ -224,6 +224,21 @@ fn declined_part(events: &[Recorded], case: &Case) -> String {
     )
 }
 
+/// The owner's answer of an answered case, and how to carry an accepted breach (R-048).
+fn answered_part(events: &[Recorded], case: &Case) -> String {
+    if case.kind != CaseKind::Answered {
+        return String::new();
+    }
+    let answer = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let data = answer.and_then(|e| e.data.as_ref()).unwrap_or(&Value::Null);
+    format!(
+        "The owner's answer: {data}\n\
+         When the option the owner chose keeps a breach of a code rule, answer DECISION: rework and carry \
+         accepted [{{rule, files}}] with the rule and the files the owner allowed; \
+         without it review demands the rule again.\n"
+    )
+}
+
 /// The dead dependency behind a unit, and what to decide (R-031).
 fn dependency_part(events: &[Recorded], project: &str, plan: &PlanFile, case: &Case) -> String {
     if case.kind != CaseKind::DependencyDropped {
@@ -380,6 +395,7 @@ pub fn case_prompt(
     text += &safety_net_part(events, case);
     text += &runner_part(case);
     text += &declined_part(events, case);
+    text += &answered_part(events, case);
     text += &dependency_part(events, project, plan, case);
     text += &refused_part(events, project, case);
     text += &counter_part(events, project);
@@ -633,6 +649,33 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
             let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
             assert_eq!(text.contains(OWN_RUNNER), said, "{}", kind.name());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn an_answered_case_tells_to_carry_accepted_and_a_stuck_case_does_not() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "answered")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"unit_to_release": "U-1", "text": "keep it"});
+        let answer = core.record(draft_in(
+            "mine",
+            "inbox_item_answered",
+            Role::Program,
+            Some("U-1"),
+            data,
+        ))?;
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let mut case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Answered,
+            seq: answer.event().seq,
+        };
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        assert!(text.contains("DECISION: rework and carry accepted [{rule, files}]"));
+        assert!(text.contains("keep it"));
+        case.kind = CaseKind::Stuck;
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        assert!(!text.contains("accepted [{rule, files}]"));
         Ok(())
     }
 

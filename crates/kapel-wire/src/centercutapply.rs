@@ -100,6 +100,27 @@ pub(crate) fn cut_lineage<'a>(events: &'a [Recorded], project: &str, mut unit: &
     line
 }
 
+/// Like `cut_lineage`, but also follows the units a compose decision added from the case of a unit.
+pub(crate) fn breach_lineage<'a>(events: &'a [Recorded], project: &str, mut unit: &'a str) -> Vec<&'a str> {
+    let mut line = vec![unit];
+    // A compose is older than the cuts of its units, so one pass from the newest event finds the line.
+    let newest_first = events.iter().rev().map(Recorded::event);
+    for event in newest_first.filter(|e| e.kind == "center_decision" && e.project == project) {
+        let made = event
+            .data
+            .as_ref()
+            .filter(|d| d["outcome"] == "cut" || d["outcome"] == "compose");
+        let ids = made.and_then(|d| d["ids"].as_array());
+        if let Some(from) = &event.unit
+            && ids.is_some_and(|ids| ids.iter().any(|id| id == unit))
+        {
+            unit = from;
+            line.push(unit);
+        }
+    }
+    line
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

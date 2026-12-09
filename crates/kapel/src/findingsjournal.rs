@@ -237,6 +237,18 @@ pub(crate) fn tell_ends(
     }
 }
 
+/// Sends the reason a `step` ended with no result, as the output of the step with no exit.
+pub(crate) fn tell_no_result(to: &Sender<Told>, (unit, commit): (&str, &str), step: &str, why: &str) {
+    // A feed that is gone journals nothing any more.
+    drop(to.send(Told::Ended(StepEnd {
+        unit: unit.to_owned(),
+        commit: commit.to_owned(),
+        step: step.to_owned(),
+        exit: None,
+        tail: format!("no result: {why}\n"),
+    })));
+}
+
 /// Sends each test outcome line in the kept output of each step of `gate` in the clone `folder`.
 pub(crate) fn tell_outcomes(to: &Sender<Told>, (unit, commit): (&str, &str), folder: &Path, gate: &Gate) {
     for index in 0..gate.steps.len() {
@@ -503,6 +515,21 @@ mod tests {
             ended[0].data,
             Some(json!({"step": "test", "exit": null, "output": output}))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_step_with_no_result_journals_its_reason_with_exit_null() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-findings", "noresult")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let journal = FindingsJournal::default();
+        tell_no_result(&journal.sender(), ("U-1", "abc"), "mutants", "why not");
+        journal.record(&mut core, "demo");
+        let events = core.events_after(0).iter().map(|recorded| recorded.event());
+        let ended: Vec<_> = events.filter(|event| event.kind == "gate_step_output").collect();
+        assert_eq!(ended.len(), 1);
+        let data = json!({"step": "mutants", "exit": null, "output": "no result: why not\n"});
+        assert_eq!(ended[0].data, Some(data));
         Ok(())
     }
 

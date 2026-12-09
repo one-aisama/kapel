@@ -139,6 +139,7 @@ mod tests {
             commit: "HEAD",
             env_version: "1",
             parents: &[],
+            own: false,
         };
         let limits = kapel_plan::Settings {
             unit_size_limit: size_limit,

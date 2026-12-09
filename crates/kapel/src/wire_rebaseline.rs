@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::projectfiles::load_project_or;
 use crate::reviewevents::review_events;
-use crate::wire_basereview::{recovered_view_word, review_record_on, review_requirements};
+use crate::wire_basereview::{recovered_target, recovered_view_word, review_record_on, review_requirements};
 use crate::wire_steps::{StepEnv, form_report};
 use kapel_core::core::Core;
 use kapel_gate::mark::Fingerprint;
@@ -53,6 +53,28 @@ pub(crate) fn raise_waiting(core: &mut Core, project: &str, requirements: &str, 
         record_item(core, &item).map_err(|e| format!("{e:?}"))?;
     }
     Ok(())
+}
+
+/// Raises the Yes/No question on the recovered view `target`, unless one is open on it.
+fn raise_recovered(core: &mut Core, project: &str, target: &str) -> Result<(), String> {
+    let events = core.events_after(0);
+    let open = waiting_from_events(events);
+    let raised = events.iter().map(Recorded::event).any(|event| {
+        let data = |key: &str| event.data.as_ref()?.get(key)?.as_str();
+        event.kind == "inbox_item_added"
+            && data("subject") == Some(target)
+            && open
+                .iter()
+                .any(|w| w.project == project && data("id") == Some(w.id.as_str()))
+    });
+    if raised {
+        return Ok(());
+    }
+    let id = format!("step/{project}/{}", events.last().map_or(0, |r| r.event().seq) + 1);
+    let title = "Recovered requirements: is this how you see it?";
+    let options = vec!["Yes".into(), "No".into()];
+    let item = InboxItem::question(&id, project, title, target, options, 0, None).map_err(|e| format!("{e:?}"))?;
+    record_item(core, &item).map_err(|e| format!("{e:?}"))
 }
 
 /// The View records without the owner's yes: the numbers with no View word on their current text,
@@ -181,7 +203,15 @@ pub fn record_rebaseline(
             }
             Ok(made.event)
         }
-        Err(Stop::Refused(text)) => Err(text),
+        Err(Stop::Refused(text)) => {
+            if text.contains("no word of the owner on the recovered view") {
+                let files = load_project_or(project_dir, |name| from_journal(&events, name))?;
+                if let Some(target) = recovered_target(&files.repo) {
+                    raise_recovered(core, &files.file.name, &target)?;
+                }
+            }
+            Err(text)
+        }
         Err(Stop::Waiting(waiting)) => {
             let files = load_project_or(project_dir, |name| from_journal(&events, name))?;
             raise_waiting(core, &files.file.name, &files.requirements, &waiting)?;
@@ -313,7 +343,7 @@ pub(crate) mod tests {
         let path = dir.0.join("existing.jsonl");
         let mut journal = Journal::open(&path)?;
         let (_, event) = register_event(&[], "demo", ProjectKind::Existing, who())?.ok_or("registered")?;
-        journal.append(event)?;
+        journal.append(Event { seq: 1, ..event })?;
         if let Some(verdict) = said {
             let target = format!("recovered@{:x}", Sha256::digest(recovered));
             let subject = Subject {
@@ -347,6 +377,32 @@ pub(crate) mod tests {
         }
         let events = existing(&dir, sound, Some(Verdict::Yes))?;
         assert!(recovered_view_word(&events, "demo", &dir.0).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_recovered_view_raises_one_question_and_the_yes_word_passes_it() -> Outcome {
+        let dir = Dir::new("rebaseline-recovered")?;
+        let sound = "[[req]]\nid = \"A\"\ntext = \"t\"\nmark = \"assumed\"\ncode = [\"a.rs:1\"]\n";
+        existing(&dir, sound, None)?;
+        let mut core = Core::open(&dir.0.join("existing.jsonl"))?;
+        let pass = stand_in(&dir.0, "pass")?;
+        for _ in 0..2 {
+            let refusal = record_rebaseline(&dir.0, &mut core, who(), "w", "y", &pass);
+            assert!(
+                refusal.as_ref().is_err_and(|e| e.contains("no word of the owner")),
+                "{refusal:?}"
+            );
+        }
+        let items = waiting_from_events(core.events_after(0));
+        assert_eq!(items.len(), 1);
+        let item = items.first().ok_or("item")?;
+        assert_eq!(item.title, "Recovered requirements: is this how you see it?");
+        let target = format!("recovered@{:x}", Sha256::digest(sound));
+        assert_eq!(recovered_target(&dir.0), Some(target));
+        let reply = Reply::Yes { text: "yes".into() };
+        answer(&mut core, &mut NoLive, &format!("inbox/{}", item.id), &reply, 1).map_err(|e| format!("{e:?}"))?;
+        assert!(recovered_view_word(core.events_after(0), "demo", &dir.0).is_ok());
         Ok(())
     }
 
