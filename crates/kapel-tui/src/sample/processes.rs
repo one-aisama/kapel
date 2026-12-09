@@ -46,6 +46,7 @@ fn event(time: &str, kind: &str, role: &str, outcome: Option<&str>) -> JournalEn
         kind: kind.to_owned(),
         role: role.to_owned(),
         outcome: outcome.map(str::to_owned),
+        no_result_steps: Vec::new(),
     }
 }
 

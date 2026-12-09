@@ -25,6 +25,9 @@ pub struct JournalLine {
     /// The check of a `check_triggered` event.
     #[serde(default)]
     pub check: Option<String>,
+    /// The no-result steps of a `gate_result` event, one `step: reason` each.
+    #[serde(default)]
+    pub no_result_steps: Vec<String>,
 }
 
 /// One project note as the page shows it.
@@ -74,6 +77,7 @@ mod tests {
             package_version: text(),
             cause: Some(1),
             check: text(),
+            no_result_steps: vec!["mutants: x".to_string()],
         };
         let bare = JournalLine {
             unit: None,
@@ -88,6 +92,7 @@ mod tests {
             package_version: None,
             cause: None,
             check: None,
+            no_result_steps: Vec::new(),
             ..full.clone()
         };
         let page = Page::Journal(JournalPage {

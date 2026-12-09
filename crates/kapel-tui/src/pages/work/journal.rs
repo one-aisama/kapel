@@ -12,18 +12,21 @@ pub(super) fn lines(journal: &UnitJournal) -> Vec<Row> {
         return Vec::new();
     }
     let mut rows = vec![blank(), head(t("processes.unit_journal_head"))];
-    rows.extend(journal.lines.iter().rev().map(event));
+    rows.extend(journal.lines.iter().rev().flat_map(event));
     if journal.older {
         rows.push(text(t("processes.unit_journal_older")));
     }
     rows
 }
 
-/// The time and the kind of an event; its outcome, or else its role, at the right edge.
-fn event(entry: &JournalEntry) -> Row {
+/// The time and the kind of an event; its outcome, or else its role, at the right edge; then a line for
+/// each no-result step.
+fn event(entry: &JournalEntry) -> Vec<Row> {
     let last = entry.outcome.as_ref().unwrap_or(&entry.role);
     let table = Table::new(&[5], &[], 0);
-    info(vec![c(&entry.time), c(&entry.kind), cs(last, theme::dim())]).t(&table)
+    let head = info(vec![c(&entry.time), c(&entry.kind), cs(last, theme::dim())]).t(&table);
+    let steps = entry.no_result_steps.iter().map(text);
+    std::iter::once(head).chain(steps).collect()
 }
 
 #[cfg(test)]
@@ -68,5 +71,15 @@ mod tests {
         journal.older = true;
         journal.lines.clear();
         assert!(lines(&journal).is_empty());
+    }
+
+    #[test]
+    fn each_no_result_step_of_an_event_is_its_own_line() {
+        let mut journal = sample();
+        journal.lines[0].no_result_steps = vec!["mutants: x".to_owned(), "fmt: y".to_owned()];
+        let shown = drawn(&lines(&journal));
+        let at = shown.iter().position(|l| l.contains(&journal.lines[0].kind));
+        let at = at.unwrap_or_default();
+        assert!(shown[at + 1].contains("mutants: x") && shown[at + 2].contains("fmt: y"));
     }
 }

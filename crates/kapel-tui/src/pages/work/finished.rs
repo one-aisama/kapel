@@ -109,6 +109,7 @@ mod tests {
                 kind: "run started".into(),
                 role: "executor".into(),
                 outcome: None,
+                no_result_steps: Vec::new(),
             };
             Some(UnitJournal {
                 lines: vec![line],

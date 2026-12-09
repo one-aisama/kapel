@@ -34,20 +34,19 @@ fn line(record: &Recorded) -> JournalLine {
         check: (event.kind == "check_triggered")
             .then(|| event.data.as_ref().and_then(|d| d["check"].as_str()))
             .flatten()
-            .map(str::to_string)
-            .or_else(|| no_result_steps(event)),
+            .map(str::to_string),
+        no_result_steps: no_result_steps(event),
     }
 }
 
 /// The no-result steps of a gate result with their reasons, one `step: reason` line each.
-fn no_result_steps(event: &Event) -> Option<String> {
-    let steps = event.data.as_ref().filter(|_| event.kind == "gate_result")?["no_result_steps"].as_array()?;
+fn no_result_steps(event: &Event) -> Vec<String> {
+    let data = event.data.as_ref().filter(|_| event.kind == "gate_result");
+    let steps = data.and_then(|d| d["no_result_steps"].as_array()).into_iter().flatten();
     let text = |step: &Value, name: &str| step[name].as_str().unwrap_or_default().to_owned();
-    let lines: Vec<String> = steps
-        .iter()
+    steps
         .map(|s| format!("{}: {}", text(s, "step"), text(s, "reason")))
-        .collect();
-    (!lines.is_empty()).then(|| lines.join("\n"))
+        .collect()
 }
 
 fn note(record: &Recorded) -> NoteLine {
@@ -211,8 +210,11 @@ mod tests {
             "unit": "U-1", "data": {"outcome": "no_result", "no_result_steps": steps}});
         core.record(serde_json::from_value(event)?)?;
         let page = super::page(core.events_after(0), Some("p"), Some("U-1"), None);
-        let text = page.lines[0].check.as_deref().unwrap_or_default();
-        assert_eq!(text, "mutants: a mutant command did not run: x");
+        assert_eq!(
+            page.lines[0].no_result_steps,
+            ["mutants: a mutant command did not run: x"]
+        );
+        assert_eq!(page.lines[0].check, None);
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }

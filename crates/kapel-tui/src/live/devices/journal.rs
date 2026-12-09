@@ -11,6 +11,7 @@ fn entry(line: JournalLine) -> JournalEntry {
         kind: line.kind,
         role: line.role,
         outcome: line.outcome,
+        no_result_steps: line.no_result_steps,
     }
 }
 
@@ -74,6 +75,7 @@ mod tests {
             package_version: None,
             cause: None,
             check: None,
+            no_result_steps: Vec::new(),
         };
         let page = JournalPage {
             lines: vec![line(1, "started", None), line(2, "finished", Some("red"))],
@@ -87,6 +89,7 @@ mod tests {
             kind: kind.to_owned(),
             role: "executor".to_owned(),
             outcome: outcome.map(str::to_owned),
+            no_result_steps: Vec::new(),
         };
         let expected = UnitJournal {
             lines: vec![mapped("started", None), mapped("finished", Some("red"))],
