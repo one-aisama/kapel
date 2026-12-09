@@ -1497,7 +1497,7 @@ mod tests {
         let mut keeper = StepKeeper::new(dir.0.clone(), "claude".into(), Limiter::default());
         let host = Host::new()?;
         let commits = || -> Result<String, String> {
-            Ok(String::from_utf8_lossy(&git(&["rev-list", "--count", "HEAD"])?).into())
+            Ok(String::from_utf8_lossy(&git(&["rev-list", "--count", "HEAD", "--", "requirements.md"])?).into())
         };
         let status = || -> Result<Vec<u8>, String> { git(&["status", "--porcelain", "--", "requirements.md"]) };
         keeper.turn_ended("creation-1");
