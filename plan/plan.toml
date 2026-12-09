@@ -37520,3 +37520,35 @@ files = ["crates/kapel/src/centerlaunch.rs"]
 size = 70
 check = "cargo test -p kapel centerlaunch"
 what = """In crates/kapel/src/centerlaunch.rs launch_center appends to the prompt (through the existing extra mechanism or after it) one line: 'Unit U-x has N commits not on main; main lacks: <files of the unit branch that are absent at the tip of main>. A cut or a withdraw drops them.' N is the number of commits of the unit branch (unit/<id>) that are not on the main branch of parts.repo; the files are those the unit branch adds that the tip of main (unitdirs::main_tip) does not have, sorted, at most 20 names then '...'. Nothing is appended when N is 0, when the unit has no branch, or when git fails. Test first (fails before the change), with a real temporary git repo as in the tests of unitdirs.rs and a stand-in claude script as in the tests of this file: a unit branch that adds words.py makes the prompt name words.py and the count; a unit with no own commits gets no such line."""
+
+# ---------- units added by a sub-center for item P-005: owner-accepted breach recorded as an exception; review does not demand it or later units' work (decisions: planning pass 16, point 3)
+
+[[unit]]
+id = "U-3395"
+item = "P-005"
+title = "Review task text: accepted breaches and dependent units"
+deps = []
+files = ["crates/kapel-gate/src/reviewtask.rs"]
+size = 50
+check = "cargo test -p kapel-gate"
+what = """In kapel-gate reviewtask.rs add: a struct Accepted {rule, files: Vec<String>, word} and pure functions. accepted_section(&[Accepted]) -> String giving one line per entry `Accepted by the owner (<word>): <rule> at <files joined by comma> - not to be demanded` (empty list gives an empty string). rules_line_except(ids, accepted): like rules_line but a rule id that an entry accepts is written `<rule> (not at <files>)`; rules_line itself stays as it is. dependents_section(&[&str]) -> String: `Later units that depend on this one (do not demand their work): <titles joined by semicolon>` (titles only; empty gives an empty string). Tests first: each function with an entry, with none, and a rule not accepted staying plain."""
+
+[[unit]]
+id = "U-3396"
+item = "P-005"
+title = "Center records an owner-accepted breach as a unit exception"
+deps = []
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/subcentercase.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """A center decision `rework` on a case of kind answered may carry an optional list `accepted`: objects {rule, files (1 or more), } (kapel-wire centeranswer.rs parse, deny unknown fields kept, blank rule or no files refused; ANSWER_FORMAT gets one example saying: use it only when the owner's answer keeps a breach of a code rule, so review will not demand it). Applying such a rework (centerapply.rs / centerreply.rs) records, with the decision, one journal event per entry of kind `breach_accepted` for the unit: data {rule, files, word} where word is the id of the owner's word of the answered case (the seq of the inbox_item_answered event of the case, or the word's own id if it has one). Add `pub(crate) fn accepted_breaches(events, project, unit) -> Vec<(rule, files, word)>` in centerapply.rs that returns the entries of the unit and of every unit it was cut from (use cut_lineage of centercutapply.rs), so a part cut from the unit carries them with no copy. A rework on a case of another kind with `accepted` is refused. Tests first: parse good/bad, record on an answered case, refusal on another kind, lookup for a part of a cut."""
+
+[[unit]]
+id = "U-3397"
+item = "P-005"
+title = "Reviewer prompt lists accepted breaches and dependent units"
+deps = ["U-3395", "U-3396"]
+files = ["crates/kapel-wire/src/sessionexec.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """In kapel-wire sessionexec.rs launch_review: for the unit under review take accepted_breaches (centerapply.rs) and the titles of the plan units whose deps contain the unit (the plan the executor holds). Append accepted_section and dependents_section (kapel-gate reviewtask.rs) to the reviewer prompt and write the rules line with rules_line_except instead of rules_line, so an accepted rule is out for those files. A unit with none of them gets the same prompt as before. Tests first: a unit with an accepted breach and a dependent unit shows both lines in the prompt and `(not at <files>)` in the rules line; a unit without them keeps the old prompt."""
