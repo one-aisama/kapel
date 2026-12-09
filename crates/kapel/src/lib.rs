@@ -194,6 +194,7 @@ mod systemwait;
 #[cfg(test)]
 mod testdir;
 pub mod toolregate;
+mod toolrun;
 mod touched;
 pub mod transcript;
 pub mod tuicore;
