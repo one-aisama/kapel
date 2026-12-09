@@ -38520,3 +38520,15 @@ files = ["crates/kapel-sessions/src/registry.rs"]
 size = 90
 check = "cargo test -p kapel-sessions"
 what = """Preparation for a cached registry (speed). `Registry::from_events` in registry.rs keeps its fold state in local variables (entries, anomalies, the open permission counts and the owner word target). Move that state into the struct (add fields `open: BTreeMap<String, usize>` and `worded: Option<String>` to `Registry`, both private) and move the body of the loop into `pub fn apply(&mut self, recorded: &Recorded)`; `from_events` becomes a default registry with `apply` called for each event. Derive `Clone` on `Registry` and on the types it holds (`Entry`, `Anomaly`, `SessionRecord` and whatever else it needs). Behaviour is unchanged: all existing tests stay green; add a test that folding a journal in two parts with `apply` (the second call continuing the same registry) gives the same entries, states, history and anomalies as `from_events` on the whole, with a permission request and an owner word spanning the split."""
+
+# ---------- units added by a sub-center for item P-109: SC-196: registry_of is called six times in every project turn and folds the whole journal each time (about 27 ms of a 190 ms project turn, measured)
+
+[[unit]]
+id = "U-3487"
+item = "P-109"
+title = "registry_of keeps the folded registry and folds only the events recorded since"
+deps = ["U-3486"]
+files = ["crates/kapel-wire/src/session.rs"]
+size = 90
+check = "cargo test -p kapel-wire -- session"
+what = """Speed only, behaviour unchanged. `registry_of(core)` in session.rs folds the whole journal on every call (six calls in every project turn, about 4 ms each on a 7 MB journal, measured). Keep a process-wide cache (`static` behind a `Mutex`, a map keyed by the journal path of the core, `core.path()`) holding the registry folded so far, the number of events folded, and a copy of the first and of the last folded event. A call reuses the cache only when the core holds at least that many events and the events at the first and at the last folded place equal the copies (so a rolled-back batch or a journal started again at the same path is never mixed up); then it applies only `events[folded..]` with `Registry::apply` and returns a clone. Otherwise it folds the whole journal and stores the result. Tests: (1) a registry from a cached call after more events were recorded equals `Registry::from_events` of the whole journal (compare entries, states, anomalies through the public accessors); (2) a batch that records a `session_created` and fails (rolled back) leaves the next call equal to `from_events` of the journal as it is; (3) two cores at different paths do not share an entry. Existing tests stay green."""
