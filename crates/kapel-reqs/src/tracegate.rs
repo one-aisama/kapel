@@ -3,6 +3,18 @@
 use crate::doc::{Heading, parse};
 use crate::testmarks::marked;
 
+/// Parents whose Check field says test.
+pub fn checked(document: &str, parents: &[u32]) -> Vec<u32> {
+    let blocks = parse(document);
+    let by_test = |parent: &u32| {
+        blocks.iter().any(|block| {
+            matches!(&block.heading, Heading::Requirement { number, .. } if u32::from(*number) == *parent)
+                && block.check.as_deref().is_some_and(|check| check.starts_with("test"))
+        })
+    };
+    parents.iter().copied().filter(by_test).collect()
+}
+
 /// Parents whose Check field says test and that no added text names with the marker.
 pub fn lacking(document: &str, parents: &[u32], added: &[(String, String)], marker: &str) -> Vec<u32> {
     let named: Vec<u32> = added
@@ -26,7 +38,7 @@ pub fn lacking(document: &str, parents: &[u32], added: &[(String, String)], mark
 
 #[cfg(test)]
 mod tests {
-    use super::lacking;
+    use super::{checked, lacking};
 
     const DOCUMENT: &str = "\
 ### R-001 First
@@ -61,6 +73,11 @@ mod tests {
     #[test]
     fn parent_checked_otherwise_is_never_lacking() {
         assert!(lacking(DOCUMENT, &[2], &added("fn a() {}"), "covers:").is_empty());
+    }
+
+    #[test]
+    fn checked_keeps_the_parents_checked_by_test() {
+        assert_eq!(checked(DOCUMENT, &[1, 2, 3]), vec![1]);
     }
 
     #[test]
