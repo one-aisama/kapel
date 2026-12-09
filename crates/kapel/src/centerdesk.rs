@@ -66,6 +66,8 @@ pub struct CenterDesk {
     open: Option<(String, Subject, bool)>,
     /// The open call about a changed view; never open beside a case call.
     view: Option<ViewCall>,
+    /// The last journal seq and plan unit count at which the exhausted-items pass found nothing to record.
+    checked: Option<(u64, usize)>,
 }
 
 impl CenterDesk {
@@ -75,6 +77,7 @@ impl CenterDesk {
             stop_percent,
             open: None,
             view: None,
+            checked: None,
         }
     }
 
@@ -120,8 +123,15 @@ impl CenterDesk {
         if let Err(e) = count_system_counters(core, &project, now_ms) {
             eprintln!("kapel: cannot count the system counters of {project}: {e}");
         }
-        if let Err(e) = record_exhausted_items(core, &project, &self.parts.plan) {
-            eprintln!("kapel: cannot tell the owner of the held cases of {project}: {e:?}");
+        // The pass is skipped while the journal and the plan are as they were when it found nothing.
+        let last = core.events_after(0).last().map_or(0, |r| r.event().seq);
+        let seen = (last, self.parts.plan.units.len());
+        if self.checked != Some(seen) {
+            match record_exhausted_items(core, &project, &self.parts.plan) {
+                Ok(0) => self.checked = Some(seen),
+                Ok(_) => self.checked = None,
+                Err(e) => eprintln!("kapel: cannot tell the owner of the held cases of {project}: {e:?}"),
+            }
         }
         let events = core.events_after(0).to_vec();
         let now_secs = now.as_secs();
@@ -1282,6 +1292,62 @@ mod tests {
             (1, 0)
         );
         assert!(desk.open.is_none());
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    /// A desk over a journal with an exhausted held case whose item is not yet recorded.
+    fn exhausted_desk(tag: &str) -> Result<(std::path::PathBuf, Core, CenterDesk), Box<dyn std::error::Error>> {
+        let (dir, mut core, mut parts) = stuck_unit(tag)?;
+        parts.plan = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
+        let held = event(
+            "demo",
+            "safety_net_held",
+            Role::Program,
+            Some("U-1"),
+            json!({"spot": "a.rs"}),
+        );
+        let seq = core.record(held)?.event().seq;
+        for _ in 0..3 {
+            let mut gave_up = event("demo", "center_gave_up", Role::Program, None, json!({}));
+            gave_up.unit = Some("a.rs".into());
+            gave_up.cause = Some(seq);
+            core.record(gave_up)?;
+        }
+        Ok((dir, core, CenterDesk::new(parts, 80)))
+    }
+
+    #[test]
+    fn the_exhausted_pass_runs_once_while_the_journal_and_the_plan_stay_and_again_when_either_changes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, mut desk) = exhausted_desk("exhausted-skip")?;
+        let last = |core: &Core| core.events_after(0).last().map_or(0, |r| r.event().seq);
+        // The desk believes the pass found nothing at this seq: the pass is skipped and records no item.
+        desk.checked = Some((last(&core), 0));
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!(called(&core, "inbox_item_added"), 0);
+        // A changed plan runs the pass.
+        let mut plan = desk.parts.plan.clone();
+        plan.units = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?.units;
+        desk.replan(&plan);
+        desk.checked = Some((last(&core), 0));
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!(called(&core, "inbox_item_added"), 1);
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_journal_event_runs_the_exhausted_pass_again_and_a_pass_that_found_nothing_is_remembered()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, mut desk) = exhausted_desk("exhausted-seq")?;
+        desk.checked = Some((0, 0));
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!(called(&core, "inbox_item_added"), 1);
+        assert_eq!(desk.checked, None, "a pass that recorded something is repeated");
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        let at = core.events_after(0).last().map(|r| r.event().seq);
+        assert_eq!(desk.checked, at.map(|at| (at, 0)));
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
