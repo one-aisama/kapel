@@ -64,7 +64,7 @@ impl CoreAccess for TuiCore {
     }
 
     fn begin_start(&mut self) -> Result<(), String> {
-        if UnixStream::connect(&self.socket).is_ok() {
+        if self.pending.is_some() || UnixStream::connect(&self.socket).is_ok() {
             return Ok(());
         }
         let log = self.journal.with_file_name("core.log");
@@ -83,7 +83,8 @@ impl CoreAccess for TuiCore {
     fn start_failed(&mut self) -> Option<String> {
         let (core, at) = self.pending.as_mut()?;
         let timed_out = core.may_be_running();
-        if timed_out && at.elapsed() < SOCKET_WAIT {
+        // A core that owns its socket is alive, however busy; only a missing socket is a failure.
+        if timed_out && (at.elapsed() < SOCKET_WAIT || UnixStream::connect(&self.socket).is_ok()) {
             return None;
         }
         let (core, _) = self.pending.take()?;
@@ -330,6 +331,28 @@ mod tests {
         let text = failed.unwrap_or_default();
         assert!(text.contains("start failed: journal is broken"), "{text}");
         assert!(core.starting_secs().is_none());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_second_begin_start_while_pending_starts_no_second_core() -> io::Result<()> {
+        let dir = TestDir::new("kapel-tuicore", "begin-twice")?;
+        let script = exiting_core()?;
+        crate::testdir::write_exec(&script, "#!/bin/sh\necho x >> \"$0.count\"\nsleep 3\n")?;
+        let mut core = TuiCore {
+            program: exiting_core,
+            ..core_at(&dir)
+        };
+        core.begin_start().map_err(io::Error::other)?;
+        core.begin_start().map_err(io::Error::other)?;
+        std::thread::sleep(Duration::from_millis(700));
+        let count = script.with_extension("sh.count");
+        let starts = std::fs::read_to_string(&count).unwrap_or_default().lines().count();
+        drop(std::fs::remove_file(script));
+        drop(std::fs::remove_file(count));
+        assert_eq!(starts, 1);
+        assert!(core.start_failed().is_none());
         Ok(())
     }
 
