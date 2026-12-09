@@ -417,6 +417,8 @@ impl Feed for LocalFeed {
         let (name, host) = (&parts.project.name, &parts.host);
         // The sessions of an archived project: closed, and nothing of theirs is handled (R-134).
         let quiet = crate::archivequiet::close(core.events_after(0), name, host, &mut self.stopped);
+        // Not tied to the project: each end is journaled for its own, and the gates of all wait for it.
+        self.stops.reap_installs(core);
         let mut signals = Vec::new();
         if quiet.is_none() {
             signals = lostfeed::signals(core, name, host, &mut self.finished);

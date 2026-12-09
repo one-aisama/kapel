@@ -3,8 +3,12 @@
 use std::collections::HashSet;
 use std::mem::take;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread::JoinHandle;
+
+use kapel_core::core::Core;
 
 use crate::host::Host;
+use crate::toolrun::Ended;
 
 /// A unit that left the merge queue: its project and its id, which other projects may use too (R-060).
 pub type Left = (String, String);
@@ -14,7 +18,11 @@ type Pending = (Vec<String>, Vec<Left>);
 
 /// The stops waiting for the feed; every clone shares them.
 #[derive(Clone, Default)]
-pub struct OwnerStops(Arc<Mutex<Pending>>, Arc<OnceLock<String>>);
+pub struct OwnerStops(
+    Arc<Mutex<Pending>>,
+    Arc<OnceLock<String>>,
+    Arc<Mutex<Vec<JoinHandle<Ended>>>>,
+);
 
 impl OwnerStops {
     /// The sessions whose processes the run must stop.
@@ -50,6 +58,35 @@ impl OwnerStops {
         }
     }
 
+    /// Hands running installs to the feed that shares these stops.
+    pub fn hand_installs(&self, installs: Vec<JoinHandle<Ended>>) {
+        self.installs().extend(installs);
+    }
+
+    /// Takes the installs handed on and not yet journaled.
+    pub(crate) fn take_installs(&self) -> Vec<JoinHandle<Ended>> {
+        take(&mut *self.installs())
+    }
+
+    /// Journals the end of every handed install whose thread has finished; the others stay.
+    pub(crate) fn reap_installs(&self, core: &mut Core) {
+        let (done, running) = self
+            .take_installs()
+            .into_iter()
+            .partition(|install| install.is_finished());
+        self.hand_installs(running);
+        for install in done {
+            // A thread that panicked gives no end to journal.
+            if let Ok(ended) = install.join() {
+                ended(core);
+            }
+        }
+    }
+
+    fn installs(&self) -> MutexGuard<'_, Vec<JoinHandle<Ended>>> {
+        self.2.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn pending(&self) -> MutexGuard<'_, Pending> {
         // Two lists stay usable whatever a panicking holder of the lock did.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
@@ -73,6 +110,53 @@ mod tests {
         stops.clone().left_queue(std::slice::from_ref(&left));
         assert_eq!(stops.take(), (vec!["7".to_owned()], vec![left]));
         assert_eq!(stops.take(), Pending::default());
+    }
+
+    #[test]
+    fn handles_handed_on_are_taken_by_the_feed_and_a_finished_one_gives_its_end()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kapel-ownerstops-ended-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: dir.clone(),
+            units: dir.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        feed.stops().hand_installs(vec![std::thread::spawn(|| {
+            Box::new(|core: &mut Core| {
+                drop(core.record(crate::recover::program_event("demo", "tool_install_ended", None)));
+            }) as Ended
+        })]);
+        let ended = |core: &Core| {
+            core.events_after(0)
+                .iter()
+                .any(|e| e.event().kind == "tool_install_ended")
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ended(&core) && Instant::now() < deadline {
+            feed.signals(&mut core);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ended(&core));
+        assert!(feed.stops().take_installs().is_empty());
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
     }
 
     #[test]
