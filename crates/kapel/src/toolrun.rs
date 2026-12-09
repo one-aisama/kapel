@@ -146,11 +146,16 @@ mod tests {
     fn a_green_install_is_journaled_as_started_then_ended_ok() -> Res {
         let dir = TestDir::new("kapel-toolrun", "green")?;
         let path = dir.join("j.jsonl");
+        let (prefix, command): (Vec<String>, &[&str]) = if cfg!(windows) {
+            (Vec::new(), &["cmd", "/C", "exit 0"])
+        } else {
+            (vec!["env".to_owned()], &["true"])
+        };
         let limiter = Limiter {
-            prefix: vec!["env".to_owned()],
+            prefix,
             ..Limiter::default()
         };
-        install(&path, "bandit", &["true"], &limiter)?;
+        install(&path, "bandit", command, &limiter)?;
         let events = ended(&path)?;
         assert_eq!(events[0].0, "tool_install_started");
         assert_eq!(events[1].1, json!({"tool": "bandit", "ok": true}));
@@ -162,7 +167,13 @@ mod tests {
         let dir = TestDir::new("kapel-toolrun", "red")?;
         let path = dir.join("j.jsonl");
         let script = "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo line$i; done; exit 1";
-        install(&path, "c8", &["bash", "-c", script], &Limiter::default())?;
+        let win = (1..=12).map(|n| format!("echo line{n}&")).collect::<String>() + "exit 1";
+        let command: &[&str] = if cfg!(windows) {
+            &["cmd", "/C", &win]
+        } else {
+            &["bash", "-c", script]
+        };
+        install(&path, "c8", command, &Limiter::default())?;
         let events = ended(&path)?;
         assert_eq!(events[1].1["ok"], false);
         let tail = events[1].1["output"].as_str().unwrap_or_default();
