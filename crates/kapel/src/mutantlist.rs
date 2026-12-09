@@ -7,7 +7,7 @@ use std::path::Path;
 use kapel_code::mutants::{Candidate, LineRef, changed_lines, select};
 use kapel_project::fastchecks::Mutants;
 use kapel_runs::local::{Limiter, Step, run_gate_report};
-use kapel_runs::sandbox::Sandbox;
+use kapel_runs::sandbox::{BuildDir, Sandbox};
 use kapel_wire::unitdiff::read_unit_diff;
 
 /// Where the list printed by a command is kept, inside the clone.
@@ -33,8 +33,19 @@ pub fn sandbox(ask: &ListAsk) -> Sandbox {
 /// The error of a command that did not run because the limiter was busy (R-072).
 pub const BUSY: &str = "the limiter is busy";
 
-/// The exit code of a command that ran; one that did not run is an error, [`BUSY`] when the
-/// limiter was too busy.
+/// The start of the error of a command that named the tools it missed, then the names.
+pub const MISSING: &str = "missing tool: ";
+
+/// The tools named by an error that starts with [`MISSING`]; none for any other error.
+pub fn missing_tools_of(error: &str) -> Vec<String> {
+    error
+        .strip_prefix(MISSING)
+        .map(|names| names.split(", ").map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// The exit code of a command that ran; one that did not run is an error with its reason,
+/// [`BUSY`] when the limiter was too busy, [`MISSING`] and the names when a tool was missing.
 pub fn exit_of(ask: &ListAsk, folder: &Path, run: String, sandbox: &Sandbox) -> Result<i32, String> {
     let step = Step {
         name: "mutants".to_owned(),
@@ -42,13 +53,37 @@ pub fn exit_of(ask: &ListAsk, folder: &Path, run: String, sandbox: &Sandbox) -> 
         heavy: true,
         timeout_secs: ask.timeout,
     };
-    let report = run_gate_report(folder, &[step], &ask.limiter, sandbox);
+    let reports = folder.with_extension("mutant-reports");
+    let mut with_reports = sandbox.clone();
+    // Only a cargo project has a build folder of its own already; any other gets one for reports.
+    let own = sandbox.build.is_none() && !folder.join("Cargo.toml").exists();
+    if own {
+        fs::create_dir_all(&reports).map_err(|error| format!("{reports:?}: {error}"))?;
+        with_reports.build = Some(BuildDir {
+            var: "KAPEL_BUILD".to_owned(),
+            path: reports.clone(),
+        });
+    }
+    let report = run_gate_report(folder, &[step], &ask.limiter, &with_reports);
+    if own {
+        drop(fs::remove_dir_all(&reports));
+    }
     if report.limiter_busy {
         return Err(BUSY.to_owned());
     }
-    let exit = report.gate.steps.first().and_then(|step| step.exit);
-    exit.filter(|_| report.crashed.is_empty())
-        .ok_or_else(|| "a mutant command did not run".to_owned())
+    let did_not_run = "a mutant command did not run";
+    if !report.missing_tools.is_empty() {
+        return Err(format!("{MISSING}{}", report.missing_tools.join(", ")));
+    }
+    if let Some(first) = report.unstarted.first() {
+        return Err(format!("{did_not_run}: {}", first.text));
+    }
+    if let Some(crashed) = report.crashed.first() {
+        return Err(format!("{did_not_run}: crashed with exit {}", crashed.exit));
+    }
+    report.gate.steps.first().and_then(|step| step.exit).ok_or_else(|| {
+        format!("{did_not_run}: no exit (a timeout, a stop, or a missing tool that did not name itself)")
+    })
 }
 
 /// Every non-blank line that a green `command` prints in the clone `folder`, read by `parse`.
@@ -211,6 +246,34 @@ mod tests {
             let list = read(&dir, command);
             assert!(list.as_ref().is_err_and(|found| found.contains(error)), "{list:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_command_that_did_not_run_gives_its_reason_and_missing_tool() -> std::io::Result<()> {
+        let dir = TestDir::new("kapel-mutantlist", "missing")?;
+        let named = "echo missing-tool: coverage >> \"$KAPEL_TOOL_REPORT\"; exit 69";
+        let run = |command: &str| exit_of(&ask(), &dir, command.to_owned(), &sandbox(&ask()));
+        let error = run(named).err().unwrap_or_default();
+        assert_eq!(error, format!("{MISSING}coverage"));
+        assert_eq!(missing_tools_of(&error), ["coverage"]);
+        let silent = run("exit 69");
+        let start = "a mutant command did not run: no exit";
+        assert!(
+            silent.as_ref().is_err_and(|found| found.starts_with(start)),
+            "{silent:?}"
+        );
+        assert!(missing_tools_of(BUSY).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_cargo_clone_gets_no_folder_of_reports() -> std::io::Result<()> {
+        let dir = TestDir::new("kapel-mutantlist", "cargo")?;
+        fs::write(dir.join("Cargo.toml"), "[workspace]\n")?;
+        let command = "test ! -e \"$(pwd).mutant-reports\"";
+        let exit = exit_of(&ask(), &dir, command.to_owned(), &sandbox(&ask()));
+        assert_eq!(exit, Ok(0));
         Ok(())
     }
 }
