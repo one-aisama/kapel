@@ -1,7 +1,7 @@
 //! The loop's executor that starts sessions through the checks of `start_executor` (R-005, R-015, R-095).
 
 use crate::buildloop::SubcenterAsk;
-use crate::centerapply::rework_note;
+use crate::centerapply::{accepted_breaches, rework_note};
 use crate::codegate::system_marks;
 use crate::linestart::{Executor, ExecutorStart, Rejected};
 use crate::rolemodel::system_role_models;
@@ -17,7 +17,9 @@ use kapel_env::class::{Class, Element, ElementKind};
 use kapel_env::codeprompt::prompt_section_for;
 use kapel_env::coderules::CodeRules;
 use kapel_env::declared::Value;
-use kapel_gate::reviewtask::{AddedQuestion, ParentText};
+use kapel_gate::reviewtask::{
+    Accepted, AddedQuestion, ParentText, accepted_section, dependents_section, rules_line_except,
+};
 use kapel_journal::{Recorded, State};
 use kapel_metrics::settings::Settings;
 use kapel_model::Role;
@@ -357,7 +359,22 @@ impl<H: Harness> SessionExecutor<H> {
         on_connection(&mut started.record, &self.project, events);
         started.prompt.push_str(extra);
         let ids: Vec<&str> = self.rules.picked(lines).iter().map(|r| r.id.as_str()).collect();
-        started.prompt.push_str(&kapel_gate::reviewtask::rules_line(&ids));
+        let accepted: Vec<Accepted> = unit.map_or_else(Vec::new, |u| {
+            accepted_breaches(events, &self.project, u)
+                .into_iter()
+                .map(|(rule, files, word)| Accepted {
+                    rule,
+                    files,
+                    word: word.to_string(),
+                })
+                .collect()
+        });
+        let depends = |deps: &[String]| unit.is_some_and(|me| deps.iter().any(|d| d == me));
+        let units = self.plan.units.iter().filter(|u| depends(&u.deps));
+        let titles: Vec<&str> = units.map(|u| u.title.as_str()).collect();
+        started.prompt.push_str(&accepted_section(&accepted));
+        started.prompt.push_str(&dependents_section(&titles));
+        started.prompt.push_str(&rules_line_except(&ids, &accepted));
         if let Some(section) = prompt_section_for(&self.rules, lines) {
             let ask = "For each rule above that the change violates, add a line `VIOLATED: <rule id> | <place>` after the verdict line.";
             started.prompt.push_str(&format!("\n{section}\n\n{ask}\n"));
@@ -1079,6 +1096,74 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             assert!(prompt.contains(line), "{prompt}");
             assert!(!prompt.contains("ui-text") && !prompt.contains("big"), "{prompt}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_review_prompt_lists_accepted_breaches_and_dependents_only_when_there_are_any() -> R {
+        let dir = TestDir::new("sessionexec", "accepted-dependents")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for unit in ["U-001", "U-002"] {
+            let data = serde_json::json!({"unit": unit, "commit": "c1"});
+            core.record(crate::base::draft_in(
+                "p",
+                "result_handed_in",
+                Role::Executor,
+                Some(unit),
+                data,
+            ))?;
+        }
+        let data = serde_json::json!({"rule": "plain", "files": ["a.rs"], "word": 7});
+        core.record(crate::base::draft_in(
+            "p",
+            "breach_accepted",
+            Role::Center,
+            Some("U-001"),
+            data,
+        ))?;
+        let rule = CodeRule {
+            id: "plain".into(),
+            scope: RuleScope::General,
+            text: "text".into(),
+            kinds: Vec::new(),
+            min_unit_lines: 0,
+        };
+        let rules = CodeRules::new(vec![rule]).map_err(|e| format!("{e:?}"))?;
+        let second = r#"  { id = "U-002", item = "P-001", title = "Two", files = [], size = 10, deps = ["U-001"], what = "two" },
+]"#;
+        let text = PLAN.replace(r#"what = "one" }]"#, &format!("what = \"one\" }},\n{second}"));
+        let plan = parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+            gifts: Vec::new(),
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        for unit in ["U-001", "U-002"] {
+            executor
+                .review(unit, core.events_after(0))
+                .ok_or("no review")?
+                .map_err(|r| r.reason)?;
+        }
+        let [first, last] = executor.harness.launched.as_slice() else {
+            return Err("two prompts expected".into());
+        };
+        assert!(
+            first.contains("Accepted by the owner (7): plain at a.rs - not to be demanded\n"),
+            "{first}"
+        );
+        assert!(
+            first.contains("depend on this one (do not demand their work): Two\n"),
+            "{first}"
+        );
+        assert!(first.contains("plain (not at a.rs);"), "{first}");
+        assert!(
+            !last.contains("Accepted by") && !last.contains("depend on this one"),
+            "{last}"
+        );
+        assert!(last.contains("Rules that apply to this unit: plain; any"), "{last}");
         Ok(())
     }
 

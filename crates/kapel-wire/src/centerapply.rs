@@ -58,7 +58,6 @@ pub fn rework_note(events: &[Recorded], project: &str, unit: &str) -> Option<Str
 }
 
 /// The breaches the owner accepted for the unit and for every unit it was cut from: rule, files, word.
-#[allow(dead_code, reason = "the review of a unit reads it in a later unit")]
 pub(crate) fn accepted_breaches(events: &[Recorded], project: &str, unit: &str) -> Vec<(String, Vec<String>, u64)> {
     let lineage = cut_lineage(events, project, unit);
     let kept = events
