@@ -25,8 +25,9 @@ use crate::gatenotice;
 use crate::host::Host;
 use crate::knownredstart::record_step_event;
 use crate::recover::program_event;
-use crate::remoteclone::RemoteRepo;
+use crate::remoteclone::{RemoteRepo, core_git};
 use crate::rulesortstart::sort_after_step;
+use crate::seedfolder::AS_KAPEL;
 use crate::skeletonknown::event_of;
 use crate::skeletonrun;
 use crate::stepattempt::Attempt;
@@ -59,6 +60,8 @@ pub struct StepKeeper {
     /// The sets of left-out paths already sent to a session.
     left_told: HashSet<LeftOut>,
     taken_up: bool,
+    /// A creation session's turn has ended and its requirements edit is not yet committed.
+    turn_over: bool,
     /// The ids of the confirmed views already told to the creation sessions.
     views_told: HashSet<String>,
     /// The seqs of the refused re-baseline reviews already told to the creation sessions.
@@ -98,6 +101,7 @@ impl StepKeeper {
             structure: None,
             asked: None,
             structure_at: None,
+            turn_over: false,
         }
     }
 
@@ -113,6 +117,7 @@ impl StepKeeper {
     pub fn turn_ended(&mut self, session_number: &str) {
         self.sessions.entry(session_number.into()).or_default().due = true;
         self.rebase.turn_ended();
+        self.turn_over = true;
     }
 
     /// Takes a returned attempt, starts a due one and sends what the idle sessions wait for; never blocks.
@@ -123,6 +128,11 @@ impl StepKeeper {
         }
         self.tell_view(core.events_after(0), project, host);
         self.tell_refused(core.events_after(0), project, host);
+        if self.turn_over && !self.rebase.pulling() {
+            self.turn_over = false;
+            // A failed commit leaves the file edited; the next turn end tries again.
+            self.commit_view_edit(core.events_after(0), project).ok();
+        }
         if let Some(run) = self.running.take_if(|run| run.is_finished()) {
             self.returned(core, project, run)?;
         }
@@ -155,6 +165,22 @@ impl StepKeeper {
             self.structure_returned(core, project, run)?;
         }
         self.keep_structure(core, project, host)
+    }
+
+    /// Commits the requirements file edited for the pending view; nothing when it is unchanged or already committed.
+    fn commit_view_edit(&self, events: &[Recorded], project: &str) -> Result<(), String> {
+        let Some(view) = crate::viewpending::pending(events, project).filter(|_| self.remote.is_none()) else {
+            return Ok(());
+        };
+        let (repo, file) = crate::projectfiles::read_local(&self.folder)?;
+        let path = file.requirements;
+        if core_git(&repo, &["status", "--porcelain", "--", &path])?.is_empty() {
+            return Ok(());
+        }
+        core_git(&repo, &["add", "--", &path])?;
+        let message = format!("requirements: the owner's view {}, waiting for review", view.id);
+        let commit = [&AS_KAPEL[..], &["commit", "-q", "-m", &message, "--", &path]].concat();
+        core_git(&repo, &commit).map(drop)
     }
 
     /// The lost session and the messages it holds; given only once, so a refused continuation is not tried again.
@@ -1443,6 +1469,57 @@ mod tests {
                 .values()
                 .all(|s| s.outbox[0].contains("docs/requirements.md"))
         );
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_turn_end_with_an_edited_requirements_file_commits_it_once_for_the_pending_view()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::wire_rebaseline::tests::{based, core_of, who};
+        use kapel_project::steplog::step_event;
+        use kapel_wire::viewchange::{record_request, record_retelling};
+        let dir = Dir::new("keeper-view-commit")?;
+        core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        let git = |args: &[&str]| core_git(&dir.0, &[&AS_KAPEL[..], args].concat());
+        git(&["add", "-A", "--", "requirements.md", ".kapel"])?;
+        git(&["commit", "-q", "-m", "first"])?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let id = record_request(&mut core, "demo", "text").map_err(|e| format!("{e:?}"))?;
+        record_retelling(&mut core, "demo", &id, "told", &[1]).map_err(|e| format!("{e:?}"))?;
+        let data = Some(serde_json::json!({ "id": id }));
+        core.record(Event {
+            kind: "view_impact".into(),
+            data,
+            ..step_event("demo", Step::BaseVersion, who())
+        })?;
+        let mut keeper = StepKeeper::new(dir.0.clone(), "claude".into(), Limiter::default());
+        let host = Host::new()?;
+        let commits = || -> Result<String, String> {
+            Ok(String::from_utf8_lossy(&git(&["rev-list", "--count", "HEAD"])?).into())
+        };
+        let status = || -> Result<Vec<u8>, String> { git(&["status", "--porcelain", "--", "requirements.md"]) };
+        keeper.turn_ended("creation-1");
+        keeper.advance(&mut core, "demo", &host)?;
+        while keeper.running.is_some() {
+            std::thread::sleep(Duration::from_millis(10));
+            keeper.advance(&mut core, "demo", &host)?;
+        }
+        let before: usize = commits()?.trim().parse()?;
+        let text = std::fs::read_to_string(dir.0.join("requirements.md"))?;
+        std::fs::write(dir.0.join("requirements.md"), format!("{text}\nmore\n"))?;
+        for _ in 0..2 {
+            keeper.turn_ended("creation-1");
+            keeper.advance(&mut core, "demo", &host)?;
+            assert_eq!(
+                (commits()?.trim().parse::<usize>()?, status()?.is_empty()),
+                (before + 1, true)
+            );
+        }
+        let subject = git(&["log", "--format=%s", "--", "requirements.md"])?;
+        let expected = format!("requirements: the owner's view {id}, waiting for review\nfirst\n");
+        assert_eq!(String::from_utf8(subject)?, expected);
         Ok(())
     }
 
