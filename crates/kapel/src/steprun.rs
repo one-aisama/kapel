@@ -187,4 +187,18 @@ mod tests {
         assert_eq!(core_git(&local, &["rev-parse", "HEAD"])?, tip);
         Ok(())
     }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_subfolder_of_a_device_repository_is_copied_and_the_core_keeps_its_commit() -> Outcome {
+        let (fixture, device, local) = pulled(true)?;
+        let inner = device.join("inner");
+        std::fs::create_dir_all(&inner)?;
+        std::fs::write(inner.join("b"), "b")?;
+        let own = core_git(&local, &["rev-parse", "HEAD"])?;
+        pull_device(&fixture.remote(), &inner.display().to_string(), &local)?;
+        assert!(local.join("b").is_file());
+        assert_eq!(core_git(&local, &["rev-parse", "HEAD"])?, own);
+        Ok(())
+    }
 }
