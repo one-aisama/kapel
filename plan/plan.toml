@@ -37204,3 +37204,25 @@ files = ["crates/kapel/src/stepnotes.rs"]
 size = 40
 check = "cargo test -p kapel stepnotes"
 what = """Tests first in stepnotes.rs: the Skeleton note of an existing project says the step does not require a Python manifest and the session must not write one nor ask the owner for one, and no longer says a requirements file, setup.py or setup.cfg counts as the manifest (fails before the change). Then change EXISTING_SKELETON_EVIDENCE accordingly; the new-project note stays as it is."""
+
+# ---------- units added by a sub-center for item P-080: Third live check F3: the center case about an old rule carries the rule text from the old rules file (decision 3)
+
+[[unit]]
+id = "U-3367"
+item = "P-080"
+title = "Old rule note: text of the rules named in a case prompt"
+deps = []
+files = ["crates/kapel/src/oldrulenote.rs", "crates/kapel/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel oldrulenote"
+what = """New module oldrulenote.rs in the kapel crate with fn old_rule_note(folder: &Path, prompt: &str) -> String. Tests first: a folder with .kapel/old-rules.toml holding OR-001 and a prompt line 'Plan item old-rule-7: Make a check of the rule OR-001' gives a text 'Old rule OR-001: <text>' for that rule (and for a guard title too); a prompt naming no rule, a missing file, an unreadable file and a rule id absent from the file give an empty text; each rule once. Reads the file with parse_rules of rulesortstart.rs (make it pub(crate) if it is not reachable). Register the module in lib.rs."""
+
+[[unit]]
+id = "U-3368"
+item = "P-080"
+title = "Center case prompts append the old rule note"
+deps = ["U-3367"]
+files = ["crates/kapel/src/centerdesk.rs", "crates/kapel/src/centerlaunch.rs"]
+size = 70
+check = "cargo test -p kapel center"
+what = """Tests first: the case text of the desk (CenterDesk::case_text) and the prompt of launch_center, for a case whose plan item is titled 'Make a check of the rule OR-001' in a repository whose .kapel/old-rules.toml holds that rule, contain the rule's text; fail before. Then both call old_rule_note(repo folder, &prompt) and append it to the prompt."""
