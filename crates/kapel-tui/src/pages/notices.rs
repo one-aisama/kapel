@@ -171,13 +171,19 @@ fn kind_word(notice: &Notice) -> String {
 const SWITCH_OFF: &str = "Switch the check off";
 
 /// The option of an item that needs the owner's reason: switching a tool check off, the no of a
-/// template step, the no of a release.
+/// template step, building without safety nets, the no of a release.
 fn reason_option(notice: &Notice) -> Option<usize> {
     if notice.id.starts_with("inbox/tool/") {
         return notice.options.iter().position(|word| word == SWITCH_OFF);
     }
     if notice.id.starts_with("inbox/step/") {
         return notice.options.iter().position(|word| word == "No");
+    }
+    if notice.id.trim_start_matches("inbox/").starts_with("hot-spots-") {
+        return notice
+            .options
+            .iter()
+            .position(|word| word == "build without safety nets");
     }
     (notice.kind == NoticeKind::Release).then_some(1)
 }
@@ -334,6 +340,48 @@ mod tests {
         press(&mut app, &vec![KeyCode::Down; row.unwrap_or(0)]);
         typed(&mut app, "1");
         assert!(render_text(&mut app, 160, 48).contains(&t("notices.reason_entry")));
+    }
+
+    fn hot_spots_app() -> App {
+        let mut sample = Sample::default();
+        sample.notices.pending.insert(
+            0,
+            Notice {
+                id: "inbox/hot-spots-p-1".to_owned(),
+                source: "shop-bot".to_owned(),
+                text: "the history cannot be read".to_owned(),
+                kind: NoticeKind::Question,
+                options: vec![
+                    "read the history again".to_owned(),
+                    "build without safety nets".to_owned(),
+                ],
+                target: Target::Project("shop-bot".to_owned()),
+            },
+        );
+        let mut app = App::new(Box::new(sample));
+        ctrl(&mut app, 'w');
+        let rows = app.source.notices();
+        let row = rows.iter().position(|n| n.id.contains("hot-spots-"));
+        press(&mut app, &vec![KeyCode::Down; row.unwrap_or(0)]);
+        app
+    }
+
+    #[test]
+    fn building_without_safety_nets_opens_the_reason_entry() {
+        let mut app = hot_spots_app();
+        let before = app.source.notices().len();
+        typed(&mut app, "2");
+        assert!(render_text(&mut app, 160, 48).contains(&t("notices.reason_entry_no")));
+        assert_eq!(app.source.notices().len(), before);
+    }
+
+    #[test]
+    fn reading_the_history_again_answers_at_once() {
+        let mut app = hot_spots_app();
+        let before = app.source.notices().len();
+        typed(&mut app, "1");
+        assert!(app.edit.is_none());
+        assert_eq!(app.source.notices().len(), before - 1);
     }
 
     #[test]
