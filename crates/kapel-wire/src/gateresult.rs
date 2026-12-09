@@ -8,7 +8,7 @@ use kapel_gate::review::Verdict;
 use kapel_journal::{Event, Recorded};
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::MoveProof;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 /// The name session events carry for the device Kapel itself runs on.
@@ -28,6 +28,41 @@ fn of_several_systems(core: &Core, project: &str, unit: &str, mark: &GateMark) -
     systems.len() > 1
 }
 
+/// The steps of the unit that ended without a result since its previous gate result, each with its reason.
+fn no_result_steps(core: &Core, project: &str, unit: &str) -> Vec<Value> {
+    let own = |e: &&Event| e.project == project && e.unit.as_deref() == Some(unit);
+    let events: Vec<&Event> = core.events_after(0).iter().map(Recorded::event).filter(own).collect();
+    let since = events
+        .iter()
+        .rposition(|e| e.kind == "gate_result")
+        .map_or(0, |at| at + 1);
+    let mut steps: Vec<(&str, &str)> = Vec::new();
+    for data in events[since..]
+        .iter()
+        .filter(|e| e.kind == "gate_step_output")
+        .filter_map(|e| e.data.as_ref())
+    {
+        let (Some(step), Some(output)) = (data["step"].as_str(), data["output"].as_str()) else {
+            continue;
+        };
+        if !data["exit"].is_null() {
+            continue;
+        }
+        steps.retain(|(name, _)| *name != step);
+        steps.push((step, output));
+    }
+    let reason = |text: &str| {
+        let rest = text
+            .strip_prefix("no result: ")
+            .or_else(|| text.strip_prefix("step did not start: "));
+        rest.unwrap_or(text).trim().to_owned()
+    };
+    steps
+        .into_iter()
+        .map(|(step, text)| json!({"step": step, "reason": reason(text)}))
+        .collect()
+}
+
 /// Records the gate result of a unit; `current` tells whether the mark still lets the tip pass.
 pub fn record_gate_result(
     core: &mut Core,
@@ -36,12 +71,15 @@ pub fn record_gate_result(
     mark: &GateMark,
     current: &Fingerprint,
 ) -> Result<(), CoreError> {
-    let data = json!({
+    let mut data = json!({
         "outcome": mark.outcome(),
         "failed_steps": mark.failed_steps(),
         "fingerprint": mark.fingerprint().as_str(),
         "current": mark.lets_pass(current),
     });
+    if data["outcome"] == "no_result" {
+        data["no_result_steps"] = Value::Array(no_result_steps(core, project, unit));
+    }
     let mut event = draft_in(project, "gate_result", Role::Program, Some(unit), data);
     event.device = (!of_several_systems(core, project, unit, mark)).then(|| LOCAL_DEVICE.to_owned());
     core.record(event)?;
@@ -212,6 +250,39 @@ mod tests {
             (&data["failed_steps"], &data["current"]),
             (&json!(["s1"]), &json!(false))
         );
+        Ok(())
+    }
+
+    fn step_output(core: &mut Core, step: &str, exit: Option<i32>, output: &str) -> Result<(), CoreError> {
+        let data = json!({"step": step, "exit": exit, "output": output});
+        core.record(draft_in("demo", "gate_step_output", Role::Program, Some("U-1"), data))?;
+        Ok(())
+    }
+
+    fn unfinished(fp: &Fingerprint) -> GateMark {
+        let steps = vec![StepResult {
+            name: "mutants".into(),
+            exit: None,
+        }];
+        GateMark::from_gate(&Gate { steps }, fp.clone())
+    }
+
+    #[test]
+    fn no_result_mark_names_its_no_result_steps_since_the_previous_gate_result() -> Result<(), CoreError> {
+        let (_dir, mut core) = core("noresult")?;
+        let fp = Fingerprint::of("abc", "1");
+        step_output(&mut core, "old", None, "no result: before")?;
+        record_gate_result(&mut core, "demo", "U-1", &mark(&[0], &fp), &fp)?;
+        step_output(&mut core, "mutants", None, "no result: a mutant command did not run: x")?;
+        step_output(&mut core, "fmt", Some(1), "bad")?;
+        record_gate_result(&mut core, "demo", "U-1", &unfinished(&fp), &fp)?;
+        let data = last_data(&core, "gate_result").ok_or(CoreError::SeqExhausted)?;
+        let want = json!([{"step": "mutants", "reason": "a mutant command did not run: x"}]);
+        assert_eq!(data["no_result_steps"], want);
+        step_output(&mut core, "mutants", None, "no result: a mutant command did not run: x")?;
+        record_gate_result(&mut core, "demo", "U-1", &mark(&[1], &fp), &fp)?;
+        let data = last_data(&core, "gate_result").ok_or(CoreError::SeqExhausted)?;
+        assert_eq!(data.get("no_result_steps"), None);
         Ok(())
     }
 

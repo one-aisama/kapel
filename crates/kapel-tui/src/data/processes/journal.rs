@@ -8,6 +8,8 @@ pub struct JournalEntry {
     pub kind: String,
     pub role: String,
     pub outcome: Option<String>,
+    /// The no-result steps of a gate result, one `step: reason` each.
+    pub no_result_steps: Vec<String>,
 }
 
 /// The journal of a unit as far as its source gives it.

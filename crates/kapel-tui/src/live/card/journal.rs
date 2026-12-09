@@ -64,6 +64,7 @@ mod tests {
             package_version: None,
             cause: None,
             check: outcome.map(|_| "fmt".to_owned()),
+            no_result_steps: Vec::new(),
         };
         let page = JournalPage {
             lines: vec![line(Some("U-1"), Some("red")), line(None, None)],
