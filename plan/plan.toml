@@ -38632,3 +38632,15 @@ files = ["crates/kapel/src/reviewjournal.rs"]
 size = 40
 check = "cargo test -p kapel reviewjournal"
 what = """R-057, R-058. Live defect: in reviewjournal.rs accepted_hand_in takes the latest result_handed_in of the same commit from ANY round and fails on any reviewer session_start_rejected after it, so rejections and hand-ins of older rounds fail the new round (the review step runs before the new hand-in is journaled). Change accepted_hand_in: find the latest session_created event of the project with e.unit == unit and data.role == executor (a reviewer's creation names no unit; a rework from the build loop records no unit_given_out, so use session_created). Only a result_handed_in of the unit and commit recorded after that event counts as the hand-in; a reviewer session_start_rejected counts only when recorded after that hand-in. Without such a hand-in the answer is Ok(false) (wait); the existing refused-hand-in rule keeps working for a result_refused after that executor session started. Without any executor session_created of the unit keep today's behaviour. Test first, failing before: an old hand-in of c1, an old reviewer rejection, then a new executor session_created gives Ok(false); then a new hand-in of c1 gives Ok(true); then a reviewer rejection after it gives Err. Keep the existing tests green (adapt them only where they lack the executor session_created that the new rule needs and no-session keeps old behaviour)."""
+
+# ---------- units added by a sub-center for item P-039: SC-198: a reviewer is fresh against its own hand-in (G1-2)
+
+[[unit]]
+id = "U-3497"
+item = "P-039"
+title = "A reviewer is fresh against the hand-in it was started for"
+deps = []
+files = ["crates/kapel-wire/src/reviewfacts.rs"]
+size = 40
+check = "cargo test -p kapel-wire reviewfacts"
+what = """R-057. Live defect: reviewfacts.rs unit_verdict dates the commit by the LATEST hand-in of that commit, so a reviewer started for an earlier hand-in of the same commit is judged not fresh (StartedBeforeCommit) when the commit was handed in again later (live: reviewer created for one hand-in, same commit handed in again, its verdict refused, unit stuck). Change unit_verdict: find the reviewer's session_created first, then take commit_at and the executor from the latest result_handed_in of this unit and commit recorded BEFORE the reviewer's session_created (seq smaller). If there is none before it: FactsError::NotFresh(NotFresh::StartedBeforeCommit) when a hand-in of the commit exists at all, FactsError::NoHandIn when none exists. Test first, failing before: hand-in c1 by session 1, reviewer 2 created, hand-in c1 again by session 3: the verdict of reviewer 2 is Ok. A reviewer created before any hand-in of c1 is NotFresh(StartedBeforeCommit). Update the existing test a_reviewer_created_after_the_hand_in_gives_the_verdict: its last lines assert that the latest hand-in decides; that is exactly the old behaviour to replace. Keep the other tests green."""
