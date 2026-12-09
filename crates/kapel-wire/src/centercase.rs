@@ -107,7 +107,7 @@ const REOPENED: usize = 3;
 /// they are no longer open, the owner is told (R-014).
 pub fn exhausted_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
     let all = cases_given_up(events, project, plan, usize::MAX);
-    let mut all = all.into_iter().filter(|case| reopens(case));
+    let all = all.into_iter().filter(reopens);
     all.filter(|case| gave_up(events, project, case) >= REOPENED).collect()
 }
 
@@ -1038,7 +1038,7 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
                 core.record(event)?;
             }
             assert!(open(&core).is_empty(), "{kind:?}");
-            assert_eq!(spent(&core), [case.clone()], "{kind:?}");
+            assert_eq!(spent(&core), std::slice::from_ref(&case), "{kind:?}");
             let mut event = draft_in("kapel", "center_decision", Role::Program, Some(unit), json!({}));
             event.cause = Some(seq);
             core.record(event)?;
