@@ -1189,6 +1189,8 @@ pub(crate) mod tests {
         let script = "#!/bin/sh\ncase \"$*\" in\n*querybatch*) printf '{\"results\":[{}]}\\n200';;\n*) printf '{}\\n200';;\nesac\n";
         fs::write(tools.join("curl"), script)?;
         fs::set_permissions(tools.join("curl"), fs::Permissions::from_mode(0o755))?;
+        fs::write(tools.join("bandit"), "#!/bin/sh\n")?;
+        fs::set_permissions(tools.join("bandit"), fs::Permissions::from_mode(0o755))?;
         let mut base = Sandbox::default();
         let old = std::env::var_os("PATH").unwrap_or_default();
         base.host.path = std::env::join_paths(std::iter::once(tools).chain(std::env::split_paths(&old)))?;
