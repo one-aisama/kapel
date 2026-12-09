@@ -48,7 +48,7 @@ pub fn apply_view(core: &mut Core, project: &str, plan: &PlanFile, id: &str) -> 
         core.record(draft_in(project, IMPACT, Role::Program, None, data))?;
         let mut parked = Vec::new();
         // A unit that has not started has no run to stop and no status to move: it is only told, so the center decides.
-        // One with no status record at all gets the record but opens no case (case_of needs a recorded status).
+        // One with no status record at all is read as in the list, so it opens a Redirected case too.
         for unit in &impact.not_started {
             let data = json!({"id": id, "retelling": record.retelling()});
             core.record(draft_in(project, "view_redirected", Role::Program, Some(unit), data))?;

@@ -178,7 +178,8 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
     let cases = units.filter_map(|u| {
         let question = questions(events, project, &u.id).find(|case| !handled(case));
         let first = question.or_else(|| {
-            let status = state.status_in(project, &u.id)?;
+            // A unit with no status record is read as in the list.
+            let status = state.status_in(project, &u.id).unwrap_or(UnitStatus::InList);
             case_of(events, project, &u.id, status).filter(|case| !handled(case))
         });
         let behind = || {
@@ -650,6 +651,16 @@ mod tests {
         Ok(found
             .map(|c| format!("{} {} {}", c.unit, c.kind.name(), c.seq))
             .collect())
+    }
+
+    #[test]
+    fn a_redirected_unit_with_no_status_record_opens_a_case_until_decided() -> R {
+        let (_dir, mut core) = journal("no-status")?;
+        let seq = note(&mut core, "view_redirected", "kapel", "U-1", json!({"id": "view-1"}))?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 redirected {seq}")]);
+        note(&mut core, "center_decision", "kapel", "U-1", json!({}))?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
     }
 
     #[test]
