@@ -23,7 +23,7 @@ use kapel_wire::word::words_from_events;
 use kapel_word::{InboxItem, WordKind};
 use sha2::{Digest, Sha256};
 
-/// Raises a Yes/No question on each waiting View record, unless one is open on its target.
+/// Raises a Yes/No question on each waiting View record, unless one was raised on its target, open or answered.
 pub(crate) fn raise_waiting(core: &mut Core, project: &str, requirements: &str, waiting: &[u16]) -> Result<(), String> {
     for block in doc::parse(requirements) {
         let Heading::Requirement { number, name } = &block.heading else {
@@ -33,14 +33,9 @@ pub(crate) fn raise_waiting(core: &mut Core, project: &str, requirements: &str, 
             continue;
         };
         let events = core.events_after(0);
-        let open = waiting_from_events(events);
         let raised = events.iter().map(Recorded::event).any(|event| {
-            let data = |key: &str| event.data.as_ref()?.get(key)?.as_str();
-            event.kind == "inbox_item_added"
-                && data("subject") == Some(target.as_str())
-                && open
-                    .iter()
-                    .any(|w| w.project == project && data("id") == Some(w.id.as_str()))
+            let subject = event.data.as_ref().and_then(|d| d.get("subject")?.as_str());
+            event.kind == "inbox_item_added" && event.project == project && subject == Some(target.as_str())
         });
         if raised {
             continue;
@@ -430,6 +425,28 @@ pub(crate) mod tests {
         let reply = Reply::Yes { text: "yes".into() };
         answer(&mut core, &mut NoLive, &format!("inbox/{id}"), &reply, 1).map_err(|e| format!("{e:?}"))?;
         assert!(record_rebaseline(&dir.0, &mut core, who(), "more", "needed", &pass).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn an_answered_view_question_is_not_raised_again_for_the_same_text() -> Outcome {
+        let dir = Dir::new("rebaseline-answered")?;
+        let text =
+            |what: &str| format!("### R-001 Add\n- What: {what}\n- Check: test: add one\n- Origin: owner's view\n");
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        raise_waiting(&mut core, "demo", &text("a task is added"), &[1])?;
+        let id = waiting_from_events(core.events_after(0))
+            .first()
+            .ok_or("item")?
+            .id
+            .clone();
+        let reply = Reply::Yes { text: "yes".into() };
+        answer(&mut core, &mut NoLive, &format!("inbox/{id}"), &reply, 1).map_err(|e| format!("{e:?}"))?;
+        raise_waiting(&mut core, "demo", &text("a task is added"), &[1])?;
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
+        raise_waiting(&mut core, "demo", &text("two tasks are added"), &[1])?;
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
         Ok(())
     }
 
