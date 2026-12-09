@@ -93,17 +93,30 @@ fn serve_args(journal: &Path, socket: &Path, projects: &[PathBuf]) -> Vec<OsStri
     args
 }
 
-/// Starts `serve` of `program` for the `projects` and waits for its socket; a core that does not get there is killed.
-/// Prints nothing.
+/// Longest `launch` waits for the socket of a core that keeps running (a big journal takes long to read).
+const SOCKET_WAIT: Duration = Duration::from_secs(120);
+/// Most lines of the core log that an error shows.
+const TAIL_LINES: usize = 10;
+
+/// The last lines (at most `TAIL_LINES`) of the log file; empty when the file is missing or empty.
+pub fn log_tail(log: &Path) -> String {
+    let text = std::fs::read_to_string(log).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n")
+}
+
+/// Starts `serve` of `program` for the `projects` and waits for its socket while the core lives, up to `SOCKET_WAIT`;
+/// a core that is still not there then is killed. An error holds the tail of the core log. Prints nothing.
 pub fn launch(program: &Path, journal: &Path, socket: &Path, projects: &[PathBuf], log: &Path) -> io::Result<u32> {
     for dir in [journal.parent(), socket.parent()].into_iter().flatten() {
         std::fs::create_dir_all(dir)?;
     }
     let args = serve_args(journal, socket, projects);
-    // Windows gets longer: the start goes through PowerShell, which is slow to start.
-    let deadline = Instant::now() + Duration::from_secs(if cfg!(windows) { 20 } else { 5 });
-    let mut core = start_core(program, &args, log, deadline)?;
-    // The deadline is checked after a try: `start_core` may return at or past it with a healthy core.
+    // Windows gets longer for the relay answer: the start goes through PowerShell, which is slow to start.
+    let relay_deadline = Instant::now() + Duration::from_secs(if cfg!(windows) { 20 } else { 5 });
+    let mut core = start_core(program, &args, log, relay_deadline)?;
+    let deadline = Instant::now() + SOCKET_WAIT;
+    // The deadline is checked after a try, so a core that comes up at the last moment is still taken.
     while core.may_be_running() {
         if UnixStream::connect(socket).is_ok() {
             let pid = core.pid;
@@ -115,8 +128,18 @@ pub fn launch(program: &Path, journal: &Path, socket: &Path, projects: &[PathBuf
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    core.kill();
-    Err(io::Error::other("the core did not start"))
+    let timed_out = core.may_be_running();
+    if timed_out {
+        core.kill();
+    }
+    let tail = log_tail(log);
+    let why = if timed_out { "did not answer in time" } else { "stopped" };
+    let text = if tail.is_empty() {
+        format!("the core {why}")
+    } else {
+        format!("the core {why}:\n{tail}")
+    };
+    Err(io::Error::other(text))
 }
 
 #[cfg(test)]
@@ -181,6 +204,57 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(state().is_none(), "the stopped core is still there: {:?}", state());
+        Ok(())
+    }
+
+    #[test]
+    fn log_tail_keeps_the_last_ten_lines() -> io::Result<()> {
+        let dir = TestDir::new("kapel-tuicore", "tail")?;
+        let log = dir.join("core.log");
+        assert_eq!(log_tail(&log), "");
+        let text: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(&log, text)?;
+        let tail = log_tail(&log);
+        assert_eq!(tail.lines().count(), 10);
+        assert!(tail.starts_with("line 21") && tail.ends_with("line 30"), "{tail}");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_core_that_exits_at_once_shows_its_log() -> io::Result<()> {
+        let dir = TestDir::new("kapel-tuicore", "exits")?;
+        let program = dir.join("core.sh");
+        crate::testdir::write_exec(&program, "#!/bin/sh\necho start failed: journal is broken\n")?;
+        let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
+        let failure = launch(&program, &journal, &socket, &[], &dir.join("core.log")).err();
+        let text = failure.map(|e| e.to_string()).unwrap_or_default();
+        assert!(text.contains("start failed: journal is broken"), "{text}");
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_core_that_lives_is_waited_for_past_five_seconds() -> io::Result<()> {
+        let dir = TestDir::new("kapel-tuicore", "slow")?;
+        let program = dir.join("core.sh");
+        crate::testdir::write_exec(&program, "#!/bin/sh\nsleep 30\n")?;
+        let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
+        let log = dir.join("core.log");
+        let pid = std::thread::scope(|scope| {
+            let binder = scope.spawn(|| -> io::Result<UnixListener> {
+                std::thread::sleep(Duration::from_secs(7));
+                let listener = UnixListener::bind(&socket)?;
+                owner_only(&socket)?;
+                Ok(listener)
+            });
+            let pid = launch(&program, &journal, &socket, &[], &log);
+            drop(binder.join());
+            pid
+        })?;
+        let alive = std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok();
+        drop(std::process::Command::new("kill").arg(pid.to_string()).status());
+        assert!(alive, "the core was killed");
         Ok(())
     }
 
