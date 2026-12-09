@@ -352,6 +352,13 @@ impl CenterDesk {
         request: ViewRequest,
         next: Option<(String, Option<CenterRef>)>,
     ) {
+        // Another open central session blocks a next one: the request stays pending, nothing is launched.
+        let previous = next
+            .as_ref()
+            .and_then(|(_, after)| after.as_ref().map(|a| a.number.as_str()));
+        if next.is_some() && another_open(events, &self.parts.project.name, previous).is_some() {
+            return;
+        }
         let number = next_name(&format!("center-{}", request.id), events);
         let connection = next.as_ref().map(|(connection, _)| connection.clone());
         let text = self.hand_over(events, next.as_ref());
@@ -363,6 +370,7 @@ impl CenterDesk {
                 let (id, nudged) = (request.id, false);
                 self.view = Some(ViewCall { number, id, nudged });
             }
+            // Only a race: the check above found no other open session.
             Err(Launch::Busy) => {}
             Err(Launch::Failed(reason)) => {
                 viewdesk::give_up(core, &self.parts.project.name, &request.id, "", &reason);
@@ -1254,6 +1262,7 @@ mod tests {
         let mut desk = CenterDesk::new(parts, 80);
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!((called(&core, "view_gave_up"), desk.view.is_none()), (0, true));
+        assert_eq!(called(&core, "session_created"), 2);
         end(&mut core, "c1", "session_init")?;
         end(&mut core, "c1", "session_dropped")?;
         desk.advance(&mut core, UsageReading { percent: 10 });
