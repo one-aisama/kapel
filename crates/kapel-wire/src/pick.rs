@@ -3,6 +3,8 @@
 use crate::giveout::{GiveOutError, GiveOutInputs, give_out_next};
 use crate::outcomeview::held;
 use crate::refusals::record_refusal;
+use crate::safetyheld::{SAFETY_NET_HELD, covered_spots};
+use crate::safetynet::{SAFETY_NET, spots_without_net};
 use crate::skeletongate::awaits_skeleton;
 use crate::status::{MoveRecordError, record_move_in};
 use crate::waitslot;
@@ -88,7 +90,38 @@ fn without_held(core: &Core, ctx: &LoopContext) -> PlanFile {
     let waiting = |id: &str| matches!(known.get(id), None | Some(UnitStatus::InList | UnitStatus::WaitsSlot));
     let mut open = ctx.plan.clone();
     open.units.retain(|u| !held.contains(&u.item) || !waiting(&u.id));
+    let spots = held_spots(core, ctx.project);
+    let covered = covered_spots(ctx.plan, &known);
+    let title = |u: &kapel_plan::Unit| {
+        let item = ctx.plan.items.iter().find(|i| i.id == u.item).map(|i| i.title.as_str());
+        [Some(u.title.as_str()), item]
+            .into_iter()
+            .flatten()
+            .find(|t| t.starts_with(SAFETY_NET))
+            .map(str::to_string)
+    };
+    let nets: Vec<(String, String)> = ctx
+        .plan
+        .units
+        .iter()
+        .filter(|u| !matches!(known.get(&u.id), Some(UnitStatus::Done | UnitStatus::Dropped)))
+        .filter_map(|u| Some((u.id.clone(), title(u)?.strip_prefix(SAFETY_NET)?.trim().to_string())))
+        .collect();
+    open.units.retain(|u| {
+        let uncovered = spots_without_net(&u.files, &spots, &covered);
+        let waits_for_net =
+            title(u).is_none() && waiting(&u.id) && nets.iter().any(|(_, spot)| uncovered.contains(spot));
+        !waits_for_net
+    });
     open
+}
+
+/// The hot spots that `safety_net_held` events of the project name.
+fn held_spots(core: &Core, project: &str) -> Vec<String> {
+    let events = core.events_after(0).iter().map(|r| r.event());
+    let own = events.filter(|e| e.project == project && e.kind == SAFETY_NET_HELD);
+    own.filter_map(|e| Some(e.data.as_ref()?["spot"].as_str()?.to_string()))
+        .collect()
 }
 
 /// Gives out the first ready unit in plan order that is not refused, at most one per call;
@@ -148,9 +181,16 @@ pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::draft_in;
     use crate::status::status_event_in;
     use crate::testdir::TestDir;
+    use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::package::{Package, Version};
+    use kapel_journal::Who;
+    use kapel_journal::event::HOT_SPOTS_FOUND;
     use kapel_plan::parse_plan;
+    use kapel_project::card::ProjectKind;
+    use kapel_project::registry::{register_next, registration_event};
 
     const PLAN: &str = r#"
         wave = 1
@@ -350,5 +390,78 @@ mod tests {
         assert_eq!(statuses(&core, "other").len(), 1);
         assert_eq!(ready_units(&plan, &statuses(&core, "demo")), ["U-1"]);
         assert!(ready_units(&plan, &statuses(&core, "other")).is_empty());
+    }
+
+    #[test]
+    fn a_unit_held_for_its_net_does_not_claim_files_against_the_net() {
+        let dir = TestDir::new("pick", "netclaim").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let unit = |id: &str, title: &str| {
+            format!(
+                "[[unit]]\nid = \"{id}\"\nitem = \"P-1\"\ntitle = \"{title}\"\nfiles = [\"hot.rs\"]\n\
+                 size = 50\ncheck = \"cargo test\"\nwhat = \"w\"\n"
+            )
+        };
+        let head = "wave = 1\nitem = [{ id = \"P-1\", title = \"t\", parent = [\"R-1\"], wave = 1 }]\n";
+        let plan = parse_plan(&[head, &unit("U-1", "t"), &unit("U-2", "Safety net: hot.rs")].concat()).unwrap();
+        let package = Package {
+            version: Version(1),
+            elements: vec![Element {
+                id: "a".into(),
+                kind: ElementKind::Guard,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text: "x".into(),
+            }],
+            docs: vec![],
+        };
+        let reg = register_next(&[], "demo", ProjectKind::Existing, &package).unwrap();
+        let who = Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        };
+        core.record(registration_event(&reg, who).unwrap()).unwrap();
+        let spots = serde_json::json!({"spots": [{"path": "hot.rs", "changes": 9}], "commit": "abc"});
+        core.record(draft_in("demo", HOT_SPOTS_FOUND, Role::Program, None, spots))
+            .unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+            now_ms: 0,
+        };
+        let reading = UsageReading { percent: 10 };
+        let first = give_out_ready(&mut core, &ctx, reading).unwrap();
+        assert_eq!(
+            first.refused.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+            ["U-1"]
+        );
+        let next = give_out_ready(&mut core, &ctx, reading).unwrap();
+        assert!(first.unit.as_deref() == Some("U-2") || next.unit.as_deref() == Some("U-2"));
+        assert_eq!(statuses(&core, "demo")["U-2"], UnitStatus::Running);
+        let proof = MoveProof {
+            merged: true,
+            full_run_green: true,
+        };
+        for to in [
+            UnitStatus::AtGate,
+            UnitStatus::InMergeQueue,
+            UnitStatus::Merged,
+            UnitStatus::Done,
+        ] {
+            record_move_in(&mut core, "demo", "U-2", to, Role::Program, &proof).unwrap();
+        }
+        let last = give_out_ready(&mut core, &ctx, reading).unwrap();
+        assert_eq!(last.unit.as_deref(), Some("U-1"));
     }
 }
