@@ -41,19 +41,26 @@ pub fn broken_connection(core: &mut Core, project: &str, unit: &str, device: &st
     Ok(true)
 }
 
-/// Settles every open run of the project that was returned because its device was lost. A run whose result was
-/// handed in is left to its gate.
-pub fn settle_lost(core: &mut Core, project: &str, retries: u64) -> Result<Vec<LostLine>, CoreError> {
-    let before = core.events_after(0).to_vec();
-    let state = State::from_events(&before);
+/// What the second phase of `settle_lost` writes for a lost run that is to be retried.
+struct Apply {
+    run: u64,
+    id: String,
+    device: Option<String>,
+    active: bool,
+}
+
+/// Phase one of `settle_lost`: for each lost run still to be settled, the outcome and what to write. Writes nothing;
+/// the unit state and the active lines are worked out only when a run reaches the point where they are asked.
+fn collect_lost(before: &[Recorded], project: &str, retries: u64) -> Vec<(LostLine, Option<Apply>)> {
     let events = || before.iter().map(Recorded::event);
     let own = |kind: &'static str| events().filter(move |e| e.kind == kind && e.project == project);
-    let returned = || events().filter(|e| e.kind == kind::RUN_RETURNED);
     let number = |e: &Event| e.data.as_ref()?.get("run")?.as_u64();
     let queued = |run: u64| own(kind::RUN_QUEUED).find(|e| e.run == Some(run.to_string()));
+    let mut state = None;
+    let mut lines: Option<Vec<String>> = None;
     let mut seen = Vec::new();
-    let mut lines = Vec::new();
-    for lost in returned() {
+    let mut found = Vec::new();
+    for lost in events().filter(|e| e.kind == kind::RUN_RETURNED) {
         let cause = lost.data.as_ref().and_then(|data| data.get("cause"));
         let Some(run) = number(lost) else { continue };
         if cause.and_then(Value::as_str) != Some(DEVICE_LOST) || seen.contains(&run) {
@@ -71,24 +78,55 @@ pub fn settle_lost(core: &mut Core, project: &str, retries: u64) -> Result<Vec<L
         if own("result_handed_in").any(|e| e.unit.as_deref() == Some(unit) && e.seq > since) {
             continue;
         }
-        let times = failures(&before, project, unit);
+        let times = failures(before, project, unit);
         let device = lost.device.clone().unwrap_or_default();
         let unit = unit.to_string();
         if times as u64 > retries {
-            lines.push(LostLine::GiveUp { unit, device });
-        } else if state.status_in(project, &unit) == Some(UnitStatus::Running) {
+            found.push((LostLine::GiveUp { unit, device }, None));
+        } else if state
+            .get_or_insert_with(|| State::from_events(before))
+            .status_in(project, &unit)
+            == Some(UnitStatus::Running)
+        {
+            let open = lines.get_or_insert_with(|| {
+                let now = active_now(before);
+                now.iter()
+                    .filter(|a| a.kind == ActiveKind::Line)
+                    .map(|a| a.id.clone())
+                    .collect()
+            });
+            let active = open.contains(&id);
+            let apply = Apply {
+                run,
+                id,
+                device: lost.device.clone(),
+                active,
+            };
+            found.push((LostLine::Retry { unit, device }, Some(apply)));
+        }
+    }
+    found
+}
+
+/// Settles every open run of the project that was returned because its device was lost. A run whose result was
+/// handed in is left to its gate.
+pub fn settle_lost(core: &mut Core, project: &str, retries: u64) -> Result<Vec<LostLine>, CoreError> {
+    let found = collect_lost(core.events_after(0), project, retries);
+    let mut lines = Vec::new();
+    for (line, apply) in found {
+        if let (LostLine::Retry { unit, .. }, Some(apply)) = (&line, apply) {
             core.batch(|core| {
                 let outcome = RunOutcome::NoResult;
-                record_run_finished(core, project, RunId(run), &unit, lost.device.as_deref(), outcome)?;
-                if (active_now(&before).iter()).any(|a| a.kind == ActiveKind::Line && a.id == id) {
-                    record_active_ended(core, project, ActiveKind::Line, &id)?;
+                record_run_finished(core, project, RunId(apply.run), unit, apply.device.as_deref(), outcome)?;
+                if apply.active {
+                    record_active_ended(core, project, ActiveKind::Line, &apply.id)?;
                 }
-                let mut orphaned = program_event(project, "unit_orphaned", Some(&unit));
+                let mut orphaned = program_event(project, "unit_orphaned", Some(unit));
                 orphaned.data = Some(json!({"reason": "device lost"}));
                 core.record(orphaned).map(drop)
             })?;
-            lines.push(LostLine::Retry { unit, device });
         }
+        lines.push(line);
     }
     Ok(lines)
 }
@@ -214,6 +252,31 @@ mod tests {
         let count = core.events_after(0).len();
         assert!(settle_lost(&mut core, "p", 1)?.is_empty());
         assert_eq!(core.events_after(0).len(), count);
+        Ok(())
+    }
+
+    #[test]
+    fn several_lost_runs_settle_only_the_open_running_one() -> R {
+        let mut core = running("several")?;
+        for (run, unit) in [(2, "U-2"), (3, "U-3")] {
+            record_run_queued(&mut core, "p", RunId(run), unit)?;
+            record_run_started(&mut core, "p", RunId(run), unit, "b")?;
+            record_run_finished(&mut core, "p", RunId(run), unit, Some("b"), RunOutcome::NoResult)?;
+            let mut returned = program_event("", kind::RUN_RETURNED, None);
+            returned.device = Some("b".into());
+            returned.data = Some(json!({"run": run, "cause": DEVICE_LOST}));
+            core.record(returned)?;
+        }
+        lose(&mut core)?;
+        let count = core.events_after(0).len();
+        let (unit, device) = ("U-1".to_string(), "a".to_string());
+        assert_eq!(settle_lost(&mut core, "p", 1)?, [LostLine::Retry { unit, device }]);
+        let added: Vec<_> = core.events_after(0)[count..]
+            .iter()
+            .map(|r| r.event().kind.clone())
+            .collect();
+        assert_eq!(added, [kind::RUN_FINISHED, "active_ended", "unit_orphaned"]);
+        assert!(settle_lost(&mut core, "p", 1)?.is_empty());
         Ok(())
     }
 }
