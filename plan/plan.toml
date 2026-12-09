@@ -37238,3 +37238,62 @@ files = ["crates/kapel/src/localready.rs"]
 size = 40
 check = "cargo test -p kapel localready"
 what = """Test first in localready.rs: the inbox item recorded for a rejected local device names the commands with the words 'failed to run: claude' and has no 'not found' (fails before). Change the title in record() to 'Failed to run: <commands>. Start Kapel again after they work or are put on the PATH' wording that starts with 'failed to run: <command>' semantics; update the existing tests that compare the old title text."""
+
+# Item added by a sub-center for the center: SC-172: plan items the program writes pass the plan intake (planning pass 15)
+[[item]]
+id = "P-107"
+title = "Program-written plan items are accepted by the plan intake"
+parent = ["R-032", "R-091", "R-112", "R-114", "R-150"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-107: SC-172: plan items the program writes pass the plan intake (planning pass 15)
+
+[[unit]]
+id = "U-3370"
+item = "P-107"
+title = "The plan intake knows the environment parents the program writes"
+deps = []
+files = ["crates/kapel-plan/src/validate.rs", "crates/kapel-wire/src/planintake.rs"]
+size = 50
+check = "cargo test -p kapel-wire planintake"
+what = """In validate.rs treat 'kapel:' as an external parent prefix (next to R-, remark:, version:). In planintake.rs known_parents always adds kapel:R-090, kapel:R-112, kapel:R-114, kapel:R-150. Tests (written first, failing before the fix): an item under kapel:R-112 is accepted in a project whose requirements are R-001..R-003; kapel:R-999 is rejected; a plain R-112 the requirements lack is rejected. Decision: 'Planning pass 15 (2026-12-09)' (1) in docs/requirements-decisions.md."""
+
+[[unit]]
+id = "U-3371"
+item = "P-107"
+title = "Program-made items carry the kapel: parent"
+deps = ["U-3370"]
+files = ["crates/kapel/src/rulesortstart.rs", "crates/kapel/src/skeletonknown.rs", "crates/kapel/src/knownredstart.rs", "crates/kapel/src/quarantineact.rs", "crates/kapel-wire/src/scripting.rs", "crates/kapel/tests/existing_rules.rs"]
+size = 60
+check = "cargo test -p kapel rulesortstart"
+what = """Items the program writes take parent kapel:R-NNN instead of R-NNN: rulesortstart.rs (R-114, near line 158), skeletonknown.rs (R-112, near 186), knownredstart.rs (R-112, near 201), quarantineact.rs (R-150, near 112), kapel-wire scripting.rs (R-090, near 86), and the test kapel/tests/existing_rules.rs near 122; update their tests. Add a test: an old-rule item of a project with requirements R-001..R-003 passes planview::view with no reject. Tests fail before the fix."""
+
+[[unit]]
+id = "U-3372"
+item = "P-107"
+title = "An old-rule item names the rule's text"
+deps = ["U-3371"]
+files = ["crates/kapel/src/rulesortstart.rs"]
+size = 25
+check = "cargo test -p kapel rulesortstart"
+what = """In record_rules (rulesortstart.rs) the item title becomes 'Make a check of the rule OR-001: <text from .kapel/old-rules.toml, cut to 200 chars>'. Test fails before the fix (title with and without a long text)."""
+
+[[unit]]
+id = "U-3373"
+item = "P-107"
+title = "A rejected plan item opens no center case"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 35
+check = "cargo test -p kapel-wire centercase"
+what = """open_cases (centercase.rs) leaves out an item that has a plan_item_rejected record of the project. Also check that the intake is recorded before the desk opens cases within one tick (drive.rs near 667-669); change drive.rs only if the order needs it. Test fails before the fix."""
+
+[[unit]]
+id = "U-3374"
+item = "P-107"
+title = "The center of an uncomposed case reads a clone of main"
+deps = []
+files = ["crates/kapel/src/centerlaunch.rs"]
+size = 50
+check = "cargo test -p kapel centerlaunch"
+what = """When an uncomposed case gets its own folder (centerlaunch.rs), fill it with a fresh clone of main's tip made the way a unit folder is (kapel-wire unitclone create_unit_folder, as skeletonrun.rs uses it). If the clone fails, 'Code:' names the main folder, as CenterDesk::case_text does (centerdesk.rs near 80-88). Test: the folder of an uncomposed case holds the tracked files of main; fails before the fix."""
