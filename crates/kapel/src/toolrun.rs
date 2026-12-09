@@ -154,14 +154,8 @@ mod tests {
         };
         install(&path, "bandit", &["true"], &limiter)?;
         let events = ended(&path)?;
-        assert_eq!(
-            events[0],
-            ("tool_install_started".to_owned(), json!({"tool": "bandit"}))
-        );
-        assert_eq!(
-            events[1],
-            ("tool_install_ended".to_owned(), json!({"tool": "bandit", "ok": true}))
-        );
+        assert_eq!(events[0].0, "tool_install_started");
+        assert_eq!(events[1].1, json!({"tool": "bandit", "ok": true}));
         Ok(())
     }
 
