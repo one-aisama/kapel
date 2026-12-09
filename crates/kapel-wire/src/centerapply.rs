@@ -2,9 +2,9 @@
 
 use crate::base::draft_in;
 use crate::buildloop::Signal;
-use crate::centeranswer::{Part, check_cut};
+use crate::centeranswer::{Accepted, Part, check_cut};
 use crate::centercase::{Case, CaseKind};
-use crate::centercutapply::cuts_in_a_row;
+use crate::centercutapply::{cut_lineage, cuts_in_a_row};
 use crate::owneritems::{OwnerItem, OwnerItemError, record_owner_item};
 use crate::plan::record_plan_change;
 use crate::status::record_move_in;
@@ -57,6 +57,25 @@ pub fn rework_note(events: &[Recorded], project: &str, unit: &str) -> Option<Str
     data["note"].as_str().map(str::to_string)
 }
 
+/// The breaches the owner accepted for the unit and for every unit it was cut from: rule, files, word.
+#[allow(dead_code, reason = "the review of a unit reads it in a later unit")]
+pub(crate) fn accepted_breaches(events: &[Recorded], project: &str, unit: &str) -> Vec<(String, Vec<String>, u64)> {
+    let lineage = cut_lineage(events, project, unit);
+    let kept = events
+        .iter()
+        .map(Recorded::event)
+        .filter(|e| e.kind == "breach_accepted" && e.project == project);
+    let mine = kept.filter(|e| e.unit.as_deref().is_some_and(|u| lineage.contains(&u)));
+    let read = |d: &Value| {
+        Some((
+            d["rule"].as_str()?.to_string(),
+            serde_json::from_value(d["files"].clone()).ok()?,
+            d["word"].as_u64()?,
+        ))
+    };
+    mine.filter_map(|e| read(e.data.as_ref()?)).collect()
+}
+
 /// Records the center's rework of the case's unit and carries it out, in one batch (R-043, R-048).
 pub fn apply_rework(
     core: &mut Core,
@@ -64,7 +83,12 @@ pub fn apply_rework(
     session: &str,
     case: &Case,
     note: &str,
+    accepted: &[Accepted],
 ) -> Result<Vec<Signal>, ApplyError> {
+    if !accepted.is_empty() && case.kind != CaseKind::Answered {
+        let reason = "only a rework on an answered case may carry accepted breaches";
+        return Err(ApplyError::Refused(reason.to_string()));
+    }
     core.batch(|core| {
         let unit = case.unit.as_str();
         let events = core.events_after(0);
@@ -89,6 +113,10 @@ pub fn apply_rework(
         let status = State::from_events(events).status_in(project, unit);
         let data = json!({"outcome": "rework", "note": note});
         record_decision(core, project, session, case, data)?;
+        for one in accepted {
+            let data = json!({"rule": one.rule, "files": one.files, "word": case.seq});
+            core.record(draft_in(project, "breach_accepted", Role::Center, Some(unit), data))?;
+        }
         let (to, run_again) = match status {
             Some(UnitStatus::Stuck | UnitStatus::RolledBack) => (Some(UnitStatus::InList), false),
             Some(UnitStatus::AtGate | UnitStatus::InMergeQueue | UnitStatus::WaitsAnswer) => {
@@ -424,6 +452,40 @@ mod tests {
     type ReworkRow<'a> = (&'a [UnitStatus], Option<(UnitStatus, bool)>);
 
     #[test]
+    fn an_accepted_breach_is_recorded_with_the_word_and_found_for_a_part_of_a_cut() -> R {
+        let (_dir, mut core, mut case) = with_case("accepted", &[InList, Running, Stuck])?;
+        moves(&mut core, &[InList, Running])?;
+        let word = core
+            .record(draft_in("web", "inbox_item_answered", Role::Owner, None, json!({})))?
+            .event()
+            .seq;
+        (case.kind, case.seq) = (CaseKind::Answered, word);
+        let one = Accepted {
+            rule: "no-unwrap".to_string(),
+            files: vec!["a.rs".to_string(), "b.rs".to_string()],
+        };
+        let wrong = Case {
+            kind: CaseKind::Stuck,
+            ..case.clone()
+        };
+        let before = core.events_after(0).len();
+        let refused = apply_rework(&mut core, "web", "s-1", &wrong, "n", std::slice::from_ref(&one));
+        assert!(matches!(refused, Err(ApplyError::Refused(_))));
+        assert_eq!(core.events_after(0).len(), before);
+        apply_rework(&mut core, "web", "s-1", &case, "n", std::slice::from_ref(&one)).map_err(|e| format!("{e:?}"))?;
+        let want = ("no-unwrap".to_string(), one.files.clone(), word);
+        assert_eq!(
+            accepted_breaches(core.events_after(0), "web", "U-1"),
+            std::slice::from_ref(&want)
+        );
+        let cut = json!({"outcome": "cut", "ids": ["U-1-1"]});
+        core.record(draft_in("web", "center_decision", Role::Center, Some("U-1"), cut))?;
+        assert_eq!(accepted_breaches(core.events_after(0), "web", "U-1-1"), [want]);
+        assert_eq!(accepted_breaches(core.events_after(0), "web", "U-2"), []);
+        Ok(())
+    }
+
+    #[test]
     fn a_rework_acts_by_the_status_of_the_unit() -> R {
         let rows: [ReworkRow; 8] = [
             (&[], Some((InList, false))),
@@ -442,7 +504,7 @@ mod tests {
             let (_dir, mut core, case) = with_case(&format!("rework-{row}"), &[InList, Running, Stuck])?;
             moves(&mut core, path)?;
             let before = core.events_after(0).len();
-            let applied = apply_rework(&mut core, "web", "s-1", &case, "n");
+            let applied = apply_rework(&mut core, "web", "s-1", &case, "n", &[]);
             let new = core.events_after(0).iter().skip(before).map(Recorded::event);
             let new: Vec<_> = new.collect();
             let Some((status, signal)) = want else {
@@ -474,7 +536,7 @@ mod tests {
         }
         // Two failures are below the default threshold, however many reworks came before.
         for _ in 0..4 {
-            apply_rework(&mut core, "web", "s-1", &case, "n").map_err(|e| format!("{e:?}"))?;
+            apply_rework(&mut core, "web", "s-1", &case, "n", &[]).map_err(|e| format!("{e:?}"))?;
         }
         let mut settings = Settings::default();
         change_setting(
@@ -488,7 +550,7 @@ mod tests {
             1,
         )?;
         let before = core.events_after(0).len();
-        let refused = apply_rework(&mut core, "web", "s-1", &case, "n");
+        let refused = apply_rework(&mut core, "web", "s-1", &case, "n", &[]);
         let numbers = "2 failures (threshold 2), 0 cuts in a row (limit 2)";
         assert!(matches!(refused, Err(ApplyError::Refused(reason)) if reason.contains(numbers)));
         assert_eq!(core.events_after(0).len(), before);
