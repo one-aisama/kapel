@@ -312,19 +312,21 @@ pub(crate) fn gifted_launch(
     Ok((launch, notes))
 }
 
-/// The texts of the parent requirements of an item without units; a gap item is only in the journal.
+/// The texts of the parents of an item without units, resolved like those of a composed unit; a gap item is only in
+/// the journal.
 fn item_parents(parts: &CenterParts, events: &[Recorded], item: &str) -> Vec<ParentText> {
     let view = with_cuts(&parts.plan, events, &parts.project.name);
-    let blocks = kapel_reqs::doc::parse(&parts.requirements);
-    let text_of = |id: &String| {
-        let block = blocks.iter().find(
-            |block| matches!(&block.heading, Heading::Requirement { number, .. } if format!("R-{number:03}") == *id),
-        )?;
-        let (id, text) = (id.clone(), block.text.clone());
-        Some(ParentText { id, text })
-    };
+    let rules = unitdirs::rule_texts(&parts.repo, &parts.project);
+    let others: Vec<(String, String)> = view
+        .items
+        .iter()
+        .filter(|other| other.id != item)
+        .map(|other| (other.id.clone(), other.title.clone()))
+        .collect();
     let found = view.items.iter().filter(|entry| entry.id == item);
-    found.flat_map(|entry| &entry.parent).filter_map(text_of).collect()
+    let ids = found.flat_map(|entry| &entry.parent);
+    ids.filter_map(|id| unitdirs::parent_text(id, &others, &parts.requirements, &rules))
+        .collect()
 }
 
 #[cfg(test)]
@@ -716,6 +718,33 @@ roles.reviewer = { model = "model-b", effort = "high" }
             gate_commands_line(&kapel_project::localproject::parse_project(PROJECT)?),
             None
         );
+        Ok(())
+    }
+
+    #[test]
+    fn an_uncomposed_item_shows_the_texts_of_own_requirement_and_rule_parents() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let plan = "wave = 1\n[[item]]\nid = 'P-1'\ntitle = 't'\nparent = ['kapel:R-114', 'err-no-silent']\nwave = 1\n";
+        let parts = CenterParts {
+            repo: std::env::temp_dir(),
+            units: std::env::temp_dir(),
+            project: kapel_project::localproject::parse_project(PROJECT)?,
+            plan: kapel_plan::parse_plan(plan).map_err(|e| format!("{e:?}"))?,
+            requirements: String::new(),
+            claude: String::new(),
+            host: Arc::new(Host::new()?),
+            pin: None,
+        };
+        let parents = item_parents(&parts, &[], "P-1");
+        let ids: Vec<&str> = parents.iter().map(|parent| parent.id.as_str()).collect();
+        assert_eq!(ids, ["kapel:R-114", "err-no-silent"]);
+        let case = Case {
+            unit: "P-1".into(),
+            kind: CaseKind::Uncomposed,
+            seq: 1,
+        };
+        let prompt = case_prompt(&[], "demo", &parts.plan, &case, &parents, "folder");
+        assert!(parents.iter().all(|parent| prompt.contains(&parent.text)));
         Ok(())
     }
 }
