@@ -37309,3 +37309,52 @@ files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/fullrunjob.rs", "crat
 size = 60
 check = "cargo test -p kapel mergejob"
 what = """merge_sandbox (crates/kapel/src/mergejob.rs) gives a folder without Cargo.toml a build folder like the unit gate does (gatejob.rs): BuildDir var KAPEL_BUILD, path = folder.with_extension("reports"), made with create_dir_all (None when it cannot be made). Add pub(crate) fn remove_reports(folder) (remove_dir_all of that path, error ignored) and call it after remove_merge_folder in mergejob.rs, and after the folder removal in fullrunjob.rs (line ~198) and fullrunner.rs (line ~579), so with_lists and the missing-tool report work in merge gates and full runs. Turn the test a_folder_without_a_cargo_manifest_names_no_build_folder into one that expects KAPEL_BUILD at folder.with_extension("reports"), the folder existing, no project store made, and remove_reports removing it. Add a linux test: a repo folder with requirements.txt (requests==2.0.0), Sandbox host.path prefixed with a folder holding a stand-in curl shell script (querybatch requests answer {"results":[{}]}, others {}), prepare = [Prepare::Lists]; merge_sandbox then run_gate_report with a step test -f "$KAPEL_ADVISORY_LIST" && test -f "$KAPEL_REGISTRY_LIST" exits 0. The tests must fail before the fix."""
+
+# Item added by a sub-center for the center: SC-174: Kapel's own ignore rules for unit folders do not depend on the project's .gitignore (live check, urgent)
+[[item]]
+id = "P-108"
+title = "Unit folders stay out of main whatever the project's ignore files say"
+parent = ["R-142", "R-111"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-108: SC-174: Kapel's own ignore rules for unit folders do not depend on the project's .gitignore (live check, urgent)
+
+[[unit]]
+id = "U-3376"
+item = "P-108"
+title = "The repository's exclude file keeps the unit folders out"
+deps = []
+files = ["crates/kapel/src/unitsexclude.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/seedfolder.rs", "crates/kapel/src/projectfiles.rs"]
+size = 90
+check = "cargo test -p kapel unitsexclude"
+what = """New module crates/kapel/src/unitsexclude.rs: pub(crate) fn keep_units_out(repo: &Path) -> Result<(), String> adds the line '.kapel/units/' to .git/info/exclude of the repository when missing (idempotent, a missing newline at the end is handled, the info folder is made); refuses with an error when .git, .git/info or .git/info/exclude is a symbolic link (same guard as exclude() in crates/kapel-runs/src/sessiondeps.rs). Call it from seed() in seedfolder.rs (after git init, so for new projects) and from load_project_or in projectfiles.rs after the units folder is made (registration of new and existing projects, and serving), ignoring a missing .git (not a repository yet) but surfacing a link refusal. Tests first, failing before the fix: the line is written once on two calls; a link at .git/info/exclude is refused and the link target stays unchanged; after seed() a file under .kapel/units/U-001 is reported untracked-ignored by git (git status --porcelain lists nothing for it) even when .gitignore holds only other lines."""
+
+[[unit]]
+id = "U-3377"
+item = "P-108"
+title = "The program's commits leave out the unit folders"
+deps = ["U-3376"]
+files = ["crates/kapel/src/stepattempt.rs", "crates/kapel/src/existingcommit.rs"]
+size = 70
+check = "cargo test -p kapel stepattempt"
+what = """In stepattempt.rs (commit_folder: the 'add -A' path, and the 'reset' before it) and existingcommit.rs (commit_only, kept paths and the add/commit pathspecs) add the pathspec ':(exclude).kapel/units' next to the secret excludes, so a session that rewrote .gitignore without the line does not get unit folders (nor U-00x.base files) committed. Put the pathspec in one pub(crate) const next to the code that already holds the excludes. Tests first, failing before the fix: a repo whose .gitignore lacks .kapel/units/ and whose .git/info/exclude is empty, with .kapel/units/U-001/x and a gitlink-like nested repository folder .kapel/units/U-002 and .kapel/units/U-001.base present, commit_folder commits the other changes and none of the unit paths; the same through the commit_only path (an existing project)."""
+
+[[unit]]
+id = "U-3378"
+item = "P-108"
+title = "A served project stops tracking unit folders in main"
+deps = ["U-3376"]
+files = ["crates/kapel/src/unitsexclude.rs", "crates/kapel/src/serve.rs"]
+size = 90
+check = "cargo test -p kapel unitsexclude"
+what = """In unitsexclude.rs add pub(crate) fn untrack_units(repo: &Path) -> Result<bool, String>: when 'git ls-files .kapel/units' in the folder is not empty, run 'git rm -r -q --cached -- .kapel/units' and commit as Kapel (AS_KAPEL settings of seedfolder.rs, message 'Kapel: stop tracking unit folders', only that path); no file is deleted from disk; returns whether it committed; nothing tracked: no commit. Also call keep_units_out first so the folders are not seen as untracked afterwards. Call it where serving starts for each project folder (serve.rs, where the drivers of the project folders are built), an error is printed as one line and does not stop serving. Tests first, failing before the fix: a repo with a tracked gitlink (nested repo added at .kapel/units/U-001, mode 160000) and a tracked .kapel/units/U-001.base: after the call git ls-files .kapel/units is empty, both still exist on disk, the last commit message is the one above and 'git status --porcelain' is empty; a repo with nothing tracked there gets no new commit."""
+
+[[unit]]
+id = "U-3379"
+item = "P-108"
+title = "A merge job untracks unit folders before the merge"
+deps = ["U-3378"]
+files = ["crates/kapel/src/mergejob.rs"]
+size = 50
+check = "cargo test -p kapel mergejob"
+what = """At the start of a merge job (crates/kapel/src/mergejob.rs, before the checkout of the main branch is checked for being clean) call unitsexclude::untrack_units on the primary folder of the project when it is local; an error is printed in one line and the merge goes on to its own check. Test first, failing before the fix: a primary folder with a tracked unit gitlink and base file, a merge job start leaves the checkout clean; a project with nothing tracked is unchanged."""
