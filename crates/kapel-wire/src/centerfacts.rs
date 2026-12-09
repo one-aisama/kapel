@@ -295,6 +295,8 @@ fn rebaseline_part(events: &[Recorded], case: &Case) -> String {
     let data = refused.and_then(|e| e.data.as_ref()).unwrap_or(&Value::Null);
     format!(
         "The review refused to make a new baseline of the requirements:\n{}\n\
+         The review text was also told to the project's creation session, which fixes the requirements \
+         and is reviewed again; answer by text only, do not edit.\n\
          Fix the requirements (the session or center that changed them), or DECISION: answer, then \
          {{\"text\":\"why nothing is changed\"}}.\n",
         data["review"].as_str().unwrap_or_default()
@@ -587,6 +589,24 @@ because each part carries its own check";
         for part in ["R-9 is vague", "Fix the requirements", "DECISION: answer"] {
             assert!(text.contains(part), "{part}: {text}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_rebaseline_case_says_the_creation_session_was_told_too() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "rebaseline_told")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"requirements_sha256": "abc", "review": "R-9 is vague"});
+        core.record(draft_in("web", "rebaseline_refused", Role::Program, None, data))?;
+        let case = Case {
+            unit: "rebaseline:abc".to_string(),
+            kind: CaseKind::RebaselineRefused,
+            seq: core.events_after(0).last().ok_or("no event")?.event().seq,
+        };
+        let text = rebaseline_part(core.events_after(0), &case);
+        let told = "also told to the project's creation session, which fixes the requirements and is reviewed again";
+        assert!(text.contains(told), "{text}");
+        assert!(text.contains("answer by text only"), "{text}");
         Ok(())
     }
 
