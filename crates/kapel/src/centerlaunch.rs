@@ -28,6 +28,7 @@ use kapel_wire::centerfacts::{NO_SHELL, case_prompt};
 use kapel_wire::centerplan::with_cuts;
 use kapel_wire::rolemodel::system_role_models;
 use kapel_wire::systemgift::{started_version, system_gift};
+use kapel_wire::unitclone::create_unit_folder;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -54,18 +55,37 @@ pub fn launch_center(
 ) -> Result<SessionRecord, String> {
     let uncomposed = case.kind == CaseKind::Uncomposed;
     let prompt = |shown: &str| {
+        let shown = if uncomposed {
+            main_clone(parts, shown)
+        } else {
+            shown.to_string()
+        };
         let parents = if uncomposed {
             item_parents(parts, events, &case.unit)
         } else {
             unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit)
         };
-        let mut prompt = case_prompt(events, &parts.project.name, &parts.plan, case, &parents, shown);
+        let mut prompt = case_prompt(events, &parts.project.name, &parts.plan, case, &parents, &shown);
         if let Some(extra) = extra {
             prompt = format!("{prompt}\n{extra}");
         }
         prompt
     };
     launch_prompted(parts, events, (case.seq, &case.unit), uncomposed, connection, prompt)
+}
+
+/// Fills the own folder `shown` of the center of an uncomposed case with a clone of the tip of main; returns the
+/// folder where the center reads the code: the clone, or the main folder when it cannot be made.
+fn main_clone(parts: &CenterParts, shown: &str) -> String {
+    let folder = Path::new(shown);
+    let name = folder.file_name().map(|name| name.to_string_lossy().into_owned());
+    let tip = unitdirs::main_tip(&parts.repo, &parts.project.main_branch);
+    let made = name
+        .zip(tip)
+        .ok_or(())
+        .and_then(|(name, tip)| create_unit_folder(&parts.repo, folder, &name, &tip).map_err(drop));
+    let shown = if made.is_ok() { folder } else { &parts.repo };
+    shown.to_string_lossy().into_owned()
 }
 
 /// Starts a fresh center session whose lines carry `unit` and whose number is built on `seq`, in the folder of
@@ -521,6 +541,52 @@ roles.reviewer = { model = "model-b", effort = "high" }
         let seen = std::fs::read_to_string(&seen_file)?;
         assert!(seen.contains(NO_SHELL), "{seen}");
         assert!(seen.find("look") < seen.find(NO_SHELL), "{seen}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_folder_of_an_uncomposed_case_holds_the_tracked_files_of_main() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-centerclone-{}", std::process::id())));
+        drop(std::fs::remove_dir_all(&dir.0));
+        let repo = dir.0.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        std::fs::write(repo.join("a.txt"), "tracked\n")?;
+        let git = |args: &[&str]| -> Result<(), Box<dyn std::error::Error>> {
+            let mut git = std::process::Command::new("git");
+            git.args(["-c", "user.name=t", "-c", "user.email=t@localhost"]);
+            let out = git.arg("-C").arg(&repo).args(args).output()?;
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            Ok(())
+        };
+        git(&["init", "-q", "-b", "main"])?;
+        git(&["add", "."])?;
+        git(&["commit", "-q", "--no-gpg-sign", "-m", "start"])?;
+        let claude = install(&dir.0, "claude", "drain\n")?;
+        let parts = CenterParts {
+            repo,
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(PROJECT)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
+            requirements: String::new(),
+            claude: claude.to_string_lossy().into_owned(),
+            host: Arc::new(Host::new()?),
+            pin: None,
+        };
+        let case = Case {
+            unit: String::new(),
+            kind: CaseKind::Uncomposed,
+            seq: 7,
+        };
+        // The folder name may carry a copy number: other tests in the process use the number 7 too.
+        let record = launch_center(&parts, &[], &case, None, None)?;
+        assert_eq!(
+            std::fs::read_to_string(Path::new(&record.folder).join("a.txt"))?,
+            "tracked\n"
+        );
         Ok(())
     }
 }
