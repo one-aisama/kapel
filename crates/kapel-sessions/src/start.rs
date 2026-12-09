@@ -182,22 +182,25 @@ fn requirements_line(plan: &PlanFile, unit: &Unit, marks: &[TestMarkSpec]) -> St
         let number = id.strip_prefix("R-").unwrap_or("");
         !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
     };
-    let ids: Vec<&str> = asked_requirements(plan, &unit.id)
-        .ids
-        .iter()
-        .filter(is_requirement)
-        .map(String::as_str)
-        .collect();
+    let asked = asked_requirements(plan, &unit.id);
+    let ids: Vec<&str> = asked.ids.iter().filter(is_requirement).map(String::as_str).collect();
     if ids.is_empty() {
         return String::new();
     }
     let ids = ids.join(", ");
     let forms = mark_forms(unit, marks, &ids);
+    let (rule, whose) = if asked.own {
+        ("name every one of them whose Check is a test", "of them")
+    } else {
+        (
+            "name at least one of them whose Check is a test, and name every one of them that the unit's tests check (those your tests check)",
+            "of those your tests check",
+        )
+    };
     format!(
-        "\nRequirements: {ids} (docs of the project). The unit's tests must name at least one of them whose \
-Check is a test, and name every one of them that the unit's tests check (those your tests check): the commit of \
+        "\nRequirements: {ids} (docs of the project). The unit's tests must {rule}: the commit of \
 this unit must add, in a test file, a comment line of exactly this form next to the test the unit adds or changes, \
-with the ids of those your tests check: {forms}. \
+with the ids {whose}: {forms}. \
 A mark that is already in the file does not count, so add the line again."
     )
 }
@@ -411,6 +414,30 @@ already in the file does not count, so add the line again.";
         assert!(prompt.contains("those your tests check") && !prompt.contains("For each of them"));
         assert!(!prompt.contains("covers:") && !prompt.contains("proves:"));
         assert!(named(&[go]).contains("`proves: R-001` in go"));
+    }
+
+    // covers: R-149, R-058
+    #[test]
+    fn prompt_of_a_unit_with_its_own_list_says_every_one_else_keeps_the_earlier_wording() {
+        let item = r#"item = [{ id = "P-001", title = "t", parent = ["R-001", "R-002"], wave = 1 }]"#;
+        let statuses = HashMap::from([("U-001".to_string(), UnitStatus::Running)]);
+        let prompt = |plan: &str| {
+            let plan = parse_plan(plan).expect("plan");
+            start_executor(request(), "p", "U-001", &plan, &statuses, &rules(&[]), None)
+                .expect("started")
+                .prompt
+        };
+        let own = prompt(&format!(
+            "{}{item}",
+            PLAN.replace("do one\"", "do one\", requirements = [\"R-002\"]")
+        ));
+        assert!(own.contains("Requirements: R-002 (docs"));
+        assert!(own.contains("must name every one of them whose Check is a test: the commit"));
+        assert!(own.contains("`// covers: R-002` in Rust") && !own.contains("R-001"));
+        assert!(!own.contains("those your tests check") && !own.contains("at least one"));
+        let parents = prompt(&format!("{PLAN}{item}"));
+        assert!(parents.contains("Requirements: R-001, R-002 (docs"));
+        assert!(parents.contains("(those your tests check)") && parents.contains("at least one of them"));
     }
 
     #[test]
