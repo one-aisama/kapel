@@ -37746,3 +37746,45 @@ files = ["crates/kapel-wire/src/centerask.rs", "crates/kapel-wire/src/centercase
 size = 60
 check = "cargo test -p kapel-wire centercase"
 what = """Remove the rule that refuses apply_ask while a held-* item of the unit waits (centerask.rs ask(), the U-3046 rule), so the center may ask on the four occasions of R-018. Rewrite the test an_ask_is_refused_while_the_held_item_waits to a test that fails before the change: with a held item waiting, the ask is recorded. Check centercase.rs for any matching wait-for-held-item rule and drop it too, with a test."""
+
+# ---------- units added by a sub-center for item P-062: SC-184: shipped security updates reach an install (planning pass 17, point 6)
+
+[[unit]]
+id = "U-3416"
+item = "P-062"
+title = "Apply one security element of a shipped system by its own word"
+deps = []
+files = ["crates/kapel-wire/src/systemauthored.rs"]
+size = 90
+check = "cargo test -p kapel-wire systemauthored"
+what = """R-155, R-021, R-088. In kapel-wire systemauthored.rs add pub fn apply_element_by_word(core, number, name, text, element_id, word) -> Result<String, NotApplied>: like apply_by_word, but it takes only the steps of the rewrite that touch the element with that id (Step::Guard id, Step::AddGuard element id, Step::Edit of a hook of that id) and cites the word for them; a rewrite with no step left for the element changes nothing and returns Ok (already applied); steps are computed against the CURRENT stored system. Keep apply_by_word as it is. Replace the test one_word_does_not_cover_a_rewrite_that_switches_off_two_security_elements (it expects the refusal 'the cited word is already used' for a rewrite of two elements): the replacement shows that two elements, each applied by apply_element_by_word with its own word, both change, and that the same word for the second element is still refused with 'the cited word is already used' and records nothing. Tests fail before the function exists."""
+
+[[unit]]
+id = "U-3417"
+item = "P-062"
+title = "A waiting system change can be one element, applied by its own word"
+deps = ["U-3416"]
+files = ["crates/kapel-wire/src/systemwaits.rs"]
+size = 100
+check = "cargo test -p kapel-wire systemwaits"
+what = """R-088, R-021. In kapel-wire systemwaits.rs the record of a waiting change gets an optional field element (serde default, old records stay valid). Add pub fn wait_for_element(core, number, system, element_id, text, reason) -> Result<(), String> recording the waiting change and its inbox item (id ITEM_PREFIX+number) in one batch, with the element in the data and in the item title. answered(): for a waiting change with an element a yes applies only that element through apply_element_by_word with the answering word (no stale-version check for it: the steps are computed against the current system, so earlier yes answers on other elements do not make it stale); a change without an element behaves as before. A failed apply (refused step, reused word) is recorded as system_session_failed with the reason and the error is returned so the item stays open with the reason (assert in a test that the inbox item is still waiting after the failure and the failure reason is journaled). Tests: two element waits of one system, answered in turn by two separate words, both elements change; a second yes cited twice fails with the reason and leaves its item open; a no records the failure reason and changes nothing. Tests fail before the change."""
+
+[[unit]]
+id = "U-3418"
+item = "P-062"
+title = "A newer shipped system is offered one security element at a time"
+deps = ["U-3417"]
+files = ["crates/kapel-wire/src/systemupdate.rs"]
+size = 100
+check = "cargo test -p kapel-wire systemupdate"
+what = """R-155, R-021, R-088. In kapel-wire systemupdate.rs update_or_offer: compute the steps from the recorded system to the shipped one; steps that need the owner's word are not applied together. Steps that need no word (non-security) are applied now, without a word, in one batch. For each security step offer one notification through wait_for_element, number shipped-<element id>-<first 12 hex of the sha256 of the shipped element text>, so the key is system, element and text hash and not the package version; an item with that id already in the journal (open, answered or dropped) is never raised again; a later shipped text of the element has another hash and is offered again. The returned Update stays NeedsWord while any security step waits. Keep the owner-changed path as it is. update_to_shipped keeps its all-or-none behaviour for callers that do not offer. Tests: a shipped system with two changed security elements and one changed plain element: the plain one applied, two items offered with different ids, a second call raises nothing; changing one element text again offers only that element again; the package version unchanged between calls does not stop the new offer. Tests fail before the change."""
+
+[[unit]]
+id = "U-3419"
+item = "P-062"
+title = "Live four-element case: shipped security update accepted through the owner's yes answers"
+deps = ["U-3418"]
+files = ["crates/kapel-wire/src/systemupdate.rs"]
+size = 80
+check = "cargo test -p kapel-wire systemupdate"
+what = """R-155, R-021. Test only in systemupdate.rs tests (use the existing helpers; small helper changes allowed): an install holds a recorded default system with security elements dependency-audit-gate, dependency-audit-skeleton, dependency-age-gate, dependency-age-skeleton; the shipped system has the same package version and a changed text in all four. update_or_offer raises four items; the owner answers each with its own security word and systemwaits::answered for each item applies its element; afterwards the recorded system equals the shipped one for all four elements and a further update_or_offer changes nothing and raises nothing. Also: one of the four answered by a reused word fails with the reason, its item stays open, the other three stay applied. If a defect shows, fix it in the smallest place in systemupdate.rs or systemwaits.rs."""
