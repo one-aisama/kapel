@@ -63,33 +63,34 @@ fn run(words: &[String], env: &BTreeMap<String, String>) -> (bool, String) {
     let Some((program, args)) = words.split_first() else {
         return (false, "no command".to_owned());
     };
+    let Ok((mut reader, writer)) = std::io::pipe() else {
+        return (false, "no pipe".to_owned());
+    };
+    let Ok(writer_err) = writer.try_clone() else {
+        return (false, "no pipe".to_owned());
+    };
     let mut command = Command::new(program);
     command
         .args(args)
         .envs(env)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stdout(writer)
+        .stderr(writer_err);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => return (false, error.to_string()),
     };
+    // The command holds the write ends; dropping it lets the reader see the end.
+    drop(command);
     let (sender, received) = mpsc::channel();
-    let pipes: [Option<Box<dyn Read + Send>>; 2] = [
-        child.stdout.take().map(|p| Box::new(p) as _),
-        child.stderr.take().map(|p| Box::new(p) as _),
-    ];
-    for mut pipe in pipes.into_iter().flatten() {
-        let sender = sender.clone();
-        thread::spawn(move || {
-            let mut text = String::new();
-            drop(pipe.read_to_string(&mut text));
-            drop(sender.send(text));
-        });
-    }
-    drop(sender);
+    // One pipe for both streams: the text keeps the order of the real output.
+    thread::spawn(move || {
+        let mut text = String::new();
+        drop(reader.read_to_string(&mut text));
+        drop(sender.send(text));
+    });
     let deadline = Instant::now() + INSTALL_LIMIT;
     let ok = loop {
         match child.try_wait() {
@@ -109,13 +110,10 @@ fn run(words: &[String], env: &BTreeMap<String, String>) -> (bool, String) {
         }
     };
     let end = Instant::now() + OUTPUT_WAIT;
-    let output: Vec<String> = std::iter::from_fn(|| {
-        received
-            .recv_timeout(end.saturating_duration_since(Instant::now()))
-            .ok()
-    })
-    .collect();
-    (ok, output.join("\n"))
+    let output = received
+        .recv_timeout(end.saturating_duration_since(Instant::now()))
+        .unwrap_or_default();
+    (ok, output)
 }
 
 #[cfg(test)]
