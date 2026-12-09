@@ -22,11 +22,11 @@ pub(crate) type Mirror = Option<(Arc<RemoteRepo>, String)>;
 /// Brings the device folder into the core folder: an existing repository starts the core's main at its own tip and
 /// its tree is not copied over it; a folder without history is copied as a tree (R-142, R-116).
 pub(crate) fn pull_device(remote: &RemoteRepo, from: &str, folder: &Path) -> Result<(), String> {
-    if let Some(tip) = fetch_history(remote, from, folder, "main")? {
-        if core_git(folder, &["merge-base", "--is-ancestor", &tip, "HEAD"]).is_err() {
-            core_git(folder, &["reset", "-q", &tip])?;
-            return core_git(folder, &["checkout", "-q", "--", "."]).map(drop);
-        }
+    if let Some(tip) = fetch_history(remote, from, folder, "main")?
+        && core_git(folder, &["merge-base", "--is-ancestor", &tip, "HEAD"]).is_err()
+    {
+        core_git(folder, &["reset", "-q", &tip])?;
+        return core_git(folder, &["checkout", "-q", "--", "."]).map(drop);
     }
     pull_tree(remote, from, folder)
 }
