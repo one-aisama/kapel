@@ -257,6 +257,21 @@ fn view_finished_part(events: &[Recorded], project: &str, plan: &PlanFile, case:
     text + "Decide what of this code is to change: DECISION: compose the units, or DECISION: answer with {\"text\":\"why nothing is changed\"}.\n"
 }
 
+/// The confirmed view that touches a unit, and what the center may decide about it (R-046).
+fn redirected_part(events: &[Recorded], case: &Case) -> String {
+    if case.kind != CaseKind::Redirected {
+        return String::new();
+    }
+    let told = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let data = told.and_then(|e| e.data.as_ref()).unwrap_or(&Value::Null);
+    format!(
+        "The owner's confirmed view touches this unit: {}\n\
+         Decide what this unit builds now: DECISION: rework with a note lets it go on (a unit that has not \
+         started starts later with the note); cut, wait or withdraw when the view changes what it builds.\n",
+        data["retelling"].as_str().unwrap_or_default()
+    )
+}
+
 /// The review text of a refused re-baseline and what to decide (R-028).
 fn rebaseline_part(events: &[Recorded], case: &Case) -> String {
     if case.kind != CaseKind::RebaselineRefused {
@@ -446,6 +461,7 @@ pub fn case_prompt(
     text += &answered_part(events, case);
     text += &rebaseline_part(events, case);
     text += &view_finished_part(events, project, plan, case);
+    text += &redirected_part(events, case);
     text += &dependency_part(events, project, plan, case);
     text += &refused_part(events, project, case);
     text += &counter_part(events, project);
@@ -592,6 +608,38 @@ because each part carries its own check";
         for part in ["a calmer start", "R-046", "U-1: the title"] {
             assert!(text.contains(part), "{part}: {text}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_redirected_case_tells_the_view_and_what_the_center_may_decide() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "redirected")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let data = json!({"id": "view-1", "retelling": "a calmer start"});
+        let seq = core
+            .record(draft_in("web", "view_redirected", Role::Program, Some("U-1"), data))?
+            .event()
+            .seq;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Redirected,
+            seq,
+        };
+        let text = case_prompt(core.events_after(0), "web", &plan, &case, &[], "/code");
+        for part in [
+            "confirmed view touches this unit: a calmer start",
+            "rework",
+            "starts later with the note",
+            "cut, wait or withdraw",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        let other = Case {
+            kind: CaseKind::Stuck,
+            ..case
+        };
+        assert!(!redirected_part(core.events_after(0), &other).contains("confirmed view"));
         Ok(())
     }
 
