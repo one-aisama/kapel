@@ -86,7 +86,7 @@ fn open_fix_item(core: &mut Core, project: &str, system: &str, check_id: &str) -
     let item = Item {
         id,
         title,
-        parent: vec!["R-096".to_string()],
+        parent: vec!["kapel:R-096".to_string()],
         wave: plan.wave,
         unclear: false,
         view: false,
@@ -172,7 +172,7 @@ mod tests {
             .iter()
             .map(|i| (i.id.as_str(), i.parent.clone(), i.wave))
             .collect();
-        assert_eq!(ids, [("GUARD-1", vec!["R-096".to_string()], 4)]);
+        assert_eq!(ids, [("GUARD-1", vec!["kapel:R-096".to_string()], 4)]);
         assert_eq!(plan.items[0].title, "fix the package of system web: check c1 crashed");
         assert_eq!(count(&core, "rule_item_added"), 1);
         Ok(())

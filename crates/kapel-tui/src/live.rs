@@ -25,6 +25,8 @@ pub struct Live {
     link: RefCell<Box<dyn Link>>,
     /// The answers to asks with questions still open, by notification.
     answers: BTreeMap<String, work::Answers>,
+    /// The ids of the notifications in the order this window first saw them.
+    seen: RefCell<Vec<String>>,
 }
 
 impl Live {
@@ -33,6 +35,7 @@ impl Live {
         Self {
             link: RefCell::new(link),
             answers: BTreeMap::new(),
+            seen: RefCell::new(Vec::new()),
         }
     }
 

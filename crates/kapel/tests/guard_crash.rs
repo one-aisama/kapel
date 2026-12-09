@@ -170,6 +170,6 @@ fn a_check_killed_by_a_signal_blocks_the_unit_and_returns_the_package() -> R {
         .iter()
         .find(|i| i.id == "GUARD-1")
         .ok_or("no GUARD-1 in the plan")?;
-    assert_eq!(item.parent, ["R-096"], "{kinds:#?}");
+    assert_eq!(item.parent, ["kapel:R-096"], "{kinds:#?}");
     Ok(())
 }

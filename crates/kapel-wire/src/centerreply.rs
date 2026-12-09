@@ -710,7 +710,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cut_refused_for_good_holds_a_due_unit_with_one_item() -> R {
+    fn a_cut_refused_for_good_holds_a_due_unit_without_an_item() -> R {
         let cut = "DECISION: cut\n{\"reason\": \"r\", \"parts\": []}";
         let runs: [(&str, &[UnitStatus], usize); 3] = [
             ("held-running", &[InList, Running], 3),
@@ -737,7 +737,16 @@ mod tests {
                 continue;
             }
             assert_eq!(status, Some(Stuck), "{name}");
-            assert_eq!(titles, ["Unit U-1 is held after 3 failed attempts"], "{name}");
+            assert!(titles.is_empty(), "{name}");
+            let held = events.iter().map(|r| r.event()).filter(|e| e.kind == "unit_held");
+            let data: Vec<_> = held.filter_map(|e| e.data.clone()).collect();
+            assert_eq!(data, [json!({"reason": "cut_refused", "failures": 3})], "{name}");
+            let open = open_cases(events, "web", &plan);
+            assert_eq!(
+                open.iter().map(|c| (c.unit.as_str(), c.kind)).collect::<Vec<_>>(),
+                [("U-1", CaseKind::Stuck)],
+                "{name}"
+            );
         }
         Ok(())
     }

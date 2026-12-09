@@ -42,6 +42,14 @@ use crate::unitdirs::base_of;
 /// What the name of the step of a system check starts with; the id of the check follows.
 pub(crate) const SYSTEM_CHECK: &str = "system check ";
 
+/// A sibling path of a gate folder: the suffix is appended, so a dot in the unit name keeps it unique.
+pub(crate) fn beside(folder: &Path, suffix: &str) -> PathBuf {
+    let mut name = folder.as_os_str().to_owned();
+    name.push(".");
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
 /// The project's gate steps, then the unit's own check when it is not blank.
 /// The unit check gets the longest declared time, or `default_timeout_secs` when none is declared.
 pub fn gate_steps(project: &LocalProject, unit_check: &str, default_timeout_secs: u64) -> Vec<Step> {
@@ -312,7 +320,7 @@ pub(crate) fn spawn_gate_telling(
             sandbox.vars.insert("KAPEL_QUARANTINED".to_owned(), path);
         }
         // The report of a missing tool lies in a build folder; only a cargo project gets one of its own.
-        let reports = (!folder.join("Cargo.toml").exists()).then(|| folder.with_extension("reports"));
+        let reports = (!folder.join("Cargo.toml").exists()).then(|| beside(&folder, "reports"));
         if let Some(path) = reports.as_ref().filter(|path| std::fs::create_dir_all(path).is_ok()) {
             sandbox.build = Some(BuildDir {
                 var: "KAPEL_BUILD".to_owned(),
@@ -517,6 +525,14 @@ mod tests {
     #[cfg(target_os = "linux")]
     use kapel_gate::steps::Gate;
     use kapel_project::localproject::{GateStep, parse_project};
+
+    #[test]
+    fn dotted_unit_gate_folders_get_their_own_reports_folders() {
+        let one = Path::new("/u/gate-fix-0.5.0-1-1234-0");
+        let two = Path::new("/u/gate-fix-0.5.0-2-1234-0");
+        assert_ne!(beside(one, "reports"), beside(two, "reports"));
+        assert_eq!(beside(one, "reports"), Path::new("/u/gate-fix-0.5.0-1-1234-0.reports"));
+    }
 
     fn project(gate: &[(&str, bool, u64)]) -> Result<LocalProject, Box<dyn std::error::Error>> {
         let text = r#"

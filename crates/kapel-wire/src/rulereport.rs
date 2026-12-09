@@ -108,7 +108,10 @@ pub(crate) fn record_one(
         FollowUp::ClarifyRule(event) => {
             core.record(draft_in(project, &event.kind, Role::Center, None, event.data))?;
         }
-        FollowUp::AlreadyPlanned { .. } => {}
+        FollowUp::AlreadyPlanned { item } => {
+            let data = json!({"item": item, "rule": violation.rule(), "place": violation.place()});
+            core.record(draft_in(project, "rule_item_violated", Role::Program, None, data))?;
+        }
     }
     Ok(())
 }
@@ -182,9 +185,43 @@ mod tests {
         let (kinds, items) = run("twice", &["VIOLATED: no-unwrap | a.rs", "VIOLATED: no-unwrap | b.rs"])?;
         assert_eq!(
             kinds,
-            ["rule_violated", "rule_item_added", "plan_change", "rule_violated"]
+            [
+                "rule_violated",
+                "rule_item_added",
+                "plan_change",
+                "rule_violated",
+                "rule_item_violated"
+            ]
         );
         assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "RULE-1");
+        Ok(())
+    }
+
+    #[test]
+    fn the_second_violation_is_attached_to_the_existing_item() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("rulereport", "attached")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
+        let how = Checkability::Mechanical;
+        for (rule, place) in [("r-a", "a.rs"), ("r-a", "b.rs"), ("r-b", "c.rs")] {
+            let violation = Violation::new(rule, place, "reviewer-1", FoundBy::Review).map_err(|e| format!("{e:?}"))?;
+            record_one(&mut core, "demo", &plan, 1, &violation, &how)?;
+        }
+        let events: Vec<_> = core.events_after(0).iter().map(|r| r.event()).collect();
+        let count = |kind: &str| events.iter().filter(|e| e.kind == kind).count();
+        assert_eq!((count("rule_violated"), count("rule_item_violated")), (3, 1));
+        let attached = events
+            .iter()
+            .find(|e| e.kind == "rule_item_violated")
+            .ok_or("no event")?;
+        let want = json!({"item": "RULE-1", "rule": "r-a", "place": "b.rs"});
+        assert_eq!(attached.data, Some(want));
+        let ids: Vec<String> = rule_items(core.events_after(0), "demo")
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+        assert_eq!(ids, ["RULE-1", "RULE-2"]);
         Ok(())
     }
 

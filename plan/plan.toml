@@ -37815,7 +37815,7 @@ what = """R-096, R-032, decisions pass 15 (1). In guardcrash.rs open_fix_item th
 id = "U-3422"
 item = "P-073"
 title = "A RULE item's parent, the rule id, is a known parent in the plan view"
-deps = ["U-3421"]
+deps = ["U-3442"]
 files = ["crates/kapel-wire/src/planintake.rs"]
 size = 60
 check = "cargo test -p kapel-wire planintake"
@@ -38001,3 +38001,37 @@ files = ["crates/kapel/src/pageslive.rs"]
 size = 60
 check = "cargo test -p kapel -- pageslive"
 what = """R-125. In crates/kapel/src/pageslive.rs implement Live::tool_answered (hook from the units before): when install is true, take install_command(tool) (kapel-env toolneed) and call crate::toolrun::run_install with the host's limiter for the project and return Ok at once (the install runs in its thread); when install is false nothing runs (the owner installed it himself and the answer alone queues the gate again). A tool whose project is not served here is refused with the plain text of the other hooks. Test, failing before: through the Live trait on a test host, tool_answered with install true for cargo-mutants journals tool_install_started; with install false it journals nothing."""
+
+# ---------- units added by a sub-center for item P-109: SC-186: the core's idle turns cost most of a processor core on a 24k-event journal (measured); the center desk's advance is the largest part
+
+[[unit]]
+id = "U-3440"
+item = "P-109"
+title = "Center desk: the exhausted-items pass is skipped while the journal has not changed"
+deps = []
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 70
+check = "cargo test -p kapel -- centerdesk"
+what = """R-010, R-125. Measured on a 16 MB journal of 24k events: the serve turn of the center desk (crates/kapel/src/centerdesk.rs, CenterDesk::advance) takes 0.6-1.0 s of every 2 s turn, of which record_exhausted_items (crates/kapel-wire/src/centerheld.rs) takes 0.14-0.33 s, each turn, over an unchanged journal. Keep in CenterDesk the last journal seq at which record_exhausted_items ran and found nothing to record (and the plan's unit count); when both are unchanged the call is skipped. A call that recorded something is repeated at the next turn as now. Tests, failing before: with a counting stand-in or a journal where nothing is exhausted, two advances in a row run the pass once; a new journal event, or a changed plan, runs it again."""
+
+[[unit]]
+id = "U-3441"
+item = "P-109"
+title = "Center desk: the open cases and pending reviews are folded again only when the journal changed"
+deps = ["U-3440"]
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 90
+check = "cargo test -p kapel -- centerdesk"
+what = """R-010, R-125. Measured on the same journal: open_cases (crates/kapel-wire/src/centercase.rs) takes 0.15-0.23 s per turn and wavereview::pending and reportcase::pending add to it, over an unchanged journal. In CenterDesk::advance (crates/kapel/src/centerdesk.rs) keep the result of open_cases, wavereview::pending and reportcase::pending with the last journal seq and the plan's unit count they were computed at; when both are unchanged the kept result is used. Also avoid the full copy of the journal (`core.events_after(0).to_vec()`) when the turn returns before it is used, if that is simple. Tests, failing before: two advances over an unchanged journal fold the cases once (count through a function pointer or a counter in the desk); a new event or plan change folds again and a case that appeared is found."""
+
+# ---------- cut of U-3421 by the center: the gate runs crates/kapel/tests/guard_crash.rs, which still expects the plain parent R-096; the unit's files must include it. U-3421 dropped; its draft is on unit/U-3421.
+
+[[unit]]
+id = "U-3442"
+item = "P-073"
+title = "Guard items hang under kapel:R-096 and the fixed parent list knows it"
+deps = ["U-3420"]
+files = ["crates/kapel-wire/src/guardcrash.rs", "crates/kapel-wire/src/planintake.rs", "crates/kapel/tests/guard_crash.rs"]
+size = 60
+check = "cargo test -p kapel-wire -- guardcrash planintake"
+what = """R-096, R-032, decisions pass 15 (1). In guardcrash.rs open_fix_item the item's parent becomes kapel:R-096; in planintake.rs known_parents add kapel:R-096 to the fixed list beside kapel:R-090 and the others; update the test a_check_killed_by_a_signal_blocks_the_unit_and_returns_the_package in crates/kapel/tests/guard_crash.rs to expect ["kapel:R-096"]. Tests: a crashed guard check records GUARD-n with parent kapel:R-096 and the plan view keeps it (not rejected); no item carries the plain R-096. Draft: the dropped unit's code is on branch unit/U-3421 (`git show unit/U-3421:<path>`); take only this part."""

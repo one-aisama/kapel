@@ -10,6 +10,8 @@ use kapel_runs::local::{Limiter, Step, run_gate_report};
 use kapel_runs::sandbox::{BuildDir, Sandbox};
 use kapel_wire::unitdiff::read_unit_diff;
 
+use crate::gatejob::beside;
+
 /// Where the list printed by a command is kept, inside the clone.
 const OUTPUT: &str = ".kapel-mutants-output";
 
@@ -53,7 +55,7 @@ pub fn exit_of(ask: &ListAsk, folder: &Path, run: String, sandbox: &Sandbox) -> 
         heavy: true,
         timeout_secs: ask.timeout,
     };
-    let reports = folder.with_extension("mutant-reports");
+    let reports = beside(folder, "mutant-reports");
     let mut with_reports = sandbox.clone();
     // Only a cargo project has a build folder of its own already; any other gets one for reports.
     let own = sandbox.build.is_none() && !folder.join("Cargo.toml").exists();
