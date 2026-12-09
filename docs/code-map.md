@@ -908,6 +908,7 @@
 | `crates/kapel/src/turns.rs` | What the end of an executor's turn means: hand-in, unclear view, one nudge, or give up (R-015, R-019, R-058). |
 | `crates/kapel/src/unitdirs.rs` | The unit folders of a local run and the base each one was made from (R-015, R-077). |
 | `crates/kapel/src/unitgone.rs` | Which unit folders are due for removal, folded from the journal (R-015, R-077). |
+| `crates/kapel/src/unitsexclude.rs` | Keeps the unit folders out of the repository through its own exclude file. |
 | `crates/kapel/src/usage.rs` | The usage reading of a local run: of the listed connections, else of the default login or the assumed percent (R-039, R-140). |
 | `crates/kapel/src/verdictfile.rs` | The verdict file of a unit, written by the program with the tip fingerprint (R-057). |
 | `crates/kapel/src/viewdesk.rs` | A view retelling call of the center: start it, record its end, ask once more or give up (R-046, R-014). |

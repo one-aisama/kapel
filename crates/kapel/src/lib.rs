@@ -200,6 +200,7 @@ pub mod tuicore;
 pub mod turns;
 pub mod unitdirs;
 pub mod unitgone;
+mod unitsexclude;
 pub mod usage;
 pub mod verdictfile;
 mod viewdesk;
