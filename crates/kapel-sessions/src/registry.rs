@@ -30,85 +30,91 @@ pub struct Anomaly {
 }
 
 /// All sessions of the journal, keyed by session number.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Registry {
     entries: BTreeMap<String, Entry>,
     anomalies: Vec<Anomaly>,
+    /// Open permission requests per session.
+    open: BTreeMap<String, usize>,
+    /// Target of the owner word just before the next event.
+    worded: Option<String>,
 }
 
 impl Registry {
     /// Fold the journal in order. `session_created` (valid record only, first one wins) creates an entry;
     /// state events move an existing session with next(), and an invalid move becomes an anomaly.
     pub fn from_events(events: &[Recorded]) -> Self {
-        let mut entries: BTreeMap<String, Entry> = BTreeMap::new();
-        let mut anomalies = Vec::new();
-        let mut open: BTreeMap<String, usize> = BTreeMap::new();
-        let mut worded = None;
+        let mut registry = Self::default();
         for recorded in events {
-            let event = recorded.event();
-            let after_word = worded.take();
-            if event.kind == "owner_word" {
-                worded = event
-                    .data
-                    .as_ref()
-                    .and_then(|d| d["subject"]["target"].as_str())
-                    .map(str::to_string);
-            }
-            if event.kind == "session_created" {
-                let Some(data) = event.data.clone() else {
-                    continue;
-                };
-                let Ok(record) = serde_json::from_value::<SessionRecord>(data) else {
-                    continue;
-                };
-                let number = record.number.clone();
-                entries.entry(number).or_insert(Entry {
-                    record,
-                    project: event.project.clone(),
-                    state: None,
-                    history: Vec::new(),
-                    harness_ids: Vec::new(),
-                });
-                continue;
-            }
-            let Some(number) = event.who.session.as_deref() else {
-                continue;
-            };
-            let Some(entry) = entries.get_mut(number) else {
-                continue;
-            };
-            if event.kind == "session_init" {
-                keep_harness_id(&mut entry.harness_ids, event.data.as_ref());
-            }
-            if event.kind == "permission_answered" && after_word.is_some_and(|t| t == format!("session/{number}")) {
-                continue;
-            }
-            let waiting = entry.state == Some(SessionState::WaitingPermission);
-            let count = open.entry(number.to_string()).or_insert(0);
-            if waiting && event.kind == "permission_request" {
-                *count += 1;
-                continue;
-            }
-            if waiting && event.kind == "permission_answered" && *count > 1 {
-                *count -= 1;
-                continue;
-            }
-            let Some(result) = apply(&event.kind, event.data.as_ref(), entry.state) else {
-                continue;
-            };
-            match result {
-                Ok(state) => {
-                    *count = usize::from(state == SessionState::WaitingPermission);
-                    entry.state = Some(state);
-                    entry.history.push(state);
-                }
-                Err(_) => anomalies.push(Anomaly {
-                    session: number.into(),
-                    kind: event.kind.clone(),
-                }),
-            }
+            registry.apply(recorded);
         }
-        Self { entries, anomalies }
+        registry
+    }
+
+    /// Fold one more journal event into the registry; the events must come in journal order.
+    pub fn apply(&mut self, recorded: &Recorded) {
+        let event = recorded.event();
+        let after_word = self.worded.take();
+        if event.kind == "owner_word" {
+            self.worded = event
+                .data
+                .as_ref()
+                .and_then(|d| d["subject"]["target"].as_str())
+                .map(str::to_string);
+        }
+        if event.kind == "session_created" {
+            let Some(data) = event.data.clone() else {
+                return;
+            };
+            let Ok(record) = serde_json::from_value::<SessionRecord>(data) else {
+                return;
+            };
+            let number = record.number.clone();
+            self.entries.entry(number).or_insert(Entry {
+                record,
+                project: event.project.clone(),
+                state: None,
+                history: Vec::new(),
+                harness_ids: Vec::new(),
+            });
+            return;
+        }
+        let Some(number) = event.who.session.as_deref() else {
+            return;
+        };
+        let Some(entry) = self.entries.get_mut(number) else {
+            return;
+        };
+        if event.kind == "session_init" {
+            keep_harness_id(&mut entry.harness_ids, event.data.as_ref());
+        }
+        if event.kind == "permission_answered" && after_word.is_some_and(|t| t == format!("session/{number}")) {
+            return;
+        }
+        let waiting = entry.state == Some(SessionState::WaitingPermission);
+        let count = self.open.entry(number.to_string()).or_insert(0);
+        if waiting && event.kind == "permission_request" {
+            *count += 1;
+            return;
+        }
+        if waiting && event.kind == "permission_answered" && *count > 1 {
+            *count -= 1;
+            return;
+        }
+        let Some(result) = apply(&event.kind, event.data.as_ref(), entry.state) else {
+            return;
+        };
+        match result {
+            Ok(state) => {
+                *count = usize::from(state == SessionState::WaitingPermission);
+                entry.state = Some(state);
+                entry.history.push(state);
+            }
+            Err(_) => self.anomalies.push(Anomaly {
+                session: number.into(),
+                kind: event.kind.clone(),
+            }),
+        }
     }
 
     /// The session with this exact number.
@@ -428,6 +434,35 @@ mod tests {
             assert_eq!(reg.get("1").and_then(|e| e.state), Some(want));
             assert!(reg.anomalies().is_empty());
         }
+    }
+
+    #[test]
+    fn folding_in_two_parts_equals_folding_the_whole() {
+        let r = rec("1", "dev-a", Role::Executor, RoleVariant::Executor);
+        let word = json!({"subject": {"target": "session/1"}});
+        let items = [
+            created_event(&r, "p"),
+            ev(&r, "session_init", json!({})),
+            ev(&r, "permission_request", json!({})),
+            ev(&r, "permission_request", json!({})),
+            ev(&r, "owner_word", word),
+            ev(&r, "permission_answered", json!({})),
+            ev(&r, "permission_answered", json!({})),
+            ev(&r, "permission_answered", json!({})),
+            ev(&r, "session_init", json!({})),
+        ];
+        let events = journal_events("split", items.to_vec());
+        let whole = Registry::from_events(&events);
+        for split in [3, 4, 5] {
+            let mut part = Registry::from_events(&events[..split]);
+            for recorded in &events[split..] {
+                part.apply(recorded);
+            }
+            assert_eq!(part.list(), whole.list());
+            assert_eq!(part.anomalies(), whole.anomalies());
+        }
+        assert_eq!(whole.get("1").map(|e| e.history.len()), Some(3));
+        assert_eq!(whole.anomalies().len(), 1);
     }
 
     #[test]
