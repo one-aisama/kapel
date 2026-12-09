@@ -637,6 +637,22 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
     }
 
     #[test]
+    fn a_rejection_does_not_hide_an_item_the_plan_holds_again() -> R {
+        let (_dir, mut core) = journal("rejected")?;
+        let plan = parse_plan("wave=1\nitem=[{id='A',title='t',wave=1}]").map_err(|e| format!("{e:?}"))?;
+        let data = json!({"item": "A", "reason": "no parent"});
+        note(&mut core, "plan_item_rejected", "kapel", "", data)?;
+        let kept = open_cases(core.events_after(0), "kapel", &plan);
+        assert_eq!(
+            kept.iter().map(|c| (c.unit.as_str(), c.kind)).collect::<Vec<_>>(),
+            [("A", CaseKind::Uncomposed)]
+        );
+        let gone = parse_plan("wave=1\n").map_err(|e| format!("{e:?}"))?;
+        assert!(open_cases(core.events_after(0), "kapel", &gone).is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn two_projects_sharing_a_unit_id_do_not_mix_their_cases() -> R {
         let (_dir, mut core) = journal("two")?;
         moves(&mut core, "U-1", &[InList, Running, Stuck])?;
