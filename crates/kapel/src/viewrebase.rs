@@ -22,7 +22,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
-/// What a review was started for: the view id (empty for a committed edit), the sha of the requirements and the owner words of the project (counted only after a review that waited for the owner).
+/// What a review was started for: the view id (empty for a committed edit), the sha of the requirements and the owner words of the project at the start (compared only after a review that waited for the owner).
 type Key = (String, String, usize);
 
 /// The re-baseline review of one project, at most one at a time.
@@ -126,9 +126,11 @@ impl ViewRebase {
             return;
         }
         let id = view.as_ref().map(|view| view.id.clone()).unwrap_or_default();
-        let words = if self.waited { owner_words(project, &events) } else { 0 };
+        let words = owner_words(project, &events);
         let key = (id, sha, words);
-        if self.tried.as_ref() == Some(&key) {
+        // The word count tells keys apart only while the last review waited for the owner.
+        let same = |tried: &Key| tried.0 == key.0 && tried.1 == key.1 && (!self.waited || tried.2 == key.2);
+        if self.tried.as_ref().is_some_and(same) {
             return;
         }
         let (what, why) = match view {
@@ -324,12 +326,20 @@ mod tests {
         Ok(())
     }
 
-    fn owner_word(core: &mut Core, project: &str) -> Outcome {
+    fn owner_word(core: &mut Core, project: &str, target: &str) -> Outcome {
         let subject = kapel_word::Subject {
             project: project.into(),
-            target: "v1".into(),
+            target: target.into(),
         };
-        let word = kapel_word::OwnerWord::new(kapel_word::WordKind::View, "ok".into(), subject, 1, None, None, None);
+        let word = kapel_word::OwnerWord::new(
+            kapel_word::WordKind::View,
+            "ok".into(),
+            subject,
+            1,
+            Some(kapel_word::Verdict::Yes),
+            None,
+            None,
+        );
         core.record(kapel_wire::word::word_event(&word.map_err(|e| format!("{e:?}"))?))?;
         Ok(())
     }
@@ -348,7 +358,7 @@ mod tests {
         let mut desk = ViewRebase::default();
         impact(&mut core)?;
         settle(&mut desk, &mut core, &dir, &env);
-        owner_word(&mut core, "other")?;
+        owner_word(&mut core, "other", "v1")?;
         settle(&mut desk, &mut core, &dir, &env);
         assert_eq!(refusals(&core), 1);
         let path = dir.0.join("requirements.md");
@@ -374,13 +384,37 @@ mod tests {
         assert!(desk.waited);
         let words = |desk: &ViewRebase| desk.tried.as_ref().map(|key| key.2);
         assert_eq!(words(&desk), Some(0));
-        owner_word(&mut core, "other")?;
+        owner_word(&mut core, "other", "v1")?;
         settle(&mut desk, &mut core, &dir, &env);
         assert_eq!(words(&desk), Some(0));
-        owner_word(&mut core, "demo")?;
+        owner_word(&mut core, "demo", "v1")?;
         settle(&mut desk, &mut core, &dir, &env);
         settle(&mut desk, &mut core, &dir, &env);
         assert_eq!(words(&desk), Some(1));
+        Ok(())
+    }
+
+    #[test]
+    fn a_word_then_a_refusal_after_a_waiting_stop_runs_no_further_review() -> Outcome {
+        let dir = Dir::new("viewrebase-wait-refuse")?;
+        let text =
+            "### R-001 Add\n- What: a task is added\n- Check: test: add one\n- Source: notes\n- Origin: owner's view\n";
+        std::fs::write(dir.0.join("requirements.md"), text)?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let pass = Arc::new(stand_in(&dir.0, "pass")?);
+        let mut desk = ViewRebase::default();
+        impact(&mut core)?;
+        settle(&mut desk, &mut core, &dir, &pass);
+        assert!(desk.waited);
+        let print = Sha256::digest("Add\na task is added\ntest: add one");
+        owner_word(&mut core, "demo", &format!("R-001@{print:x}"))?;
+        let fail = Arc::new(stand_in(&dir.0, "fail")?);
+        settle(&mut desk, &mut core, &dir, &fail);
+        settle(&mut desk, &mut core, &dir, &fail);
+        assert_eq!(refusals(&core), 1);
+        settle(&mut desk, &mut core, &dir, &fail);
+        assert_eq!(refusals(&core), 1);
         Ok(())
     }
 }
