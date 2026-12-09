@@ -91,7 +91,7 @@ fn cycles(plan: &PlanFile, out: &mut Vec<PlanIssue>) {
 /// Return all findings about ids, parents, units and dependencies.
 ///
 /// `known_parents` lists the external parents that exist: requirement numbers, `remark:<id>` and
-/// `version:<x.y.z>`, each matched as a whole string. Any other parent is the id of another item.
+/// `version:<x.y.z>` and `kapel:R-NNN`, each matched as a whole string. Any other parent is the id of another item.
 pub fn validate_plan(plan: &PlanFile, known_parents: &[String]) -> Vec<PlanIssue> {
     let mut out = Vec::new();
     duplicates(plan.items.iter().map(|i| i.id.as_str()), &mut out);
@@ -101,7 +101,9 @@ pub fn validate_plan(plan: &PlanFile, known_parents: &[String]) -> Vec<PlanIssue
             out.push(PlanIssue::ItemWithoutParent(item.id.clone()));
         }
         for p in &item.parent {
-            let external = ["R-", "remark:", "version:"].iter().any(|prefix| p.starts_with(prefix));
+            let external = ["R-", "remark:", "version:", "kapel:"]
+                .iter()
+                .any(|prefix| p.starts_with(prefix));
             let known = if external {
                 known_parents.contains(p)
             } else {

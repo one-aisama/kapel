@@ -19,6 +19,7 @@ pub struct Reject {
 /// The external parents that exist: the requirements, the project's published versions and owner's remarks.
 pub fn known_parents(events: &[Recorded], project: &str, requirements: &[String]) -> Vec<String> {
     let mut known = requirements.to_vec();
+    known.extend(["kapel:R-090", "kapel:R-112", "kapel:R-114", "kapel:R-150"].map(String::from));
     for e in events.iter().map(Recorded::event).filter(|e| e.project == project) {
         let (prefix, field) = match e.kind.as_str() {
             "version_published" => ("version", "version"),
@@ -155,6 +156,26 @@ unit = [
     }
 
     #[test]
+    fn environment_parents_are_known_only_from_the_fixed_list() -> Result<(), Box<dyn std::error::Error>> {
+        let plan = parse_plan(
+            r#"
+wave = 1
+item = [
+  { id = "P-1", title = "Env", parent = ["kapel:R-112"], wave = 1 },
+  { id = "P-2", title = "Other", parent = ["kapel:R-999"], wave = 1 },
+  { id = "P-3", title = "Plain", parent = ["R-112"], wave = 1 },
+]
+"#,
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        let requirements = ["R-001", "R-002", "R-003"].map(String::from);
+        let known = known_parents(&[], "p", &requirements);
+        let gone: Vec<String> = rejected(&plan, &known).into_iter().map(|r| r.item).collect();
+        assert_eq!(gone, ["P-2", "P-3"]);
+        Ok(())
+    }
+
+    #[test]
     fn a_child_of_an_accepted_item_is_linked() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("planintake", "linked")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
@@ -162,7 +183,17 @@ unit = [
         core.record(draft_in("p", "version_published", Role::Program, None, data))?;
         let known = known_parents(core.events_after(0), "p", &["R-1".to_string()]);
         let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
-        assert_eq!(linked(&plan, &known), ["R-1", "version:0.1.0", "P-1", "P-4"]);
+        let want = [
+            "R-1",
+            "kapel:R-090",
+            "kapel:R-112",
+            "kapel:R-114",
+            "kapel:R-150",
+            "version:0.1.0",
+            "P-1",
+            "P-4",
+        ];
+        assert_eq!(linked(&plan, &known), want);
         Ok(())
     }
 }
