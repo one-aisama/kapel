@@ -109,13 +109,24 @@ impl Live {
 impl NoticeSource for Live {
     fn notices(&self) -> Vec<Notice> {
         match self.page(&Query::Notifications) {
-            Some(Page::Notifications(items)) => items
-                .into_iter()
-                .map(|item| {
-                    let given = self.answers.get(&item.id);
-                    notice(item, given)
-                })
-                .collect(),
+            Some(Page::Notifications(mut items)) => {
+                let mut seen = self.seen.borrow_mut();
+                seen.retain(|id| items.iter().any(|item| item.id == *id));
+                for item in &items {
+                    if !seen.contains(&item.id) {
+                        seen.push(item.id.clone());
+                    }
+                }
+                items.sort_by_key(|item| seen.iter().position(|id| *id == item.id));
+                drop(seen);
+                items
+                    .into_iter()
+                    .map(|item| {
+                        let given = self.answers.get(&item.id);
+                        notice(item, given)
+                    })
+                    .collect()
+            }
             _ => Vec::new(),
         }
     }
@@ -469,6 +480,39 @@ mod tests {
         let (mut source, sent) = live(Err(error.clone()), Err(error));
         assert_eq!(source.answer_notice("release", 0), Err(Refusal::Unavailable));
         assert!(sent.borrow().is_empty());
+    }
+
+    fn ids(source: &Live) -> Vec<String> {
+        source.notices().into_iter().map(|n| n.id).collect()
+    }
+
+    fn give(source: &Live, ids: &[&str]) {
+        let items = ids
+            .iter()
+            .map(|id| item(id, NotificationKind::Question, None, &["a"]))
+            .collect();
+        let (next, _) = live(Ok(Page::Notifications(items)), Ok(Done { seq: None }));
+        *source.link.borrow_mut() = next.link.into_inner();
+    }
+
+    #[test]
+    fn a_new_item_goes_to_the_end_of_the_list() {
+        let (source, _) = live(Ok(Page::Notifications(Vec::new())), Ok(Done { seq: None }));
+        give(&source, &["a", "b"]);
+        assert_eq!(ids(&source), ["a", "b"]);
+        give(&source, &["c", "a", "b"]);
+        assert_eq!(ids(&source), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn an_item_that_left_and_came_back_keeps_a_place_after_the_others() {
+        let (source, _) = live(Ok(Page::Notifications(Vec::new())), Ok(Done { seq: None }));
+        give(&source, &["a", "b"]);
+        assert_eq!(ids(&source), ["a", "b"]);
+        give(&source, &["b"]);
+        assert_eq!(ids(&source), ["b"]);
+        give(&source, &["a", "b"]);
+        assert_eq!(ids(&source), ["b", "a"]);
     }
 
     #[test]
