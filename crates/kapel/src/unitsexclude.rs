@@ -46,6 +46,13 @@ pub(crate) fn untrack_units(repo: &Path) -> Result<bool, String> {
     if tracked.iter().all(u8::is_ascii_whitespace) {
         return Ok(false);
     }
+    let staged = ["diff", "--cached", "--name-only", "--", ".", ":(exclude).kapel/units"];
+    if repo.join(".git/MERGE_HEAD").exists() || !core_git(repo, &staged)?.is_empty() {
+        return Err(format!(
+            "{}: staged work or a merge, units stay tracked",
+            repo.display()
+        ));
+    }
     core_git(repo, &["rm", "-r", "-q", "--cached", "--", ".kapel/units"])?;
     let message = "Kapel: stop tracking unit folders";
     let commit = ["commit", "-q", "-m", message];
@@ -131,6 +138,22 @@ mod tests {
             "Kapel: stop tracking unit folders"
         );
         assert_eq!(core_git(&dir, &["status", "--porcelain"])?, b"");
+        Ok(())
+    }
+
+    #[test]
+    fn other_staged_work_is_not_committed_by_kapel() -> Outcome {
+        let dir = TestDir::new("kapel-unitsexclude", "staged")?;
+        core_git(&dir, &["init", "-q", "-b", "main"])?;
+        fs::create_dir_all(dir.join(".kapel/units"))?;
+        fs::write(dir.join(".kapel/units/U-001.base"), "b")?;
+        core_git(&dir, &["add", "-f", ".kapel/units"])?;
+        core_git(&dir, &[&AS_KAPEL[..], &["commit", "-q", "-m", "units"]].concat())?;
+        fs::write(dir.join("mine.txt"), "m")?;
+        core_git(&dir, &["add", "mine.txt"])?;
+        assert!(untrack_units(&dir).is_err());
+        assert_eq!(core_git(&dir, &["rev-list", "--count", "HEAD"])?, b"1\n");
+        assert_eq!(core_git(&dir, &["diff", "--cached", "--name-only"])?, b"mine.txt\n");
         Ok(())
     }
 
