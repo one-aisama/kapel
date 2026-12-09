@@ -3,6 +3,7 @@
 use crate::projectfiles::load_project_or;
 use crate::remotepull::pull_tree;
 use crate::stepattempt::commit_folder;
+use crate::stepmail::owner_words;
 use crate::steprun::Mirror;
 use crate::viewpending::{pending, view_why};
 use crate::wire_rebaseline::{Made, Stop, make_rebaseline, raise_waiting};
@@ -14,7 +15,6 @@ use kapel_project::baselinelog::entries;
 use kapel_project::steplog::step_event;
 use kapel_project::template::Step;
 use kapel_wire::planrebuild::from_journal;
-use kapel_wire::word::words_from_events;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -22,7 +22,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
-/// What a review was started for: the view id (empty for a committed edit), the sha of the requirements and the number of owner words.
+/// What a review was started for: the view id (empty for a committed edit), the sha of the requirements and the owner words of the project at the start (compared only after a review that waited for the owner).
 type Key = (String, String, usize);
 
 /// The re-baseline review of one project, at most one at a time.
@@ -30,6 +30,8 @@ type Key = (String, String, usize);
 pub struct ViewRebase {
     running: Option<JoinHandle<Result<Made, Stop>>>,
     tried: Option<Key>,
+    /// The last finished review ended waiting for the owner's word.
+    waited: bool,
     /// The view whose creation folder was pulled from the device and committed.
     pulled: Option<String>,
     /// A pull failed: no new try until a turn end.
@@ -60,6 +62,7 @@ impl ViewRebase {
         busy: bool,
     ) {
         if let Some(handle) = self.running.take_if(|handle| handle.is_finished()) {
+            self.waited = false;
             match handle.join() {
                 Ok(Ok(made)) => {
                     if let Err(error) = record_made(core, made) {
@@ -67,6 +70,7 @@ impl ViewRebase {
                     }
                 }
                 Ok(Err(Stop::Waiting(waiting))) => {
+                    self.waited = true;
                     let events = core.events_after(0).to_vec();
                     let raised = load_project_or(folder, |name| from_journal(&events, name))
                         .and_then(|files| raise_waiting(core, project, &files.requirements, &waiting));
@@ -122,8 +126,11 @@ impl ViewRebase {
             return;
         }
         let id = view.as_ref().map(|view| view.id.clone()).unwrap_or_default();
-        let key = (id, sha, words_from_events(&events).len());
-        if self.tried.as_ref() == Some(&key) {
+        let words = owner_words(project, &events);
+        let key = (id, sha, words);
+        // The word count tells keys apart only while the last review waited for the owner.
+        let same = |tried: &Key| tried.0 == key.0 && tried.1 == key.1 && (!self.waited || tried.2 == key.2);
+        if self.tried.as_ref().is_some_and(same) {
             return;
         }
         let (what, why) = match view {
@@ -316,6 +323,98 @@ mod tests {
                 .as_str()
                 .is_some_and(|text| text.contains("re-baseline refused"))
         );
+        Ok(())
+    }
+
+    fn owner_word(core: &mut Core, project: &str, target: &str) -> Outcome {
+        let subject = kapel_word::Subject {
+            project: project.into(),
+            target: target.into(),
+        };
+        let word = kapel_word::OwnerWord::new(
+            kapel_word::WordKind::View,
+            "ok".into(),
+            subject,
+            1,
+            Some(kapel_word::Verdict::Yes),
+            None,
+            None,
+        );
+        core.record(kapel_wire::word::word_event(&word.map_err(|e| format!("{e:?}"))?))?;
+        Ok(())
+    }
+
+    fn refusals(core: &Core) -> usize {
+        let refused = |r: &&kapel_journal::Recorded| r.event().kind == "rebaseline_refused";
+        core.events_after(0).iter().filter(refused).count()
+    }
+
+    #[test]
+    fn after_a_refusal_a_word_of_another_project_starts_no_review_but_a_changed_file_does() -> Outcome {
+        let dir = Dir::new("viewrebase-other")?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let env = Arc::new(stand_in(&dir.0, "fail")?);
+        let mut desk = ViewRebase::default();
+        impact(&mut core)?;
+        settle(&mut desk, &mut core, &dir, &env);
+        owner_word(&mut core, "other", "v1")?;
+        settle(&mut desk, &mut core, &dir, &env);
+        assert_eq!(refusals(&core), 1);
+        let path = dir.0.join("requirements.md");
+        std::fs::write(&path, format!("{}\n", std::fs::read_to_string(&path)?))?;
+        settle(&mut desk, &mut core, &dir, &env);
+        settle(&mut desk, &mut core, &dir, &env);
+        assert_eq!(refusals(&core), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn after_a_waiting_stop_a_word_of_the_project_starts_a_new_review() -> Outcome {
+        let dir = Dir::new("viewrebase-waiting")?;
+        let text =
+            "### R-001 Add\n- What: a task is added\n- Check: test: add one\n- Source: notes\n- Origin: owner's view\n";
+        std::fs::write(dir.0.join("requirements.md"), text)?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let env = Arc::new(stand_in(&dir.0, "pass")?);
+        let mut desk = ViewRebase::default();
+        impact(&mut core)?;
+        settle(&mut desk, &mut core, &dir, &env);
+        assert!(desk.waited);
+        let words = |desk: &ViewRebase| desk.tried.as_ref().map(|key| key.2);
+        assert_eq!(words(&desk), Some(0));
+        owner_word(&mut core, "other", "v1")?;
+        settle(&mut desk, &mut core, &dir, &env);
+        assert_eq!(words(&desk), Some(0));
+        owner_word(&mut core, "demo", "v1")?;
+        settle(&mut desk, &mut core, &dir, &env);
+        settle(&mut desk, &mut core, &dir, &env);
+        assert_eq!(words(&desk), Some(1));
+        Ok(())
+    }
+
+    #[test]
+    fn a_word_then_a_refusal_after_a_waiting_stop_runs_no_further_review() -> Outcome {
+        let dir = Dir::new("viewrebase-wait-refuse")?;
+        let text =
+            "### R-001 Add\n- What: a task is added\n- Check: test: add one\n- Source: notes\n- Origin: owner's view\n";
+        std::fs::write(dir.0.join("requirements.md"), text)?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let pass = Arc::new(stand_in(&dir.0, "pass")?);
+        let mut desk = ViewRebase::default();
+        impact(&mut core)?;
+        settle(&mut desk, &mut core, &dir, &pass);
+        assert!(desk.waited);
+        let print = Sha256::digest("Add\na task is added\ntest: add one");
+        owner_word(&mut core, "demo", &format!("R-001@{print:x}"))?;
+        let fail = Arc::new(stand_in(&dir.0, "fail")?);
+        settle(&mut desk, &mut core, &dir, &fail);
+        settle(&mut desk, &mut core, &dir, &fail);
+        assert_eq!(refusals(&core), 1);
+        settle(&mut desk, &mut core, &dir, &fail);
+        assert_eq!(refusals(&core), 1);
         Ok(())
     }
 }
