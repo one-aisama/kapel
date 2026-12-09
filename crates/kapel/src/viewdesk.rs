@@ -152,7 +152,7 @@ mod tests {
             assert_eq!(oldest(events, "demo"), None);
             let mine = |core: &Core| {
                 let id = format!("view-gave-up-{}", call.id);
-                let waiting = waiting_from_events(&core.events_after(0));
+                let waiting = waiting_from_events(core.events_after(0));
                 waiting
                     .into_iter()
                     .filter(|i| i.id == id && i.kind == "view_question")
