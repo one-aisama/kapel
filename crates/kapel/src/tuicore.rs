@@ -1,6 +1,6 @@
 //! The core as `kapel tui` reaches it: connects when it answers and starts it detached (R-125, R-010).
 
-use crate::detach::start_core;
+use crate::detach::{Started, start_core};
 use kapel_core::channel::{self, UnixStream};
 use kapel_core::client::CoreLink;
 use kapel_core::protocol::{PROTOCOL_VERSION, Request, Response};
@@ -25,6 +25,8 @@ pub struct TuiCore {
     pub socket: PathBuf,
     /// Set by `connect`: the socket connected and the health request got no answer.
     pub busy: bool,
+    /// The core started by `begin_start` that has not answered yet, with the moment of the start.
+    pub pending: Option<(Started, Instant)>,
 }
 
 impl CoreAccess for TuiCore {
@@ -35,6 +37,9 @@ impl CoreAccess for TuiCore {
         let Response::Page { .. } = serde_json::from_str(&reply??).ok()? else {
             return None;
         };
+        if let Some((core, _)) = self.pending.take() {
+            core.reap();
+        }
         let link = CoreLink::new(self.socket.clone(), REQUEST_WAIT);
         Some(Box::new(Live::new(Box::new(LinkCache::new(link)))))
     }
@@ -56,6 +61,36 @@ impl CoreAccess for TuiCore {
             .and_then(|program| launch(&program, &self.journal, &self.socket, &[], &log))
             .map(drop)
             .map_err(|e| format!("{e}; see {}", log.display()))
+    }
+
+    fn begin_start(&mut self) -> Result<(), String> {
+        if UnixStream::connect(&self.socket).is_ok() {
+            return Ok(());
+        }
+        let log = self.journal.with_file_name("core.log");
+        let started = (self.program)().and_then(|program| begin(&program, &self.journal, &self.socket, &[], &log));
+        self.pending = Some((
+            started.map_err(|e| format!("{e}; see {}", log.display()))?,
+            Instant::now(),
+        ));
+        Ok(())
+    }
+
+    fn starting_secs(&self) -> Option<u64> {
+        self.pending.as_ref().map(|(_, at)| at.elapsed().as_secs())
+    }
+
+    fn start_failed(&mut self) -> Option<String> {
+        let (core, at) = self.pending.as_mut()?;
+        let timed_out = core.may_be_running();
+        if timed_out && at.elapsed() < SOCKET_WAIT {
+            return None;
+        }
+        let (core, _) = self.pending.take()?;
+        if timed_out {
+            core.kill();
+        }
+        Some(failure(timed_out, &log_tail(&self.journal.with_file_name("core.log"))))
     }
 }
 
@@ -133,13 +168,7 @@ fn existing(path: PathBuf) -> io::Result<PathBuf> {
 /// Starts `serve` of `program` for the `projects` and waits for its socket while the core lives, up to `SOCKET_WAIT`;
 /// a core that is still not there then is killed. An error holds the tail of the core log. Prints nothing.
 pub fn launch(program: &Path, journal: &Path, socket: &Path, projects: &[PathBuf], log: &Path) -> io::Result<u32> {
-    for dir in [journal.parent(), socket.parent()].into_iter().flatten() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let args = serve_args(journal, socket, projects);
-    // Windows gets longer for the relay answer: the start goes through PowerShell, which is slow to start.
-    let relay_deadline = Instant::now() + Duration::from_secs(if cfg!(windows) { 20 } else { 5 });
-    let mut core = start_core(program, &args, log, relay_deadline)?;
+    let mut core = begin(program, journal, socket, projects, log)?;
     let deadline = Instant::now() + SOCKET_WAIT;
     // The deadline is checked after a try, so a core that comes up at the last moment is still taken.
     while core.may_be_running() {
@@ -157,14 +186,28 @@ pub fn launch(program: &Path, journal: &Path, socket: &Path, projects: &[PathBuf
     if timed_out {
         core.kill();
     }
-    let tail = log_tail(log);
+    Err(io::Error::other(failure(timed_out, &log_tail(log))))
+}
+
+/// Starts `serve` of `program` for the `projects` and returns at once.
+fn begin(program: &Path, journal: &Path, socket: &Path, projects: &[PathBuf], log: &Path) -> io::Result<Started> {
+    for dir in [journal.parent(), socket.parent()].into_iter().flatten() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let args = serve_args(journal, socket, projects);
+    // Windows gets longer for the relay answer: the start goes through PowerShell, which is slow to start.
+    let relay_deadline = Instant::now() + Duration::from_secs(if cfg!(windows) { 20 } else { 5 });
+    start_core(program, &args, log, relay_deadline)
+}
+
+/// Why a core did not come up, with the log `tail`.
+fn failure(timed_out: bool, tail: &str) -> String {
     let why = if timed_out { "did not answer in time" } else { "stopped" };
-    let text = if tail.is_empty() {
+    if tail.is_empty() {
         format!("the core {why}")
     } else {
         format!("the core {why}:\n{tail}")
-    };
-    Err(io::Error::other(text))
+    }
 }
 
 #[cfg(test)]
@@ -207,6 +250,7 @@ mod tests {
             journal: dir.join("j.jsonl"),
             socket: dir.join("s.sock"),
             busy: false,
+            pending: None,
         }
     }
 
@@ -256,6 +300,36 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(state().is_none(), "the stopped core is still there: {:?}", state());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn exiting_core() -> io::Result<PathBuf> {
+        Ok(std::env::temp_dir().join(format!("kapel-exiting-core-{}.sh", std::process::id())))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_started_core_that_exits_gives_its_log_as_failure() -> io::Result<()> {
+        let dir = TestDir::new("kapel-tuicore", "begin-exits")?;
+        let script = exiting_core()?;
+        crate::testdir::write_exec(&script, "#!/bin/sh\necho start failed: journal is broken\n")?;
+        let mut core = TuiCore {
+            program: exiting_core,
+            ..core_at(&dir)
+        };
+        core.begin_start().map_err(io::Error::other)?;
+        assert!(core.starting_secs().is_some());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut failed = core.start_failed();
+        while failed.is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            failed = core.start_failed();
+        }
+        drop(std::fs::remove_file(script));
+        let text = failed.unwrap_or_default();
+        assert!(text.contains("start failed: journal is broken"), "{text}");
+        assert!(core.starting_secs().is_none());
         Ok(())
     }
 
