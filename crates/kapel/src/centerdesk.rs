@@ -352,17 +352,29 @@ impl CenterDesk {
         request: ViewRequest,
         next: Option<(String, Option<CenterRef>)>,
     ) {
+        // Another open central session blocks a next one: the request stays pending, nothing is launched.
+        let previous = next
+            .as_ref()
+            .and_then(|(_, after)| after.as_ref().map(|a| a.number.as_str()));
+        if next.is_some() && another_open(events, &self.parts.project.name, previous).is_some() {
+            return;
+        }
         let number = next_name(&format!("center-{}", request.id), events);
         let connection = next.as_ref().map(|(connection, _)| connection.clone());
         let text = self.hand_over(events, next.as_ref());
         let started = viewdesk::launch(&self.parts, events, number, &request, connection, text.as_deref())
-            .and_then(|record| self.record_launched(core, record, next.as_ref()).map_err(String::from));
+            .map_err(Launch::Failed)
+            .and_then(|record| self.record_launched(core, record, next.as_ref()));
         match started {
             Ok(number) => {
                 let (id, nudged) = (request.id, false);
                 self.view = Some(ViewCall { number, id, nudged });
             }
-            Err(reason) => viewdesk::give_up(core, &self.parts.project.name, &request.id, "", &reason),
+            // Only a race: the check above found no other open session.
+            Err(Launch::Busy) => {}
+            Err(Launch::Failed(reason)) => {
+                viewdesk::give_up(core, &self.parts.project.name, &request.id, "", &reason);
+            }
         }
     }
 
@@ -1211,6 +1223,52 @@ mod tests {
         parts.plan = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
         record_request(&mut core, "demo", "make it blue").map_err(|e| format!("{e:?}"))?;
         Ok((dir, core, parts))
+    }
+
+    #[test]
+    fn a_view_waits_while_another_central_session_is_open() -> Result<(), Box<dyn std::error::Error>> {
+        use kapel_sessions::{Effort, Permissions, RoleVariant, SystemRef};
+        let (dir, mut core, parts) = view_only("viewbusy")?;
+        list_connections(&mut core)?;
+        let rec = |number: &str| SessionRecord {
+            number: number.into(),
+            device: "d1".into(),
+            folder: "f".into(),
+            role: Role::Center,
+            model: "m".into(),
+            effort: Effort::Low,
+            permissions: Permissions::Default,
+            system: SystemRef {
+                name: "s".into(),
+                package_version: "1".into(),
+            },
+            variant: RoleVariant::Executor,
+            resumes: None,
+            started_by: None,
+            connection: Some("a".into()),
+        };
+        // `c1` stays open; `c2`, recorded after it, is ended, so the retelling starts a next session.
+        for number in ["c1", "c2"] {
+            record_created(&mut core, &rec(number), "demo")?;
+        }
+        let end = |core: &mut Core, number: &str, kind: &str| -> Result<(), Box<dyn std::error::Error>> {
+            let mut event = created_event(&rec(number), "demo");
+            event.kind = kind.into();
+            core.append(event.into_event(core.next_seq()?))?;
+            Ok(())
+        };
+        end(&mut core, "c2", "session_init")?;
+        end(&mut core, "c2", "session_dropped")?;
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!((called(&core, "view_gave_up"), desk.view.is_none()), (0, true));
+        assert_eq!(called(&core, "session_created"), 2);
+        end(&mut core, "c1", "session_init")?;
+        end(&mut core, "c1", "session_dropped")?;
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!((called(&core, "view_gave_up"), desk.view.is_none()), (0, false));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
     }
 
     #[test]
