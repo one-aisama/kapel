@@ -38422,3 +38422,25 @@ files = ["crates/kapel/src/wire_toolmiss.rs"]
 size = 15
 check = "cargo test -p kapel wire_toolmiss"
 what = """In wire_toolmiss.rs (around the install end reading), the install failed title comes only from an install end that lies after the latest miss before it; an older failed install does not stay in later item titles, also when the latest action was the owner's own install. Failing test first: a failed install, then a new miss, then an item built gives a title without the old failed-install line. Evidence: requirements decisions, Planning pass 21, point 4."""
+
+# ---------- units added by a sub-center for item P-076: SC-195 part A: a confirmed view held for good must leave a trace (live check 4)
+
+[[unit]]
+id = "U-3478"
+item = "P-076"
+title = "Re-baseline desk: every silent return that can hold a pending view leaves one trace"
+deps = []
+files = ["crates/kapel/src/viewrebase.rs"]
+size = 95
+check = "cargo test -p kapel --lib viewrebase"
+what = """In crates/kapel/src/viewrebase.rs, ViewRebase::advance returns silently on several branches while a view is pending: the project files do not load (load_project_or fails), the requirements sha equals the last baseline entry (the creation session has not changed the file), the tried key repeats (a finished review, key unchanged), a review thread still running, and a failed device pull (blocked). Add a private helper `trace(&mut self, text: String)` that prints the text once to stderr (the core log) and stores it in a field `last_trace: String`; it prints again only when the text differs from the last one, so a repeated call is silent. Call it on each of these branches only when a view is pending (view is Some) and name the view id and the reason, for example `re-baseline of view-1 waits: the requirements file is unchanged since baseline 1`. A committed-edit pass with no view stays without a trace. Tests in the same file: for each branch a pending view (impact recorded) and an advance call leave the expected last_trace (an unchanged file; a project folder that does not load; the tried key after a refused review); calling advance again does not change last_trace. The tests fail before the change because no trace exists."""
+
+[[unit]]
+id = "U-3479"
+item = "P-076"
+title = "Re-baseline desk: a stop that waits for the owner is journaled as rebaseline_waiting"
+deps = ["U-3478"]
+files = ["crates/kapel/src/viewrebase.rs"]
+size = 80
+check = "cargo test -p kapel --lib viewrebase"
+what = """Live state (loglens view-1): the creation session edited four requirements whose Origin is owner's view, make_rebaseline returned Stop::Waiting([1, 2, 5, 12]) because no View word covers their new text, four view questions were raised and nobody answered them; the only trace was the inbox. In crates/kapel/src/viewrebase.rs, in the Stop::Waiting arm of advance, after raise_waiting, record one journal event of kind rebaseline_waiting (step_event of the project, program role) whose data hold the requirements sha256 and the waiting requirement numbers, and trace the same line with the helper trace from the previous unit; record it only once per (sha, waiting numbers): a second advance after the same Waiting stop adds no event. Test in the same file, shaped like the live state: a project whose requirements file holds owner's-view requirements with no View word, a pending view impact, advance until the review stops: exactly one rebaseline_waiting event with the waiting numbers exists, the questions exist, and after an owner word on one of them a new waiting stop records a new event with the remaining numbers. The test fails before the change."""
