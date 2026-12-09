@@ -1,6 +1,7 @@
 //! Plan intake: an item without a known parent is rejected with a record (R-032).
 
 use crate::base::draft_in;
+use crate::rulereport::rule_items;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
 use kapel_model::Role;
@@ -39,6 +40,7 @@ pub fn known_parents(events: &[Recorded], project: &str, requirements: &[String]
             known.push(format!("{prefix}:{id}"));
         }
     }
+    known.extend(rule_items(events, project).into_iter().flat_map(|i| i.parent));
     known
 }
 
@@ -51,7 +53,7 @@ pub fn rejected(plan: &PlanFile, known: &[String]) -> Vec<Reject> {
         let unknown = |item: &str, parent: &str| {
             issues
                 .iter()
-                .any(|i| matches!(i, PlanIssue::UnknownParent { item: a, parent: b } if a == item && b == parent))
+                .any(|i| matches!(i, PlanIssue::UnknownParent { item: a, parent: b } if a == item && b == parent && !known.contains(b)))
         };
         let gone: Vec<String> = rest
             .items
@@ -204,6 +206,33 @@ item = [
             "P-4",
         ];
         assert_eq!(linked(&plan, &known), want);
+        Ok(())
+    }
+
+    #[test]
+    fn a_rule_item_parent_is_known_and_other_unknown_ones_are_not() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::planview::view;
+        use crate::rulereport::record_one;
+        use kapel_env::rulefollowup::Checkability;
+        use kapel_env::violation::{FoundBy, Violation};
+        let dir = TestDir::new("planintake", "rule-parent")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = parse_plan(
+            r#"
+wave = 1
+item = [
+  { id = "P-1", title = "Stray", parent = ["no-such-rule"], wave = 1 },
+]
+"#,
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        let violation = Violation::new("no-unwrap", "a.rs", "rev", FoundBy::Review).map_err(|e| format!("{e:?}"))?;
+        record_one(&mut core, "p", &plan, 1, &violation, &Checkability::Mechanical)?;
+        let seen = view(&plan, core.events_after(0), "p", &[]);
+        let ids: Vec<&str> = seen.plan.items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["RULE-1"]);
+        let gone: Vec<&str> = seen.rejects.iter().map(|r| r.item.as_str()).collect();
+        assert_eq!(gone, ["P-1"]);
         Ok(())
     }
 }
