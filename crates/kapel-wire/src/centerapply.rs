@@ -5,6 +5,7 @@ use crate::buildloop::Signal;
 use crate::centeranswer::{Accepted, Part, check_cut};
 use crate::centercase::{Case, CaseKind};
 use crate::centercutapply::{cut_lineage, cuts_in_a_row};
+use crate::inbox::waiting_from_events;
 use crate::owneritems::{OwnerItem, OwnerItemError, record_owner_item};
 use crate::plan::record_plan_change;
 use crate::status::record_move_in;
@@ -75,6 +76,33 @@ pub(crate) fn accepted_breaches(events: &[Recorded], project: &str, unit: &str) 
     mine.filter_map(|e| read(e.data.as_ref()?)).collect()
 }
 
+/// Whether the note says the owner is asked or the owner's answer is pending.
+pub(crate) fn claims_owner_asked(note: &str) -> bool {
+    let note = note.to_lowercase();
+    let words = [
+        "asked",
+        "pending",
+        "awaiting",
+        "waiting for the owner",
+        "has not arrived",
+        "not arrived",
+    ];
+    note.contains("owner") && words.iter().any(|w| note.contains(w))
+}
+
+/// Whether an owner item for the unit was raised after the case opened or is still open.
+fn owner_item_raised(events: &[Recorded], project: &str, case: &Case) -> bool {
+    let unit = Some(case.unit.as_str());
+    let since = events.iter().filter(|r| r.event().seq > case.seq).map(Recorded::event);
+    let added = since
+        .into_iter()
+        .any(|e| e.kind == "inbox_item_added" && e.project == project && e.unit.as_deref() == unit);
+    added
+        || waiting_from_events(events)
+            .iter()
+            .any(|i| i.project == project && i.waits_unit.as_deref() == unit)
+}
+
 /// Records the center's rework of the case's unit and carries it out, in one batch (R-043, R-048).
 pub fn apply_rework(
     core: &mut Core,
@@ -86,6 +114,11 @@ pub fn apply_rework(
 ) -> Result<Vec<Signal>, ApplyError> {
     if !accepted.is_empty() && case.kind != CaseKind::Answered {
         let reason = "only a rework on an answered case may carry accepted breaches";
+        return Err(ApplyError::Refused(reason.to_string()));
+    }
+    if claims_owner_asked(note) && !owner_item_raised(core.events_after(0), project, case) {
+        let reason = "the note says the owner is asked, but no owner item was raised; \
+                      raise one with DECISION: ask, or leave the owner out of the note";
         return Err(ApplyError::Refused(reason.to_string()));
     }
     core.batch(|core| {
@@ -521,6 +554,39 @@ mod tests {
             let state = State::from_events(core.events_after(0));
             assert_eq!(state.status_in("web", "U-1"), Some(status), "row {row}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_rework_that_says_the_owner_is_asked_needs_an_owner_item() -> R {
+        let live = [
+            "The owner has been asked whether to accept this unit on the hand-check or keep it blocked, and that answer is pending.",
+            "The owner's answer to the pending question about the unit has not arrived.",
+        ];
+        for (row, note) in live.into_iter().enumerate() {
+            assert!(claims_owner_asked(note), "row {row}");
+            let (_dir, mut core, case) = with_case(&format!("asked-{row}"), &[InList, Running, Stuck])?;
+            let before = core.events_after(0).len();
+            let refused = apply_rework(&mut core, "web", "s-1", &case, note, &[]);
+            let why = "the note says the owner is asked, but no owner item was raised; \
+                       raise one with DECISION: ask, or leave the owner out of the note";
+            assert_eq!(refused, Err(ApplyError::Refused(why.to_string())), "row {row}");
+            assert_eq!(core.events_after(0).len(), before, "row {row}");
+            let item = draft_in(
+                "web",
+                "inbox_item_added",
+                Role::Program,
+                Some("U-1"),
+                json!({"id": "i-1"}),
+            );
+            core.record(item)?;
+            let applied = apply_rework(&mut core, "web", "s-1", &case, note, &[]);
+            assert!(applied.is_ok(), "row {row}: {applied:?}");
+        }
+        assert!(!claims_owner_asked("The power supply was asked for."));
+        let (_dir, mut core, case) = with_case("plain", &[InList, Running, Stuck])?;
+        let applied = apply_rework(&mut core, "web", "s-1", &case, "Fix the test and run again.", &[]);
+        assert!(applied.is_ok());
         Ok(())
     }
 
