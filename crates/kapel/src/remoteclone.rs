@@ -58,8 +58,7 @@ fn failure(args: &[&str], code: i32, stderr: &str) -> String {
 
 /// A project or unit name that is one plain path part and cannot be taken for an option.
 pub(crate) fn plain_name(name: &str) -> bool {
-    let allowed = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    !name.is_empty() && !name.starts_with('-') && name.chars().all(allowed)
+    kapel_wire::unitclone::is_unit_name(name)
 }
 
 /// Runs git on the core in `repo` and gives its stdout.
@@ -243,10 +242,10 @@ pub(crate) mod tests {
 
     #[test]
     fn only_plain_names_pass() {
-        for good in ["U-1", "proj_a", "x"] {
+        for good in ["U-1", "proj_a", "x", "fix-0.5.0-1"] {
             assert!(plain_name(good), "{good}");
         }
-        for bad in ["", "-x", "a/b", "..", "a b", "\u{e9}"] {
+        for bad in ["", "-x", "a/b", "..", "a b", "\u{e9}", "a..b", ".x", "x.lock", "x."] {
             assert!(!plain_name(bad), "{bad:?}");
         }
     }
@@ -335,7 +334,7 @@ PATH=${PATH#*:} exec git "$@""#,
         let fixture = Fixture::new("names", LOCAL_SH);
         let base = fixture.commit();
         let (mut remote, repo) = (fixture.remote(), fixture.0.join("repo"));
-        for bad in ["", "-x", "a/b", "..", "a b", "\u{e9}"] {
+        for bad in ["", "-x", "a/b", "..", "a b", "\u{e9}", "a..b", ".x", "x.lock", "x."] {
             let error = create(&remote, &repo, bad, &base).unwrap_err();
             assert!(error.starts_with("bad project or unit name"), "{error}");
         }

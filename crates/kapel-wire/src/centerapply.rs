@@ -724,6 +724,30 @@ mod tests {
     }
 
     #[test]
+    fn a_correction_unit_of_a_dotted_version_has_a_name_a_run_can_start() -> R {
+        let dir = TestDir::new("centerapply", "dotted")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let mut number = String::new();
+        for n in 0..8 {
+            number = publish_version(&mut core, "web", &format!("c{n}"), &[])?.to_string();
+        }
+        assert!(number.contains('.'), "{number}");
+        let data = json!({"version": number, "reason": "too slow"});
+        core.record(draft_in("web", "version_declined", Role::Program, None, data))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = open_cases(core.events_after(0), "web", &plan).pop().ok_or("no case")?;
+        let unit = json!({"title": "t", "what": "w", "files": ["a.rs"], "size": 5, "check": "cargo test"});
+        let answer = format!("DECISION: compose\n{}", json!({"units": [unit]}));
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, &answer);
+        assert_eq!(got, Reply::Done(Vec::new()));
+        let view = with_cuts(&plan, core.events_after(0), "web");
+        let id = format!("fix-{number}-1");
+        assert!(view.units.iter().any(|u| u.id == id), "{id}");
+        assert!(crate::unitclone::is_unit_name(&id), "{id}");
+        Ok(())
+    }
+
+    #[test]
     fn a_relative_check_in_a_composed_unit_is_looked_up_in_the_project_folder() -> R {
         use kapel_env::class::{Class, Element, ElementKind, Topic};
         use kapel_env::package::{Package, Version};
