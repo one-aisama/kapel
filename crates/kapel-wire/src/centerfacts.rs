@@ -196,6 +196,17 @@ fn safety_net_part(events: &[Recorded], case: &Case) -> String {
     )
 }
 
+/// Said in the cases that cut or compose work, where a check is written.
+const OWN_RUNNER: &str = "A check you write runs through the project's own test runner (the test step of its gate); never name a tool the project does not have. A gate step that ends without an exit gives no result, and the reason is in the journal; when only the owner can fix it (a missing tool), an owner item is raised, and the owner is asked only through an owner item.";
+
+/// The runner sentence for a safety net, an uncomposed item and a stuck or failed unit.
+fn runner_part(case: &Case) -> String {
+    match case.kind {
+        CaseKind::SafetyNet | CaseKind::Uncomposed | CaseKind::Stuck | CaseKind::RunFailed => format!("{OWN_RUNNER}\n"),
+        _ => String::new(),
+    }
+}
+
 /// The version of a declined-version case, the owner's reason and what to answer (R-081).
 fn declined_part(events: &[Recorded], case: &Case) -> String {
     if case.kind != CaseKind::DeclinedVersion {
@@ -382,6 +393,7 @@ pub fn case_prompt(
     text += &edit_part(events, project, plan, case);
     text += &signal_part(events, case);
     text += &safety_net_part(events, case);
+    text += &runner_part(case);
     text += &declined_part(events, case);
     text += &answered_part(events, case);
     text += &dependency_part(events, project, plan, case);
@@ -612,6 +624,30 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
             "Only compose is accepted",
         ] {
             assert!(text.contains(part), "{part}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_runner_sentence_is_in_safety_net_compose_and_cut_cases_only() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "runner")?;
+        let core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let kinds = [
+            (CaseKind::SafetyNet, true),
+            (CaseKind::Uncomposed, true),
+            (CaseKind::Stuck, true),
+            (CaseKind::RunFailed, true),
+            (CaseKind::Answered, false),
+        ];
+        for (kind, said) in kinds {
+            let case = Case {
+                unit: "U-1".to_string(),
+                kind,
+                seq: 0,
+            };
+            let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+            assert_eq!(text.contains(OWN_RUNNER), said, "{}", kind.name());
         }
         Ok(())
     }
