@@ -92,7 +92,7 @@ fn record_rules(core: &mut Core, folder: &Path) -> Result<String, String> {
             Place::Core | Place::Skill | Place::Outdated { .. } => continue,
         };
         let id = format!("old-rule-{}", core.next_seq().map_err(|e| format!("{e:?}"))?);
-        let parent = ["R-114".to_owned()];
+        let parent = ["kapel:R-114".to_owned()];
         let mut event = plan_change_event(name, "added", &id, &parent, Role::Program);
         if let Some(data) = &mut event.data {
             data["title"] = json!(format!("Make a {made} of the rule {rule}"));
@@ -155,9 +155,31 @@ mod tests {
         assert!(rest.map(|d| &d["place"]).all(|p| p == "Core" || p == "Skill"));
         assert_eq!(drafts.len(), 3);
         for (n, draft) in drafts.iter().enumerate() {
-            assert_eq!(draft["parent"], json!(["R-114"]));
+            assert_eq!(draft["parent"], json!(["kapel:R-114"]));
             assert_eq!(draft["title"], format!("Make a check of the rule r{n}"));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn an_old_rule_item_passes_the_plan_view_without_a_reject() -> Outcome {
+        let dir = Dir::new("rule-sort-view")?;
+        let rule = "[[rule]]\nid = \"r0\"\ntext = \"one line\"\nno_exceptions = false\n\
+                    checkable_after_fact = true\njudgment = false\noutdated = false\nowner_view = false\n";
+        std::fs::write(dir.0.join(RULES), rule)?;
+        let (journal, socket) = (dir.0.join("j.jsonl"), dir.0.join("s.sock"));
+        register(&journal, &socket, &dir.0, ProjectKind::Existing)?;
+        let events = read_all(&journal)?.events;
+        let project = events
+            .iter()
+            .find(|r| r.event().kind == "plan_change")
+            .map(|r| r.event().project.to_string())
+            .ok_or("no item")?;
+        let base = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
+        let requirements = ["R-001", "R-002", "R-003"].map(String::from);
+        let seen = kapel_wire::planview::view(&base, &events, &project, &requirements);
+        assert!(seen.rejects.is_empty(), "{:?}", seen.rejects);
+        assert!(seen.plan.items.iter().any(|i| i.id.starts_with("old-rule-")));
         Ok(())
     }
 

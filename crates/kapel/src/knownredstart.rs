@@ -108,7 +108,7 @@ fn record_names(core: &mut Core, name: &str, wave: &Value, tip: &str, names: &[S
     record_known_red(core, name, tip, names).map_err(|e| format!("{e:?}"))?;
     for failing in &before.new_failures(names) {
         let id = format!("known-red-{}", core.next_seq().map_err(|e| format!("{e:?}"))?);
-        let parent = ["R-112".to_owned()];
+        let parent = ["kapel:R-112".to_owned()];
         let mut event = plan_change_event(name, "added", &id, &parent, Role::Program);
         if let Some(data) = &mut event.data {
             data["title"] = json!(format!("Fix known red: {failing}"));
@@ -198,7 +198,7 @@ mod tests {
         let drafts = data("plan_change");
         assert_eq!(drafts.len(), 5);
         for (draft, name) in drafts.iter().zip(["a", "b", "c", "d", "e"]) {
-            assert_eq!(draft["parent"], json!(["R-112"]));
+            assert_eq!(draft["parent"], json!(["kapel:R-112"]));
             assert_eq!(draft["title"], format!("Fix known red: {name}"));
         }
         Ok(())

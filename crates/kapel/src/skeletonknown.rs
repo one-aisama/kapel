@@ -78,7 +78,7 @@ pub(crate) fn excuse(
     let last = events.last().map_or(0, |recorded| recorded.event().seq);
     for (index, title) in titles.iter().enumerate() {
         let id = format!("known-red-check-{last}-{index}");
-        let parent = ["R-112".to_owned()];
+        let parent = ["kapel:R-112".to_owned()];
         let mut event = plan_change_event(name, "added", &id, &parent, Role::Program);
         if let Some(data) = &mut event.data {
             data["title"] = json!(format!("Fix known red: {title}"));
@@ -183,7 +183,7 @@ mod tests {
             let first = event_of(journal.remove(0), 1);
             assert_eq!(first.commit, main_tip(&dir.0, "main"));
             for (event, title) in journal.iter().zip(["scan in a.py", "linter"]) {
-                assert_eq!(event.data["parent"], json!(["R-112"]));
+                assert_eq!(event.data["parent"], json!(["kapel:R-112"]));
                 assert_eq!(event.data["title"], format!("Fix known red: {title}"));
             }
         }
