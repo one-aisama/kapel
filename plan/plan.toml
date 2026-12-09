@@ -38185,3 +38185,25 @@ files = ["crates/kapel-wire/src/centerreply.rs"]
 size = 80
 check = "cargo test -p kapel-wire centerreply"
 what = """R-046. In crates/kapel-wire/src/centerreply.rs allow Decision::Compose for CaseKind::ViewFinished exactly as for DeclinedVersion (around line 112, apply_correction): the new units are added with the parent "view:<id>" taken from the case unit field, known to the plan view (check how the version parent is made known, mirror it, and name the choice in a doc comment). Other decisions on this case kind (a text answer, give up) are handled like the other text-answered cases; mirror the DeclinedVersion arms at line 106 and 123. Tests that fail before the change: a compose reply on a view_finished case adds the units to the plan with the parent view:<id> and records center_decision with the case seq as cause; a compose reply on a case of another kind that does not allow it is still refused; a text answer closes the case without units."""
+
+# ---------- units added by a sub-center for item P-020: SC-189: a confirmed view is told to the creation sessions (R-046, planning pass 19 point 1)
+
+[[unit]]
+id = "U-3457"
+item = "P-020"
+title = "A confirmed view is told to the creation sessions once"
+deps = []
+files = ["crates/kapel/src/viewtell.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/stepkeeper.rs"]
+size = 60
+check = "cargo test -p kapel viewtell"
+what = """R-046, R-028 (docs/requirements-decisions.md, planning pass 19 point 1). New module viewtell.rs with `pub fn message(events: &[Recorded], project: &str, requirements_file: &str) -> Option<(String, String)>`: for the pending view of viewpending::pending (impact recorded, no baseline yet) it returns the view id and one text built from kapel_wire::viewchange::view_record: the owner's words verbatim (record.text()), the retelling, the requirement numbers as R-NNN, then 'Edit these requirements in <requirements_file> with Origin: owner's view; change nothing else.' and 'The program makes the new baseline.'. None when no view is pending. In stepkeeper.rs add a field of told view ids (HashSet<String>) and a step in advance (after the take-up, before the delivery loop): when message() gives an id not yet told and the keeper holds at least one creation session, push the text to the outbox of each session once and remember the id; with no session the id stays untold. The requirements file name comes from crate::projectfiles::read_local(folder) (file.requirements), falling back to docs/requirements.md when unreadable. Tests (written first, failing before): one pending view gives exactly one message in the outbox of each session and a second advance sends nothing more; the text holds the owner's words, the retelling, R-numbers and both sentences; no pending view gives none; a view with a baseline entry gives none; with no session nothing is marked told."""
+
+[[unit]]
+id = "U-3458"
+item = "P-020"
+title = "A pending view takes up the project's creation session after a core restart"
+deps = ["U-3457"]
+files = ["crates/kapel/src/stepkeeper.rs"]
+size = 50
+check = "cargo test -p kapel stepkeeper"
+what = """R-046 (planning pass 19 point 1). In stepkeeper.rs take_up: today it returns at once when the template is finished (progress is empty). Change it so that a project with a finished template and a pending view (viewpending::pending gives one) does not return but takes up its latest creation session as an unfinished project does (turn_ended and lost set, so lost_mail continues it), so that the message of viewtell reaches it after a core restart. A finished template with no pending view still takes up nothing. Tests (written first, failing before): a new keeper over a project with a finished template and a pending view marks the latest creation session lost and holds the view message for it in its outbox after advance; the same project without a pending view takes up nothing; an unfinished project behaves as before."""
