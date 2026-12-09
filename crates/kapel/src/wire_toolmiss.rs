@@ -162,7 +162,7 @@ fn failed_install_line(events: &[Recorded], project: &str, tool: &str) -> Option
         return None;
     }
     let lines = data["output"].as_str()?.lines().map(str::trim);
-    lines.filter(|line| !line.is_empty()).next_back().map(str::to_owned)
+    lines.rfind(|line| !line.is_empty()).map(str::to_owned)
 }
 
 /// The event and the item are written together, so a told tool always has its item.
