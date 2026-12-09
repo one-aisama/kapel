@@ -12,6 +12,7 @@ use crate::pages::{Page, Win, implementation, switch};
 use crate::source::Source;
 use crate::text::t;
 use ratatui::layout::Rect;
+use std::cell::RefCell;
 use std::time::Instant;
 
 /// What a text entry edits.
@@ -57,6 +58,8 @@ pub struct App {
     /// The confirm text of the previous key press: the same action may now run.
     pub(crate) armed: Option<String>,
     pub toast: Option<String>,
+    /// Ids of the notification rows the last draw showed, in row order.
+    pub seen_notices: RefCell<Vec<String>>,
     pub edit: Option<Edit>,
     pub theme: usize,
     pub bg: usize,
@@ -90,6 +93,7 @@ impl App {
             confirm: None,
             armed: None,
             toast: None,
+            seen_notices: RefCell::new(Vec::new()),
             edit: None,
             theme: 0,
             bg: 0,

@@ -87,7 +87,10 @@ impl App {
             }
             return;
         }
+        // This view only counts rows: what the last draw showed stays what a key is bound to.
+        let seen = self.seen_notices.borrow().clone();
         let view = page.view(self, &win);
+        *self.seen_notices.borrow_mut() = seen;
         let (rows, tabs) = (view.nav_count(), view.tabs.len());
         match key.code {
             KeyCode::Esc => match self.win_mut() {

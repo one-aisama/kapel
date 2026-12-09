@@ -29,6 +29,7 @@ impl PageImpl for Notices {
         let names = ["notices.col_source", "notices.col_text", "notices.col_kind"].map(t);
         let mut rows = vec![cols(&table, &names.each_ref().map(String::as_str))];
         let list = app.source.notices();
+        *app.seen_notices.borrow_mut() = list.iter().map(|n| n.id.clone()).collect();
         let by_digit = list.get(win.sel).map(|n| n.kind.by_digit());
         if list.is_empty() {
             rows.push(text(t("notices.empty")));
@@ -81,7 +82,7 @@ impl PageImpl for Notices {
     }
 
     fn enter(&self, app: &mut App, win: &Win) {
-        let Some(notice) = app.source.notices().into_iter().nth(win.sel) else {
+        let Some(notice) = picked(app, win) else {
             return;
         };
         match notice.target {
@@ -96,7 +97,7 @@ impl PageImpl for Notices {
 
     /// Answers the selected item in the window: digits for a question, y or n for the others.
     fn action(&self, app: &mut App, win: &Win, key: char) {
-        let Some(notice) = app.source.notices().into_iter().nth(win.sel) else {
+        let Some(notice) = picked(app, win) else {
             return;
         };
         let by_digit = notice.kind.by_digit();
@@ -154,6 +155,21 @@ impl PageImpl for Notices {
     }
 }
 
+/// The item the owner saw at the selected row: found by its id from the last draw; when it has
+/// left the list the owner is told and nothing is answered.
+fn picked(app: &mut App, win: &Win) -> Option<Notice> {
+    let seen = app.seen_notices.borrow().get(win.sel).cloned();
+    let live = app.source.notices();
+    let Some(id) = seen else {
+        return live.into_iter().nth(win.sel);
+    };
+    let found = live.into_iter().find(|n| n.id == id);
+    if found.is_none() {
+        app.say(t("notices.gone"));
+    }
+    found
+}
+
 /// The word of the kind column of an item.
 fn kind_word(notice: &Notice) -> String {
     let seen_only = notice.options.len() == 1 && notice.options[0] == "Seen";
@@ -200,6 +216,7 @@ fn report(app: &mut App, notice: &Notice, word: &str, result: Result<(), Refusal
         Ok(()) => app.say(fill(done, &[("source", &notice.source), ("answer", word)])),
         Err(_) => app.say(t("notices.refused")),
     }
+    app.seen_notices.borrow_mut().clear();
     let left = app.source.notices().len();
     if let Some(w) = app.win_mut() {
         w.sel = w.sel.min(left.saturating_sub(1));
@@ -475,5 +492,30 @@ mod tests {
             assert_eq!(footer(&app), keys, "row {row}");
             press(&mut app, &[KeyCode::Down]);
         }
+    }
+
+    #[test]
+    fn a_key_goes_to_the_item_seen_not_to_the_row() {
+        let mut app = sample_app();
+        ctrl(&mut app, 'w');
+        press(&mut app, &[KeyCode::Down]);
+        render_text(&mut app, 160, 48);
+        let first = app.source.notices()[0].id.clone();
+        assert!(app.source.answer_notice(&first, 0).is_ok());
+        typed(&mut app, "y");
+        let left: Vec<_> = app.source.notices().into_iter().map(|n| n.id).collect();
+        assert_eq!(left, ["security-standard-build"]);
+    }
+
+    #[test]
+    fn an_item_that_left_gives_the_toast_and_no_answer() {
+        let mut app = sample_app();
+        ctrl(&mut app, 'w');
+        press(&mut app, &[KeyCode::Down]);
+        render_text(&mut app, 160, 48);
+        assert!(app.source.answer_notice("release-shop-bot", 0).is_ok());
+        typed(&mut app, "y");
+        assert_eq!(app.toast, Some(t("notices.gone")));
+        assert_eq!(app.source.notices().len(), 2);
     }
 }
