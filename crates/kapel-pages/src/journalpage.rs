@@ -1,8 +1,9 @@
 //! The journal page: the events of a project or unit in journal order, a page at a time (R-098).
 
-use kapel_journal::Recorded;
+use kapel_journal::{Event, Recorded};
 use kapel_link::{JournalLine, JournalPage, NoteLine};
 use kapel_model::EnvValue;
+use serde_json::Value;
 
 /// How many events one page holds.
 const PAGE: usize = 200;
@@ -33,8 +34,20 @@ fn line(record: &Recorded) -> JournalLine {
         check: (event.kind == "check_triggered")
             .then(|| event.data.as_ref().and_then(|d| d["check"].as_str()))
             .flatten()
-            .map(str::to_string),
+            .map(str::to_string)
+            .or_else(|| no_result_steps(event)),
     }
+}
+
+/// The no-result steps of a gate result with their reasons, one `step: reason` line each.
+fn no_result_steps(event: &Event) -> Option<String> {
+    let steps = event.data.as_ref().filter(|_| event.kind == "gate_result")?["no_result_steps"].as_array()?;
+    let text = |step: &Value, name: &str| step[name].as_str().unwrap_or_default().to_owned();
+    let lines: Vec<String> = steps
+        .iter()
+        .map(|s| format!("{}: {}", text(s, "step"), text(s, "reason")))
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 fn note(record: &Recorded) -> NoteLine {
@@ -184,6 +197,22 @@ mod tests {
         }
         let full = super::page(core.events_after(0), Some("p"), None, None);
         assert_eq!((full.notes.len(), full.note_count), (200, 202));
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_gate_result_line_names_its_no_result_steps_and_reasons() -> R {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-noresult-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let steps = json!([{"step": "mutants", "reason": "a mutant command did not run: x"}]);
+        let event = json!({"seq": 0, "kind": "gate_result", "project": "p", "who": {"role": "program"},
+            "unit": "U-1", "data": {"outcome": "no_result", "no_result_steps": steps}});
+        core.record(serde_json::from_value(event)?)?;
+        let page = super::page(core.events_after(0), Some("p"), Some("U-1"), None);
+        let text = page.lines[0].check.as_deref().unwrap_or_default();
+        assert_eq!(text, "mutants: a mutant command did not run: x");
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
