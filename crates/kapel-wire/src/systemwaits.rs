@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::base::draft_in;
 use crate::inbox::record_item;
-use crate::systemauthored::{NotApplied, apply_by_word};
+use crate::systemauthored::{NotApplied, apply_by_word, apply_element_by_word};
 use crate::systemword::systems_from_journal;
 
 /// The id of a waiting item is this prefix and the session number.
@@ -26,19 +26,48 @@ struct Waiting {
     system: String,
     version: u32,
     text: String,
+    #[serde(default)]
+    element: Option<String>,
 }
 
 /// Records the change the session `number` wrote for `system` as waiting, with its inbox item, in one batch;
 /// an unknown system records nothing.
 pub fn wait_for_word(core: &mut Core, number: &str, system: &str, text: &str, reason: &str) -> Result<(), String> {
+    wait(core, number, system, None, text, reason)
+}
+
+/// `wait_for_word` for one element of the system: a yes applies only that element, by its own word.
+pub fn wait_for_element(
+    core: &mut Core,
+    number: &str,
+    system: &str,
+    element_id: &str,
+    text: &str,
+    reason: &str,
+) -> Result<(), String> {
+    wait(core, number, system, Some(element_id), text, reason)
+}
+
+fn wait(
+    core: &mut Core,
+    number: &str,
+    system: &str,
+    element: Option<&str>,
+    text: &str,
+    reason: &str,
+) -> Result<(), String> {
     let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
     let stored = store
         .get(system)
         .ok_or_else(|| format!("there is no system {system}"))?;
     let version = stored.system().version().0;
-    let data = json!({"session": number, "system": system, "version": version, "text": text});
+    let mut data = json!({"session": number, "system": system, "version": version, "text": text});
+    let mut title = format!("System {system} waits for your word: {reason}");
+    if let Some(element) = element {
+        data["element"] = json!(element);
+        title = format!("System {system} waits for your word on {element}: {reason}");
+    }
     let id = format!("{ITEM_PREFIX}{number}");
-    let title = format!("System {system} waits for your word: {reason}");
     let kind = InboxKind::SecurityLoosening;
     let item = InboxItem::new(&id, WORD_PROJECT, kind, &title, system).map_err(|e| format!("{e:?}"))?;
     let recorded = core.batch(|core| {
@@ -99,6 +128,16 @@ fn answer_about(events: &[Recorded], system: &str) -> Option<(u64, Verdict)> {
 /// Applies the waiting text by the word and records it as authored, in one batch; a stale text is refused.
 fn apply_waiting(core: &mut Core, number: &str, waiting: &Waiting, word: &str) -> Result<(), String> {
     let system = waiting.system.as_str();
+    if let Some(element) = &waiting.element {
+        return core
+            .batch(|core| {
+                apply_element_by_word(core, number, system, &waiting.text, element, word)?;
+                let data = json!({"session": number, "system": system});
+                record_program(core, AUTHORED, data)?;
+                Ok(())
+            })
+            .map_err(|e: NotApplied| e.reason);
+    }
     let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
     let stored = store
         .get(system)
@@ -290,6 +329,72 @@ mod tests {
             ("system-word/system-2", "kapel", "security_loosening")
         );
         assert_eq!(item.title, "System web waits for your word: secrets goes off");
+        Ok(())
+    }
+
+    fn two_elements(enabled: bool) -> Value {
+        let mut value = file(enabled);
+        let second = json!({"id": "more", "kind": "guard", "class": "security", "topic": "other",
+            "enabled": enabled, "text": "more"});
+        value["package"]["elements"] = json!([value["package"]["elements"][0].clone(), second]);
+        value
+    }
+
+    fn flags(core: &Core) -> Result<Vec<bool>, Box<dyn std::error::Error>> {
+        let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+        let elements = &store.get("web").ok_or("no web")?.system().package.elements;
+        Ok(elements.iter().map(|e| e.enabled).collect())
+    }
+
+    fn element_waits(name: &str) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("systemwaits", name)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        apply_authored(&mut core, "system-1", None, &two_elements(true).to_string())?;
+        let off = two_elements(false).to_string();
+        wait_for_element(&mut core, "system-2", "web", "secrets", &off, "secrets goes off")?;
+        wait_for_element(&mut core, "system-3", "web", "more", &off, "more goes off")?;
+        Ok((dir, core))
+    }
+
+    #[test]
+    fn two_element_waits_are_answered_in_turn_by_two_words() -> R {
+        let (_dir, mut core) = element_waits("elements")?;
+        let titled = waiting_from_events(core.events_after(0));
+        let titles: Vec<&str> = titled.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(titles[0], "System web waits for your word on secrets: secrets goes off");
+        say(&mut core, WordKind::SecurityBan, Verdict::Yes)?;
+        answered(&mut core, ITEM)?;
+        assert_eq!(flags(&core)?, vec![false, true]);
+        say(&mut core, WordKind::SecurityBan, Verdict::Yes)?;
+        answered(&mut core, "system-word/system-3")?;
+        assert_eq!(flags(&core)?, vec![false, false]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_word_cited_twice_fails_with_the_reason_and_leaves_the_item_open() -> R {
+        let (_dir, mut core) = element_waits("twice")?;
+        say(&mut core, WordKind::SecurityBan, Verdict::Yes)?;
+        answered(&mut core, ITEM)?;
+        let Err(reason) = answered(&mut core, "system-word/system-3") else {
+            return Err("a reused word was accepted".into());
+        };
+        assert_eq!(flags(&core)?, vec![false, true]);
+        let data = json!({"session": "system-3", "reason": reason});
+        assert_eq!(last(&core)?, (FAILED, Some(data)));
+        let open = waiting_from_events(core.events_after(0));
+        assert!(open.iter().any(|item| item.id == "system-word/system-3"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_no_on_an_element_records_the_reason_and_changes_nothing() -> R {
+        let (_dir, mut core) = element_waits("elementno")?;
+        say(&mut core, WordKind::SecurityBan, Verdict::No)?;
+        answered(&mut core, ITEM)?;
+        assert_eq!(flags(&core)?, vec![true, true]);
+        let data = json!({"session": "system-2", "reason": "the owner said no"});
+        assert_eq!(last(&core)?, (FAILED, Some(data)));
         Ok(())
     }
 }
