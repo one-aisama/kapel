@@ -656,6 +656,11 @@ impl Driver {
             return Vec::new();
         };
         crate::wire_settings::refresh(core, &self.project, &mut self.settings, &mut self.settings_error);
+        // The intake is recorded first: the center desk, run by the feed, must see a rejected item.
+        let view = kapel_wire::planview::view(&self.base, core.events_after(0), &self.project, &self.requirements);
+        if let Err(e) = kapel_wire::planintake::record(core, &self.project, &view.rejects) {
+            eprintln!("kapel serve: a rejected plan item is not recorded: {e:?}");
+        }
         let mut signals = self.feed.signals(core);
         // The feed has closed the sessions of an archived project; nothing else is done for it (R-134).
         if !gives_out(&self.project, core.events_after(0)) {
@@ -663,10 +668,6 @@ impl Driver {
         }
         if self.refused_at == Some(last_seq(core)) {
             signals.retain(|signal| !matches!(signal, Signal::StartSubcenter(_)));
-        }
-        let view = kapel_wire::planview::view(&self.base, core.events_after(0), &self.project, &self.requirements);
-        if let Err(e) = kapel_wire::planintake::record(core, &self.project, &view.rejects) {
-            eprintln!("kapel serve: a rejected plan item is not recorded: {e:?}");
         }
         if let Err(e) = kapel_wire::outlinecheck::record(core, &self.project, &view.plan) {
             eprintln!("kapel serve: a plan outline finding is not recorded: {e:?}");
