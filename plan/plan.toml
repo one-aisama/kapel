@@ -38281,3 +38281,55 @@ files = ["crates/kapel-wire/src/centerfacts.rs"]
 size = 30
 check = "cargo test -p kapel-wire centerfacts"
 what = """kapel-wire centerfacts.rs: add Redirected facts to the case prompt: the owner's confirmed view touches this unit; a rework with a note lets it go on (a not-started unit starts later with the note); cut, wait or withdraw when the view changes what it builds. Failing test first."""
+
+# ---------- units added by a sub-center for item P-109: SC-192: the missing-tool path survives a core stop, tells a failed install, and does not ask twice (planning pass 20, points 4 and 5)
+
+[[unit]]
+id = "U-3466"
+item = "P-109"
+title = "An install the core lost ends as failed at the next start"
+deps = []
+files = ["crates/kapel/src/toolrun.rs", "crates/kapel/src/feed.rs"]
+size = 60
+check = "cargo test -p kapel toolrun"
+what = """R-125, R-010. Planning pass 20 point 4. A core stop during an install leaves tool_install_started with no tool_install_ended, so toolregate::answered() stays false for ever and the gate is never queued again. Add in crates/kapel/src/toolrun.rs a pub(crate) fn end_lost_installs(core: &mut Core, project: &str): for each tool whose latest tool_install_started event of this project has no later tool_install_ended of the same project and tool, record tool_install_ended (program_event) with data {"tool": tool, "ok": false, "output": "the core stopped during the install"}. Call it once per start in crates/kapel/src/feed.rs inside the existing `if self.resume.recovered` block, before toolregate::queue_answered (no install thread of this core can be running at that point). Test first, failing before (toolrun.rs tests): a journal with gate_tool_missing, the inbox answer of the tool item and tool_install_started; toolregate::answered() is false; after end_lost_installs a tool_install_ended with ok false and that output is recorded and answered() is true; a started install of another project or tool, and one that has its end, get no event; calling it twice records once."""
+
+[[unit]]
+id = "U-3467"
+item = "P-109"
+title = "gate_queued_again names its real reason"
+deps = []
+files = ["crates/kapel/src/toolregate.rs"]
+size = 30
+check = "cargo test -p kapel toolregate"
+what = """R-125. Planning pass 20 point 4. open_line in crates/kapel/src/toolregate.rs records gate_queued_again with program_event, whose reason is 'the core restarted' (recover.rs program_event). Set the event's data reason to a text that says the owner answered the missing tool, naming the tool (for example 'the owner answered the missing tool zip'); the tool name is the one of the answered item (extend answered() or add a small helper returning the tool; keep answered() true/false behaviour for its callers). Test first, failing before: after missed + answer + queue_answered, the gate_queued_again event of the unit has a data reason that holds the tool name and does not say the core restarted."""
+
+[[unit]]
+id = "U-3468"
+item = "P-109"
+title = "No RunFailed case while the unit's gate waits for a missing tool"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 50
+check = "cargo test -p kapel-wire centercase"
+what = """R-064, R-125. Planning pass 20 point 5. In crates/kapel-wire/src/centercase.rs the arm `UnitStatus::Running | UnitStatus::AtGate if open_run(..).is_none()` opens a RunFailed case. Add a guard: no RunFailed case while the unit's latest gate_tool_missing event (same project and unit, with no gate_queued_again of the unit after it) names a tool whose item id tool/<project>/<tool> has no inbox_item_answered or inbox_item_withdrawn after that event (its owner item waits). Once the answer queues the gate again and that run fails, the case opens as before (the miss is then older than gate_queued_again). Tests first, failing before: (a) a unit at the gate with a finished run, a gate_tool_missing and no answer opens no case; (b) the same after the answer and a gate_queued_again, then the run finished with the unit moved back to the gate: the RunFailed case opens; (c) a miss of another unit or project does not hide the case."""
+
+[[unit]]
+id = "U-3469"
+item = "P-109"
+title = "A failed install is told on the tool item"
+deps = []
+files = ["crates/kapel/src/wire_toolmiss.rs", "crates/kapel-env/src/toolneed.rs"]
+size = 50
+check = "cargo test -p kapel wire_toolmiss"
+what = """R-125, R-124. Planning pass 20 point 5, first half. After a failed install the gate runs again, misses the tool again and wire_toolmiss.rs::tell raises a new item. In crates/kapel/src/wire_toolmiss.rs tell(): when the latest tool_install_ended of this project and tool in the journal has ok false, the item title is 'The install failed: <last line of the output>' (trimmed, last non-empty line of data.output) followed by the usual answer text. Put one shared marker in crates/kapel-env/src/toolneed.rs (a pub const prefix 'The install failed: ' and a pub fn install_failed(title: &str) -> bool) so the pages unit that follows can recognise such an item without a new journal field. Tests first, failing before: tell after tool_install_ended ok false with a three-line output gives a title that starts with the prefix and holds the last line; tell with no install event, or with an ok true end, gives the old title; install_failed is true only for the prefixed title."""
+
+[[unit]]
+id = "U-3470"
+item = "P-109"
+title = "A failed-install item offers three answers"
+deps = ["U-3469"]
+files = ["crates/kapel-pages/src/notices.rs", "crates/kapel-pages/src/answer.rs"]
+size = 70
+check = "cargo test -p kapel-pages"
+what = """R-125, R-124. Planning pass 20 point 5, second half. Depends on the unit that adds toolneed::install_failed. In crates/kapel-pages/src/notices.rs notifications(): for a missing-tool item whose title satisfies kapel_env::toolneed::install_failed, the options are 'Try the install again', 'I installed it myself' and 'Switch the check off' (the last only when the tool has a setting, as now). In crates/kapel-pages/src/answer.rs: for such an item choice 0 runs live.tool_answered(.., install = true) (as 'Install the tool' does), choice 1 is only the answer, and the switch-off choice index is 2 (off_index) so the setting is written as now; the other tool items keep their options and indexes. Tests first, failing before: a listed failed-install item has the three options (and two without a setting); choosing index 0 calls tool_answered with install true; choosing index 1 does not; choosing index 2 switches the check off with a reason and a blank reason is refused; the plain item still switches off at index 1."""
