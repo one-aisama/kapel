@@ -34,7 +34,7 @@ pub(crate) fn quarantine_unstable(core: &mut Core, project: &str) -> Result<(), 
     let mut refused = Ok(());
     for test in unstable {
         let id = format!("unstable-{}", core.next_seq().map_err(|e| format!("{e:?}"))?);
-        let parent = ["R-150".to_owned()];
+        let parent = ["kapel:R-150".to_owned()];
         let mut event = plan_change_event(project, "added", &id, &parent, Role::Program);
         if let Some(data) = &mut event.data {
             data["title"] = json!(format!("Fix unstable test: {test}"));
@@ -109,7 +109,7 @@ mod tests {
         let quarantines = of_kind(&core, "test_quarantined");
         assert_eq!((drafts.len(), quarantines.len()), (1, 1));
         assert_eq!(drafts[0]["title"], "Fix unstable test: t1");
-        assert_eq!(drafts[0]["parent"], json!(["R-150"]));
+        assert_eq!(drafts[0]["parent"], json!(["kapel:R-150"]));
         assert_eq!(quarantines[0]["item"], drafts[0]["item"]);
         // A blank test name is refused and sorts first; the test after it is still quarantined.
         for (test, pass) in [(" ", true), (" ", false), ("t2", true), ("t2", false)] {

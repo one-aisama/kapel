@@ -32,7 +32,7 @@ pub fn after_decision(core: &mut Core, project: &str) -> Result<(), SettingsLogE
     }
     core.batch(|core| {
         let id = format!("script-{}", core.next_seq()?);
-        let parent = ["R-090".to_string()];
+        let parent = ["kapel:R-090".to_string()];
         let data = json!({"id": id, "title": title, "parent": parent, "source": "script"});
         core.record(draft_in(project, ITEM_ADDED, Role::Program, None, data))?;
         core.record(plan_change_event(project, "added", &id, &parent, Role::Program))?;
@@ -83,7 +83,7 @@ mod tests {
         let item = events.find(|e| e.kind == ITEM_ADDED).ok_or("no item")?;
         let id = format!("script-{}", item.seq);
         let title = "make into a script: rework for run_failed";
-        let want = json!({"id": id, "title": title, "parent": ["R-090"], "source": "script"});
+        let want = json!({"id": id, "title": title, "parent": ["kapel:R-090"], "source": "script"});
         assert_eq!((item.who.role, item.data.as_ref()), (Role::Program, Some(&want)));
         let change = events.next().ok_or("no plan change")?;
         assert_eq!((change.kind.as_str(), change.who.role), ("plan_change", Role::Program));
