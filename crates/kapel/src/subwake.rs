@@ -1,6 +1,6 @@
 //! The wake of a waiting sub-center before its prompt cache expires, or its end for a fresh one (R-091).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use kapel_core::core::Core;
 use kapel_journal::{Event, Recorded};
@@ -78,15 +78,15 @@ fn report(core: &mut Core, project: &str, number: &str) -> Result<(), String> {
 
 /// The live sub-centers with a report of reason cache: they are still to be closed.
 pub(crate) fn cached(core: &Core, project: &str) -> Vec<String> {
+    let reports = core.events_after(0).iter().map(Recorded::event);
+    let reports = reports.filter(|e| e.kind == REPORT && e.project == project);
+    let data = reports.filter_map(|e| e.data.as_ref());
+    let named: HashSet<&str> = data
+        .filter(|d| d["reason"] == CACHE)
+        .filter_map(|d| d["session"].as_str())
+        .collect();
     let mut live = live_subcenters(core, project);
-    live.retain(|number| {
-        let mut all = core.events_after(0).iter().map(Recorded::event);
-        all.any(|e| {
-            let data = e.data.as_ref();
-            let named = data.is_some_and(|d| d["session"] == number.as_str() && d["reason"] == CACHE);
-            e.kind == REPORT && e.project == project && named
-        })
-    });
+    live.retain(|number| named.contains(number.as_str()));
     live
 }
 
@@ -111,6 +111,24 @@ mod tests {
         }
         assert_eq!(sent, [("S-1".to_string(), KEEP_ALIVE.to_string())]);
         assert!(cached(&core, "p").is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_live_subcenter_with_a_cache_report_is_cached() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = crate::testdir::TestDir::new("subwake", "cached")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for owner in ["S-1", "S-2"] {
+            let mut scope = crate::recover::program_event("p", "subcenter_scope", None);
+            scope.data = Some(json!({"owner": owner, "items": ["P-1"], "areas": []}));
+            core.record(scope)?;
+        }
+        for (session, reason) in [("S-1", "done"), ("S-2", CACHE)] {
+            let mut event = crate::recover::program_event("p", REPORT, None);
+            event.data = Some(json!({"session": session, "items": [], "reason": reason}));
+            core.record(event)?;
+        }
+        assert_eq!(cached(&core, "p"), ["S-2"]);
         Ok(())
     }
 }
