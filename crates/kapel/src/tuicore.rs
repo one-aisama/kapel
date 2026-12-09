@@ -115,7 +115,11 @@ fn strip_replaced(path: PathBuf) -> PathBuf {
 
 /// The installed `kapel` program: the running image, or its path after an upgrade replaced it; it must exist.
 pub fn installed_program() -> io::Result<PathBuf> {
-    let path = strip_replaced(std::env::current_exe()?);
+    existing(strip_replaced(std::env::current_exe()?))
+}
+
+/// The path when it is a file, else a not-found error that names it.
+fn existing(path: PathBuf) -> io::Result<PathBuf> {
     if path.is_file() {
         Ok(path)
     } else {
@@ -186,13 +190,15 @@ mod tests {
     }
 
     #[test]
-    fn missing_program_error_names_the_path() {
-        let missing = PathBuf::from("/nonexistent-dir/kapel");
-        let text = io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("program {} does not exist", missing.display()),
-        );
-        assert!(text.to_string().contains("/nonexistent-dir/kapel"));
+    fn missing_program_error_names_the_path() -> io::Result<()> {
+        let dir = TestDir::new("kapel-tuicore", "missing")?;
+        let missing = dir.join("kapel");
+        let Err(err) = existing(missing.clone()) else {
+            return Err(io::Error::other("a missing file was accepted"));
+        };
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert!(err.to_string().contains(&missing.display().to_string()));
+        Ok(())
     }
 
     fn core_at(dir: &TestDir) -> TuiCore {
