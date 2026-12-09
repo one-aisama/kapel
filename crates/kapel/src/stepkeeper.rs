@@ -61,6 +61,8 @@ pub struct StepKeeper {
     taken_up: bool,
     /// The ids of the confirmed views already told to the creation sessions.
     views_told: HashSet<String>,
+    /// The seqs of the refused re-baseline reviews already told to the creation sessions.
+    refused_told: HashSet<u64>,
     /// The creation session found at the start that no process runs: it is continued once for its mail.
     lost: Option<String>,
     pub(crate) pause: Duration,
@@ -90,6 +92,7 @@ impl StepKeeper {
             left_told: HashSet::new(),
             taken_up: false,
             views_told: HashSet::new(),
+            refused_told: HashSet::new(),
             lost: None,
             pause: RETRY_PAUSE,
             structure: None,
@@ -119,6 +122,7 @@ impl StepKeeper {
             self.lost.take_if(|number| host.runs(number));
         }
         self.tell_view(core.events_after(0), project, host);
+        self.tell_refused(core.events_after(0), project, host);
         if let Some(run) = self.running.take_if(|run| run.is_finished()) {
             self.returned(core, project, run)?;
         }
@@ -201,6 +205,26 @@ impl StepKeeper {
             session.outbox.push(text.clone());
         }
         self.views_told.insert(id);
+    }
+
+    /// Tells every creation session once per refused re-baseline review; with no session it waits for a later turn.
+    fn tell_refused(&mut self, events: &[Recorded], project: &str, host: &Host) {
+        let refused = |e: &&Recorded| e.event().kind == "rebaseline_refused" && e.event().project == project;
+        for recorded in events.iter().filter(refused) {
+            let seq = recorded.event().seq;
+            if self.refused_told.contains(&seq) || !self.take_latest(events, project, host) {
+                continue;
+            }
+            let review = recorded.event().data.as_ref().and_then(|d| d.get("review")?.as_str());
+            let text = format!(
+                "{}\nFix these requirements; the program reviews them again.",
+                review.unwrap_or_default()
+            );
+            for session in self.sessions.values_mut() {
+                session.outbox.push(text.clone());
+            }
+            self.refused_told.insert(seq);
+        }
     }
 
     /// With no session known takes up the latest creation session; tells whether a session is known now.
@@ -1480,6 +1504,42 @@ mod tests {
         assert_eq!(keeper.lost.as_deref(), Some("creation-1"));
         let outbox = &keeper.sessions["creation-1"].outbox;
         assert!(outbox.iter().any(|text| text.contains("Blue it is")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_rebaseline_review_is_told_once_per_refusal() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core) = crate::viewtell::tests::told_view("keeper-refused", false, false)?;
+        add_session(&mut core, "p", "creation-1", true)?;
+        let mut keeper = StepKeeper::new(dir.join("none"), "claude".into(), Limiter::default());
+        let host = Host::new()?;
+        let who = core.events_after(0)[0].event().who.clone();
+        let mut refuse = |core: &mut Core, review: &str| {
+            let event = Event {
+                kind: "rebaseline_refused".into(),
+                data: Some(serde_json::json!({"review": review})),
+                ..kapel_project::steplog::step_event("p", Step::BaseVersion, who.clone())
+            };
+            core.record(event).map(drop)
+        };
+        let told = |keeper: &StepKeeper, review: &str| {
+            let outbox = &keeper.sessions["creation-1"].outbox;
+            outbox.iter().filter(|text| text.contains(review)).count()
+        };
+        refuse(&mut core, "first flaw")?;
+        keeper.tell_refused(core.events_after(0), "p", &host);
+        assert_eq!(told(&keeper, "first flaw"), 1);
+        assert!(
+            keeper.sessions["creation-1"]
+                .outbox
+                .iter()
+                .any(|t| t.contains("reviews them again"))
+        );
+        keeper.tell_refused(core.events_after(0), "p", &host);
+        assert_eq!(told(&keeper, "first flaw"), 1);
+        refuse(&mut core, "second flaw")?;
+        keeper.tell_refused(core.events_after(0), "p", &host);
+        assert_eq!((told(&keeper, "first flaw"), told(&keeper, "second flaw")), (1, 1));
         Ok(())
     }
 
