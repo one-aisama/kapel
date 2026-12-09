@@ -5,6 +5,7 @@ use std::process::Command;
 
 use kapel_gate::reviewtask::ParentText;
 use kapel_plan::PlanFile;
+use kapel_project::localproject::LocalProject;
 use kapel_reqs::doc::Heading;
 
 /// The base of `unit`, from `<units>/<unit>.base`; None when absent or blank.
@@ -59,26 +60,66 @@ fn finish_unit_folder(units: &Path, unit: &str, folder: &Path, base: String) -> 
     std::fs::write(&file, base).map_err(|error| format!("cannot write {}: {error}", file.display()))
 }
 
-/// The texts of the parent requirements of the unit's plan item, in the item's order.
-/// An id without a block is left out: the reviewer start then refuses.
-pub fn parent_texts(plan: &PlanFile, requirements: &str, unit: &str) -> Vec<ParentText> {
+/// The text of one parent id: a project requirement `R-NNN`, the program's `kapel:R-NNN`, the title of another plan
+/// item, or the text of a project code rule; None for an unknown id.
+pub fn parent_text(
+    id: &str,
+    items: &[(String, String)],
+    requirements: &str,
+    rules: &[(String, String)],
+) -> Option<ParentText> {
+    let found = |text: String| {
+        Some(ParentText {
+            id: id.to_string(),
+            text,
+        })
+    };
+    if id.starts_with("kapel:") {
+        return kapel_reqs::own::own_requirement(id).and_then(found);
+    }
+    let block = kapel_reqs::doc::parse(requirements)
+        .into_iter()
+        .find(|block| matches!(&block.heading, Heading::Requirement { number, .. } if format!("R-{number:03}") == id));
+    if let Some(block) = block {
+        return found(block.text);
+    }
+    let pairs = items.iter().chain(rules);
+    pairs
+        .into_iter()
+        .find(|(key, _)| key == id)
+        .and_then(|(_, text)| found(text.clone()))
+}
+
+/// The texts of the parents of the unit's plan item, in the item's order.
+/// An id without a text is left out: the reviewer start then refuses.
+pub fn parent_texts(plan: &PlanFile, requirements: &str, rules: &[(String, String)], unit: &str) -> Vec<ParentText> {
     let item = plan
         .units
         .iter()
         .find(|entry| entry.id == unit)
         .and_then(|entry| plan.items.iter().find(|item| item.id == entry.item));
-    let blocks = kapel_reqs::doc::parse(requirements);
-    let text_of = |id: &String| {
-        let block = blocks.iter().find(
-            |block| matches!(&block.heading, Heading::Requirement { number, .. } if format!("R-{number:03}") == *id),
-        )?;
-        Some(ParentText {
-            id: id.clone(),
-            text: block.text.clone(),
-        })
+    let Some(item) = item else {
+        return Vec::new();
     };
-    item.map(|item| item.parent.iter().filter_map(text_of).collect())
-        .unwrap_or_default()
+    let others: Vec<(String, String)> = plan
+        .items
+        .iter()
+        .filter(|other| other.id != item.id)
+        .map(|other| (other.id.clone(), other.title.clone()))
+        .collect();
+    item.parent
+        .iter()
+        .filter_map(|id| parent_text(id, &others, requirements, rules))
+        .collect()
+}
+
+/// The id and text of every code rule of the project; empty when the rules cannot be read.
+pub fn rule_texts(repo: &Path, file: &LocalProject) -> Vec<(String, String)> {
+    let Ok(loaded) = crate::wire_rules::load_rules(repo, file) else {
+        return Vec::new();
+    };
+    let rules = loaded.rules.rules().iter();
+    rules.map(|rule| (rule.id.clone(), rule.text.clone())).collect()
 }
 
 #[cfg(test)]
@@ -94,7 +135,7 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
 "#;
         let plan = kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?;
         let requirements = "### R-001 First\n- What: one\n### R-002 Second\n- What: two\n";
-        let found = parent_texts(&plan, requirements, "U-1");
+        let found = parent_texts(&plan, requirements, &[], "U-1");
         let expected = [
             ("R-002", "### R-002 Second\n- What: two\n"),
             ("R-001", "### R-001 First\n- What: one\n"),
@@ -104,6 +145,40 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
             text: text.into(),
         });
         assert_eq!(found, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn parents_resolve_rule_ids_own_requirements_and_item_titles() -> Result<(), String> {
+        let plan = r#"
+wave = 1
+item = [
+  { id = "RULE-1", title = "Rule one", parent = ["module-header"], wave = 1 },
+  { id = "old-rule-5841", title = "Old rule five", parent = ["kapel:R-114"], wave = 1 },
+  { id = "child", title = "Child", parent = ["old-rule-5841"], wave = 1 },
+]
+unit = [
+  { id = "U-1", item = "RULE-1", title = "One", files = [], size = 10, what = "w" },
+  { id = "U-2", item = "old-rule-5841", title = "Two", files = [], size = 10, what = "w" },
+  { id = "U-3", item = "child", title = "Three", files = [], size = 10, what = "w" },
+]
+"#;
+        let plan = kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?;
+        let rules = [(
+            "module-header".to_string(),
+            "Start each file with a header.".to_string(),
+        )];
+        let text_of = |unit: &str, rules: &[(String, String)]| {
+            parent_texts(&plan, "", rules, unit)
+                .into_iter()
+                .map(|p| p.text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(text_of("U-1", &rules), ["Start each file with a header."]);
+        assert!(text_of("U-1", &[]).is_empty());
+        let own = text_of("U-2", &[]);
+        assert!(own.first().is_some_and(|text| text.starts_with("### R-114 ")));
+        assert_eq!(text_of("U-3", &[]), ["Old rule five"]);
         Ok(())
     }
 
