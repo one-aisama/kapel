@@ -4,7 +4,7 @@ use crate::live::Live;
 use crate::viewaction::{asked_view, confirmed};
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
-use kapel_env::toolneed::{nothing_to_install, off_value, tool_setting};
+use kapel_env::toolneed::{install_command, nothing_to_install, off_value, tool_setting};
 use kapel_journal::Recorded;
 use kapel_link::{Done, Reply};
 use kapel_model::Role;
@@ -234,6 +234,7 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
         }
     }
     let seen = item.options.is_empty() && crate::notices::acknowledged(kind.machine_name());
+    let picked_first = matches!(reply, Reply::Choice { index: 0, .. });
     let (choice, words, verdict, reason) = match &reply {
         Reply::Yes { text } => (None, text.clone(), Some(Verdict::Yes), None),
         Reply::No { reason } => (None, reason.clone(), Some(Verdict::No), Some(reason.clone())),
@@ -266,6 +267,11 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
     .map_err(|e| Refusal::Unavailable(e.to_string()))?;
     if kind == InboxKind::VersionRelease {
         live.version_answered(core, &text("project"), &text("subject"))
+            .map_err(after_record)?;
+    }
+    if crate::notices::missing_tool(id, kind.machine_name()) && !nothing && picked_first {
+        let tool = text("subject");
+        live.tool_answered(core, &text("project"), &tool, install_command(&tool).is_some())
             .map_err(after_record)?;
     }
     if system_waits {
@@ -313,6 +319,7 @@ mod tests {
         fail: bool,
         got: Vec<(String, OwnerReply)>,
         versions: Vec<(String, String)>,
+        tools: Vec<(String, bool)>,
     }
 
     impl Live for Host {
@@ -331,6 +338,17 @@ mod tests {
         fn version_answered(&mut self, _core: &mut Core, project: &str, version: &str) -> Result<(), Refusal> {
             self.versions.push((project.into(), version.into()));
             if self.fail { Err(refused("no channel")) } else { Ok(()) }
+        }
+
+        fn tool_answered(
+            &mut self,
+            _core: &mut Core,
+            _project: &str,
+            tool: &str,
+            install: bool,
+        ) -> Result<(), Refusal> {
+            self.tools.push((tool.into(), install));
+            Ok(())
         }
     }
 
@@ -885,8 +903,11 @@ mod tests {
         }
         let listed = crate::notices::notifications(core.events_after(0), 0);
         assert_eq!(listed[0].kind, kapel_link::NotificationKind::Question);
-        assert_eq!(listed[0].options, ["Install the tool"]);
-        assert_eq!(listed[1].options, ["Install the tool", "Switch the check off"]);
+        assert_eq!(listed[0].options, ["I installed zip myself, check again"]);
+        assert_eq!(
+            listed[1].options,
+            ["I installed bandit myself, check again", "Switch the check off"]
+        );
         assert_eq!(listed[4].options, ["Switch the check off"]);
         assert_eq!(listed[5].options, ["Install the tool", "Switch the check off"]);
         let choice = |index, text: &str| Reply::Choice {
@@ -897,10 +918,14 @@ mod tests {
         let unknown = choice(1, "no such check");
         assert!(answer(&mut core, &mut host, "inbox/tool/p/zip", &unknown, 1).is_err());
         assert_eq!(core.events_after(0).len(), before);
-        let install = choice(0, "Install the tool");
-        answer(&mut core, &mut host, "inbox/tool/p/zip", &install, 1).map_err(|e| format!("{e:?}"))?;
+        let own = choice(0, "I installed zip myself, check again");
+        answer(&mut core, &mut host, "inbox/tool/p/zip", &own, 1).map_err(|e| format!("{e:?}"))?;
         let words = kapel_wire::word::words_from_events(core.events_after(0));
-        assert_eq!(words.last().ok_or("no owner word")?.text, "Install the tool");
+        assert_eq!(
+            words.last().ok_or("no owner word")?.text,
+            "I installed zip myself, check again"
+        );
+        assert_eq!(host.tools, [("zip".to_string(), false)]);
         let before = core.events_after(0).len();
         assert!(answer(&mut core, &mut host, "inbox/tool/p/bandit", &choice(1, " "), 2).is_err());
         assert_eq!(core.events_after(0).len(), before);
@@ -936,6 +961,18 @@ mod tests {
         );
         let mutants = choice(1, "no mutation run here");
         answer(&mut core, &mut host, "inbox/tool/p/cargo-mutants", &mutants, 5).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(host.tools.len(), 1);
+        let item = InboxItem::new(
+            "tool/p/cargo-llvm-cov",
+            "p",
+            InboxKind::DeviceNeeded,
+            "t",
+            "cargo-llvm-cov",
+        );
+        kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
+        let install = choice(0, "Install the tool");
+        answer(&mut core, &mut host, "inbox/tool/p/cargo-llvm-cov", &install, 6).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(host.tools[1], ("cargo-llvm-cov".to_string(), true));
         let mut events = core.events_after(0).iter().map(Recorded::event);
         let data = events
             .rfind(|e| e.kind == "declared_setting_changed")

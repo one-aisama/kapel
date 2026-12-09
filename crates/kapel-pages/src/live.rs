@@ -195,6 +195,10 @@ pub trait Live: Send {
     fn version_answered(&mut self, _core: &mut Core, _project: &str, _version: &str) -> Result<(), Refusal> {
         Ok(())
     }
+    /// Called after the owner's first answer on a missing tool is journaled; `install` is true when Kapel installs it.
+    fn tool_answered(&mut self, _core: &mut Core, _project: &str, _tool: &str, _install: bool) -> Result<(), Refusal> {
+        Ok(())
+    }
     fn answer(&mut self, _session: &str, _reply: &kapel_sessions::openrequest::OwnerReply) -> Result<(), Refusal> {
         Err(Refusal::Unavailable("no live session host".to_string()))
     }
