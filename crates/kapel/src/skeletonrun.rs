@@ -1,7 +1,7 @@
 //! The runs of the Skeleton step: one command in its own gate, and the skeleton checks of the system (R-145, R-110).
 
 use crate::findingsjournal::keeping_output;
-use crate::gatejob::SYSTEM_CHECK;
+use crate::gatejob::{SYSTEM_CHECK, beside};
 use crate::projectfiles::ProjectFiles;
 use crate::stepoutput::judged_tail;
 use kapel_gate::steps::outcome_of;
@@ -108,7 +108,7 @@ fn run_telling(
         ..crate::wingate::sandbox()
     };
     // The report of a missing tool lies in a build folder; only a cargo project gets one of its own.
-    let reports = (!folder.join("Cargo.toml").exists()).then(|| folder.with_extension("reports"));
+    let reports = (!folder.join("Cargo.toml").exists()).then(|| beside(&folder, "reports"));
     if let Some(path) = reports.as_ref().filter(|path| std::fs::create_dir_all(path).is_ok()) {
         sandbox.build = Some(BuildDir {
             var: "KAPEL_BUILD".to_owned(),
