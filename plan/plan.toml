@@ -38143,3 +38143,45 @@ files = ["crates/kapel/src/drive.rs"]
 size = 70
 check = "cargo test -p kapel -- drive"
 what = """R-125, R-010. Driver::hand_on_stops in crates/kapel/src/drive.rs calls the hand-on of running installs as Serving::drain does, so the path of share_stops also reaches the feed. Test, failing before (drive.rs, the production path): tool_answered with install true, then only drain, hand_on_stops and a feed turn run: tool_install_ended is journaled and the gate queued again without any further owner hook, for both the Serving path and the share_stops path. Draft: the dropped unit's code is on branch unit/U-3439 (`git show unit/U-3439:crates/kapel/src/drive.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-020: SC-188: a confirmed view reaches every affected unit (R-046, planning pass 19 point 2)
+
+[[unit]]
+id = "U-3453"
+item = "P-020"
+title = "A confirmed view also redirects the affected units that have not started"
+deps = []
+files = ["crates/kapel-wire/src/viewimpact.rs"]
+size = 40
+check = "cargo test -p kapel-wire viewimpact"
+what = """R-046, docs/requirements-decisions.md (planning pass 19, point 2). In crates/kapel-wire/src/viewimpact.rs apply_view: besides the in-flight units, record view_redirected (same data: id and retelling) for each unit of impact.not_started, with no status move (a unit in the list cannot move to waits-answer, see kapel-plan moves.rs). parked still returns only the running units that were parked. The existing Redirected case (centercase.rs case_of) then opens for the unit; check in the test that a not-started unit whose status is in-list gets the case. Note: case_of needs a recorded status; a unit with no status record at all keeps no case (state the behavior in the test or doc comment, do not change centercase.rs). Tests that fail before the change: a view linked to a plan with one running, one in-list and one waits-for-slot affected unit records view_redirected for all three, parks only the running one, leaves statuses of the other two unchanged, and open_cases lists the three as redirected; a second apply_view records nothing; an unaffected unit gets nothing; a not-started unit already handled by a center_decision before the view is redirected again and the new view_redirected opens a new case."""
+
+[[unit]]
+id = "U-3454"
+item = "P-020"
+title = "Give-out holds a unit redirected by a view until the center decided"
+deps = ["U-3453"]
+files = ["crates/kapel-wire/src/pick.rs"]
+size = 50
+check = "cargo test -p kapel-wire pick"
+what = """R-046. In crates/kapel-wire/src/pick.rs without_held: drop from the open plan every unit whose last view_redirected event (same project and unit) has no later center_decision and no later center_gave_up for that unit, so give-out neither starts it nor lets it claim files. Only units still waiting (in list, waits for a slot, or no status) are held, as the item hold does; a unit in another status is untouched. Add a small helper in pick.rs that reads the events. Tests that fail before the change: a ready unit with a view_redirected record is not given out and the next ready unit is; after a center_decision on it (event seq later than the redirect) it is given out; after a center_gave_up likewise; a second view_redirected after the decision holds it again; a unit of another project or another unit id is not affected. Dependency: the previous unit records view_redirected for not-started units."""
+
+[[unit]]
+id = "U-3455"
+item = "P-020"
+title = "Finished code a view affects reaches the center"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 90
+check = "cargo test -p kapel-wire centercase"
+what = """R-046. A new case kind CaseKind::ViewFinished (name "view_finished") in crates/kapel-wire/src/centercase.rs: for each view_impact event of the project whose data finished_code list is non-empty, one case with unit field "view:<id>" and seq of that event; handled by center_decision or center_gave_up with cause equal to the case seq (as DeclinedVersion). Keep the ordering doc comment of open_cases correct (after declined versions). In crates/kapel-wire/src/centerfacts.rs the case prompt for this kind carries the facts: the retelling of the view record (view_record of crates/kapel-wire/src/viewchange.rs), the requirement numbers of the impact, and the merged units (finished_code ids) with their titles from the plan; the center answers by text. Look at how DeclinedVersion is dealt with in centerfacts.rs (around the match on kinds) and mirror it. Tests that fail before the change: a view_impact with finished_code [U-1] opens one case view:<id> of kind view_finished; with empty finished_code none; the case is closed by a center_decision with the case seq as cause and a later center_decision with another cause does not close it; case_prompt for it contains the retelling, the requirement numbers and the unit id and title."""
+
+[[unit]]
+id = "U-3456"
+item = "P-020"
+title = "The center may compose correction units for affected finished code"
+deps = ["U-3455"]
+files = ["crates/kapel-wire/src/centerreply.rs"]
+size = 80
+check = "cargo test -p kapel-wire centerreply"
+what = """R-046. In crates/kapel-wire/src/centerreply.rs allow Decision::Compose for CaseKind::ViewFinished exactly as for DeclinedVersion (around line 112, apply_correction): the new units are added with the parent "view:<id>" taken from the case unit field, known to the plan view (check how the version parent is made known, mirror it, and name the choice in a doc comment). Other decisions on this case kind (a text answer, give up) are handled like the other text-answered cases; mirror the DeclinedVersion arms at line 106 and 123. Tests that fail before the change: a compose reply on a view_finished case adds the units to the plan with the parent view:<id> and records center_decision with the case seq as cause; a compose reply on a case of another kind that does not allow it is still refused; a text answer closes the case without units."""
