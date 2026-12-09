@@ -45,13 +45,12 @@ pub(crate) fn commit_folder(repo: &Path, events: &[Recorded]) -> Result<LeftOut,
     core_git(
         repo,
         &[
-            &["reset", "-q", "--", ".kapel/units"][..],
+            &["reset", "-q", "--"][..],
             &secrets("").iter().map(String::as_str).collect::<Vec<_>>(),
         ]
         .concat(),
     )?;
     let excluded = secrets("exclude,");
-    let excluded = [&excluded[..], &[UNITS_EXCLUDE.to_owned()]].concat();
     if let Some(kept) = kapel_files(repo, events)? {
         return commit_only(repo, &kept, &excluded);
     }
@@ -63,6 +62,8 @@ pub(crate) fn commit_folder(repo: &Path, events: &[Recorded]) -> Result<LeftOut,
         ]
         .concat(),
     )?;
+    // `add` refuses an exclude of an ignored folder, so the unit folders are unstaged after it.
+    core_git(repo, &["reset", "-q", "--", ".kapel/units"])?;
     if core_git(repo, &["diff", "--cached", "--name-only"])?.is_empty() {
         return Ok(LeftOut::new());
     }
