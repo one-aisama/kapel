@@ -38207,3 +38207,25 @@ files = ["crates/kapel/src/stepkeeper.rs"]
 size = 50
 check = "cargo test -p kapel stepkeeper"
 what = """R-046 (planning pass 19 point 1). In stepkeeper.rs take_up: today it returns at once when the template is finished (progress is empty). Change it so that a project with a finished template and a pending view (viewpending::pending gives one) does not return but takes up its latest creation session as an unfinished project does (turn_ended and lost set, so lost_mail continues it), so that the message of viewtell reaches it after a core restart. A finished template with no pending view still takes up nothing. Tests (written first, failing before): a new keeper over a project with a finished template and a pending view marks the latest creation session lost and holds the view message for it in its outbox after advance; the same project without a pending view takes up nothing; an unfinished project behaves as before."""
+
+# ---------- units added by a sub-center for item P-020: SC-190: a unit a confirmed view holds never waits silently
+
+[[unit]]
+id = "U-3459"
+item = "P-020"
+title = "A redirected unit with no status record opens its Redirected case"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/viewimpact.rs"]
+size = 40
+check = "cargo test -p kapel-wire centercase"
+what = """R-046. In open_cases (crates/kapel-wire/src/centercase.rs) a unit with no status record is read as in the list for case_of (status_in(..).unwrap_or(UnitStatus::InList)), so a view_redirected on a not-started unit without a status record opens one Redirected case and the center's decision on it closes the case and releases the give-out hold (pick.rs redirected_units). Update the stale comment in viewimpact.rs that says no case opens. Test, failing before the fix: a confirmed view affecting a unit with no status record gives one open Redirected case for it; after a center_decision on that unit there is no open case. Do not change the case of units that have a status record."""
+
+[[unit]]
+id = "U-3460"
+item = "P-020"
+title = "A unit in another status is untouched by the give-out hold"
+deps = []
+files = ["crates/kapel-wire/src/pick.rs"]
+size = 25
+check = "cargo test -p kapel-wire pick"
+what = """R-046. Test only, in crates/kapel-wire/src/pick.rs: a unit that is running or merged and has a view_redirected is not removed from the plan by without_held (only not-started units of the list or waiting for a slot are held). It tests existing behaviour and may pass at once; say so in the report. Keep the change to the tests module."""
