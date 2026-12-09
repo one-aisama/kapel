@@ -26,7 +26,8 @@ pub const NO_SHELL: &str = "You have no shell: do not call Bash or PowerShell.";
 const PREAMBLE: &str = "You are the center of this project's build; one unit waits for you. \
 You only read and decide, the program carries the decision out.
 Decide one of:
-- rework: the executor works again with your note.
+- rework: the executor works again with your note; a rework keeps the unit's check and files, \
+to change them cut the unit, because each part carries its own check.
 - cut: split the unit into 2 or more smaller parts; the old unit is dropped. \
 The dropped unit's commits are not kept; each part starts from the tip of main after the parts before it, \
 so the what of each part states everything it builds, never a change to the dropped unit's code; \
@@ -448,6 +449,21 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
         assert!(text.contains(&want), "{text}");
         assert!(text.contains(NO_SHELL), "{text}");
         assert_eq!(programs_note(""), "");
+        Ok(())
+    }
+
+    #[test]
+    fn the_preamble_says_a_rework_keeps_the_check_and_a_cut_changes_it() -> Result<(), String> {
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 1,
+        };
+        let text = case_prompt(&[], "mine", &plan, &case, &[], "/code");
+        let want = "a rework keeps the unit's check and files, to change them cut the unit, \
+because each part carries its own check";
+        assert!(text.contains(want), "{text}");
         Ok(())
     }
 

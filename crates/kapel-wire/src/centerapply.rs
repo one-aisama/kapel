@@ -138,7 +138,9 @@ pub fn apply_rework(
             let cuts = cuts_in_a_row(events, project, unit);
             let reason = format!(
                 "unit {unit} is {state}: {failures} failures (threshold {threshold}), \
-                 {cuts} cuts in a row (limit {limit}): cut it finer, withdraw it or ask"
+                 {cuts} cuts in a row (limit {limit}): cut it finer, withdraw it or ask; \
+                 a rework keeps the unit's check and files, to change them cut the unit, \
+                 because each part carries its own check"
             );
             return Err(ApplyError::Refused(reason));
         }
@@ -635,7 +637,9 @@ mod tests {
         let before = core.events_after(0).len();
         let refused = apply_rework(&mut core, "web", "s-1", &case, "n", &[]);
         let numbers = "2 failures (threshold 2), 0 cuts in a row (limit 2)";
-        assert!(matches!(refused, Err(ApplyError::Refused(reason)) if reason.contains(numbers)));
+        assert!(matches!(&refused, Err(ApplyError::Refused(reason)) if reason.contains(numbers)));
+        let way = "to change them cut the unit, because each part carries its own check";
+        assert!(matches!(refused, Err(ApplyError::Refused(reason)) if reason.contains(way)));
         assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }
