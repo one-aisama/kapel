@@ -38410,3 +38410,15 @@ files = ["crates/kapel-wire/src/centerfacts.rs"]
 size = 60
 check = "cargo test -p kapel-wire centerfacts"
 what = """In centerfacts.rs: (a) a RunFailed fact naming the unchanged no-result commit and its reasons, using the helper from the previous unit; (b) one line per dependency of the unit (from the plan) with its status, so the center sees a done dependency; (c) the preamble lets the answer ask name a gate that cannot run for a cause outside the code. Failing tests first for each of the three. If this passes about 100 lines, cut it. Evidence: requirements decisions, Planning pass 21, points 2 and 3."""
+
+# ---------- units added by a sub-center for item P-109: Planning pass 21 (4): an old failed install must not stay in later titles
+
+[[unit]]
+id = "U-3477"
+item = "P-109"
+title = "A tool item reads only an install end after its miss"
+deps = []
+files = ["crates/kapel/src/wire_toolmiss.rs"]
+size = 15
+check = "cargo test -p kapel wire_toolmiss"
+what = """In wire_toolmiss.rs (around the install end reading), the install failed title comes only from an install end that lies after the latest miss before it; an older failed install does not stay in later item titles, also when the latest action was the owner's own install. Failing test first: a failed install, then a new miss, then an item built gives a title without the old failed-install line. Evidence: requirements decisions, Planning pass 21, point 4."""
