@@ -9,6 +9,7 @@ use kapel_project::projectseed::seed_files;
 
 use crate::localos::local_os;
 use crate::remoteclone::core_git;
+use crate::unitsexclude::keep_units_out;
 
 /// The git settings of a commit by Kapel: it needs no git config and runs no hooks.
 pub(crate) const AS_KAPEL: [&str; 8] = [
@@ -29,6 +30,7 @@ pub fn seed(folder: &Path, name: &str) -> Result<(), String> {
     if !folder.join(".git").exists() {
         core_git(folder, &["init", "-q", "-b", "main"])?;
     }
+    keep_units_out(folder)?;
     let head = core_git(folder, &["symbolic-ref", "--short", "HEAD"])?;
     let branch = String::from_utf8(head).map_err(|error| format!("branch name: {error}"))?;
     let files = seed_files(name, branch.trim(), system_name(local_os()));

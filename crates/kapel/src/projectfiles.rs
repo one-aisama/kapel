@@ -4,6 +4,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::skeletonwire::with_skeleton_gate;
+use crate::unitsexclude::keep_units_out;
 use kapel_plan::{PlanError, PlanFile, parse_plan};
 use kapel_project::localproject::{LocalProject, parse_project};
 use kapel_reqs::doc::{Heading, parse};
@@ -45,6 +46,7 @@ pub fn load_project_or(
     let folder = repo.join(&file.units_folder);
     std::fs::create_dir_all(&folder).map_err(|error| format!("units folder {}: {error}", folder.display()))?;
     let units = canonical("units folder", &folder)?;
+    keep_units_out(&repo)?;
     Ok(ProjectFiles {
         repo,
         file,
