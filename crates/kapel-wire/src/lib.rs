@@ -16,6 +16,7 @@ pub mod centercutapply;
 pub mod centerfacts;
 pub mod centergap;
 pub mod centerhandover;
+pub mod centerheld;
 pub mod centerplan;
 #[cfg(test)]
 mod centerreach_tests;
