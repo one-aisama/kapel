@@ -50,14 +50,22 @@ fn check_next(
     {
         return Err(HandoverError::UnknownPrevious(number.into()));
     }
+    match another_open(events, project, previous) {
+        Some(other) => Err(HandoverError::AnotherOpen(other)),
+        None => Ok(()),
+    }
+}
+
+/// The number of the open central session of the project that blocks a next one: not `previous`, not a placeholder.
+pub fn another_open(events: &[Recorded], project: &str, previous: Option<&str>) -> Option<String> {
+    let registry = Registry::from_events(events);
+    let mut centers = registry.by_project_role(project, Role::Center);
+    centers.retain(|e| is_center(&e.record));
     let other = centers.iter().find(|e| {
         let open = e.state.is_none_or(|s: SessionState| !s.is_terminal());
         open && Some(e.record.number.as_str()) != previous && !is_placeholder(e, project)
     });
-    match other {
-        Some(other) => Err(HandoverError::AnotherOpen(other.record.number.clone())),
-        None => Ok(()),
-    }
+    other.map(|e| e.record.number.clone())
 }
 
 /// Starts the next central session of the project; the previous one, if open, is ended in the same batch and linked.
@@ -235,6 +243,23 @@ mod tests {
         let state = |n: &str| registry.get(n).and_then(|e| e.state);
         assert_eq!(state("1"), Some(SessionState::Dropped));
         assert!(state("2").is_none_or(|s| !s.is_terminal()));
+        Ok(())
+    }
+
+    #[test]
+    fn another_open_names_the_open_other_session_only() -> R {
+        let dir = TestDir::new("handover", "another")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        record_created(&mut core, &center("1", "a"), "p")?;
+        record_created(&mut core, &center("2", "a"), "p")?;
+        let named = |core: &Core, previous| another_open(core.events_after(0), "p", previous);
+        assert_eq!(named(&core, None), Some("1".into()));
+        assert_eq!(named(&core, Some("1")), Some("2".into()));
+        record_kind(&mut core, &center("1", "a"), "session_init")?;
+        record_kind(&mut core, &center("1", "a"), "session_dropped")?;
+        assert_eq!(named(&core, None), Some("2".into()));
+        assert_eq!(named(&core, Some("2")), None);
+        assert_eq!(another_open(core.events_after(0), "q", None), None);
         Ok(())
     }
 
