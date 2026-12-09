@@ -260,6 +260,27 @@ fn unplanned(requirements: &str, items: &[kapel_plan::Item], recovered: &[String
         .collect()
 }
 
+/// A line for each test-checked parent of an item that no unit names, when a unit of the item lists requirements (R-149, R-035).
+fn unnamed(requirements: &str, plan: &PlanFile) -> Vec<String> {
+    let mut refused = Vec::new();
+    for item in &plan.items {
+        let units: Vec<&Unit> = plan.units.iter().filter(|unit| unit.item == item.id).collect();
+        if units.iter().all(|unit| unit.requirements.is_empty()) {
+            continue;
+        }
+        let parents: Vec<u32> = item
+            .parent
+            .iter()
+            .filter(|parent| !units.iter().any(|unit| unit.requirements.contains(parent)))
+            .filter_map(|parent| parent.strip_prefix("R-")?.parse().ok())
+            .collect();
+        for number in tracegate::lacking(requirements, &parents, &[], "") {
+            refused.push(format!("R-{number:03} of {} is named by no unit", item.id));
+        }
+    }
+    refused
+}
+
 /// A line for each give-out condition that refuses a unit now and would for ever (R-023, R-035).
 fn never_given_out(plan: &PlanFile, events: &[Recorded], project: &str, requirements: &str) -> Vec<String> {
     let view = kapel_wire::planview::view(plan, events, project, &known_requirements(requirements));
@@ -553,6 +574,7 @@ pub(crate) fn record_step_journaled(
             })?;
             let recovered = recovered_ids(events, project, &files.repo);
             let mut refused = unplanned(&files.requirements, &files.plan.items, &recovered);
+            refused.extend(unnamed(&files.requirements, &files.plan));
             refused.extend(never_given_out(&files.plan, events, project, &files.requirements));
             if !refused.is_empty() {
                 return Err(format!("step {} refused: {}", step.label(), refused.join("; ")));
@@ -972,6 +994,32 @@ decision = { owner = { option = 0 } }"#,
         let plan = FILES[1].1.replace("\"R-001\"", "\"R-001\", \"R-002\", \"R-004\"");
         std::fs::write(dir.0.join(FILES[1].0), plan)?;
         record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_test_checked_parent_named_by_no_unit_refuses_the_plan_step() -> Outcome {
+        let more = format!("{}\n### R-002 More\n- What: more\n- Check: test: two\n", FILES[2].1);
+        let plan = FILES[1].1.replace("\"R-001\"", "\"R-001\", \"R-002\"");
+        let listed = |lists: &str| {
+            format!(
+                "{plan}\n[[unit]]\nid = \"U-001\"\nitem = \"P-001\"\ntitle = \"add\"\nfiles = [\"a\"]\nsize = 10\nwhat = \"add\"\ncheck = \"cargo test\"{lists}"
+            )
+        };
+        let refusal = Some("step Plan refused: R-002 of P-001 is named by no unit".to_owned());
+        let cases = [
+            (listed("\nrequirements = [\"R-001\"]"), refusal),
+            (listed("\nrequirements = [\"R-001\", \"R-002\"]"), None),
+            (listed(""), None),
+        ];
+        for (index, (plan, expected)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::new(&format!("unnamed-{index}"))?;
+            walk(&mut dir, Step::Plan)?;
+            std::fs::write(dir.0.join(FILES[2].0), &more)?;
+            std::fs::write(dir.0.join(FILES[1].0), plan)?;
+            let error = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")).err();
+            assert_eq!(error, expected);
+        }
         Ok(())
     }
 
