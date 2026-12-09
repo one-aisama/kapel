@@ -38620,3 +38620,15 @@ files = ["crates/kapel/src/stepkeeper.rs"]
 size = 40
 check = "cargo test -p kapel stepkeeper"
 what = """In stepkeeper.rs tell_refused looks only at the last rebaseline_refused after the latest baseline_made and tells it only when its requirements_sha256 equals the sha of the project's current requirements file; if the sha differs nothing is told (the session changed the text and a new review follows). Keep the once-per-seq set. Test first: three refusals with one sha after a baseline and a fresh keeper (a restart): the outbox holds exactly one message with the newest review text; after the requirements file changes a fresh keeper tells nothing."""
+
+# ---------- units added by a sub-center for item P-026: SC-198: a review counts only the current round (G1-1)
+
+[[unit]]
+id = "U-3496"
+item = "P-026"
+title = "A review counts only the hand-in of the unit's current executor session"
+deps = []
+files = ["crates/kapel/src/reviewjournal.rs"]
+size = 40
+check = "cargo test -p kapel reviewjournal"
+what = """R-057, R-058. Live defect: in reviewjournal.rs accepted_hand_in takes the latest result_handed_in of the same commit from ANY round and fails on any reviewer session_start_rejected after it, so rejections and hand-ins of older rounds fail the new round (the review step runs before the new hand-in is journaled). Change accepted_hand_in: find the latest session_created event of the project with e.unit == unit and data.role == executor (a reviewer's creation names no unit; a rework from the build loop records no unit_given_out, so use session_created). Only a result_handed_in of the unit and commit recorded after that event counts as the hand-in; a reviewer session_start_rejected counts only when recorded after that hand-in. Without such a hand-in the answer is Ok(false) (wait); the existing refused-hand-in rule keeps working for a result_refused after that executor session started. Without any executor session_created of the unit keep today's behaviour. Test first, failing before: an old hand-in of c1, an old reviewer rejection, then a new executor session_created gives Ok(false); then a new hand-in of c1 gives Ok(true); then a reviewer rejection after it gives Err. Keep the existing tests green (adapt them only where they lack the executor session_created that the new rule needs and no-session keeps old behaviour)."""
