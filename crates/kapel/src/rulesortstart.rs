@@ -85,7 +85,7 @@ fn record_rules(core: &mut Core, folder: &Path) -> Result<String, String> {
     let limit = settings.get("rules_core_limit").ok_or("no setting rules_core_limit")?;
     let sorted = sort_all(&rules, usize::try_from(limit).map_err(|e| e.to_string())?);
     record_sorting(core, name, &sorted).map_err(|e| format!("{e:?}"))?;
-    for (rule, place) in &sorted {
+    for ((rule, place), old) in sorted.iter().zip(&rules) {
         let made = match place {
             Place::Check => "check",
             Place::Guard => "guard",
@@ -95,7 +95,10 @@ fn record_rules(core: &mut Core, folder: &Path) -> Result<String, String> {
         let parent = ["kapel:R-114".to_owned()];
         let mut event = plan_change_event(name, "added", &id, &parent, Role::Program);
         if let Some(data) = &mut event.data {
-            data["title"] = json!(format!("Make a {made} of the rule {rule}"));
+            data["title"] = json!(format!(
+                "Make a {made} of the rule {rule}: {}",
+                old.text.chars().take(200).collect::<String>()
+            ));
             data["wave"] = json!(files.plan.wave);
             data["view"] = json!(false);
         }
@@ -156,8 +159,24 @@ mod tests {
         assert_eq!(drafts.len(), 3);
         for (n, draft) in drafts.iter().enumerate() {
             assert_eq!(draft["parent"], json!(["kapel:R-114"]));
-            assert_eq!(draft["title"], format!("Make a check of the rule r{n}"));
+            assert_eq!(draft["title"], format!("Make a check of the rule r{n}: one line"));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_rule_text_is_cut_to_200_chars_in_the_item_title() -> Outcome {
+        let dir = Dir::new("rule-sort-long")?;
+        let rule = format!(
+            "[[rule]]\nid = \"OR-001\"\ntext = \"{}\"\nno_exceptions = false\n\
+             checkable_after_fact = true\njudgment = false\noutdated = false\nowner_view = false\n",
+            "x".repeat(300)
+        );
+        std::fs::write(dir.0.join(RULES), rule)?;
+        let Registered(_, _, drafts) = registered(&dir)?;
+        let expected = format!("Make a check of the rule OR-001: {}", "x".repeat(200));
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0]["title"], expected);
         Ok(())
     }
 
