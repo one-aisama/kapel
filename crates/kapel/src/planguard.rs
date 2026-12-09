@@ -27,7 +27,11 @@ pub fn refusal(
     match changes_plan(repo, base, commit, plan) {
         Ok(false) => None,
         Ok(true) => {
-            let reason = "only the center changes the plan";
+            let short: String = base.chars().take(8).collect();
+            let reason = format!(
+                "the branch tip changes {plan} against the unit's base {short}; restore it in a new commit \
+                 (git checkout {short} -- {plan}); the tip of the branch is what is handed in"
+            );
             let data = json!({"unit": unit, "session": session, "reason": reason});
             Some(("result_refused", data))
         }
@@ -89,8 +93,16 @@ mod tests {
         assert_eq!(ask(&untouched), None);
         std::fs::write(repo.join("plan.toml"), "wave = 2\n")?;
         let changed = commit_after(&repo, &["status"])?;
-        let data = json!({"unit": "U-1", "session": "7", "reason": "only the center changes the plan"});
-        assert_eq!(ask(&changed), Some(("result_refused", data)));
+        let Some(("result_refused", data)) = ask(&changed) else {
+            return Err("a changed plan is not refused".into());
+        };
+        assert_eq!(
+            (data["unit"].as_str(), data["session"].as_str()),
+            (Some("U-1"), Some("7"))
+        );
+        let reason = data["reason"].as_str().unwrap_or_default();
+        assert!(reason.contains("plan.toml") && reason.contains(&base[..8]), "{reason}");
+        assert!(reason.contains("restore it in a new commit"), "{reason}");
         assert!(matches!(ask("no-such-commit"), Some(("executor_gave_up", _))));
         Ok(())
     }
