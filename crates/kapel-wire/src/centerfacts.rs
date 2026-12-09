@@ -297,7 +297,7 @@ fn rebaseline_part(events: &[Recorded], case: &Case) -> String {
         "The review refused to make a new baseline of the requirements:\n{}\n\
          The review text was also told to the project's creation session, which fixes the requirements \
          and is reviewed again; answer by text only, do not edit.\n\
-         Fix the requirements (the session or center that changed them), or DECISION: answer, then \
+         The creation session fixes the requirements; DECISION: answer, then \
          {{\"text\":\"why nothing is changed\"}}.\n",
         data["review"].as_str().unwrap_or_default()
     )
@@ -586,7 +586,11 @@ because each part carries its own check";
             seq: core.events_after(0).last().ok_or("no event")?.event().seq,
         };
         let text = rebaseline_part(core.events_after(0), &case);
-        for part in ["R-9 is vague", "Fix the requirements", "DECISION: answer"] {
+        for part in [
+            "R-9 is vague",
+            "The creation session fixes the requirements",
+            "DECISION: answer",
+        ] {
             assert!(text.contains(part), "{part}: {text}");
         }
         Ok(())
@@ -607,6 +611,7 @@ because each part carries its own check";
         let told = "also told to the project's creation session, which fixes the requirements and is reviewed again";
         assert!(text.contains(told), "{text}");
         assert!(text.contains("answer by text only"), "{text}");
+        assert!(!text.contains("or center that changed them"), "{text}");
         Ok(())
     }
 
