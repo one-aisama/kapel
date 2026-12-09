@@ -904,6 +904,7 @@
 | `crates/kapel/src/systemwait.rs` | A handed-in unit waiting for a required system that no fleet device has asks the owner once (R-133, R-068). |
 | `crates/kapel/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
 | `crates/kapel/src/toolregate.rs` | After the owner's answer on a missing tool of a unit's gate, the gate runs again on the same commit (R-125). |
+| `crates/kapel/src/toolrun.rs` | Runs an install command of a tool through the run limiter in a thread, journaled as started and ended (R-125, R-010). |
 | `crates/kapel/src/touched.rs` | The paths a handed-in commit changes, and the system checks that apply to them (R-145). |
 | `crates/kapel/src/transcript.rs` | The kept conversations of hosted sessions, held in memory and, with a folder, kept in files (R-125). |
 | `crates/kapel/src/tuicore.rs` | The core as `kapel tui` reaches it: connects when it answers and starts it detached (R-125, R-010). |
