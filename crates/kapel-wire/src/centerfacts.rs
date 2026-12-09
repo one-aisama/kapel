@@ -303,6 +303,24 @@ fn rebaseline_part(events: &[Recorded], case: &Case) -> String {
     )
 }
 
+/// Each file that keeps the checkout of main unclean in a blocked merge, with its likely cause.
+fn blocked_part(events: &[Recorded], case: &Case) -> String {
+    if case.kind != CaseKind::MergeBlocked {
+        return String::new();
+    }
+    let blocked = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let files = blocked.and_then(|e| e.data.as_ref()?["files"].as_array());
+    let mut text = String::new();
+    for file in files.into_iter().flatten().filter_map(Value::as_str) {
+        let cause = match file.ends_with("requirements.md") {
+            true => "a requirements edit that waits for the re-baseline review",
+            false => "other: an edit that is not committed",
+        };
+        text += &format!("The checkout of main is not clean: file {file}, likely cause: {cause}.\n");
+    }
+    text
+}
+
 /// The owner's answer of an answered case, and how to carry an accepted breach (R-048).
 fn answered_part(events: &[Recorded], case: &Case) -> String {
     if case.kind != CaseKind::Answered {
@@ -486,6 +504,7 @@ pub fn case_prompt(
     text += &redirected_part(events, case);
     text += &dependency_part(events, project, plan, case);
     text += &refused_part(events, project, case);
+    text += &blocked_part(events, case);
     text += &counter_part(events, project);
     text += &quality_part(events, project);
     if let Some(said) = escalation(events, project, case) {
@@ -593,6 +612,36 @@ because each part carries its own check";
         ] {
             assert!(text.contains(part), "{part}: {text}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_merge_blocked_by_an_unclean_checkout_names_each_file_and_its_cause() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = TestDir::new("centerfacts", "unclean")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: true,
+        };
+        for to in [InList, Running, AtGate, InMergeQueue] {
+            record_move_in(&mut core, "web", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let data = json!({"reason": "not clean", "files": ["docs/requirements.md", "src/a.rs"]});
+        core.record(draft_in("web", "merge_blocked", Role::Program, Some("U-1"), data))?;
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let found = crate::centercase::open_cases(core.events_after(0), "web", &plan);
+        let case = found.first().ok_or("no case for the dirty block")?;
+        assert_eq!(case.kind, CaseKind::MergeBlocked);
+        let text = case_prompt(core.events_after(0), "web", &plan, case, &[], "/code");
+        let wait = "file docs/requirements.md, likely cause: a requirements edit that waits for the re-baseline review";
+        assert!(text.contains(wait), "{text}");
+        assert!(text.contains("file src/a.rs, likely cause: other:"), "{text}");
+        let other = Case {
+            kind: CaseKind::Stuck,
+            ..case.clone()
+        };
+        assert!(blocked_part(core.events_after(0), &other).is_empty());
         Ok(())
     }
 
