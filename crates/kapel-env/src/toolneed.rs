@@ -47,6 +47,16 @@ pub fn off_value(setting: &str) -> &'static str {
     if setting == "mutants" { "none" } else { "off" }
 }
 
+/// The program and arguments that install `tool` by one plain command, None when Kapel does not install it.
+pub fn install_command(tool: &str) -> Option<&'static [&'static str]> {
+    match tool {
+        "cargo-mutants" => Some(&["cargo", "install", "cargo-mutants", "--locked"]),
+        "cargo-llvm-cov" => Some(&["cargo", "install", "cargo-llvm-cov", "--locked"]),
+        "cargo-clippy" => Some(&["rustup", "component", "add", "clippy"]),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,5 +140,43 @@ mod tests {
     #[test]
     fn an_unknown_tool_has_no_setting() {
         assert_eq!(tool_setting("zip"), None);
+    }
+
+    #[test]
+    fn each_installable_tool_has_its_command() {
+        assert_eq!(
+            install_command("cargo-mutants"),
+            Some(&["cargo", "install", "cargo-mutants", "--locked"][..])
+        );
+        assert_eq!(
+            install_command("cargo-llvm-cov"),
+            Some(&["cargo", "install", "cargo-llvm-cov", "--locked"][..])
+        );
+        assert_eq!(
+            install_command("cargo-clippy"),
+            Some(&["rustup", "component", "add", "clippy"][..])
+        );
+    }
+
+    #[test]
+    fn other_names_have_no_install_command() {
+        assert_eq!(install_command("bandit"), None);
+        assert_eq!(install_command("zip"), None);
+        assert_eq!(install_command(""), None);
+    }
+
+    #[test]
+    fn no_install_command_holds_a_shell_metacharacter_or_a_space() {
+        for tool in ["cargo-mutants", "cargo-llvm-cov", "cargo-clippy"] {
+            let command = install_command(tool).unwrap_or(&[]);
+            assert!(!command.is_empty(), "{tool}");
+            for word in command {
+                assert!(!word.is_empty(), "{tool}");
+                assert!(
+                    !word.contains(|c: char| c.is_whitespace() || ";&|<>$`\\\"'*?(){}[]~#!".contains(c)),
+                    "{word}"
+                );
+            }
+        }
     }
 }
