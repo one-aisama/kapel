@@ -264,7 +264,7 @@ mod tests {
             unit: "U-2".into(),
             requirement: "R-002".into(),
         };
-        assert_eq!(check(vec![ok, bad]), [want.clone()]);
+        assert_eq!(check(vec![ok, bad]), std::slice::from_ref(&want));
         assert_eq!(want.to_string(), "U-2: requirement R-002 is not a parent of its item");
     }
 
