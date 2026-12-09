@@ -38229,3 +38229,55 @@ files = ["crates/kapel-wire/src/pick.rs"]
 size = 25
 check = "cargo test -p kapel-wire pick"
 what = """R-046. Test only, in crates/kapel-wire/src/pick.rs: a unit that is running or merged and has a view_redirected is not removed from the plan by without_held (only not-started units of the list or waiting for a slot are held). It tests existing behaviour and may pass at once; say so in the report. Keep the change to the tests module."""
+
+# ---------- units added by a sub-center for item P-020: SC-191: owner's confirmed view reaches the requirements and affected units (planning pass 20)
+
+[[unit]]
+id = "U-3461"
+item = "P-020"
+title = "A view confirmed while the core runs takes up the latest creation session"
+deps = []
+files = ["crates/kapel/src/stepkeeper.rs"]
+size = 50
+check = "cargo test -p kapel stepkeeper"
+what = """stepkeeper.rs tell_view: with no known session, take up the latest creation session as take_up does (mark it due, and set lost unless host.runs it), then push the text, so lost_mail continues it. Share the latest-creation lookup with take_up (one helper); tell_view takes the host. Failing test first: finished template, creation-1 recorded, one advance with no view; then view_impact; advance -> creation-1's outbox holds the retelling and lost is creation-1."""
+
+[[unit]]
+id = "U-3462"
+item = "P-020"
+title = "Structure mail with no known creation session waits for one"
+deps = ["U-3461"]
+files = ["crates/kapel/src/stepkeeper.rs"]
+size = 50
+check = "cargo test -p kapel stepkeeper"
+what = """stepkeeper.rs keep_structure and structure_returned: do not move announced and do not drop the text while no session is known; take up the latest creation session as the view tell does (use the helper from the previous unit; pass the host down). Failing test first: finished template, keeper advanced once, then baseline_made 2 -> the stale notice is in creation-1's outbox."""
+
+[[unit]]
+id = "U-3463"
+item = "P-020"
+title = "A busy view retelling waits instead of giving the view up"
+deps = []
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 40
+check = "cargo test -p kapel centerdesk"
+what = """centerdesk.rs retell: Launch::Busy returns without giving the request up (the view stays pending and is retried later); only other launch failures journal view_gave_up. Failing test first, like a_case_waits_while_another_central_session_is_open (centerdesk.rs) but with a view request only."""
+
+[[unit]]
+id = "U-3464"
+item = "P-020"
+title = "A rework on a Redirected case of a not-started unit lets it go on with the note"
+deps = []
+files = ["crates/kapel-wire/src/centerapply.rs"]
+size = 40
+check = "cargo test -p kapel-wire centerapply"
+what = """kapel-wire centerapply.rs apply_rework: for a Redirected case whose unit status is InList, WaitsSlot or none, record the decision with its note, no status move, no Rework signal; the hold is released (the note reaches the executor at give-out). Failing test first: Redirected case of an InList unit, rework -> center_decision recorded, status unchanged, no signal, hold released."""
+
+[[unit]]
+id = "U-3465"
+item = "P-020"
+title = "The center is told what a Redirected case asks"
+deps = ["U-3464"]
+files = ["crates/kapel-wire/src/centerfacts.rs"]
+size = 30
+check = "cargo test -p kapel-wire centerfacts"
+what = """kapel-wire centerfacts.rs: add Redirected facts to the case prompt: the owner's confirmed view touches this unit; a rework with a note lets it go on (a not-started unit starts later with the note); cut, wait or withdraw when the view changes what it builds. Failing test first."""
