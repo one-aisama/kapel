@@ -145,6 +145,20 @@ mod tests {
     }
 
     #[test]
+    fn the_selected_item_scrolls_to_its_last_answer_row() {
+        let two = |n: &str| item(vec![c(n.to_owned())]);
+        let answer = |k: &str| keys(&[(k.to_owned(), "word".to_owned())]);
+        let view = View {
+            rows: vec![two("a"), answer("1"), text("more"), answer("2"), two("b")],
+            ..View::default()
+        };
+        let (_, hits, _) = drawn(&view, 0, 4);
+        let answers: Vec<_> = hits.iter().filter(|(_, h)| matches!(h, Hit::Answer(..))).collect();
+        assert_eq!(answers.len(), 2, "{hits:?}");
+        assert!(answers.iter().all(|(_, h)| matches!(h, Hit::Answer(0, _))), "{hits:?}");
+    }
+
+    #[test]
     fn a_long_list_scrolls_to_the_selection() {
         let (buf, hits, _) = drawn(&numbered(30), 20, 6);
         let shown: Vec<_> = hits.iter().map(|(_, h)| *h).collect();

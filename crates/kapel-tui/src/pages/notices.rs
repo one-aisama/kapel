@@ -210,7 +210,8 @@ fn answer_rows(answers: &[(String, String)]) -> Vec<Row> {
     let mut rows = Vec::new();
     for (key, word) in answers {
         let indent = width_of(key) + 1;
-        let mut lines = wrap(word, TEXT_W.saturating_sub(indent)).into_iter();
+        // Keys rows and the rows under them start 2 columns in.
+        let mut lines = wrap(word, TEXT_W.saturating_sub(indent + 2)).into_iter();
         rows.push(keys(&[(key.clone(), lines.next().unwrap_or_default())]));
         rows.extend(lines.map(|line| text(format!("{}{line}", " ".repeat(indent + 2)))));
     }
@@ -284,6 +285,15 @@ mod tests {
         for w in words {
             assert!(shown.contains(&format!("{w}end")), "{shown}");
         }
+    }
+
+    #[test]
+    fn a_line_that_fills_the_wrap_width_is_not_cut() {
+        let option = format!("{}bbbbbb tail", "aaaaa ".repeat(8));
+        let mut app = long_options_item(vec![option; 3]);
+        let shown = render_text(&mut app, 80, 40);
+        assert!(shown.contains("aaaaa bbbbbb"), "{shown}");
+        assert!(shown.contains("tail"), "{shown}");
     }
 
     #[test]
