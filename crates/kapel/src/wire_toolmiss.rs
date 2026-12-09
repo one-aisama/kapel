@@ -161,7 +161,7 @@ fn failed_install_line(events: &[Recorded], project: &str, tool: &str) -> Option
     if data["ok"] != false {
         return None;
     }
-    let lines = data["output"].as_str()?.lines().map(str::trim);
+    let mut lines = data["output"].as_str()?.lines().map(str::trim);
     lines.rfind(|line| !line.is_empty()).map(str::to_owned)
 }
 
