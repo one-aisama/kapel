@@ -37552,3 +37552,35 @@ files = ["crates/kapel-wire/src/sessionexec.rs"]
 size = 60
 check = "cargo test -p kapel-wire"
 what = """In kapel-wire sessionexec.rs launch_review: for the unit under review take accepted_breaches (centerapply.rs) and the titles of the plan units whose deps contain the unit (the plan the executor holds). Append accepted_section and dependents_section (kapel-gate reviewtask.rs) to the reviewer prompt and write the rules line with rules_line_except instead of rules_line, so an accepted rule is out for those files. A unit with none of them gets the same prompt as before. Tests first: a unit with an accepted breach and a dependent unit shows both lines in the prompt and `(not at <files>)` in the rules line; a unit without them keeps the old prompt."""
+
+# ---------- units added by a sub-center for item P-094: SC-179: after a core restart held and mid-run units get going again; a safety-net unit is not blocked by the unit held for it
+
+[[unit]]
+id = "U-3398"
+item = "P-094"
+title = "centercase: a give-up caused by another open central session does not close the case"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 60
+check = "cargo test -p kapel-wire centercase"
+what = """In crates/kapel-wire/src/centercase.rs the `handled` test of cases_given_up treats every center_gave_up event with the case's cause as closing a non-reopening case. A give-up whose data.reason says another central session was still open (the text of HandoverError::AnotherOpen: `central session <number> is still open`) records only that the case could not be launched then; it must not count as handled, neither in `handled` nor in gave_up counts. Add a small helper `gave_up_for_busy(event)` that recognises it (reason starts with `central session ` and ends with ` is still open`), and skip such events in both places. Real case: a core of an older build gave up cases of running units without an open run and of an answered held unit with exactly this reason; after a restart nothing opened them again. Tests first (they fail before the change): a Stuck unit and a RunFailed unit (Running, finished run, no open run) whose only center_gave_up has the busy reason are open cases; the same with another reason stays handled; an Answered case (unit_held, then inbox_item_answered with unit_to_release) given up with the busy reason is open."""
+
+[[unit]]
+id = "U-3399"
+item = "P-094"
+title = "pick: a unit held for its safety net does not claim files against the net unit"
+deps = []
+files = ["crates/kapel-wire/src/pick.rs"]
+size = 70
+check = "cargo test -p kapel-wire pick"
+what = """In crates/kapel-wire/src/pick.rs `without_held` builds the plan that give_out_ready uses for task_list and ready_units. A waiting (InList or WaitsSlot) non-net unit that the journal holds for a hot spot (a `safety_net_held` event of the project names a spot that spots_without_net says its files touch, with no covered spot) stays in the plan and, standing earlier in plan order, claims the file of the safety-net unit that was added for that spot; the net unit then waits for a place held by the unit that waits for it, and nothing runs. Fix: when the plan has an unfinished safety-net unit (title starting with the SAFETY_NET prefix, or a unit of an item with such a title) for such a spot, drop the waiting held non-net unit from the plan `without_held` returns, so it neither starts nor claims files until the spot is covered; when the net is done the unit is in the plan again. Use covered_spots and spots_without_net from safetyheld.rs and safetynet.rs. Test first (fails before): in a journal of an existing project with hot spot hot.rs, units U-1 (files hot.rs) and later U-2 titled `Safety net: hot.rs` (files hot.rs), call give_out_ready: U-1 is refused and U-2 is then given out in the same or the next call (status Running); after U-2 is Done U-1 is given out."""
+
+[[unit]]
+id = "U-3400"
+item = "P-094"
+title = "re-baseline refused for the recovered view word raises an owner question"
+deps = []
+files = ["crates/kapel/src/wire_rebaseline.rs", "crates/kapel/src/wire_basereview.rs"]
+size = 80
+check = "cargo test -p kapel wire_rebaseline"
+what = """In crates/kapel/src/wire_rebaseline.rs record_rebaseline, a refusal from recovered_view_word (crates/kapel/src/wire_basereview.rs, text `no word of the owner on the recovered view recovered@<sha>`) leaves nothing for the owner to see, so the re-baseline is refused again and again. Make it raise a Yes/No inbox question (InboxItem::question as raise_waiting does) titled `Recovered requirements: is this how you see it?` with the target recovered@<sha> as its subject, unless an open item on that target exists; the owner's answer is then a View word on that target, which recovered_view_word accepts. To get the target without parsing text, add `pub fn recovered_target(repo: &Path) -> Option<String>` in wire_basereview.rs (the same recovered@sha as recovered_view_word computes) and use it. Tests first (fail before): a refused re-baseline of an Existing project whose recovered file has no word leaves one open inbox item on the target; a second refusal adds no second item; after the owner's yes word the check passes."""
