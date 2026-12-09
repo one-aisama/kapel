@@ -310,6 +310,11 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn counting_core() -> io::Result<PathBuf> {
+        Ok(std::env::temp_dir().join(format!("kapel-counting-core-{}.sh", std::process::id())))
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_started_core_that_exits_gives_its_log_as_failure() -> io::Result<()> {
         let dir = TestDir::new("kapel-tuicore", "begin-exits")?;
@@ -338,10 +343,10 @@ mod tests {
     #[test]
     fn a_second_begin_start_while_pending_starts_no_second_core() -> io::Result<()> {
         let dir = TestDir::new("kapel-tuicore", "begin-twice")?;
-        let script = exiting_core()?;
+        let script = counting_core()?;
         crate::testdir::write_exec(&script, "#!/bin/sh\necho x >> \"$0.count\"\nsleep 3\n")?;
         let mut core = TuiCore {
-            program: exiting_core,
+            program: counting_core,
             ..core_at(&dir)
         };
         core.begin_start().map_err(io::Error::other)?;
