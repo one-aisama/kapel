@@ -6,7 +6,8 @@ use crate::remoteclone::{RemoteRepo, core_git};
 use crate::remotefile;
 
 /// Fetches `branch` of the git repository in `device_folder` into `repo` under `refs/kapel/history/<branch>`
-/// and gives its tip commit id; a folder that is no repository, or has no such branch, is `None`.
+/// and gives its tip commit id; a folder that is no repository, is only a subfolder of one, or has no such branch,
+/// is `None`.
 pub fn fetch_history(
     remote: &RemoteRepo,
     device_folder: &str,
@@ -14,9 +15,10 @@ pub fn fetch_history(
     branch: &str,
 ) -> Result<Option<String>, String> {
     let inside = remote.git(&["-C", device_folder, "rev-parse", "--absolute-git-dir"], &[], b"")?;
+    let prefix = remote.git(&["-C", device_folder, "rev-parse", "--show-prefix"], &[], b"")?;
     let tip = format!("refs/heads/{branch}^{{commit}}");
     let found = remote.git(&["-C", device_folder, "rev-parse", "--verify", "-q", &tip], &[], b"")?;
-    if inside.code != 0 || found.code != 0 {
+    if inside.code != 0 || found.code != 0 || !prefix.stdout.trim_ascii().is_empty() {
         return Ok(None);
     }
     let bundle = format!(
