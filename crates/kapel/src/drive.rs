@@ -656,24 +656,12 @@ impl Driver {
             return Vec::new();
         };
         crate::wire_settings::refresh(core, &self.project, &mut self.settings, &mut self.settings_error);
-        // The intake is recorded first: the center desk, run by the feed, must see a rejected item.
+        // The intake is recorded and the accepted plan given first: the center desk must not see a rejected item.
         let view = kapel_wire::planview::view(&self.base, core.events_after(0), &self.project, &self.requirements);
         if let Err(e) = kapel_wire::planintake::record(core, &self.project, &view.rejects) {
             eprintln!("kapel serve: a rejected plan item is not recorded: {e:?}");
         }
-        let mut signals = self.feed.signals(core);
-        // The feed has closed the sessions of an archived project; nothing else is done for it (R-134).
-        if !gives_out(&self.project, core.events_after(0)) {
-            return Vec::new();
-        }
-        if self.refused_at == Some(last_seq(core)) {
-            signals.retain(|signal| !matches!(signal, Signal::StartSubcenter(_)));
-        }
-        if let Err(e) = kapel_wire::outlinecheck::record(core, &self.project, &view.plan) {
-            eprintln!("kapel serve: a plan outline finding is not recorded: {e:?}");
-        }
-        self.inputs.known_requirements = view.linked;
-        let mut cut = view.plan;
+        let mut cut = view.plan.clone();
         // The fix of a part of a cut fix finds its unit only after that cut: added until nothing changes.
         loop {
             let fixed = kapel_wire::fixplan::with_fixes(&cut, core.events_after(0), &self.project);
@@ -688,6 +676,18 @@ impl Driver {
             self.plan = cut;
             self.unchanged = None;
         }
+        let mut signals = self.feed.signals(core);
+        // The feed has closed the sessions of an archived project; nothing else is done for it (R-134).
+        if !gives_out(&self.project, core.events_after(0)) {
+            return Vec::new();
+        }
+        if self.refused_at == Some(last_seq(core)) {
+            signals.retain(|signal| !matches!(signal, Signal::StartSubcenter(_)));
+        }
+        if let Err(e) = kapel_wire::outlinecheck::record(core, &self.project, &view.plan) {
+            eprintln!("kapel serve: a plan outline finding is not recorded: {e:?}");
+        }
+        self.inputs.known_requirements = view.linked;
         if let Err(e) = kapel_wire::fixplan::record_fixes(core, &self.project, &self.plan) {
             eprintln!("kapel serve: a fix unit is not recorded in the plan changes: {e:?}");
         }

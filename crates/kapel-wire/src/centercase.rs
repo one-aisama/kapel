@@ -137,17 +137,10 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
             own.find(|case| !handled(case)).cloned()
         })
     });
-    let rejected = |item: &str| {
-        let notes = events.iter().map(Recorded::event);
-        let mut notes = notes.filter(|e| e.kind == "plan_item_rejected" && e.project == project);
-        notes.any(|e| {
-            let named = e.data.as_ref().and_then(|d| d.get("item"));
-            named.and_then(Value::as_str) == Some(item)
-        })
-    };
-    let empty = view.items.iter().filter(|item| {
-        item.wave == view.wave && !item.unclear && !view.units.iter().any(|u| u.item == item.id) && !rejected(&item.id)
-    });
+    let empty = view
+        .items
+        .iter()
+        .filter(|item| item.wave == view.wave && !item.unclear && !view.units.iter().any(|u| u.item == item.id));
     let uncomposed = empty.map(|item| {
         let made = last_seq(events, |e| {
             let field = |key| e.data.as_ref().and_then(|d| d.get(key)).and_then(Value::as_str);
@@ -644,22 +637,18 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
     }
 
     #[test]
-    fn a_rejected_item_is_not_uncomposed() -> R {
+    fn a_rejection_does_not_hide_an_item_the_plan_holds_again() -> R {
         let (_dir, mut core) = journal("rejected")?;
-        let plan = parse_plan("wave=1\nitem=[{id='A',title='t',wave=1},{id='B',title='t',wave=1}]")
-            .map_err(|e| format!("{e:?}"))?;
-        let found = |core: &Core, project| open_cases(core.events_after(0), project, &plan).len();
-        assert_eq!(found(&core, "kapel"), 2);
-        note(
-            &mut core,
-            "plan_item_rejected",
-            "kapel",
-            "",
-            json!({"item": "A", "reason": "no parent"}),
-        )?;
-        let left = open_cases(core.events_after(0), "kapel", &plan);
-        assert_eq!(left.iter().map(|c| c.unit.as_str()).collect::<Vec<_>>(), ["B"]);
-        assert_eq!(found(&core, "other"), 2);
+        let plan = parse_plan("wave=1\nitem=[{id='A',title='t',wave=1}]").map_err(|e| format!("{e:?}"))?;
+        let data = json!({"item": "A", "reason": "no parent"});
+        note(&mut core, "plan_item_rejected", "kapel", "", data)?;
+        let kept = open_cases(core.events_after(0), "kapel", &plan);
+        assert_eq!(
+            kept.iter().map(|c| (c.unit.as_str(), c.kind)).collect::<Vec<_>>(),
+            [("A", CaseKind::Uncomposed)]
+        );
+        let gone = parse_plan("wave=1\n").map_err(|e| format!("{e:?}"))?;
+        assert!(open_cases(core.events_after(0), "kapel", &gone).is_empty());
         Ok(())
     }
 
