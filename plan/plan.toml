@@ -37226,3 +37226,15 @@ files = ["crates/kapel/src/centerdesk.rs", "crates/kapel/src/centerlaunch.rs"]
 size = 70
 check = "cargo test -p kapel center"
 what = """Tests first: the case text of the desk (CenterDesk::case_text) and the prompt of launch_center, for a case whose plan item is titled 'Make a check of the rule OR-001' in a repository whose .kapel/old-rules.toml holds that rule, contain the rule's text; fail before. Then both call old_rule_note(repo folder, &prompt) and append it to the prompt."""
+
+# ---------- units added by a sub-center for item P-071: Third live check F4: a failed local probe is told as failed to run (decision 4)
+
+[[unit]]
+id = "U-3369"
+item = "P-071"
+title = "Local device item says failed to run, not not found"
+deps = []
+files = ["crates/kapel/src/localready.rs"]
+size = 40
+check = "cargo test -p kapel localready"
+what = """Test first in localready.rs: the inbox item recorded for a rejected local device names the commands with the words 'failed to run: claude' and has no 'not found' (fails before). Change the title in record() to 'Failed to run: <commands>. Start Kapel again after they work or are put on the PATH' wording that starts with 'failed to run: <command>' semantics; update the existing tests that compare the old title text."""
