@@ -128,6 +128,7 @@ pub fn run(app: &mut App) {
         ("/project", "shell.arg_structure") => current_card(app, 2),
         ("/project", "shell.arg_jobs") => current_card(app, 3),
         ("/notifications", _) => app.go(Page::Notices),
+        ("/quit", _) => app.quit = true,
         _ => {
             if let Some(item) = home::MENU.iter().position(|(_, command, _)| *command == name) {
                 home::open_item(app, item);
@@ -317,7 +318,6 @@ mod tests {
             (Page::Systems, 0),
             (Page::Notices, 0),
             (Page::Settings, 0),
-            (Page::Quit, 0),
         ];
         let menu = entered("/", 0);
         assert!(menu.home && menu.stack.is_empty() && menu.input.is_empty());
@@ -326,6 +326,20 @@ mod tests {
             assert!(app.input.is_empty());
             assert_eq!(top(&app), Some(page));
         }
+    }
+
+    #[test]
+    fn the_typed_quit_command_closes_on_one_enter() {
+        let app = entered("/quit", 0);
+        assert!(app.quit);
+    }
+
+    #[test]
+    fn the_menu_entry_quit_still_opens_the_quit_page() {
+        let mut app = App::new(Box::new(Sample::default()));
+        home::open_item(&mut app, home::MENU.len() - 1);
+        assert!(!app.quit);
+        assert_eq!(top(&app), Some((Page::Quit, 0)));
     }
 
     #[test]
