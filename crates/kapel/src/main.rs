@@ -498,6 +498,7 @@ fn main() {
                     journal,
                     socket,
                     busy: false,
+                    pending: None,
                 }) as Box<dyn CoreAccess>
             });
             kapel_tui::cli::main_with(&list, Box::new(Offline), access).map_or_else(

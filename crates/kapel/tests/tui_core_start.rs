@@ -48,6 +48,7 @@ fn a_started_core_is_reached_by_connect() -> Result<(), Box<dyn std::error::Erro
         journal: dir.join("j/j.jsonl"),
         socket: guard.1.clone(),
         busy: false,
+        pending: None,
     };
     assert!(core.connect().is_none());
     // A folder where the journal belongs keeps the core from starting.
@@ -62,5 +63,41 @@ fn a_started_core_is_reached_by_connect() -> Result<(), Box<dyn std::error::Erro
     core.start()?;
     assert!(guard.stop()?);
     assert!(core.connect().is_none());
+    Ok(())
+}
+
+/// A core script that opens its socket after 7 s, in the folder of the test.
+fn slow_core() -> std::io::Result<PathBuf> {
+    Ok(std::env::temp_dir().join(format!("kts-{}/core.sh", std::process::id())))
+}
+
+#[test]
+fn a_core_that_is_slow_to_open_is_waited_for_without_blocking() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join(format!("kts-{}", std::process::id()));
+    let guard = Guard(dir.clone(), dir.join("r/s"));
+    std::fs::create_dir_all(&dir)?;
+    let script = slow_core()?;
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\nsleep 7\nexec {} \"$@\"\n", env!("CARGO_BIN_EXE_kapel")),
+    )?;
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    let mut core = TuiCore {
+        program: slow_core,
+        journal: dir.join("j/j.jsonl"),
+        socket: guard.1.clone(),
+        busy: false,
+        pending: None,
+    };
+    let began = Instant::now();
+    core.begin_start()?;
+    assert!(began.elapsed() < Duration::from_secs(5) && core.starting_secs().is_some());
+    assert!(core.connect().is_none() && core.start_failed().is_none());
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while core.connect().is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(began.elapsed() >= Duration::from_secs(7) && core.starting_secs().is_none());
+    assert!(guard.stop()?);
     Ok(())
 }
