@@ -121,9 +121,21 @@ fn upload_address(path: &Path) -> Result<String, CloneError> {
     Ok(format!("ext::git upload-pack {escaped}"))
 }
 
+/// Tells whether `name` is a safe unit id: ASCII letters, digits, `-`, `_` and `.`, not starting with `-` or `.`,
+/// with no `..`, and not ending with `.` or `.lock` (git refuses such branch names).
+pub fn is_unit_name(name: &str) -> bool {
+    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    let start = name.starts_with(['-', '.']);
+    !name.is_empty()
+        && !start
+        && name.chars().all(allowed)
+        && !name.contains("..")
+        && !name.ends_with(['.'])
+        && !name.ends_with(".lock")
+}
+
 fn check_names(unit: &str, base: &str) -> Result<(), CloneError> {
-    let allowed = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    if unit.is_empty() || unit.starts_with('-') || !unit.chars().all(allowed) {
+    if !is_unit_name(unit) {
         return Err(CloneError::BadUnit(unit.to_string()));
     }
     if base.is_empty() || base.starts_with('-') {
@@ -413,6 +425,18 @@ mod tests {
     }
 
     #[test]
+    fn a_unit_id_with_dots_gets_its_branch() -> Outcome {
+        let repo = repository("clone-dots")?;
+        fs::write(repo.join("lib.rs"), "start\n")?;
+        let base = commit(&repo)?;
+        let work = TestDir::new("unitclone", "dots")?;
+        let folder = work.join("fix");
+        create_unit_folder(&repo, &folder, "fix-0.5.0-1", &base)?;
+        assert_eq!(read(&folder, &["symbolic-ref", "--short", "HEAD"])?, "unit/fix-0.5.0-1");
+        Ok(())
+    }
+
+    #[test]
     fn existing_folder_and_bad_names_are_refused_before_git() -> Outcome {
         let work = TestDir::new("unitclone", "refused")?;
         // No repository there: any git run would end in a git error instead.
@@ -420,7 +444,7 @@ mod tests {
         let existing = create_unit_folder(&repo, &work, "U-1", "HEAD");
         assert!(matches!(existing, Err(CloneError::FolderExists)));
         let folder = work.join("U-1");
-        for unit in ["", "-U", "a/b", "a b", "a.b", "é"] {
+        for unit in ["", "-U", "a/b", "a b", "a..b", ".x", "x.lock", "x.", "-x", "é"] {
             let refused = create_unit_folder(&repo, &folder, unit, "HEAD");
             assert!(matches!(refused, Err(CloneError::BadUnit(_))), "{unit:?}");
         }

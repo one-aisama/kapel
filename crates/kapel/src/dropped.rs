@@ -56,7 +56,7 @@ fn delete_branches(core: &mut Core, repo: &Path, project: &str) {
 
 /// Whether the unit id may be part of a ref name given to git.
 fn plain(unit: &str) -> bool {
-    !unit.is_empty() && unit.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    kapel_wire::unitclone::is_unit_name(unit)
 }
 
 /// Deletes `refs/heads/unit/<unit>`; tells whether it existed.
@@ -126,6 +126,14 @@ mod tests {
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         core.record(program_event(project, "branch_closed", Some(unit)))?;
         Ok((dir, core))
+    }
+
+    #[test]
+    fn plain_agrees_with_the_shared_unit_name_check() {
+        for unit in ["U-1", "fix-0.5.0-1", "", "-x", "a..b", ".x", "x.lock", "x.", "a/b"] {
+            assert_eq!(plain(unit), kapel_wire::unitclone::is_unit_name(unit), "{unit:?}");
+        }
+        assert!(plain("fix-0.5.0-1") && !plain("a..b"));
     }
 
     fn has_branch(repo: &Path) -> R<bool> {
