@@ -57,6 +57,8 @@ pub enum CaseKind {
     DependencyDropped,
     /// A unit in the list that the give-out check refuses for a condition that waiting cannot change (R-035).
     GiveOutRefused,
+    /// A re-baseline review that refused the changed requirements: the case's unit field holds `rebaseline:<sha256>` (R-028).
+    RebaselineRefused,
 }
 
 impl CaseKind {
@@ -79,6 +81,7 @@ impl CaseKind {
             Self::DeclinedVersion => "declined_version",
             Self::DependencyDropped => "dependency_dropped",
             Self::GiveOutRefused => "give_out_refused",
+            Self::RebaselineRefused => "rebaseline_refused",
         }
     }
 }
@@ -265,6 +268,16 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
             seq: e.seq,
         })
     });
+    let refusals = events.iter().map(Recorded::event);
+    let refusals = refusals.filter(|e| e.kind == "rebaseline_refused" && e.project == project);
+    let rebaselines = refusals.filter_map(|e| {
+        let sha = e.data.as_ref()?.get("requirements_sha256")?.as_str()?;
+        Some(Case {
+            unit: format!("rebaseline:{sha}"),
+            kind: CaseKind::RebaselineRefused,
+            seq: e.seq,
+        })
+    });
     cases
         .chain(
             uncomposed
@@ -272,6 +285,7 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
                 .chain(counted)
                 .chain(held)
                 .chain(declined)
+                .chain(rebaselines)
                 .filter(|case| !handled(case)),
         )
         .collect()
@@ -1023,6 +1037,27 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
             core.record(event)?;
             assert_eq!(cases(&core, "kapel")?, left);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_rebaseline_review_is_a_case_until_the_center_decides() -> R {
+        let (_dir, mut core) = journal("rebaseline")?;
+        let data = json!({"requirements_sha256": "abc123", "review": "R-028 is vague"});
+        let seq = note(&mut core, "rebaseline_refused", "kapel", "", data)?;
+        let open = format!("rebaseline:abc123 rebaseline_refused {seq}");
+        assert_eq!(cases(&core, "kapel")?, [open]);
+        assert!(cases(&core, "other")?.is_empty());
+        let mut event = draft_in(
+            "kapel",
+            "center_decision",
+            Role::Program,
+            Some("rebaseline:abc123"),
+            json!({}),
+        );
+        event.cause = Some(seq);
+        core.record(event)?;
+        assert!(cases(&core, "kapel")?.is_empty());
         Ok(())
     }
 
