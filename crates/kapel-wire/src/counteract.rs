@@ -184,6 +184,12 @@ mod tests {
         assert!(open_cases(core.events_after(0), "p", &plan).is_empty());
         assert_eq!(exhausted_cases(core.events_after(0), "p", &plan).len(), 1);
         assert_eq!(record_exhausted_items(&mut core, "p", &plan)?, 1);
+        // The owner's answer releases the unit: the center gets an answered case.
+        let seq = exhausted_cases(core.events_after(0), "p", &plan)[0].seq;
+        let data = json!({"item_id": format!("held-p-{seq}-given-up"), "unit_to_release": "U-1"});
+        core.record(draft_in("p", "inbox_item_answered", Role::Program, None, data))?;
+        let cases = open_cases(core.events_after(0), "p", &plan);
+        assert_eq!(cases.iter().map(|c| c.kind).collect::<Vec<_>>(), [CaseKind::Answered]);
         Ok(())
     }
 }

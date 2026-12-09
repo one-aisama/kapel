@@ -33,6 +33,9 @@ pub fn record_exhausted_items(core: &mut Core, project: &str, plan: &PlanFile) -
         .iter()
         .map(|o| o.to_string())
         .collect();
+        if case.kind == CaseKind::Stuck {
+            item.waits_unit = Some(case.unit.clone());
+        }
         record_item(core, &item)?;
         recorded += 1;
     }
