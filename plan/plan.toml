@@ -38544,3 +38544,45 @@ files = ["crates/kapel/src/centerdesk.rs"]
 size = 30
 check = "cargo test -p kapel -- centerdesk"
 what = """Speed only, behaviour unchanged. `advance` of the center desk in centerdesk.rs starts with `let events = core.events_after(0).to_vec();`, a copy of the whole journal on every serve turn, although in a quiet turn it only reads (`center_turn`, `limited_session`, `open_cases`, the pending wave and report folds). Use the borrowed slice `core.events_after(0)` for those reads and copy it (`to_vec()`) only right before a call that also takes the core mutably: `self.call(...)` and `self.retell(...)` in the last part, and in the branch of an open session whose connection is limited, before `record_end` (it must see the journal as it was before that record, as now). The copy that exists today for those calls keeps the same content. Existing tests stay green unchanged. This file is also changed by another sub-center (parent texts); the change is the smallest possible: only the lines of `advance`."""
+
+# ---------- units added by a sub-center for item P-020: SC-L7 view path: the owner sees the new text of a View-word question, an answered question is not asked again, a refused re-baseline reaches the creation session
+
+[[unit]]
+id = "U-3489"
+item = "P-020"
+title = "A View-word question shows the requirement's new text"
+deps = []
+files = ["crates/kapel/src/wire_rebaseline.rs"]
+size = 60
+check = "cargo test -p kapel wire_rebaseline"
+what = """In raise_waiting (wire_rebaseline.rs) the question title keeps its first line (requirement id, name, 'is this how you see it?') and adds the requirement's What and Check in full on the following lines (the pages wrap lines after the first). Test first: a waiting View record raises a question whose title holds the What and Check text; a test in kapel-tui or kapel-pages is not needed when the notifications page already wraps long titles (it does), but the unit adds one page test only if it fails before the fix."""
+
+[[unit]]
+id = "U-3490"
+item = "P-020"
+title = "An answered View-word question is not raised again for the same text"
+deps = ["U-3489"]
+files = ["crates/kapel/src/wire_rebaseline.rs"]
+size = 50
+check = "cargo test -p kapel wire_rebaseline"
+what = """In raise_waiting (wire_rebaseline.rs) the check 'already raised' counts any earlier inbox item of the project on the same target (requirement id and text hash), open or answered, so an answered question is not raised again while the text is unchanged; a changed text has a new target and asks again. Test first: answer the question, run raise_waiting again with the same text: no new item; with a changed text: a new item."""
+
+[[unit]]
+id = "U-3491"
+item = "P-020"
+title = "A refused re-baseline review is told to the creation session"
+deps = []
+files = ["crates/kapel/src/stepkeeper.rs"]
+size = 80
+check = "cargo test -p kapel stepkeeper"
+what = """In stepkeeper.rs, as base_review_failed is told: for each rebaseline_refused event of the project not yet told (a set of event seqs in the keeper), take up the latest creation session with take_latest as tell_view does and push to every session outbox the review text plus 'fix these requirements; the program reviews them again'; once per refusal; with no session known it waits for a later turn. Test first: a journaled refusal puts the message in the outbox once, a second pass adds nothing, a second refusal tells again."""
+
+[[unit]]
+id = "U-3492"
+item = "P-020"
+title = "The center's answer on a refused re-baseline names that the session was told"
+deps = ["U-3491"]
+files = ["crates/kapel-wire/src/centerfacts.rs"]
+size = 30
+check = "cargo test -p kapel-wire centerfacts"
+what = """In centerfacts.rs rebaseline_part the text says the review text was also told to the project's creation session, which fixes the requirements and is reviewed again; the center answers by text only (DECISION: answer), it does not edit. Test first: the rebaseline facts contain that sentence."""
