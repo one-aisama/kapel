@@ -58,6 +58,33 @@ pub fn run_install(
     })
 }
 
+/// Ends as failed every install of `project` the core lost: its `tool_install_started` has no later end.
+/// Run once at the start, when no install thread of this core can be running.
+pub(crate) fn end_lost_installs(core: &mut Core, project: &str) {
+    let mut seen: Vec<String> = Vec::new();
+    let mut lost: Vec<String> = Vec::new();
+    for event in core.events_after(0).iter().rev().map(|r| r.event()) {
+        let kind = event.kind.as_str();
+        if event.project != project || !matches!(kind, "tool_install_started" | "tool_install_ended") {
+            continue;
+        }
+        let Some(tool) = event.data.as_ref().and_then(|d| d["tool"].as_str()) else {
+            continue;
+        };
+        if !seen.iter().any(|t| t == tool) {
+            seen.push(tool.to_owned());
+            if kind == "tool_install_started" {
+                lost.push(tool.to_owned());
+            }
+        }
+    }
+    for tool in lost {
+        let mut ended = program_event(project, "tool_install_ended", None);
+        ended.data = Some(json!({"tool": tool, "ok": false, "output": "the core stopped during the install"}));
+        drop(core.record(ended));
+    }
+}
+
 /// Runs the words as one program in its own process group; whether it exited with 0 in time, and its output.
 fn run(words: &[String], env: &BTreeMap<String, String>) -> (bool, String) {
     let Some((program, args)) = words.split_first() else {
@@ -120,6 +147,7 @@ fn run(words: &[String], env: &BTreeMap<String, String>) -> (bool, String) {
 mod tests {
     use super::*;
     use crate::testdir::TestDir;
+    use kapel_journal::KAPEL_WIDE;
     use std::path::Path;
 
     type Res = Result<(), Box<dyn std::error::Error>>;
@@ -139,6 +167,37 @@ mod tests {
         let mut core = Core::open(path)?;
         let handle = run_install(&mut core, "p", tool, command, limiter);
         handle.join().map_err(|_| "thread")?(&mut core);
+        Ok(())
+    }
+
+    fn event(core: &mut Core, project: &str, kind: &str, tool: &str, unit: Option<&str>) -> Res {
+        let mut e = program_event(project, kind, unit);
+        e.data = Some(json!({"tool": tool, "item_id": format!("tool/p/{tool}")}));
+        core.record(e)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_lost_install_is_ended_as_failed_once() -> Res {
+        let dir = TestDir::new("kapel-toolrun", "lost")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        event(&mut core, "p", "gate_tool_missing", "zip", Some("U-1"))?;
+        event(&mut core, KAPEL_WIDE, "inbox_item_answered", "zip", None)?;
+        event(&mut core, "p", "tool_install_started", "zip", None)?;
+        event(&mut core, "p", "tool_install_started", "tar", None)?;
+        event(&mut core, "p", "tool_install_ended", "tar", None)?;
+        event(&mut core, "q", "tool_install_started", "zip", None)?;
+        assert!(!crate::toolregate::answered(core.events_after(0), "p", "U-1"));
+        end_lost_installs(&mut core, "p");
+        end_lost_installs(&mut core, "p");
+        let all: Vec<_> = core.events_after(0).iter().map(|r| r.event()).collect();
+        let ends: Vec<_> = all.iter().filter(|e| e.kind == "tool_install_ended").collect();
+        assert_eq!(ends.len(), 2, "tar's own end and one new");
+        let data = ends[1].data.clone().unwrap_or_default();
+        assert_eq!(data["tool"], "zip");
+        assert_eq!(data["ok"], false);
+        assert_eq!(data["output"], "the core stopped during the install");
+        assert!(crate::toolregate::answered(core.events_after(0), "p", "U-1"));
         Ok(())
     }
 

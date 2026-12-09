@@ -425,6 +425,7 @@ impl Feed for LocalFeed {
             signals.extend(self.resume.signals(core, name, &parts.plan));
             self.resume.reopen(&parts.units, &mut self.reviews);
             if self.resume.recovered {
+                crate::toolrun::end_lost_installs(core, name);
                 crate::toolregate::queue_answered(core, name, &parts.plan, &parts.units, &mut self.reviews);
                 // Recorded before the recovery, the session would be dropped by it.
                 if let Some(creation) = self.creation.take() {
