@@ -11,6 +11,7 @@ use crate::outlinecheck;
 use crate::safetynet::SAFETY_NET;
 use crate::settingslog::settings_from_events;
 use crate::subcentercase::escalation;
+use crate::viewchange::view_record;
 use kapel_env::class::Class;
 use kapel_env::declared::{Domain, Value as Declared};
 use kapel_gate::fork::SmallEditLimits;
@@ -226,6 +227,36 @@ fn declined_part(events: &[Recorded], case: &Case) -> String {
     )
 }
 
+/// The retelling of a changed view, its requirements and the merged units it affects (R-046).
+fn view_finished_part(events: &[Recorded], project: &str, plan: &PlanFile, case: &Case) -> String {
+    if case.kind != CaseKind::ViewFinished {
+        return String::new();
+    }
+    let impact = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let data = impact.and_then(|e| e.data.as_ref()).unwrap_or(&Value::Null);
+    let id = data["id"].as_str().unwrap_or_default();
+    let retelling = view_record(events, project, id).map(|r| r.retelling().to_string());
+    let numbers = data["requirements"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64);
+    let numbers: Vec<String> = numbers.map(|n| format!("R-{n:03}")).collect();
+    let mut text = format!("The owner changed a view: {}\n", retelling.unwrap_or_default());
+    text += &format!("Requirements of the impact: {}\n", numbers.join(", "));
+    text += "Merged units the view affects:\n";
+    for unit in data["finished_code"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        let title = plan.units.iter().find(|u| u.id == unit).map(|u| u.title.as_str());
+        text += &format!("{unit}: {}\n", title.unwrap_or_default());
+    }
+    text + "Decide what of this code is to change: DECISION: compose the units, or DECISION: answer with {\"text\":\"why nothing is changed\"}.\n"
+}
+
 /// The review text of a refused re-baseline and what to decide (R-028).
 fn rebaseline_part(events: &[Recorded], case: &Case) -> String {
     if case.kind != CaseKind::RebaselineRefused {
@@ -414,6 +445,7 @@ pub fn case_prompt(
     text += &declined_part(events, case);
     text += &answered_part(events, case);
     text += &rebaseline_part(events, case);
+    text += &view_finished_part(events, project, plan, case);
     text += &dependency_part(events, project, plan, case);
     text += &refused_part(events, project, case);
     text += &counter_part(events, project);
@@ -434,6 +466,7 @@ mod tests {
     use crate::projectlife::switch_project_system;
     use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
+    use crate::viewchange::record_retelling;
     use kapel_core::core::Core;
     use kapel_env::change::Actor;
     use kapel_env::class::{Element, ElementKind};
@@ -529,6 +562,37 @@ because each part carries its own check";
         assert!(text.contains("DECISION: compose"), "{text}");
         assert!(text.contains("DECISION: answer"), "{text}");
         assert!(!text.contains("accepts only"), "{text}");
+    }
+
+    #[test]
+    fn a_view_finished_case_tells_the_retelling_the_requirements_and_the_merged_units()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "view_finished")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        core.record(draft_in(
+            "web",
+            "view_change_requested",
+            Role::Owner,
+            None,
+            json!({"id": "view-1", "text": "t"}),
+        ))?;
+        record_retelling(&mut core, "web", "view-1", "a calmer start", &[46]).map_err(|e| format!("{e:?}"))?;
+        let data = json!({"id": "view-1", "requirements": [46], "finished_code": ["U-1"]});
+        let seq = core
+            .record(draft_in("web", "view_impact", Role::Program, None, data))?
+            .event()
+            .seq;
+        let case = Case {
+            unit: "view:view-1".to_string(),
+            kind: CaseKind::ViewFinished,
+            seq,
+        };
+        let text = case_prompt(core.events_after(0), "web", &plan, &case, &[], "/code");
+        for part in ["a calmer start", "R-046", "U-1: the title"] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        Ok(())
     }
 
     #[test]
