@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::draw::hit::Hit;
 use crate::draw::widgets::{fill, put, put_spans, width};
 use crate::pages::Page;
-use crate::text::t;
+use crate::text::{fill as fill_text, t};
 use crate::theme;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -49,12 +49,12 @@ pub fn draw(buf: &mut Buffer, l: &Lay, app: &mut App) {
     put(buf, end + 2, r.y + 2, env!("CARGO_PKG_VERSION"), theme::dim(), 10);
     let count = app.source.notices().len();
     if app.waiting.is_some() {
-        let key = if app.core_busy {
-            "shell.core_busy"
-        } else {
-            "shell.no_core"
+        let line = match app.waiting.as_ref().and_then(|access| access.starting_secs()) {
+            Some(secs) => fill_text("shell.core_starting", &[("secs", &secs.to_string())]),
+            None if app.core_busy => t("shell.core_busy"),
+            None => t("shell.no_core"),
         };
-        put(buf, tx, r.y + 4, &t(key), theme::accent(), room);
+        put(buf, tx, r.y + 4, &line, theme::accent(), room);
         // The footer already shows the toast; the box shows it only when a confirm text took the footer.
         if let (Some(error), Some(_)) = (&app.toast, &app.confirm) {
             put(buf, tx, r.y + 5, error, theme::bright(), room);

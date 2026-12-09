@@ -15,6 +15,18 @@ pub trait CoreAccess {
     fn connect(&mut self) -> Option<Box<dyn Source>>;
     /// Starts the core; the error says why it did not start.
     fn start(&mut self) -> Result<(), String>;
+    /// Starts the core and notes the moment; by default the same as `start`.
+    fn begin_start(&mut self) -> Result<(), String> {
+        self.start()
+    }
+    /// The seconds since the start began while the started core has not answered yet.
+    fn starting_secs(&self) -> Option<u64> {
+        None
+    }
+    /// Asked while a start is awaited: why the started core exited or gave up.
+    fn start_failed(&mut self) -> Option<String> {
+        None
+    }
     /// Asked after a failed connect: true when a core accepted the connection but did not answer.
     fn busy(&mut self) -> bool {
         false
@@ -39,6 +51,11 @@ impl App {
                 self.core_busy = false;
             } else {
                 self.core_busy = access.busy();
+                if access.starting_secs().is_some()
+                    && let Some(error) = access.start_failed()
+                {
+                    self.say(fill("shell.core_start_failed", &[("error", &error)]));
+                }
             }
         } else if let Some(access) = self.linked.as_mut() {
             self.tried = Some(now);
@@ -67,7 +84,7 @@ impl App {
         let Some(access) = self.waiting.as_mut() else {
             return;
         };
-        match access.start() {
+        match access.begin_start() {
             Ok(()) => {
                 self.tried = None;
                 self.retry(Instant::now());
@@ -117,6 +134,50 @@ mod tests {
         fn alive(&mut self) -> bool {
             self.up.get()
         }
+    }
+
+    /// An access whose start is under way for 7 seconds and which may have failed.
+    struct Starting(Option<&'static str>);
+
+    impl CoreAccess for Starting {
+        fn connect(&mut self) -> Option<Box<dyn Source>> {
+            None
+        }
+
+        fn start(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn starting_secs(&self) -> Option<u64> {
+            Some(7)
+        }
+
+        fn start_failed(&mut self) -> Option<String> {
+            self.0.map(str::to_owned)
+        }
+    }
+
+    fn starting(failure: Option<&'static str>) -> App {
+        let mut app = App::new(Box::new(Offline));
+        app.waiting = Some(Box::new(Starting(failure)));
+        app
+    }
+
+    #[test]
+    fn the_home_shows_a_starting_core_with_the_seconds() {
+        let text = render_text(&mut starting(None), 160, 48);
+        assert!(text.contains(&fill("shell.core_starting", &[("secs", "7")])), "{text}");
+        assert!(!text.contains(&t("shell.no_core")));
+    }
+
+    #[test]
+    fn a_failed_start_is_said_and_a_pending_one_is_silent() {
+        let mut app = starting(Some("boom"));
+        app.retry(Instant::now());
+        assert!(render_text(&mut app, 160, 48).contains(&fill("shell.core_start_failed", &[("error", "boom")])));
+        let mut app = starting(None);
+        app.retry(Instant::now());
+        assert!(!render_text(&mut app, 160, 48).contains(&t("shell.core_start_failed").replace("{error}", "")));
     }
 
     fn waiting() -> (App, Rc<Core>) {
