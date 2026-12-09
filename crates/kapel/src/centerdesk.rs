@@ -153,11 +153,11 @@ impl CenterDesk {
                 Err(e) => eprintln!("kapel: cannot tell the owner of the held cases of {project}: {e:?}"),
             }
         }
-        let events = core.events_after(0).to_vec();
+        let events = core.events_after(0);
         let now_secs = now.as_secs();
-        let turn = center_turn(&events, &project, now_secs);
+        let turn = center_turn(events, &project, now_secs);
         if let Some(ViewCall { number, .. }) = &self.view {
-            if limited_session(core, &events, number, now_secs).is_some() {
+            if limited_session(core, events, number, now_secs).is_some() {
                 self.parts.host.close(number);
                 record_end(core, &project, number, LIMIT);
                 self.view = None;
@@ -165,7 +165,7 @@ impl CenterDesk {
             return;
         }
         if let Some((number, ..)) = &self.open {
-            let Some(old) = limited_session(core, &events, number, now_secs) else {
+            let Some(old) = limited_session(core, events, number, now_secs) else {
                 return;
             };
             let next = match turn {
@@ -173,6 +173,7 @@ impl CenterDesk {
                 CenterTurn::Wait { .. } => None,
                 CenterTurn::NoConnection | CenterTurn::Keep(_) => return,
             };
+            let events = events.to_vec();
             if let Some((number, subject, _)) = self.open.take() {
                 self.parts.host.close(&number);
                 record_end(core, &project, &number, LIMIT);
@@ -189,15 +190,15 @@ impl CenterDesk {
         };
         let at = (events.last().map_or(0, |r| r.event().seq), self.parts.plan.units.len());
         if self.folded.as_ref().is_none_or(|(kept, _)| *kept != at) {
-            let cases = open_cases(&events, &project, &self.parts.plan);
+            let cases = open_cases(events, &project, &self.parts.plan);
             // A wave is reviewed only when no unit case is open, whoever owns it (R-043).
             let review = cases
                 .is_empty()
-                .then(|| wavereview::pending(&events, &project))
+                .then(|| wavereview::pending(events, &project))
                 .flatten();
             let report = cases
                 .is_empty()
-                .then(|| reportcase::pending(&events, &project))
+                .then(|| reportcase::pending(events, &project))
                 .flatten();
             self.folded = Some((at, Folded { cases, review, report }));
             #[cfg(test)]
@@ -220,8 +221,10 @@ impl CenterDesk {
             .or(review.map(Subject::Wave))
             .or(report.map(Subject::Report))
         {
+            let events = events.to_vec();
             self.call(core, &events, subject, next);
-        } else if let Some(request) = viewdesk::oldest(&events, &project) {
+        } else if let Some(request) = viewdesk::oldest(events, &project) {
+            let events = events.to_vec();
             self.retell(core, &events, request, next);
         }
     }
