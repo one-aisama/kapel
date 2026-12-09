@@ -171,7 +171,8 @@ impl StepKeeper {
 
     /// After a core restart marks the latest creation session of an unfinished project due.
     fn take_up(&mut self, events: &[Recorded], project: &str) {
-        if progress(project, events).next().is_none() {
+        let finished = progress(project, events).next().is_none();
+        if finished && crate::viewpending::pending(events, project).is_none() {
             return;
         }
         let created = events.iter().rev().map(|r| r.event());
@@ -1388,6 +1389,75 @@ mod tests {
                 .values()
                 .all(|s| s.outbox[0].contains("docs/requirements.md"))
         );
+        Ok(())
+    }
+
+    /// Records the creation session `number` of the project, with its template finished when `finish` is set.
+    fn add_session(
+        core: &mut Core,
+        project: &str,
+        number: &str,
+        finish: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let who = Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        };
+        let base = kapel_project::steplog::step_event(project, Step::BaseVersion, who);
+        for step in Step::all()
+            .into_iter()
+            .skip_while(|step| *step != Step::Stack)
+            .filter(|_| finish)
+        {
+            let who = base.who.clone();
+            core.record(kapel_project::steplog::step_event(project, step, who))?;
+        }
+        let data = Some(serde_json::json!({"number": number}));
+        core.record(Event {
+            kind: "session_created".into(),
+            data,
+            ..base
+        })?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_finished_template_with_a_pending_view_takes_up_the_latest_creation_session()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core) = crate::viewtell::tests::told_view("keeper-takeup", true, false)?;
+        add_session(&mut core, "p", "creation-1", true)?;
+        add_session(&mut core, "p", "creation-2", false)?;
+        let mut keeper = StepKeeper::new(dir.join("none"), "claude".into(), Limiter::default());
+        keeper.advance(&mut core, "p", &Host::new()?)?;
+        assert_eq!(keeper.lost.as_deref(), Some("creation-2"));
+        let outbox = &keeper.sessions["creation-2"].outbox;
+        assert!(outbox.iter().any(|text| text.contains("Blue it is")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_finished_template_without_a_pending_view_takes_up_nothing() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core) = crate::viewtell::tests::told_view("keeper-takeup-none", false, false)?;
+        add_session(&mut core, "p", "creation-1", true)?;
+        let mut keeper = StepKeeper::new(dir.join("none"), "claude".into(), Limiter::default());
+        keeper.take_up(core.events_after(0), "p");
+        assert!(keeper.lost.is_none() && keeper.sessions.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn an_unfinished_project_takes_up_its_latest_creation_session() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir::new("keeper-takeup-open")?;
+        let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
+        let mut seeded = kapel_journal::read_all(&dir.0.join("journal.jsonl"))?.events;
+        core.record(seeded.remove(0).event().clone())?;
+        add_session(&mut core, "demo", "creation-1", false)?;
+        let mut keeper = StepKeeper::new(dir.0.clone(), "claude".into(), Limiter::default());
+        keeper.take_up(core.events_after(0), "demo");
+        assert_eq!(keeper.lost.as_deref(), Some("creation-1"));
+        assert!(keeper.sessions["creation-1"].due);
         Ok(())
     }
 }
