@@ -148,6 +148,7 @@ mod tests {
             check: "cargo test".to_string(),
             needs: None,
             kind: None,
+            requirements: None,
         };
         apply_cut(core, "web", "s-1", &view, &case, "r", &[part.clone(), part])
     }
@@ -219,6 +220,7 @@ mod tests {
             check: check.to_string(),
             needs: None,
             kind: None,
+            requirements: None,
         };
         apply_cut(
             core,

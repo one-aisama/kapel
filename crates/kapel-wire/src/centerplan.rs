@@ -112,7 +112,7 @@ fn apply(units: &mut Vec<Unit>, event: &Event) {
             .filter_map(|u| u.kind)
             .chain(named)
             .max_by_key(strength);
-        let mut made = chain(subject, Vec::new(), &ids, parts);
+        let mut made = chain(subject, Vec::new(), &ids, parts, &[]);
         for unit in &mut made {
             unit.kind = unit.kind.or(strongest);
         }
@@ -128,7 +128,7 @@ fn apply(units: &mut Vec<Unit>, event: &Event) {
             dep.clone_from(last);
         }
     }
-    let mut made = chain(&old.item, old.deps, &ids, parts);
+    let mut made = chain(&old.item, old.deps, &ids, parts, &old.requirements);
     for unit in &mut made {
         unit.kind = old.kind;
     }
@@ -191,8 +191,9 @@ fn strength(kind: &ChangeKind) -> u8 {
     }
 }
 
-/// The units of the parts, each after the one before it; the first has `deps`.
-fn chain(item: &str, mut deps: Vec<String>, ids: &[String], parts: Vec<Part>) -> Vec<Unit> {
+/// The units of the parts, each after the one before it; the first has `deps`. A part without a list of
+/// requirements takes `inherited` (R-149).
+fn chain(item: &str, mut deps: Vec<String>, ids: &[String], parts: Vec<Part>, inherited: &[String]) -> Vec<Unit> {
     let units = ids.iter().zip(parts).enumerate().map(|(i, (id, part))| Unit {
         id: id.clone(),
         item: item.to_string(),
@@ -209,7 +210,7 @@ fn chain(item: &str, mut deps: Vec<String>, ids: &[String], parts: Vec<Part>) ->
         kind: part.kind,
         change: None,
         change_group: None,
-        requirements: vec![],
+        requirements: part.requirements.unwrap_or_else(|| inherited.to_vec()),
     });
     units.collect()
 }
@@ -305,6 +306,25 @@ mod tests {
         );
         assert_eq!((view.units[1].cut, made.cut), (CutKind::Vertical, CutKind::Chained));
         assert_eq!((&made.contract, made.size_limit), (&None, None));
+        Ok(())
+    }
+
+    #[test]
+    fn a_part_carries_its_requirements_and_else_takes_those_of_the_cut_unit() -> R {
+        let dir = TestDir::new("centerplan", "reqs")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let part = json!({"title": "t", "what": "do", "files": ["a.rs"], "size": 5, "check": "c"});
+        let own = json!({"title": "t", "what": "do", "files": ["a.rs"], "size": 5, "requirements": ["R-2"]});
+        let cut = json!({"outcome": "cut", "ids": ["B1", "B2"], "parts": [own, part]});
+        core.record(draft_in("kapel", "center_decision", Role::Center, Some("B"), cut))?;
+        let mut base = plan()?;
+        base.units[1].requirements = vec!["R-1".to_string()];
+        let view = with_cuts(&base, core.events_after(0), "kapel");
+        let got: Vec<_> = view.units[1..3].iter().map(|u| u.requirements.clone()).collect();
+        assert_eq!(got, [["R-2"], ["R-1"]]);
+        base.units[1].requirements.clear();
+        let view = with_cuts(&base, core.events_after(0), "kapel");
+        assert!(view.units[2].requirements.is_empty());
         Ok(())
     }
 
