@@ -287,7 +287,7 @@ mod tests {
                 let [case] = cases.as_slice() else {
                     return Err(format!("not one case: {cases:?}").into());
                 };
-                let reworked = apply_rework(&mut run.core, "demo", "c", case, "again");
+                let reworked = apply_rework(&mut run.core, "demo", "c", case, "again", &[]);
                 assert_eq!(reworked.is_ok(), n < 2, "{reason} {n}");
                 for signal in reworked.unwrap_or_default() {
                     run.send(signal).map_err(|e| format!("{e:?}"))?;
@@ -356,7 +356,7 @@ mod tests {
             return Err(format!("not one case: {cases:?}").into());
         };
         assert_eq!((answered.unit.as_str(), answered.kind), ("U-1", CaseKind::Answered));
-        let signals = apply_rework(&mut run.core, "demo", "c", answered, "red").map_err(|e| format!("{e:?}"))?;
+        let signals = apply_rework(&mut run.core, "demo", "c", answered, "red", &[]).map_err(|e| format!("{e:?}"))?;
         for signal in signals {
             let done = run.send(signal).map_err(|e| format!("{e:?}"))?;
             let unit = "U-1".to_string();

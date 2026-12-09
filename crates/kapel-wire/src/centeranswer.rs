@@ -15,6 +15,10 @@ Do the unit again; the note is not blank:
 DECISION: rework
 {"note":"keep the old function and fix its bounds check"}
 
+Only for a case of kind answered: a rework may also carry accepted, 1 or more objects with a rule and 1 or more files; use it only when the owner's answer keeps a breach of a code rule, so review will not demand it:
+DECISION: rework
+{"note":"do as the owner says","accepted":[{"rule":"no-unwrap","files":["src/parse.rs"]}]}
+
 Cut the unit finer: 2 or more parts; each has a title, what, one or more files, a check and a size (estimated added lines of code and tests, above 0, not above the cut target):
 A part may also state needs, a string holding a JSON object with the fields os, programs (a list) and min_memory_mb, and device only if a specific one is required, for example "needs":"{\"os\":\"windows\"}".
 DECISION: cut
@@ -107,11 +111,20 @@ pub struct Part {
     pub kind: Option<ChangeKind>,
 }
 
+/// A breach of a code rule that the owner's answer keeps in some files of the unit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Accepted {
+    pub rule: String,
+    pub files: Vec<String>,
+}
+
 /// What the center decided about a unit that waits for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
     Rework {
         note: String,
+        accepted: Vec<Accepted>,
     },
     /// The unit is replaced by finer ones (R-035).
     Cut {
@@ -161,6 +174,8 @@ pub enum Decision {
 #[serde(deny_unknown_fields)]
 struct Rework {
     note: String,
+    #[serde(default)]
+    accepted: Vec<Accepted>,
 }
 
 #[derive(Deserialize)]
@@ -228,9 +243,16 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
     let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
     match first.trim_end() {
         "DECISION: rework" => {
-            let Rework { note } = object(rest)?;
+            let Rework { note, accepted } = object(rest)?;
+            for one in &accepted {
+                filled("rule", one.rule.clone())?;
+                if one.files.is_empty() || one.files.iter().any(|f| f.trim().is_empty()) {
+                    return Err("the files of an accepted breach must be 1 or more non-blank paths".to_string());
+                }
+            }
             Ok(Decision::Rework {
                 note: filled("note", note)?,
+                accepted,
             })
         }
         "DECISION: cut" => cut(object(rest)?),
@@ -396,6 +418,7 @@ mod tests {
     fn both_decisions_are_read() {
         let rework = Decision::Rework {
             note: "split it".to_string(),
+            accepted: vec![],
         };
         let withdraw = Decision::Withdraw {
             reason: "not needed".to_string(),
@@ -506,6 +529,7 @@ mod tests {
         }
         let variants = [
             "rework",
+            "rework",
             "cut",
             "compose",
             "wait",
@@ -518,6 +542,35 @@ mod tests {
         ];
         let want = variants.map(|v| format!("DECISION: {v}"));
         assert_eq!(read, want);
+    }
+
+    #[test]
+    fn an_accepted_breach_is_read_and_a_bad_one_refused() {
+        let text = |accepted: &str| format!("DECISION: rework\n{{\"note\":\"n\",\"accepted\":{accepted}}}");
+        let good = text(r#"[{"rule":"r","files":["a.rs","b.rs"]}]"#);
+        let accepted = vec![Accepted {
+            rule: "r".to_string(),
+            files: vec!["a.rs".to_string(), "b.rs".to_string()],
+        }];
+        assert_eq!(
+            parse_decision(&good),
+            Ok(Decision::Rework {
+                note: "n".to_string(),
+                accepted
+            })
+        );
+        refused(&[&text(r#"[{"rule":" ","files":["a.rs"]}]"#)], "rule is blank");
+        refused(
+            &[
+                &text(r#"[{"rule":"r","files":[]}]"#),
+                &text(r#"[{"rule":"r","files":[" "]}]"#),
+            ],
+            "1 or more",
+        );
+        refused(
+            &[&text(r#"[{"rule":"r","files":["a"],"why":"x"}]"#)],
+            "bad decision JSON",
+        );
     }
 
     #[test]
