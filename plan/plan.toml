@@ -37358,3 +37358,35 @@ files = ["crates/kapel/src/mergejob.rs"]
 size = 50
 check = "cargo test -p kapel mergejob"
 what = """At the start of a merge job (crates/kapel/src/mergejob.rs, before the checkout of the main branch is checked for being clean) call unitsexclude::untrack_units on the primary folder of the project when it is local; an error is printed in one line and the merge goes on to its own check. Test first, failing before the fix: a primary folder with a tracked unit gitlink and base file, a merge job start leaves the checkout clean; a project with nothing tracked is unchanged."""
+
+# ---------- units added by a sub-center for item P-094: SC-175: a center case is not given up for another open central session; a held unit never waits in silence
+
+[[unit]]
+id = "U-3380"
+item = "P-094"
+title = "A launch refused because another central session is open leaves the case open"
+deps = []
+files = ["crates/kapel-wire/src/centerhandover.rs", "crates/kapel/src/centerdesk.rs"]
+size = 90
+check = "cargo test -p kapel -p kapel-wire -- centerdesk centerhandover"
+what = """R-141, R-014, R-091. Live defect (third live check, center cases): a center session for a safety-net case was open, the creation session restarted, a next launch failed with HandoverError::AnotherOpen and crates/kapel/src/centerdesk.rs call() turned every record_launched error into record_give_up, which closes the case, so the open session's later answer was dropped. Decision (docs/requirements-decisions.md, line 'Third live check, center cases'): a central session that cannot start because another central session of the project is still open is not a give-up; the case stays open and is launched on a later turn after the open session ends. Do: (1) in crates/kapel-wire/src/centerhandover.rs add `pub fn another_open(events: &[Recorded], project: &str, previous: Option<&str>) -> Option<String>` (the number of the open central session that blocks a next one, placeholder and previous aside; check_next uses it, behaviour unchanged). (2) In centerdesk.rs call(): when `next` is Some, ask another_open first and return without launching anything and without any give-up when it names a session; also make record_launched return a typed error (a small enum with a Busy variant for HandoverError::AnotherOpen and a Failed(String) variant for the rest; match the error value, not its text) and on Busy close the launched session and return without give-up. Other failures still give up. Tests first, failing before: in centerdesk.rs tests, a project with a listed connection and one central session still open (recorded by hand, not the desk's own) and a stuck unit case: advance records no center_gave_up and no center_called, and starts no session; after the open session is ended (session_dropped event) the next advance launches the case (center_called). A test of another_open in centerhandover.rs: open other session named, previous excluded, ended session not named. Evidence of the live defect: the live journal of the third live check, seq 11754 to 11812."""
+
+[[unit]]
+id = "U-3381"
+item = "P-094"
+title = "A given-up held case is opened again at most three times"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 90
+check = "cargo test -p kapel-wire centercase"
+what = """R-014, R-111, R-035. Decision (docs/requirements-decisions.md, line 'Third live check, center cases', point 2): a case closed without the center's answer (a center_gave_up record) whose unit is still held is opened again on a later turn, at most three times. In crates/kapel-wire/src/centercase.rs: only cases of kind SafetyNet and GiveOutRefused are reopened (a held unit). In open_cases the `handled` test stays for every other kind. For these two kinds a case is handled when a center_decision with the case's unit and cause exists, or when its center_gave_up records (same project, unit and cause) number three or more; with one or two gave-up records and no decision the case is open again (the case itself is only produced while the unit is still held, as today). Add `pub fn exhausted_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case>`: the SafetyNet and GiveOutRefused cases that would be produced if the gave-up count were ignored, that have no center_decision, and have three or more center_gave_up records; used by a later unit for the owner item. Keep a private helper that builds the cases without the handled filter so both functions share it. Tests first, failing before: a safety_net case given up once is open again, given up twice still open, three times is not returned by open_cases and is returned by exhausted_cases; a give_out_refused case likewise; a stuck case given up once stays closed; a center_decision after a give-up closes a held case for good. Existing tests of the handled case stay green."""
+
+[[unit]]
+id = "U-3382"
+item = "P-094"
+title = "A held case given up three times gives the owner one item"
+deps = ["U-3380", "U-3381"]
+files = ["crates/kapel-wire/src/centerheld.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel/src/centerdesk.rs"]
+size = 90
+check = "cargo test -p kapel -p kapel-wire -- centerheld centerdesk"
+what = """R-014, R-017. Decision (docs/requirements-decisions.md, line 'Third live check, center cases', point 2): after three gave-up records of a held case the owner gets one item naming the unit and the case, so a held unit never waits in silence. New module crates/kapel-wire/src/centerheld.rs (add to lib.rs module list): `pub fn record_exhausted_items(core: &mut Core, project: &str, plan: &PlanFile) -> Result<usize, CoreError>`: for each case of crate::centercase::exhausted_cases, record one inbox item (crate::inbox::record_item; InboxItem::new with kind InboxKind::CenterQuestion, id format!("held-{project}-{seq}-given-up") with the case's seq, a title that names the case kind name and the unit or spot, subject the case unit, options like those of the counter-hold item in counteract.rs: 'cut it finer', 'defer it', 'answer and run it again' only when the case kind is GiveOutRefused; for SafetyNet use the options 'add the safety-net test', 'defer the unit') unless an inbox item with that id was ever recorded in the journal (so a restart records no second one). Returns how many it recorded. In crates/kapel/src/centerdesk.rs advance(), call it once per look right after count_system_counters (print an eprintln on error as that call does). Tests first, failing before: in centerheld.rs a safety_net case with three center_gave_up records gets one item, a second call none, a case with two gave-ups none; in centerdesk.rs tests a desk whose project holds an exhausted case gets the item after advance and launches no fourth center session for it."""
