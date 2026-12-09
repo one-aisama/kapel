@@ -91,6 +91,7 @@ impl Running {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
     use crate::wire_steps::tests::Dir;
     use kapel_runs::local::Limiter;
