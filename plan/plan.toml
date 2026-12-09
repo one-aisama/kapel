@@ -38364,3 +38364,15 @@ files = ["README.md"]
 size = 40
 check = "cargo test -p kapel-gate"
 what = """R-109, R-111. In README.md add a short `## Use` section (after Status, before Layout) with only steps the code supports today; read them from the source first: the install path (the program is the `kapel` binary of crates/kapel; check that `cargo install --path crates/kapel` is valid for the workspace and say so, plus the Rust toolchain it needs), the commands in the USAGE text of crates/kapel/src/main.rs, how the window opens (`kapel tui`: read crates/kapel/src/tuicore.rs and crates/kapel-tui/src/cli.rs to say whether it starts the core by itself), the first page of the window and how a project is connected, new or existing (read crates/kapel-tui/src/pages and the register command), and where the settings live (~/.config/kapel/: config.toml, devices.toml, from the Local configuration section; mention where the journal and socket default to, from default_paths in main.rs). Every step must match the code; leave out a step you cannot confirm in the source. Remove the sentence `not ready for use yet` from Status only if the steps work as written, otherwise leave Status as it is. English only, no machine, user or folder names, no four-part dotted numbers, no Cyrillic. Run the repository-clean check of the gate on the result."""
+
+# ---------- units added by a sub-center for item P-110: SC-193: the README unit U-3472 was stuck on review with two findings; a fix-up unit with the draft
+
+[[unit]]
+id = "U-3473"
+item = "P-110"
+title = "README: a Use section (fixed after review)"
+deps = []
+files = ["README.md"]
+size = 40
+check = "cargo test -p kapel-gate"
+what = """R-109, R-111. The Use section of README.md, drafted on branch unit/U-3472 (`git show unit/U-3472:README.md`); take that Use section and fix two review findings. (1) The install command must be `cargo install --path crates/kapel --bin kapel`, because the package also holds a test-only stand-in binary that a plain install would put into the cargo bin directory; keep the one-binary wording. (2) The settings paragraph names wrong keys for ssh devices: crates/kapel-device/src/sshconfig.rs `device()` requires id, user, address, key, root, projects and env_version (kind is optional and defaults to own; unknown keys are refused); list the required keys exactly as that file reads them, or point to config/devices.example.toml, and check where the devices live (devices.toml or config.toml) in that file before writing it. Re-check every other claim of the section against the source. English only, no machine, user or folder names, no four-part dotted numbers, no Cyrillic. Remove `not ready for use yet` from Status only if the steps work as written."""
