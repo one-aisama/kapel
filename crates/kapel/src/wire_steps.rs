@@ -1569,10 +1569,9 @@ decision = { owner = { option = 0 } }"#,
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn only_an_existing_project_passes_the_skeleton_step_with_requirements_txt_alone() -> Outcome {
+    fn only_an_existing_project_passes_the_skeleton_step_without_a_python_manifest() -> Outcome {
         for (index, kind) in [ProjectKind::New, ProjectKind::Existing].into_iter().enumerate() {
             let (dir, events) = skeleton_dir(&format!("step-manifest-{index}"), kind, vec![])?;
-            std::fs::write(dir.0.join("requirements.txt"), "")?;
             std::fs::write(dir.0.join("tool.py"), "")?;
             crate::wire_skeleton::tests::commit_skeleton(&dir.0, ["true", "true", "true"])?;
             let error = record_step(&dir.0, &events, who(), Step::Skeleton, &env("claude")).err();

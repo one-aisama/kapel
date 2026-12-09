@@ -34,8 +34,8 @@ pub type SkeletonRun = (
 /// command stays a missing part. The outcomes are read from exit codes only (R-058). After the parts the `checks` of
 /// the system run the same way (R-145); the ids of those not green are given with the skeleton, and so is
 /// `signs:<language>` for each declared language that has no test signs among `signed` (R-146), and so is
-/// `manifest:python` for a Python tip without pyproject.toml (R-158); for an `existing` project a root
-/// requirements*.txt or setup.py is a manifest too (R-111). Last comes a note for each part or check that is
+/// `manifest:python` for a Python tip without pyproject.toml (R-158), asked only for a new project: an
+/// `existing` project is never asked for a manifest (R-111). Last comes a note for each part or check that is
 /// not green, with the end of its output, and then the whole output of a red linter and of each red check (R-112).
 pub fn run_skeleton(
     files: &ProjectFiles,
@@ -86,7 +86,7 @@ pub fn run_skeleton(
             .into_iter()
             .map(|l| format!("signs:{l}")),
     );
-    if lacks_python_manifest(files, &tip, existing)? {
+    if !existing && lacks_python_manifest(files, &tip)? {
         failed.push("manifest:python (pyproject.toml is missing)".to_owned());
     }
     let red = linted.into_iter().chain(checked).collect();
@@ -94,9 +94,9 @@ pub fn run_skeleton(
 }
 
 /// Whether the project is a Python one, by its languages or a tracked .py file, and `tip` has no root manifest:
-/// pyproject.toml, or for an `existing` project also requirements*.txt or setup.py. Without one
-/// static analysis and dependency checks would pass with nothing to analyse.
-fn lacks_python_manifest(files: &ProjectFiles, tip: &str, existing: bool) -> Result<bool, String> {
+/// pyproject.toml. Without one static analysis and dependency checks would pass with nothing to analyse. Only a
+/// new project is asked: an existing project is never asked for a manifest.
+fn lacks_python_manifest(files: &ProjectFiles, tip: &str) -> Result<bool, String> {
     let mut git = std::process::Command::new("git");
     git.arg("-C")
         .arg(&files.repo)
@@ -109,11 +109,7 @@ fn lacks_python_manifest(files: &ProjectFiles, tip: &str, existing: bool) -> Res
     let names = || output.stdout.split(|byte| *byte == 0);
     let declared = files.file.languages.iter().any(|l| l.eq_ignore_ascii_case("python"));
     let python = declared || names().any(|name| name.ends_with(b".py"));
-    let old = |name: &[u8]| {
-        let listed = name.starts_with(b"requirements") && name.ends_with(b".txt") && !name.contains(&b'/');
-        listed || name == b"setup.py"
-    };
-    Ok(python && !names().any(|name| name == b"pyproject.toml" || (existing && old(name))))
+    Ok(python && !names().any(|name| name == b"pyproject.toml"))
 }
 
 /// The languages of the enabled signs elements of the project's current system.
@@ -261,25 +257,23 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_existing_project_counts_a_root_requirements_file_or_setup_py_as_its_manifest() -> Outcome {
-        // The file of the tip, and whether it is a manifest.
+    fn an_existing_project_is_never_asked_for_a_python_manifest() -> Outcome {
+        // The tracked file of the tip, whether the project is existing, and whether a manifest is asked.
         let cases = [
-            ("requirements.txt", true),
-            ("requirements-dev.txt", true),
-            ("setup.py", true),
-            ("sub/requirements.txt", false),
-            ("sub/setup.py", false),
+            ("tool.py", true, false),
+            ("requirements.txt", true, false),
+            ("tool.py", false, true),
+            ("requirements.txt", false, true),
         ];
-        for (index, (name, counts)) in cases.into_iter().enumerate() {
+        for (index, (name, existing, asked)) in cases.into_iter().enumerate() {
             let dir = Dir::new(&format!("skeleton-existing-{index}"))?;
-            std::fs::create_dir_all(dir.0.join("sub"))?;
             std::fs::write(dir.0.join(name), "")?;
             commit_skeleton(&dir.0, ["true", "true", "true"])?;
             let mut files = load_project(&dir.0)?;
             files.file.languages = vec!["python".to_owned()];
             let signed = ["python".to_owned()];
-            let (_, failed, ..) = run_skeleton(&files, &Limiter::default(), &[], &signed, true, &mut Vec::new())?;
-            assert_eq!(failed.is_empty(), counts, "{name} {failed:?}");
+            let run = run_skeleton(&files, &Limiter::default(), &[], &signed, existing, &mut Vec::new())?;
+            assert_eq!(run.1.is_empty(), !asked, "{name} {existing} {:?}", run.1);
         }
         Ok(())
     }
