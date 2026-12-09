@@ -4,6 +4,19 @@ use kapel_claude::Incoming;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
 use kapel_sessions::{Registry, SessionRecord, created_event, map_incoming};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
+
+/// The registry folded so far for one journal, with the marks that tell the journal is still the same.
+struct Folded {
+    registry: Registry,
+    count: usize,
+    first: Recorded,
+    last: Recorded,
+}
+
+static CACHE: Mutex<Option<HashMap<PathBuf, Folded>>> = Mutex::new(None);
 
 /// Records the creation of a session; the session record is the event's data.
 pub fn record_created(core: &mut Core, rec: &SessionRecord, project: &str) -> Result<Recorded, CoreError> {
@@ -51,8 +64,37 @@ pub fn record_permission_answered(core: &mut Core, rec: &SessionRecord, project:
 }
 
 /// The session registry as the journal of the core implies it.
+/// The registry is kept per journal path and only the events recorded since the last call are folded;
+/// a journal that is shorter or differs at the first or last folded place is folded again whole.
 pub fn registry_of(core: &Core) -> Registry {
-    Registry::from_events(core.events_after(0))
+    let events = core.events_after(0);
+    let (Some(first), Some(last)) = (events.first(), events.last()) else {
+        return Registry::default();
+    };
+    let mut guard = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    let cache = guard.get_or_insert_with(HashMap::new);
+    if let Some(folded) = cache.get_mut(core.path()) {
+        let same = events.len() >= folded.count
+            && events.first() == Some(&folded.first)
+            && events.get(folded.count - 1) == Some(&folded.last);
+        if same {
+            for recorded in &events[folded.count..] {
+                folded.registry.apply(recorded);
+            }
+            folded.count = events.len();
+            folded.last = last.clone();
+            return folded.registry.clone();
+        }
+    }
+    let registry = Registry::from_events(events);
+    let folded = Folded {
+        registry: registry.clone(),
+        count: events.len(),
+        first: first.clone(),
+        last: last.clone(),
+    };
+    cache.insert(core.path().to_path_buf(), folded);
+    registry
 }
 
 #[cfg(test)]
@@ -167,6 +209,62 @@ mod tests {
         drop(core);
         let reopened = registry_of(&Core::open(&path)?);
         assert_eq!(before.list(), reopened.list());
+        Ok(())
+    }
+
+    fn same(a: &Registry, b: &Registry) -> bool {
+        a.list() == b.list() && a.anomalies() == b.anomalies()
+    }
+
+    #[test]
+    fn a_cached_call_after_more_events_equals_the_whole_fold() -> R {
+        let dir = TestDir::new("session", "cached")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        record_created(&mut core, &rec(), "p")?;
+        let first = registry_of(&core);
+        assert!(same(&first, &Registry::from_events(core.events_after(0))));
+        let init = json!({"type": "system", "subtype": "init", "model": "m", "capabilities": ["a"]});
+        record_incoming(&mut core, &rec(), "p", &incoming(init))?;
+        let second = registry_of(&core);
+        assert!(same(&second, &Registry::from_events(core.events_after(0))));
+        assert_ne!(first.list(), second.list());
+        Ok(())
+    }
+
+    #[test]
+    fn a_rolled_back_batch_does_not_leave_its_session_in_the_next_call() -> R {
+        let dir = TestDir::new("session", "rollback")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        record_created(&mut core, &rec(), "p")?;
+        registry_of(&core);
+        let failed: Result<(), CoreError> = core.batch(|c| {
+            let mut other = rec();
+            other.number = "S-2".into();
+            record_created(c, &other, "p")?;
+            registry_of(c);
+            Err(CoreError::BatchAborted)
+        });
+        assert!(failed.is_err());
+        let after = registry_of(&core);
+        assert!(after.get("S-2").is_none());
+        assert!(same(&after, &Registry::from_events(core.events_after(0))));
+        Ok(())
+    }
+
+    #[test]
+    fn cores_at_different_paths_do_not_share_an_entry() -> R {
+        let dir = TestDir::new("session", "paths")?;
+        let mut a = Core::open(&dir.join("a.jsonl"))?;
+        let mut b = Core::open(&dir.join("b.jsonl"))?;
+        record_created(&mut a, &rec(), "p")?;
+        let mut other = rec();
+        other.number = "S-7".into();
+        record_created(&mut b, &other, "q")?;
+        record_created(&mut b, &rec(), "q")?;
+        assert!(registry_of(&a).get("S-7").is_none());
+        assert!(registry_of(&b).get("S-7").is_some());
+        assert!(registry_of(&a).get("S-1").is_some());
+        assert!(same(&registry_of(&b), &Registry::from_events(b.events_after(0))));
         Ok(())
     }
 }
