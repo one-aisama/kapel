@@ -209,7 +209,13 @@ impl StepKeeper {
 
     /// Tells every creation session once per refused re-baseline review; with no session it waits for a later turn.
     fn tell_refused(&mut self, events: &[Recorded], project: &str, host: &Host) {
-        let refused = |e: &&Recorded| e.event().kind == "rebaseline_refused" && e.event().project == project;
+        let of_project = |kind: &str, e: &&Recorded| e.event().kind == kind && e.event().project == project;
+        let answered = events
+            .iter()
+            .rev()
+            .find(|e| of_project("baseline_made", e))
+            .map_or(0, |e| e.event().seq);
+        let refused = |e: &&Recorded| of_project("rebaseline_refused", e) && e.event().seq > answered;
         for recorded in events.iter().filter(refused) {
             let seq = recorded.event().seq;
             if self.refused_told.contains(&seq) || !self.take_latest(events, project, host) {
@@ -1540,6 +1546,14 @@ mod tests {
         refuse(&mut core, "second flaw")?;
         keeper.tell_refused(core.events_after(0), "p", &host);
         assert_eq!((told(&keeper, "first flaw"), told(&keeper, "second flaw")), (1, 1));
+        let made = Event {
+            kind: "baseline_made".into(),
+            ..kapel_project::steplog::step_event("p", Step::BaseVersion, who)
+        };
+        core.record(made)?;
+        let mut fresh = StepKeeper::new(dir.join("none"), "claude".into(), Limiter::default());
+        fresh.tell_refused(core.events_after(0), "p", &host);
+        assert!(fresh.sessions.values().all(|session| session.outbox.is_empty()));
         Ok(())
     }
 
