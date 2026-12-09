@@ -620,21 +620,26 @@ because each part carries its own check";
     {
         let dir = TestDir::new("centerfacts", "unclean")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: true,
+        };
+        for to in [InList, Running, AtGate, InMergeQueue] {
+            record_move_in(&mut core, "web", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
         let data = json!({"reason": "not clean", "files": ["docs/requirements.md", "src/a.rs"]});
         core.record(draft_in("web", "merge_blocked", Role::Program, Some("U-1"), data))?;
-        let seq = core.events_after(0).last().ok_or("no event")?.event().seq;
-        let case = Case {
-            unit: "U-1".to_string(),
-            kind: CaseKind::MergeBlocked,
-            seq,
-        };
-        let text = blocked_part(core.events_after(0), &case);
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let found = crate::centercase::open_cases(core.events_after(0), "web", &plan);
+        let case = found.first().ok_or("no case for the dirty block")?;
+        assert_eq!(case.kind, CaseKind::MergeBlocked);
+        let text = case_prompt(core.events_after(0), "web", &plan, case, &[], "/code");
         let wait = "file docs/requirements.md, likely cause: a requirements edit that waits for the re-baseline review";
         assert!(text.contains(wait), "{text}");
         assert!(text.contains("file src/a.rs, likely cause: other:"), "{text}");
         let other = Case {
             kind: CaseKind::Stuck,
-            ..case
+            ..case.clone()
         };
         assert!(blocked_part(core.events_after(0), &other).is_empty());
         Ok(())
