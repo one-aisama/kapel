@@ -55,7 +55,9 @@ pub fn exit_of(ask: &ListAsk, folder: &Path, run: String, sandbox: &Sandbox) -> 
     };
     let reports = folder.with_extension("mutant-reports");
     let mut with_reports = sandbox.clone();
-    if sandbox.build.is_none() {
+    // Only a cargo project has a build folder of its own already; any other gets one for reports.
+    let own = sandbox.build.is_none() && !folder.join("Cargo.toml").exists();
+    if own {
         fs::create_dir_all(&reports).map_err(|error| format!("{reports:?}: {error}"))?;
         with_reports.build = Some(BuildDir {
             var: "KAPEL_BUILD".to_owned(),
@@ -63,7 +65,7 @@ pub fn exit_of(ask: &ListAsk, folder: &Path, run: String, sandbox: &Sandbox) -> 
         });
     }
     let report = run_gate_report(folder, &[step], &ask.limiter, &with_reports);
-    if sandbox.build.is_none() {
+    if own {
         drop(fs::remove_dir_all(&reports));
     }
     if report.limiter_busy {
@@ -262,6 +264,16 @@ mod tests {
             "{silent:?}"
         );
         assert!(missing_tools_of(BUSY).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_cargo_clone_gets_no_folder_of_reports() -> std::io::Result<()> {
+        let dir = TestDir::new("kapel-mutantlist", "cargo")?;
+        fs::write(dir.join("Cargo.toml"), "[workspace]\n")?;
+        let command = "test ! -e \"$(pwd).mutant-reports\"";
+        let exit = exit_of(&ask(), &dir, command.to_owned(), &sandbox(&ask()));
+        assert_eq!(exit, Ok(0));
         Ok(())
     }
 }
