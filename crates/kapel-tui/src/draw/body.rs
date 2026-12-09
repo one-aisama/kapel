@@ -149,13 +149,13 @@ mod tests {
         let two = |n: &str| item(vec![c(n.to_owned())]);
         let answer = |k: &str| keys(&[(k.to_owned(), "word".to_owned())]);
         let view = View {
-            rows: vec![two("a"), answer("1"), text("more"), answer("2"), two("b")],
+            rows: vec![two("x"), two("a"), answer("1"), text("more"), answer("2"), two("b")],
             ..View::default()
         };
-        let (_, hits, _) = drawn(&view, 0, 4);
-        let answers: Vec<_> = hits.iter().filter(|(_, h)| matches!(h, Hit::Answer(..))).collect();
-        assert_eq!(answers.len(), 2, "{hits:?}");
-        assert!(answers.iter().all(|(_, h)| matches!(h, Hit::Answer(0, _))), "{hits:?}");
+        let (_, hits, _) = drawn(&view, 1, 4);
+        let shown: Vec<_> = hits.iter().map(|(_, h)| *h).collect();
+        assert!(shown.contains(&Hit::Answer(1, '1')), "{hits:?}");
+        assert!(shown.contains(&Hit::Answer(1, '2')), "{hits:?}");
     }
 
     #[test]
