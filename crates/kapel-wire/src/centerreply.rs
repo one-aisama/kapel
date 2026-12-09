@@ -737,7 +737,7 @@ mod tests {
                 continue;
             }
             assert_eq!(status, Some(Stuck), "{name}");
-            assert_eq!(titles, ["Unit U-1 is held after 3 failed attempts"], "{name}");
+            assert!(titles.is_empty(), "{name}");
         }
         Ok(())
     }

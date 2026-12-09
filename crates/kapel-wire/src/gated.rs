@@ -255,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn at_its_limit_a_unit_without_a_result_is_held_and_the_owner_is_told_once() -> Result<(), Box<dyn Error>> {
+    fn at_its_limit_a_unit_without_a_result_is_held_and_the_owner_is_not_told() -> Result<(), Box<dyn Error>> {
         for reason in ["no_hand_in", "unclear"] {
             let mut run = GatedLoop::new(&format!("held-{reason}"), Settings::default())?;
             run.send(Signal::Next).map_err(|e| format!("{e:?}"))?;
@@ -296,11 +296,7 @@ mod tests {
             }
             assert_eq!(data_of(&run, "run_queued").len(), 3, "{reason}");
             assert_eq!(data_of(&run, "unit_held"), [json!({"reason": reason, "failures": 3})]);
-            assert_eq!(
-                data_of(&run, "inbox_item_added").len(),
-                1 + usize::from(longer),
-                "{reason}"
-            );
+            assert_eq!(data_of(&run, "inbox_item_added").len(), usize::from(longer), "{reason}");
             assert_eq!(data_of(&run, "cut_finer_due").len(), 1, "{reason}");
             let status = State::from_events(run.core.events_after(0)).status_in("demo", "U-1");
             assert_eq!(status, Some(UnitStatus::Stuck), "{reason}");

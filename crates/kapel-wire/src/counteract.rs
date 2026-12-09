@@ -2,15 +2,13 @@
 
 use crate::base::draft_in;
 use crate::buildloop::LoopError;
-use crate::inbox::{record_item, waiting_from_events};
 use crate::status::record_move_in;
 use crate::unitcounter::{counter_settings, unit_counter};
-use kapel_core::core::{Core, CoreError};
+use kapel_core::core::Core;
 use kapel_gate::counter::{CounterAction, StuckReason};
 use kapel_journal::State;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::MoveProof;
-use kapel_word::{InboxItem, InboxKind};
 use serde_json::{Value, json};
 
 const CUT_DUE: &str = "cut_finer_due";
@@ -37,11 +35,9 @@ pub(crate) fn counteract(core: &mut Core, project: &str, unit: &str) -> Result<(
                 StuckReason::NoMovement => "no_movement",
             };
             record(core, "unit_stuck", json!({"reason": reason}))?;
-            // At the cut limit the center cannot cut again, so the owner is told.
+            // At the cut limit the center cannot cut again: the hold is recorded, the case stays open for the center.
             if found.counter.cuts >= counter_settings(core.events_after(0), project)?.cuts_before_stuck {
-                let failures = found.counter.failures;
-                let title = format!("Unit {unit} is held after {failures} failed attempts");
-                hold(core, project, unit, reason, failures, &title)?;
+                hold(core, project, unit, reason, found.counter.failures)?;
             }
         }
     }
@@ -98,44 +94,32 @@ pub(crate) fn hold_at_limit(core: &mut Core, project: &str, unit: &str, reason: 
         }
         CounterAction::Stuck { .. } => found.counter.failures,
     };
-    let what = match reason {
-        CUT_REFUSED => "failed attempts",
-        _ => "runs without a result",
-    };
-    let title = format!("Unit {unit} is held after {failures} {what}");
-    hold(core, project, unit, reason, failures, &title)
+    hold(core, project, unit, reason, failures)
 }
 
-/// Records the hold of a unit and tells the owner, unless an item of a hold of this unit still waits.
-fn hold(core: &mut Core, project: &str, unit: &str, reason: &str, failures: u32, title: &str) -> Result<(), LoopError> {
+/// Records the hold of a unit. No item goes to the owner: the center gets the stuck case, and the owner hears when
+/// the center gives it up three times (R-014).
+fn hold(core: &mut Core, project: &str, unit: &str, reason: &str, failures: u32) -> Result<(), LoopError> {
     let data = json!({"reason": reason, "failures": failures});
     core.record(draft_in(project, "unit_held", Role::Program, Some(unit), data))?;
-    let events = core.events_after(0);
-    // The id alone does not tell the unit: one unit's id may extend another's.
-    let waits = waiting_from_events(events)
-        .iter()
-        .any(|i| i.id.starts_with("held-") && i.project == project && i.waits_unit.as_deref() == Some(unit));
-    if waits {
-        return Ok(());
-    }
-    let id = format!("held-{project}-{unit}-{}", events.len());
-    let mut item = InboxItem::new(&id, project, InboxKind::CenterQuestion, title, unit)
-        .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
-    item.waits_unit = Some(unit.to_string());
-    item.options = ["cut it finer", "defer it", "answer and run it again"]
-        .map(String::from)
-        .to_vec();
-    record_item(core, &item)?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::centercase::{CaseKind, exhausted_cases, open_cases};
+    use crate::centerheld::record_exhausted_items;
     use crate::testdir::TestDir;
+    use kapel_plan::{PlanFile, parse_plan};
+
+    fn plan() -> Result<PlanFile, String> {
+        let unit = "[[unit]]\nid='U-1'\nitem='P'\ntitle='t'\nfiles=['a.rs']\nsize=1\nwhat='w'\n";
+        parse_plan(&format!("wave=1\n{unit}")).map_err(|e| format!("{e:?}"))
+    }
 
     #[test]
-    fn at_the_cut_limit_a_unit_with_a_red_gate_is_held_with_one_item() -> Result<(), Box<dyn std::error::Error>> {
+    fn at_the_cut_limit_a_unit_with_a_red_gate_is_held_without_an_item() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("counteract", "cut-limit")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         for (from, to) in [("U", "U-0"), ("U-0", "U-1")] {
@@ -162,16 +146,44 @@ mod tests {
             assert_eq!(status, Some(UnitStatus::Stuck));
             let held = events.iter().filter(|r| r.event().kind == "unit_held");
             assert_eq!(held.count(), round);
-            let waiting = waiting_from_events(events);
-            let [item] = waiting.as_slice() else {
-                return Err(format!("not one item: {waiting:?}").into());
+            let added = events.iter().filter(|r| r.event().kind == "inbox_item_added");
+            assert_eq!(added.count(), 0);
+            let cases = open_cases(events, "p", &plan()?);
+            let [case] = cases.as_slice() else {
+                return Err(format!("not one case: {cases:?}").into());
             };
-            assert!(item.id.starts_with("held-p-U-1-"));
-            assert_eq!(item.waits_unit.as_deref(), Some("U-1"));
-            let title = events.iter().filter_map(|r| r.event().data.as_ref());
-            let title: Vec<_> = title.filter_map(|d| d["title"].as_str()).collect();
-            assert_eq!(title, ["Unit U-1 is held after 3 failed attempts"]);
+            assert_eq!((case.unit.as_str(), case.kind), ("U-1", CaseKind::Stuck));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_held_unit_tells_the_owner_only_after_three_give_ups() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("counteract", "give-ups")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move_in(&mut core, "p", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        record_move_in(&mut core, "p", "U-1", UnitStatus::Stuck, Role::Program, &proof)
+            .map_err(|e| format!("{e:?}"))?;
+        hold(&mut core, "p", "U-1", "two_cuts_failed", 3).map_err(|e| format!("{e:?}"))?;
+        let plan = plan()?;
+        for given_up in 0..3 {
+            assert_eq!(record_exhausted_items(&mut core, "p", &plan)?, 0, "{given_up}");
+            let [case] = open_cases(core.events_after(0), "p", &plan)
+                .try_into()
+                .map_err(|_| "no case")?;
+            let mut event = draft_in("p", "center_gave_up", Role::Program, Some("U-1"), json!({}));
+            event.cause = Some(case.seq);
+            core.record(event)?;
+        }
+        assert!(open_cases(core.events_after(0), "p", &plan).is_empty());
+        assert_eq!(exhausted_cases(core.events_after(0), "p", &plan).len(), 1);
+        assert_eq!(record_exhausted_items(&mut core, "p", &plan)?, 1);
         Ok(())
     }
 }
