@@ -52,6 +52,8 @@ impl Resume {
                 eprintln!("kapel: the restart recovery failed, it runs again: {error}");
                 return signals;
             }
+            // Once per start, before any install of this core can exist.
+            crate::toolrun::end_lost_installs(core, project);
             self.recovered = true;
             let events = core.events_after(0);
             let state = State::from_events(events);
@@ -103,6 +105,35 @@ mod tests {
     use kapel_runs::run::RunId;
     use kapel_wire::runevents::{record_run_queued, record_run_started};
     use serde_json::json;
+
+    #[test]
+    fn only_the_first_signals_end_the_installs_a_stop_lost() -> Result<(), Box<dyn std::error::Error>> {
+        let path = std::env::temp_dir().join(format!("kapel-resume-lost-{}.jsonl", std::process::id()));
+        let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
+        let mut core = Core::open(&path)?;
+        let start = |core: &mut Core, tool: &str| -> Result<(), Box<dyn std::error::Error>> {
+            let mut event = crate::recover::program_event("p", "tool_install_started", None);
+            event.data = Some(json!({"tool": tool}));
+            core.record(event)?;
+            Ok(())
+        };
+        let ends = |core: &Core| {
+            core.events_after(0)
+                .iter()
+                .filter(|r| r.event().kind == "tool_install_ended")
+                .count()
+        };
+        start(&mut core, "zip")?;
+        let mut resume = Resume::default();
+        resume.signals(&mut core, "p", &plan);
+        assert_eq!(ends(&core), 1);
+        start(&mut core, "tar")?;
+        for _ in 0..3 {
+            resume.signals(&mut core, "p", &plan);
+        }
+        assert_eq!(ends(&core), 1, "a live install is not ended");
+        Ok(())
+    }
 
     #[test]
     fn a_restart_gives_out_orphans_again() -> Result<(), Box<dyn std::error::Error>> {
