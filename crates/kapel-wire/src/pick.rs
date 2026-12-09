@@ -499,8 +499,8 @@ mod tests {
     }
 
     /// Gives out one unit of the two-unit plan with independent files and says which one it was.
-    fn given_after(events: &[(&str, &str, &str)]) -> Option<String> {
-        let dir = TestDir::new("pick", "redirected").unwrap();
+    fn given_after(name: &str, events: &[(&str, &str, &str)]) -> Option<String> {
+        let dir = TestDir::new("pick", &format!("redirected-{name}")).unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let unit = |id: &str, file: &str| {
             format!(
@@ -553,7 +553,7 @@ mod tests {
     #[test]
     fn a_redirected_unit_is_held_and_the_next_ready_one_is_given_out() {
         assert_eq!(
-            given_after(&[("demo", "view_redirected", "U-1")]).as_deref(),
+            given_after("held", &[("demo", "view_redirected", "U-1")]).as_deref(),
             Some("U-2")
         );
     }
@@ -562,7 +562,7 @@ mod tests {
     fn a_center_decision_or_giving_up_releases_the_redirected_unit() {
         for kind in ["center_decision", "center_gave_up"] {
             let events = [("demo", "view_redirected", "U-1"), ("demo", kind, "U-1")];
-            assert_eq!(given_after(&events).as_deref(), Some("U-1"), "{kind}");
+            assert_eq!(given_after(kind, &events).as_deref(), Some("U-1"), "{kind}");
         }
     }
 
@@ -573,12 +573,12 @@ mod tests {
             ("demo", "center_decision", "U-1"),
             ("demo", "view_redirected", "U-1"),
         ];
-        assert_eq!(given_after(&events).as_deref(), Some("U-2"));
+        assert_eq!(given_after("again", &events).as_deref(), Some("U-2"));
     }
 
     #[test]
     fn a_redirect_of_another_project_or_unit_holds_nothing() {
         let events = [("other", "view_redirected", "U-1"), ("demo", "view_redirected", "U-9")];
-        assert_eq!(given_after(&events).as_deref(), Some("U-1"));
+        assert_eq!(given_after("other", &events).as_deref(), Some("U-1"));
     }
 }
