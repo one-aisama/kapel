@@ -66,6 +66,7 @@ pub fn launch_center(
                 &parts.plan,
                 &parts.requirements,
                 &unitdirs::rule_texts(&parts.repo, &parts.project),
+                &kapel_wire::viewchange::journal_parents(events, &parts.project.name),
                 &case.unit,
             )
         };
@@ -316,6 +317,7 @@ pub(crate) fn gifted_launch(
 fn item_parents(parts: &CenterParts, events: &[Recorded], item: &str) -> Vec<ParentText> {
     let view = with_cuts(&parts.plan, events, &parts.project.name);
     let rules = unitdirs::rule_texts(&parts.repo, &parts.project);
+    let journal = kapel_wire::viewchange::journal_parents(events, &parts.project.name);
     let others: Vec<(String, String)> = view
         .items
         .iter()
@@ -324,7 +326,7 @@ fn item_parents(parts: &CenterParts, events: &[Recorded], item: &str) -> Vec<Par
         .collect();
     let found = view.items.iter().filter(|entry| entry.id == item);
     let ids = found.flat_map(|entry| &entry.parent);
-    ids.filter_map(|id| unitdirs::parent_text(id, &others, &parts.requirements, &rules))
+    ids.filter_map(|id| unitdirs::parent_text(id, &others, &parts.requirements, &rules, &journal))
         .collect()
 }
 

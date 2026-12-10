@@ -67,6 +67,7 @@ pub fn parent_text(
     items: &[(String, String)],
     requirements: &str,
     rules: &[(String, String)],
+    journal: &[(String, String)],
 ) -> Option<ParentText> {
     let found = |text: String| {
         Some(ParentText {
@@ -83,7 +84,7 @@ pub fn parent_text(
     if let Some(block) = block {
         return found(block.text);
     }
-    let pairs = items.iter().chain(rules);
+    let pairs = items.iter().chain(rules).chain(journal);
     pairs
         .into_iter()
         .find(|(key, _)| key == id)
@@ -92,7 +93,13 @@ pub fn parent_text(
 
 /// The texts of the parents of the unit's plan item, in the item's order.
 /// An id without a text is left out: the reviewer start then refuses.
-pub fn parent_texts(plan: &PlanFile, requirements: &str, rules: &[(String, String)], unit: &str) -> Vec<ParentText> {
+pub fn parent_texts(
+    plan: &PlanFile,
+    requirements: &str,
+    rules: &[(String, String)],
+    journal: &[(String, String)],
+    unit: &str,
+) -> Vec<ParentText> {
     let item = plan
         .units
         .iter()
@@ -109,7 +116,7 @@ pub fn parent_texts(plan: &PlanFile, requirements: &str, rules: &[(String, Strin
         .collect();
     item.parent
         .iter()
-        .filter_map(|id| parent_text(id, &others, requirements, rules))
+        .filter_map(|id| parent_text(id, &others, requirements, rules, journal))
         .collect()
 }
 
@@ -135,7 +142,7 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
 "#;
         let plan = kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?;
         let requirements = "### R-001 First\n- What: one\n### R-002 Second\n- What: two\n";
-        let found = parent_texts(&plan, requirements, &[], "U-1");
+        let found = parent_texts(&plan, requirements, &[], &[], "U-1");
         let expected = [
             ("R-002", "### R-002 Second\n- What: two\n"),
             ("R-001", "### R-001 First\n- What: one\n"),
@@ -169,7 +176,7 @@ unit = [
             "Start each file with a header.".to_string(),
         )];
         let text_of = |unit: &str, rules: &[(String, String)]| {
-            parent_texts(&plan, "", rules, unit)
+            parent_texts(&plan, "", rules, &[], unit)
                 .into_iter()
                 .map(|p| p.text)
                 .collect::<Vec<_>>()
@@ -179,6 +186,25 @@ unit = [
         let own = text_of("U-2", &[]);
         assert!(own.first().is_some_and(|text| text.starts_with("### R-114 ")));
         assert_eq!(text_of("U-3", &[]), ["Old rule five"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_view_parent_resolves_from_the_journal_pairs() -> Result<(), String> {
+        let plan = r#"
+wave = 1
+item = [{ id = "P-001", title = "Item", parent = ["view:view-1"], wave = 1 }]
+unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what = "w" }]
+"#;
+        let plan = kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?;
+        let journal = [("view:view-1".to_string(), "The owner's words: faster".to_string())];
+        assert!(parent_texts(&plan, "", &[], &[], "U-1").is_empty());
+        let found = parent_texts(&plan, "", &[], &journal, "U-1");
+        let expected = ParentText {
+            id: "view:view-1".into(),
+            text: "The owner's words: faster".into(),
+        };
+        assert_eq!(found, [expected]);
         Ok(())
     }
 
