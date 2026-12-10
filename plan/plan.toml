@@ -38974,3 +38974,35 @@ files = ["crates/kapel-journal/src/state.rs", "crates/kapel-sessions/src/registr
 size = 95
 check = "cargo test -p kapel-sessions registry"
 what = """State::shared and Registry::shared (read both) validate a kept fold by comparing only the first and the last folded event. The events carry no chain hash and a test journal is tiny and written in one millisecond, so a second journal in the same process whose first event and event at the kept position equal the kept ones, but whose middle differs, gets the other journal's fold (the full runs of every merge went red on the envsessions open_sessions test, which only fails when other tests share the process). Fix in both: the cache also keeps clones of sampled events of the folded prefix: all of them when the fold covers at most 4096 events, else the first 64, the last 64 and every 997th; a slice goes on from the kept fold, or equals it, only when every kept sample equals the event of the slice at the same position; otherwise it is folded whole and replaces the entry. Results stay equal to from_events. Test first (fails before), in each crate: build two journals of the same length with equal first and last events and a different middle event (different kind or data); call shared on the first, then on the second: the second result equals from_events of the second; the same for a longer second journal that goes on from a different middle; plus the existing growth tests still pass."""
+
+# ---------- units added by a sub-center for item P-114: SC-199 center decision: a kept fold is keyed by the identity of its journal
+
+[[unit]]
+id = "U-3526"
+item = "P-114"
+title = "A journal epoch counter and State::shared keyed by the events buffer and the epoch"
+deps = ["U-3525"]
+files = ["crates/kapel-journal/src/state.rs", "crates/kapel-journal/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-journal state"
+what = """Center decision: a kept fold belongs to one journal, never to another one with similar events. In kapel-journal add a small module epoch (declare it in lib.rs) with pub fn epoch() -> u64 and pub fn bump() (a process-wide atomic counter; bump on every opening, rollback and drop of a journal owner). State::shared keeps with its entry the address of the events buffer (events.as_ptr()) and the epoch at the time of the fold, and uses the entry only when both are equal to the call's (the content samples of the entry stay as a second guard); a slice at another address or after a bump is folded whole and replaces the entry (growth of the Vec moves the buffer: one full fold, then incremental again). Results equal from_events. Test first (fails before): two Vec<Recorded> journals with the same first and last events and a different middle event, both alive: shared on each returns the fold of its own slice, called alternately; after bump() a call on the first slice folds again (observable by changing nothing but still equal to from_events); the existing growth tests pass."""
+
+[[unit]]
+id = "U-3527"
+item = "P-114"
+title = "Registry::shared keyed by the events buffer and the epoch"
+deps = ["U-3526"]
+files = ["crates/kapel-sessions/src/registry.rs"]
+size = 50
+check = "cargo test -p kapel-sessions registry"
+what = """Same rule as State::shared after the previous unit (read it): the Registry::shared entry keeps the address of the events buffer and kapel_journal::epoch() at the time of the fold, uses the entry only when both equal the call's, else folds whole and replaces; results equal from_events. Test first (fails before): two Vec<Recorded> journals with the same first and last events and a different middle, both alive, shared on each alternately returns the own fold; after kapel_journal::epoch::bump() the next call folds again and still equals from_events."""
+
+[[unit]]
+id = "U-3528"
+item = "P-114"
+title = "Core bumps the journal epoch when it opens, rolls a batch back and is dropped"
+deps = ["U-3527"]
+files = ["crates/kapel-core/src/core.rs"]
+size = 40
+check = "cargo test -p kapel-core core"
+what = """In core.rs call kapel_journal::epoch::bump() in Core::open (every new Core), where a failed batch truncates the events back (the rollback in batch), and in a Drop impl of Core, so a kept fold of State::shared or Registry::shared never outlives the journal it was folded from, and a rewritten tail never reuses a fold. Test first (fails before): Core A is opened, some events recorded, Core::units is read (it uses the shared fold); a batch on A that records an event and then fails leaves units equal to a fresh fold; opening Core B on another journal gives units of B; dropping and reopening gives units of the new journal."""
