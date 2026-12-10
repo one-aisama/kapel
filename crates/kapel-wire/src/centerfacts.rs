@@ -378,7 +378,8 @@ fn dependency_part(events: &[Recorded], project: &str, plan: &PlanFile, case: &C
         return String::new();
     }
     let view = with_outcomes(&with_cuts(plan, events, project), events, project);
-    let dead = dead_deps(events, project, &view, &case.unit).into_iter();
+    let state = State::from_events(events);
+    let dead = dead_deps(&state, events, project, &view, &case.unit).into_iter();
     let (gone, broken): (Vec<_>, Vec<_>) = dead
         .filter(|(_, seq, _)| *seq == case.seq)
         .partition(|(_, _, fact)| *fact == "dropped or deferred");

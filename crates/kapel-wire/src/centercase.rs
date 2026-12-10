@@ -183,7 +183,7 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
             case_of(events, project, &u.id, status).filter(|case| !handled(case))
         });
         let behind = || {
-            let dead = dead_deps(events, project, &known, &u.id).into_iter();
+            let dead = dead_deps(&state, events, project, &known, &u.id).into_iter();
             let mut cases = dead.map(|(_, seq, _)| Case {
                 unit: u.id.clone(),
                 kind: CaseKind::DependencyDropped,
@@ -313,12 +313,12 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
 /// An unknown dependency or a cycle has the latest seq of the plan change that added it to the unit, of the
 /// removal of the dependency and of the last wait on the unit or on it, else 0: a new dead one is a new case.
 pub(crate) fn dead_deps(
+    state: &State,
     events: &[Recorded],
     project: &str,
     plan: &PlanFile,
     unit: &str,
 ) -> Vec<(String, u64, &'static str)> {
-    let state = State::from_events(events);
     // As in give-out: a deferral holds back only a unit that still waits.
     let waiting = |id: &str| {
         matches!(
@@ -1518,6 +1518,34 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-9']},\
             record_plan_file(&mut core, "kapel", &fixed)?;
             let found = open_cases(core.events_after(0), "kapel", &fixed);
             assert_eq!(found.len(), open, "{size} {parent}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn dead_deps_reads_one_shared_state_for_all_units_of_a_big_plan() -> R {
+        let (_dir, mut core) = journal("shared-state")?;
+        let mut text = String::from("wave=1\nitem=[{id='P',title='t',wave=1}]\nunit=[");
+        for n in 0..400 {
+            let deps = if n == 0 { "" } else { "'U-0'" };
+            text += &format!("{{id='U-{n}',item='P',title='t',what='w',files=[],size=1,deps=[{deps}]}},");
+        }
+        let plan = parse_plan(&(text + "]")).map_err(|e| format!("{e:?}"))?;
+        let gone = json!({"status": UnitStatus::Dropped});
+        let dropped = note(&mut core, STATUS_KIND, "kapel", "U-0", gone)?;
+        for n in 0..3000 {
+            note(&mut core, "noise", "kapel", "U-1", json!({"n": n}))?;
+        }
+        let events = core.events_after(0);
+        let state = State::from_events(events);
+        for unit in &plan.units {
+            let found = dead_deps(&state, events, "kapel", &plan, &unit.id);
+            let want = if unit.id == "U-0" {
+                vec![]
+            } else {
+                vec![("U-0".to_string(), dropped, "dropped or deferred")]
+            };
+            assert_eq!(found, want, "{}", unit.id);
         }
         Ok(())
     }

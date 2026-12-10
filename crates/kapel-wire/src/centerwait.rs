@@ -10,6 +10,7 @@ use crate::pick::statuses;
 use crate::plan::record_plan_change;
 use crate::status::record_move_in;
 use kapel_core::core::Core;
+use kapel_journal::State;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{MoveProof, PlanFile, topological_order};
 use serde_json::json;
@@ -80,7 +81,8 @@ pub fn apply_undepend(
     let unit = case.unit.as_str();
     let events = core.events_after(0);
     let view = with_outcomes(&with_cuts(plan, events, project), events, project);
-    let dead = dead_deps(events, project, &view, unit);
+    let state = State::from_events(events);
+    let dead = dead_deps(&state, events, project, &view, unit);
     if deps.is_empty() {
         return Err(ApplyError::Refused("an undepend names at least one unit".to_string()));
     }
