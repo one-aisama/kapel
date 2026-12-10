@@ -39989,3 +39989,25 @@ files = ["crates/kapel/src/dirtyanswer.rs", "crates/kapel/src/dirtyaction.rs", "
 size = 80
 check = "cargo test -p kapel --lib dirtyanswer"
 what = """In crates/kapel/src/dirtyanswer.rs carry_out takes the files of the latest merge_blocked event of the project and runs commit_files or discard_files on the local repo, even when that hold is the device folder's (mergestack.rs follow_device records merge_blocked with an empty unit and the reason 'the device folder is not clean'). When the latest hold is the device folder's, run the commit or the discard in that folder through the remote that mergestack.rs follow_main uses (add a remote variant in crates/kapel/src/dirtyaction.rs if needed, same path refusals); otherwise run on the local checkout as now. Test with a fake remote and a dirty device folder: 'Commit them' makes one commit there and none locally, and the hold ends (no re-raised notice)."""
+
+# ---------- units added by a sub-center for item P-114: SC-202: measured on a quiet journal of 77.5k events a tick is still about 1 s: per project feed reading 0.1, steps advance 0.1, full fold 0.1, merges 0.1-0.2, refresh_plan 0.1 (center request, SC-L7)
+
+[[unit]]
+id = "U-3619"
+item = "P-114"
+title = "The feed's usage reading and the template steps advance skip while the journal is quiet (R-010)"
+deps = []
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/stepkeeper.rs"]
+size = 100
+check = "cargo test -p kapel --lib feed"
+what = """In crates/kapel/src/feed.rs: (1) `Feed::reading` for LocalFeed rebuilds `Connections::from_events` over the whole journal, calls usage_reading and usagenotice::sync on every turn (about 0.1 s per project). Keep the last result with a crate::quiet::Quiet (extra = 0, cap 5 s): when not due, reuse the stored `Option<UsageReading>` (still set self.reading and call self.resume.reading with it) without the folds; call `done` after a full pass that recorded nothing. Read usage_reading first: if it reads the clock or the host's login folders (`connection_dir`) in a way a quiet journal can change within 5 s, put what it reads into `extra`. (2) `signals`, part `steps advance`: `keeper.advance` (stepkeeper.rs) folds the journal several times; skip it with a second Quiet (extra = 0, cap 5 s) only when the keeper has no session, no running job and nothing due (add a small `idle()` method on StepKeeper that says so after reading advance); otherwise run it as now. Tests: a second reading on an unchanged journal makes no fold (counter) and returns the same value; a recorded event makes it fold; an idle keeper is skipped, a keeper with a session is not."""
+
+[[unit]]
+id = "U-3620"
+item = "P-114"
+title = "The full run fold is skipped while the journal is quiet (R-010)"
+deps = []
+files = ["crates/kapel/src/fullrunner.rs"]
+size = 70
+check = "cargo test -p kapel --lib fullrunner"
+what = """In crates/kapel/src/fullrunner.rs FullRunner::advance: after the going-run check the call `fold(core, project)` (about 0.1 s per project on a 77k-event journal) runs every turn, then the red, awaiting and head checks. Add a crate::quiet::Quiet (extra = 0, cap 10 s) to the runner: when not due and the previous pass returned no signals and started nothing, return an empty vec at once; call `done` after a pass that started nothing; a started snapshot, a red or any signal resets it. Read the function first: what it reads from outside the journal (git refs, limiter, threads) is checked before the fold and stays as it is; if the pass after the fold reads anything but the journal and the plan, include it in `extra` or keep it running. Tests: a second advance on an unchanged journal does not fold again (counter); a recorded event makes it fold."""
