@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::draw::hit::Hit;
 use crate::draw::widgets::{fill, put, put_spans, width};
 use crate::pages::Page;
+use crate::pages::stallline::stall_line;
 use crate::text::{fill as fill_text, t};
 use crate::theme;
 use ratatui::buffer::Buffer;
@@ -47,6 +48,9 @@ pub fn draw(buf: &mut Buffer, l: &Lay, app: &mut App) {
     let room = cx1.saturating_sub(tx);
     let end = put(buf, tx, r.y + 2, &t("shell.name"), theme::bold(), room);
     put(buf, end + 2, r.y + 2, env!("CARGO_PKG_VERSION"), theme::dim(), 10);
+    if let Some(stall) = app.source.stall() {
+        put(buf, tx, r.y + 3, &stall_line(&stall), theme::accent(), room);
+    }
     let count = app.source.notices().len();
     if app.waiting.is_some() {
         let line = match app.waiting.as_ref().and_then(|access| access.starting_secs()) {

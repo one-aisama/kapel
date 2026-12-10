@@ -6,6 +6,7 @@ use crate::data::notices::{Notice, NoticeKind, Target};
 use crate::draw::rows::{Row, Table, c, cols, cs, item, keys, text, text_cells};
 use crate::draw::view::{View, hints};
 use crate::draw::widgets::{width, wrap};
+use crate::pages::stallline::stall_line;
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
 use crate::theme;
@@ -27,7 +28,8 @@ impl PageImpl for Notices {
     fn view(&self, app: &App, win: &Win) -> View {
         let table = Table::new(&[SOURCE_W], &[], 14);
         let names = ["notices.col_source", "notices.col_text", "notices.col_kind"].map(t);
-        let mut rows = vec![cols(&table, &names.each_ref().map(String::as_str))];
+        let mut rows: Vec<Row> = app.source.stall().iter().map(|s| text(stall_line(s))).collect();
+        rows.push(cols(&table, &names.each_ref().map(String::as_str)));
         let list = app.source.notices();
         *app.seen_notices.borrow_mut() = list.iter().map(|n| n.id.clone()).collect();
         let by_digit = list.get(win.sel).map(|n| n.kind.by_digit());
