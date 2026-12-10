@@ -6,10 +6,15 @@ use kapel_model::Role;
 /// Whether the journal accepted the hand-in of `commit` (false: not there yet); an error ends the review.
 pub(crate) fn accepted_hand_in(events: &[Recorded], project: &str, unit: &str, commit: &str) -> Result<bool, String> {
     let field = |event: &'_ Event, name: &str| Some(event.data.as_ref()?.get(name)?.as_str()?.to_owned());
+    let started = events.iter().map(Recorded::event).rfind(|e| {
+        let executor = field(e, "role").as_deref() == Some("executor");
+        e.project == project && e.kind == "session_created" && e.unit.as_deref() == Some(unit) && executor
+    });
+    let from = started.map_or(0, |e| e.seq);
     let ours: Vec<&Event> = events
         .iter()
         .map(Recorded::event)
-        .filter(|e| e.project == project && field(e, "unit").as_deref() == Some(unit))
+        .filter(|e| e.seq >= from && e.project == project && field(e, "unit").as_deref() == Some(unit))
         .collect();
     let accepted = ours
         .iter()
@@ -100,6 +105,22 @@ mod tests {
     fn a_rejected_reviewer_start_after_the_hand_in_ends_the_review() -> R {
         let mut temp = Temp::new("rejected")?;
         temp.hand_in()?;
+        temp.write("session_start_rejected", "reviewer", json!({"unit": "U-1"}))?;
+        assert_eq!(temp.answer(), Err("the reviewer start was rejected".to_owned()));
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_hand_in_of_the_current_executor_session_counts() -> R {
+        let mut temp = Temp::new("rounds")?;
+        temp.hand_in()?;
+        temp.write("session_start_rejected", "reviewer", json!({"unit": "U-1"}))?;
+        let created = json!({"seq": 0, "kind": "session_created", "project": "p", "unit": "U-1",
+            "who": {"role": "executor"}, "data": {"role": "executor"}});
+        temp.1.record(serde_json::from_value(created)?)?;
+        assert_eq!(temp.answer(), Ok(false));
+        temp.hand_in()?;
+        assert_eq!(temp.answer(), Ok(true));
         temp.write("session_start_rejected", "reviewer", json!({"unit": "U-1"}))?;
         assert_eq!(temp.answer(), Err("the reviewer start was rejected".to_owned()));
         Ok(())
