@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::toolserver::{ToolSet, ToolSpec};
 
-/// The extensions of the source files that are listed.
+/// The extensions the remote file listing still filters by.
 pub const EXTENSIONS: [&str; 12] = [
     "rs", "py", "js", "ts", "tsx", "go", "java", "c", "h", "cpp", "md", "toml",
 ];
@@ -156,24 +156,17 @@ fn walk(folder: &Path, prefix: &str, files: &mut Vec<SourceFile>) -> std::io::Re
             if !skipped && walk(&entry.path(), &format!("{path}/"), files).unwrap_or(false) {
                 return Ok(true);
             }
-        } else if kind.is_file()
-            && is_source(&entry.path())
-            && entry.metadata().is_ok_and(|data| data.len() <= MAX_BYTES)
-        {
+        } else if kind.is_file() && entry.metadata().is_ok_and(|data| data.len() <= MAX_BYTES) {
             if files.len() == MAX_FILES {
                 return Ok(true);
             }
+            // Bytes that are not UTF-8 text (a binary file) leave the file out.
             if let Ok(text) = fs::read_to_string(entry.path()) {
                 files.push(SourceFile { path, text });
             }
         }
     }
     Ok(false)
-}
-
-fn is_source(path: &Path) -> bool {
-    let extension = path.extension().and_then(|e| e.to_str());
-    extension.is_some_and(|e| EXTENSIONS.contains(&e))
 }
 
 fn spec(name: &str, description: &str, properties: Value, required: &[&str]) -> ToolSpec {
@@ -291,11 +284,27 @@ mod tests {
     #[test]
     fn the_walk_takes_only_small_source_files_outside_skipped_folders() {
         let big = "x".repeat(1024 * 1024 + 1);
-        let files = [".git/a.rs", "target/b.rs", "node_modules/c.js", "d.bin", "e/f.md"];
+        let files = [".git/a.rs", "target/b.rs", "node_modules/c.js", "e/f.md"];
         let mut set = tools("walk", &files.map(|path| (path, "")));
         fs::write(set.root.join("big.rs"), big).unwrap();
         let map = set.call("code_map", &json!({}));
         assert_eq!(map, Ok("| `e/f.md` | (no header) |\n".into()));
+    }
+
+    #[test]
+    fn every_utf8_text_file_is_listed_and_a_binary_one_is_not() {
+        let files = [
+            ("package.json", "{}"),
+            ("run.sh", "echo needle\n"),
+            ("Makefile", "all:\n"),
+        ];
+        let mut set = tools("text", &files);
+        fs::write(set.root.join("d.bin"), [0xff, 0xfe, 0x00]).unwrap();
+        let map = set.call("code_map", &json!({}));
+        let rows = "| `Makefile` | (no header) |\n| `package.json` | (no header) |\n| `run.sh` | (no header) |\n";
+        assert_eq!(map, Ok(rows.into()));
+        let found = set.call("code_search", &json!({"query": "needle"}));
+        assert_eq!(found, Ok("run.sh:1: echo needle\n".into()));
     }
 
     #[test]
