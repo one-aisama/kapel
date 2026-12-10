@@ -124,7 +124,7 @@ impl PageImpl for Notices {
             if !free {
                 return app.say(t("notices.no_option"));
             }
-            return open_entry(app, notice.id, "notices.reason_entry");
+            return open_entry(app, notice.id, "notices.word_entry");
         };
         // A no, or switching a check off, is recorded with the owner's reason.
         if reason_option(&notice) == Some(option) {

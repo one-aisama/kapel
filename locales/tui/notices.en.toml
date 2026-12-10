@@ -26,6 +26,7 @@ need_digit_usage = "usage notice: answer by digit, the options are in the notice
 need_yes_no = "this item: y for yes, n for no"
 reason_entry = "reason for switching the check off"
 reason_entry_no = "reason for your no"
+word_entry = "answer"
 refused = "answer not accepted"
 quit_question = "Close the Kapel window?"
 quit_work = "Sessions, jobs and merges keep working."
