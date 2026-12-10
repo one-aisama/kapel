@@ -106,40 +106,61 @@ impl Live {
     }
 }
 
+impl Live {
+    /// The items of the link in the order this window first saw them; when the query fails, the
+    /// last list that was read.
+    fn current(&self) -> Vec<Notification> {
+        let Some(Page::Notifications(mut items)) = self.page(&Query::Notifications) else {
+            self.waiting.set(true);
+            return self.kept.borrow().clone();
+        };
+        self.waiting.set(false);
+        let mut seen = self.seen.borrow_mut();
+        seen.retain(|id| items.iter().any(|item| item.id == *id));
+        for item in &items {
+            if !seen.contains(&item.id) {
+                seen.push(item.id.clone());
+            }
+        }
+        items.sort_by_key(|item| seen.iter().position(|id| *id == item.id));
+        self.kept.replace(items.clone());
+        items
+    }
+
+    /// The item with this id among the current ones; without one, the failure is told when the
+    /// query failed.
+    fn find(&self, id: &str) -> Result<Notification, Refusal> {
+        let found = self.current().into_iter().find(|item| item.id == id);
+        found.ok_or(if self.waiting.get() {
+            Refusal::Unavailable
+        } else {
+            Refusal::NotFound
+        })
+    }
+}
+
 impl NoticeSource for Live {
     fn notices(&self) -> Vec<Notice> {
-        match self.page(&Query::Notifications) {
-            Some(Page::Notifications(mut items)) => {
-                let mut seen = self.seen.borrow_mut();
-                seen.retain(|id| items.iter().any(|item| item.id == *id));
-                for item in &items {
-                    if !seen.contains(&item.id) {
-                        seen.push(item.id.clone());
-                    }
-                }
-                items.sort_by_key(|item| seen.iter().position(|id| *id == item.id));
-                drop(seen);
-                items
-                    .into_iter()
-                    .map(|item| {
-                        let given = self.answers.get(&item.id);
-                        notice(item, given)
-                    })
-                    .collect()
-            }
-            _ => Vec::new(),
-        }
+        let items = self.current();
+        items
+            .into_iter()
+            .map(|item| {
+                let given = self.answers.get(&item.id);
+                notice(item, given)
+            })
+            .collect()
+    }
+
+    fn waiting(&self) -> bool {
+        self.waiting.get()
     }
 
     fn answer_notice(&mut self, id: &str, option: usize) -> Result<(), Refusal> {
-        let Some(Page::Notifications(items)) = self.page(&Query::Notifications) else {
-            return Err(Refusal::Unavailable);
-        };
-        let item = items.iter().find(|item| item.id == id).ok_or(Refusal::NotFound)?;
+        let item = self.find(id)?;
         if !item.questions.is_empty() {
-            return self.answer_part(item.clone(), option);
+            return self.answer_part(item, option);
         }
-        let reply = reply(item, option).ok_or(Refusal::Invalid)?;
+        let reply = reply(&item, option).ok_or(Refusal::Invalid)?;
         self.act(&Action::Answer {
             notification: id.to_owned(),
             reply,
@@ -147,12 +168,9 @@ impl NoticeSource for Live {
     }
 
     fn answer_with_reason(&mut self, id: &str, option: usize, reason: &str) -> Result<(), Refusal> {
-        let Some(Page::Notifications(items)) = self.page(&Query::Notifications) else {
-            return Err(Refusal::Unavailable);
-        };
-        let item = items.iter().find(|item| item.id == id).ok_or(Refusal::NotFound)?;
+        let item = self.find(id)?;
         let reason = reason.to_owned();
-        let reply = if kind(item, None).by_digit() {
+        let reply = if kind(&item, None).by_digit() {
             let index = u32::try_from(option).map_err(|_| Refusal::Invalid)?;
             Reply::Choice { index, text: reason }
         } else {
@@ -537,11 +555,30 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_query_gives_no_notices() {
+    fn a_failed_query_keeps_the_last_list_and_waits() {
+        let (source, _) = live(Ok(Page::Notifications(Vec::new())), Ok(Done { seq: None }));
+        assert!(!source.waiting());
+        give(&source, &["a", "b", "c"]);
+        assert_eq!(ids(&source), ["a", "b", "c"]);
+        let error = LinkError::Transport {
+            reason: "down".to_owned(),
+        };
+        let (down, _) = live(Err(error), Ok(Done { seq: None }));
+        *source.link.borrow_mut() = down.link.into_inner();
+        assert_eq!(ids(&source), ["a", "b", "c"]);
+        assert!(source.waiting());
+        give(&source, &["d"]);
+        assert_eq!(ids(&source), ["d"]);
+        assert!(!source.waiting());
+    }
+
+    #[test]
+    fn before_any_good_answer_a_failed_query_gives_no_notices() {
         let error = LinkError::Transport {
             reason: "down".to_owned(),
         };
         let (source, _) = live(Err(error), Ok(Done { seq: None }));
         assert!(source.notices().is_empty());
+        assert!(source.waiting());
     }
 }

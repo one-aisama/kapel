@@ -52,6 +52,11 @@ pub trait NoticeSource {
         Vec::new()
     }
 
+    /// Whether the last read failed and the items shown are the last ones that were read.
+    fn waiting(&self) -> bool {
+        false
+    }
+
     /// Answers an item; `option` counts from 0. For a yes or no item 0 is yes and 1 is no.
     fn answer_notice(&mut self, _id: &str, _option: usize) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)
