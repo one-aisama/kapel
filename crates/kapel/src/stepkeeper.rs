@@ -9,6 +9,7 @@ use std::time::Duration;
 use kapel_core::core::Core;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
+use kapel_project::baselinelog::current;
 use kapel_project::steplog::progress;
 use kapel_project::template::Step;
 use kapel_runs::local::{LIMITER_BUSY, Limiter};
@@ -132,6 +133,7 @@ impl StepKeeper {
             self.turn_over = false;
             // A failed commit leaves the file edited; the next turn end tries again.
             self.commit_view_edit(core.events_after(0), project).ok();
+            self.commit_structure_edit(core.events_after(0), project).ok();
         }
         if let Some(run) = self.running.take_if(|run| run.is_finished()) {
             self.returned(core, project, run)?;
@@ -180,6 +182,24 @@ impl StepKeeper {
         core_git(&repo, &["add", "--", &path])?;
         let message = format!("requirements: the owner's view {}, waiting for review", view.id);
         let commit = [&AS_KAPEL[..], &["commit", "-q", "-m", &message, "--", &path]].concat();
+        core_git(&repo, &commit).map(drop)
+    }
+
+    /// Commits the structure file the creation session wrote once the template is finished; nothing when it is unchanged.
+    fn commit_structure_edit(&self, events: &[Recorded], project: &str) -> Result<(), String> {
+        let Some(number) =
+            current(project, events).filter(|_| self.remote.is_none() && progress(project, events).next().is_none())
+        else {
+            return Ok(());
+        };
+        let (repo, _) = crate::projectfiles::read_local(&self.folder)?;
+        let path = ".kapel/template/structure.toml";
+        if core_git(&repo, &["status", "--porcelain", "--", path])?.is_empty() {
+            return Ok(());
+        }
+        core_git(&repo, &["add", "--", path])?;
+        let message = format!("structure: baseline {number}, waiting for review");
+        let commit = [&AS_KAPEL[..], &["commit", "-q", "-m", &message, "--", path]].concat();
         core_git(&repo, &commit).map(drop)
     }
 
@@ -1303,6 +1323,23 @@ mod tests {
         assert_eq!(count(&core, "structure_updated"), usize::from(verdict == "pass"));
         let outbox = &keeper.sessions["creation-1"].outbox;
         assert_eq!(outbox.len(), 1 + usize::from(verdict == "fail"));
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_turn_end_commits_the_structure_file_of_a_finished_template() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, mut keeper) = structure_keeper("keeper-structure-commit", "pass")?;
+        let git = |args: &[&str]| core_git(&dir, &[&AS_KAPEL[..], args].concat());
+        git(&["init", "-q", "-b", "main"])?;
+        keeper.turn_ended("creation-1");
+        keeper.advance(&mut core, "p", &Host::new()?)?;
+        let last = git(&["log", "-1", "--format=%s"])?;
+        assert_eq!(
+            String::from_utf8_lossy(&last).trim(),
+            "structure: baseline 2, waiting for review"
+        );
+        assert!(git(&["status", "--porcelain", "--", ".kapel/template"])?.is_empty());
         Ok(())
     }
 
