@@ -170,7 +170,10 @@ impl NoticeSource for Live {
     fn answer_with_reason(&mut self, id: &str, option: usize, reason: &str) -> Result<(), Refusal> {
         let item = self.find(id)?;
         let reason = reason.to_owned();
-        let reply = if kind(&item, None).by_digit() {
+        let free = options(&item, None).is_empty() && item.questions.is_empty();
+        let reply = if kind(&item, None).by_digit() && free {
+            Reply::Text { text: reason }
+        } else if kind(&item, None).by_digit() {
             let index = u32::try_from(option).map_err(|_| Refusal::Invalid)?;
             Reply::Choice { index, text: reason }
         } else {
@@ -495,6 +498,30 @@ mod tests {
             reason: "too early".to_owned(),
         };
         asks_then_sends("release", NotificationKind::VersionRelease, &[], "n", reply);
+    }
+
+    #[test]
+    fn a_question_without_options_takes_the_typed_word() {
+        let ask = item("creation-1/7", NotificationKind::Question, None, &[]);
+        let (source, sent) = live(Ok(Page::Notifications(vec![ask])), Ok(Done { seq: None }));
+        let mut app = App::new(Box::new(source));
+        ctrl(&mut app, 'w');
+        typed(&mut app, "1");
+        assert!(sent.borrow().is_empty());
+        assert!(render_text(&mut app, 160, 48).contains(&t("notices.word_entry")));
+        typed(&mut app, "  ");
+        press(&mut app, &[KeyCode::Enter]);
+        assert!(sent.borrow().is_empty());
+        typed(&mut app, "1use the second plan");
+        press(&mut app, &[KeyCode::Enter]);
+        let reply = Reply::Text {
+            text: "use the second plan".to_owned(),
+        };
+        let expected = Action::Answer {
+            notification: "creation-1/7".to_owned(),
+            reply,
+        };
+        assert_eq!(*sent.borrow(), [expected]);
     }
 
     #[test]

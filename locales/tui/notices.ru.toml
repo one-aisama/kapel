@@ -26,6 +26,7 @@ need_digit_usage = "уведомление об использовании: от
 need_yes_no = "этот пункт: y — да, n — нет"
 reason_entry = "причина отключения проверки"
 reason_entry_no = "причина вашего отказа"
+word_entry = "ответ"
 refused = "ответ не принят"
 quit_question = "Закрыть окно Kapel?"
 quit_work = "Сессии, задания и вливания продолжат работу."
