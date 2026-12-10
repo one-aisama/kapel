@@ -240,7 +240,7 @@ pub fn review_requirements(
     ask_reviewer(claude, record, events, &requirements_ask(requirements), timeout)
 }
 
-fn ask_reviewer(
+pub(crate) fn ask_reviewer(
     claude: &str,
     record: &SessionRecord,
     events: &[Recorded],

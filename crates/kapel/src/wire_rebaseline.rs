@@ -5,7 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::projectfiles::load_project_or;
 use crate::reviewevents::review_events;
-use crate::wire_basereview::{recovered_target, recovered_view_word, review_record_on, review_requirements};
+use crate::wire_basereview::{
+    ask_reviewer, rebaseline_ask, recovered_target, recovered_view_word, requirements_ask, review_record_on,
+};
 use crate::wire_steps::{StepEnv, form_report};
 use kapel_core::core::Core;
 use kapel_gate::mark::Fingerprint;
@@ -101,6 +103,27 @@ pub(crate) fn view_waiting(events: &[Recorded], project: &str, requirements: &st
     (unasked, refused)
 }
 
+/// The output of `git` run in `repo`, when it succeeds.
+fn git_text(repo: &Path, args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .ok()?;
+    output.status.success().then(|| String::from_utf8(output.stdout).ok())?
+}
+
+/// The requirements text the latest baseline passed: the file at its tag, or else at the newest revision with its sha.
+fn last_reviewed(repo: &Path, file: &str, entry: &baselinelog::Entry) -> Option<String> {
+    let show = |rev: &str| git_text(repo, &["show", &format!("{rev}:{file}")]);
+    show(&format!("requirements-v{}", entry.number)).or_else(|| {
+        let revs = git_text(repo, &["log", "--format=%H", "--", file])?;
+        revs.lines()
+            .find_map(|rev| show(rev).filter(|text| format!("{:x}", Sha256::digest(text)) == entry.sha))
+    })
+}
+
 /// A made baseline: the baseline_made event and the events of the review session that passed it.
 pub struct Made {
     pub event: Event,
@@ -151,8 +174,14 @@ pub fn make_rebaseline(
     let reviewer_session = crate::sessionnumbers::next_name("review", events);
     let reviewer = (role.model.as_str(), role.effort);
     let record = review_record_on(&files.repo, &reviewer_session, project, reviewer, events).map_err(refused)?;
-    let (passed, review) =
-        review_requirements(&env.claude, &record, events, &files.requirements, env.review_timeout).map_err(refused)?;
+    let ask = match entries
+        .last()
+        .and_then(|entry| last_reviewed(&files.repo, &files.file.requirements, entry))
+    {
+        Some(old) => rebaseline_ask(&old, &files.requirements),
+        None => requirements_ask(&files.requirements),
+    };
+    let (passed, review) = ask_reviewer(&env.claude, &record, events, &ask, env.review_timeout).map_err(refused)?;
     let kept: Vec<_> = entries
         .iter()
         .map(|entry| (Fingerprint::of(&entry.sha, "1"), entry.what.clone(), entry.why.clone()))
@@ -327,6 +356,51 @@ pub(crate) mod tests {
             record_rebaseline(&dir.0, &mut core, who(), "x", "y", &failed)
                 .is_err_and(|e| e.contains("ReviewNotAccepted"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_reviewer_of_a_changed_text_gets_the_diff_to_the_last_reviewed_text() -> Outcome {
+        let dir = Dir::new("rebaseline-diff")?;
+        let git = |args: &[&str]| -> Outcome {
+            let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+            let done = std::process::Command::new("git")
+                .args(who)
+                .args(args)
+                .current_dir(&dir.0)
+                .output()?;
+            done.status
+                .success()
+                .then_some(())
+                .ok_or_else(|| format!("git {args:?}").into())
+        };
+        let old = "### R-001 Add\n- What: a task is added\n- Check: test: add one\n- Source: notes\n";
+        let path = dir.0.join("requirements.md");
+        let new = std::fs::read_to_string(&path)?;
+        std::fs::write(&path, old)?;
+        git(&["init", "-q"])?;
+        git(&["add", "requirements.md"])?;
+        git(&["commit", "-q", "-m", "old"])?;
+        std::fs::write(&path, &new)?;
+        git(&["commit", "-q", "-a", "-m", "new"])?;
+        based(&dir, &format!("{:x}", Sha256::digest(old)))?;
+        let mut core = core_of(&dir)?;
+        let real = stand_in(&dir.0, "pass")?;
+        let spy = dir.0.join("spy.sh");
+        let log = dir.0.join("ask.log");
+        let body = format!("#!/bin/sh\ntee {} | {}\n", log.display(), real.claude);
+        crate::testdir::write_exec(&spy, &body)?;
+        let env = StepEnv {
+            claude: spy.to_string_lossy().into_owned(),
+            ..real
+        };
+        record_rebaseline(&dir.0, &mut core, who(), "more", "needed", &env)?;
+        let asked = std::fs::read_to_string(&log)?;
+        assert!(
+            asked.contains("Diff to the new text") && asked.contains("a task is added"),
+            "{asked}"
+        );
+        assert!(!asked.contains("Judge the requirements as written"), "{asked}");
         Ok(())
     }
 
