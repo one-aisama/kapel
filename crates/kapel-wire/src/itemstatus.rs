@@ -57,13 +57,13 @@ fn set_by_outcome(events: &[Recorded], project: &str, item: &str) -> Option<Item
 
 /// The readable values of `key` in the item's events of one kind, newest first.
 fn read_back<'a, T: DeserializeOwned>(
-    events: &'a [Recorded],
+    events: impl IntoIterator<Item = &'a Recorded, IntoIter: DoubleEndedIterator> + 'a,
     project: &'a str,
     item: &'a str,
     kind: &'a str,
     key: &'a str,
 ) -> impl Iterator<Item = T> + 'a {
-    let newest_first = events.iter().rev().map(Recorded::event);
+    let newest_first = events.into_iter().rev().map(Recorded::event);
     let own = move |e: &&Event| e.kind == kind && e.project == project;
     newest_first.filter(own).filter_map(move |e| {
         let data = e.data.as_ref().filter(|d| d["item"] == item)?;
@@ -72,7 +72,11 @@ fn read_back<'a, T: DeserializeOwned>(
 }
 
 /// The last recorded status of the item; a status string outside the list of R-040 is not read.
-pub fn last(events: &[Recorded], project: &str, item: &str) -> Option<ItemStatus> {
+pub fn last<'a>(
+    events: impl IntoIterator<Item = &'a Recorded, IntoIter: DoubleEndedIterator> + 'a,
+    project: &'a str,
+    item: &'a str,
+) -> Option<ItemStatus> {
     read_back(events, project, item, STATUS_KIND, "status").next()
 }
 
@@ -80,7 +84,7 @@ pub fn last(events: &[Recorded], project: &str, item: &str) -> Option<ItemStatus
 pub fn record(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), CoreError> {
     core.batch(|core| {
         for (item, status) in of(plan, core.events_after(0), project) {
-            if last(core.events_after(0), project, &item) != Some(status) {
+            if last(core.events_of_kind(project, STATUS_KIND), project, &item) != Some(status) {
                 let data = json!({"item": item, "status": status});
                 core.record(draft_in(project, STATUS_KIND, Role::Program, None, data))?;
             }
@@ -206,6 +210,28 @@ mod tests {
         assert_eq!(last(core.events_after(0), "p", "P"), Some(InProgress));
         // The opening events, two first records, the unknown one, the unit status and one change.
         assert_eq!(core.events_after(0).len(), opened + 5);
+        Ok(())
+    }
+
+    #[test]
+    fn record_ignores_statuses_of_other_projects_and_kinds() -> R {
+        let (_dir, mut core, plan) = setup("foreign")?;
+        let foreign = json!({"item": "P", "status": "done"});
+        core.record(draft_in("other", STATUS_KIND, Role::Program, None, foreign))?;
+        let note = json!({"item": "P", "status": "done"});
+        core.record(draft_in("p", "note", Role::Program, None, note))?;
+        unit_is(&mut core, "A", UnitStatus::Running)?;
+        record(&mut core, "p", &plan)?;
+        let wanted = of(&plan, core.events_after(0), "p");
+        for (item, status) in &wanted {
+            assert_eq!(last(core.events_after(0), "p", item), Some(*status), "{item}");
+            assert_eq!(
+                last(core.events_of_kind("p", STATUS_KIND), "p", item),
+                Some(*status),
+                "{item}"
+            );
+        }
+        assert_eq!(last(core.events_after(0), "other", "P"), Some(Done));
         Ok(())
     }
 }
