@@ -44,7 +44,7 @@ pub fn silent(events: &[Recorded], project: &str, now_ms: u64) -> Result<Vec<Sil
         return Ok(Vec::new());
     }
     let limit_ms = secs.saturating_mul(1000);
-    let registry = Registry::from_events(events);
+    let registry = Registry::shared(events);
     let mut found = Vec::new();
     for entry in registry.list() {
         if entry.project != project || entry.state != Some(SessionState::Working) {

@@ -10,7 +10,7 @@ use kapel_system::feed::Harness;
 /// The environment each one holds is the harness of the connection its record names (R-140).
 pub fn open_sessions(events: &[Recorded]) -> Vec<OpenSession> {
     let connections = Connections::from_events(events);
-    Registry::from_events(events)
+    Registry::shared(events)
         .list()
         .into_iter()
         .filter(|entry| entry.state.is_none_or(|state| !state.is_terminal()))
