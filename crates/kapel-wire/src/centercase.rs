@@ -61,6 +61,8 @@ pub enum CaseKind {
     RebaselineRefused,
     /// Finished code that a changed view affects: the case's unit field holds `view:<id>` (R-046).
     ViewFinished,
+    /// A unit whose session start was refused twice for one reason: the case's unit field holds `start:<unit>:<reason>`.
+    StartRefused,
 }
 
 impl CaseKind {
@@ -85,6 +87,7 @@ impl CaseKind {
             Self::GiveOutRefused => "give_out_refused",
             Self::RebaselineRefused => "rebaseline_refused",
             Self::ViewFinished => "view_finished",
+            Self::StartRefused => "start_refused",
         }
     }
 }
@@ -297,6 +300,21 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
             seq: e.seq,
         })
     });
+    let mut refused_starts = BTreeMap::new();
+    let rejected = events.iter().map(Recorded::event);
+    let rejected = rejected.filter(|e| e.kind == "session_start_rejected" && e.project == project);
+    let twice = rejected.filter_map(|e| {
+        let data = e.data.as_ref()?;
+        let reason = data.get("reason")?.as_str()?;
+        let unit = data.get("unit").and_then(Value::as_str).or(e.unit.as_deref())?;
+        let count = refused_starts.entry((unit, reason)).or_insert(0);
+        *count += 1;
+        (*count == 2).then(|| Case {
+            unit: format!("start:{unit}:{reason}"),
+            kind: CaseKind::StartRefused,
+            seq: e.seq,
+        })
+    });
     cases
         .chain(
             uncomposed
@@ -306,6 +324,7 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
                 .chain(declined)
                 .chain(rebaselines)
                 .chain(finished)
+                .chain(twice)
                 .filter(|case| !handled(case)),
         )
         .collect()
@@ -687,6 +706,28 @@ mod tests {
         Ok(found
             .map(|c| format!("{} {} {}", c.unit, c.kind.name(), c.seq))
             .collect())
+    }
+
+    /// A `session_start_rejected` event as the product writes it: the unit in `data`, no top-level unit.
+    fn rejected(core: &mut Core, unit: &str, reason: &str) -> R<u64> {
+        let data = json!({"reason": reason, "unit": unit});
+        let event = draft_in("kapel", "session_start_rejected", Role::Program, None, data);
+        Ok(core.record(event)?.event().seq)
+    }
+
+    #[test]
+    fn a_start_refused_twice_for_one_reason_opens_one_case_naming_both() -> R {
+        let (_dir, mut core) = journal("start-twice")?;
+        rejected(&mut core, "U-1", "version_mismatch")?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        rejected(&mut core, "U-1", "missing_capabilities")?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        let second = rejected(&mut core, "U-1", "version_mismatch")?;
+        let want = [format!("start:U-1:version_mismatch start_refused {second}")];
+        assert_eq!(cases(&core, "kapel")?, want);
+        rejected(&mut core, "U-1", "version_mismatch")?;
+        assert_eq!(cases(&core, "kapel")?, want);
+        Ok(())
     }
 
     #[test]

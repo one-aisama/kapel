@@ -332,11 +332,29 @@ pub struct Driver {
     /// The last view of `refresh_plan`, kept while the journal and `generation` stay the same (R-010).
     kept: Option<kapel_wire::planview::PlanView>,
     quiet: Quiet,
+    /// One per pure record pass of `turn`: outlinecheck, fixplan, wavekeeper, deadruns, itemstatus (R-010).
+    passes: [Quiet; 5],
     /// Bumped wherever `base` or `requirements` is assigned.
     generation: u64,
     /// How many times `refresh_plan` folded the journal.
     #[cfg(test)]
     folds: usize,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times a guarded record pass was due on this thread.
+    static PASSES_RUN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether record pass `i` is due: its journal, the plan's unit count or its 10 s cap moved since it finished.
+fn pass_due(passes: &[Quiet; 5], core: &Core, units: usize, i: usize) -> bool {
+    let due = passes[i].due(core, units as u64, Duration::from_secs(10));
+    #[cfg(test)]
+    if due {
+        PASSES_RUN.with(|n| n.set(n.get() + 1));
+    }
+    due
 }
 
 impl Driver {
@@ -387,6 +405,7 @@ impl Driver {
             notices_due: true,
             kept: None,
             quiet: Quiet::default(),
+            passes: Default::default(),
             generation: 0,
             #[cfg(test)]
             folds: 0,
@@ -691,6 +710,8 @@ impl Driver {
             self.plan = cut;
             self.unchanged = None;
         }
+        let parents = kapel_wire::viewchange::journal_parents(core.events_after(0), &self.project);
+        self.executor.reparent(&parents);
         self.kept = Some(kapel_wire::planview::PlanView {
             plan: view.plan.clone(),
             rejects: view.rejects.clone(),
@@ -750,16 +771,27 @@ impl Driver {
         part.next("refresh_plan");
         let view = self.refresh_plan(core);
         part.next("outlinecheck");
-        if let Err(e) = kapel_wire::outlinecheck::record(core, &self.project, &view.plan) {
-            eprintln!("kapel serve: a plan outline finding is not recorded: {e:?}");
+        // The five passes below read only the journal, the plan and the project name: none reads the clock, the
+        // host or a session, so each skips while the journal is quiet. `reading` and `base_tip` are not read by them.
+        if pass_due(&self.passes, core, self.plan.units.len(), 0) {
+            match kapel_wire::outlinecheck::record(core, &self.project, &view.plan) {
+                Ok(_) => self.passes[0].done(core, self.plan.units.len() as u64),
+                Err(e) => eprintln!("kapel serve: a plan outline finding is not recorded: {e:?}"),
+            }
         }
         self.inputs.known_requirements = view.linked;
         part.next("fixplan");
-        if let Err(e) = kapel_wire::fixplan::record_fixes(core, &self.project, &self.plan) {
-            eprintln!("kapel serve: a fix unit is not recorded in the plan changes: {e:?}");
+        if pass_due(&self.passes, core, self.plan.units.len(), 1) {
+            match kapel_wire::fixplan::record_fixes(core, &self.project, &self.plan) {
+                Ok(_) => self.passes[1].done(core, self.plan.units.len() as u64),
+                Err(e) => eprintln!("kapel serve: a fix unit is not recorded in the plan changes: {e:?}"),
+            }
         }
         part.next("wavekeeper");
-        crate::wavekeeper::keep(core, &self.project, &self.plan);
+        if pass_due(&self.passes, core, self.plan.units.len(), 2) {
+            crate::wavekeeper::keep(core, &self.project, &self.plan);
+            self.passes[2].done(core, self.plan.units.len() as u64);
+        }
         self.inputs.base_tip = self.feed.base_tip();
         let next_due = !held && self.unchanged != Some((last_seq(core), reading, self.inputs.base_tip.clone()));
         part.next("env pass");
@@ -791,8 +823,11 @@ impl Driver {
         let steps = signals.into_iter().map(|s| step(core, &ctx, executor, reading, s));
         let mut results: Vec<_> = steps.collect();
         part.next("deadruns");
-        if let Err(e) = crate::deadruns::close(core, &self.project) {
-            eprintln!("kapel serve: a run that will never start is not closed: {e}");
+        if pass_due(&self.passes, core, self.plan.units.len(), 3) {
+            match crate::deadruns::close(core, &self.project) {
+                Ok(()) => self.passes[3].done(core, self.plan.units.len() as u64),
+                Err(e) => eprintln!("kapel serve: a run that will never start is not closed: {e}"),
+            }
         }
         part.next("start_first");
         if let Some(desk) = self.desk.as_mut().filter(|_| !held) {
@@ -803,8 +838,11 @@ impl Driver {
             mark_held(core, &self.project, &self.plan, &mut self.hold_error);
         }
         part.next("itemstatus");
-        if let Err(e) = kapel_wire::itemstatus::record(core, &self.project, &self.plan) {
-            eprintln!("kapel serve: an item status is not recorded: {e}");
+        if pass_due(&self.passes, core, self.plan.units.len(), 4) {
+            match kapel_wire::itemstatus::record(core, &self.project, &self.plan) {
+                Ok(_) => self.passes[4].done(core, self.plan.units.len() as u64),
+                Err(e) => eprintln!("kapel serve: an item status is not recorded: {e}"),
+            }
         }
         let seen = |core: &Core| Some((last_seq(core), reading, self.inputs.base_tip.clone()));
         let now = (self.clock)();
@@ -950,6 +988,89 @@ mod tests {
                 session: serde_json::from_str(SESSION).map_err(|e| e.to_string())?,
                 device: "dev-a".into(),
             })
+        }
+    }
+
+    /// Keeps the journal parents the driver gives it.
+    struct Parents(Arc<std::sync::Mutex<Vec<(String, String)>>>);
+
+    impl Executor for Parents {
+        fn start(&mut self, _unit: &str) -> Result<ExecutorStart, String> {
+            Err("not started".into())
+        }
+
+        fn reparent(&mut self, pairs: &[(String, String)]) {
+            *self.0.lock().unwrap() = pairs.to_vec();
+        }
+    }
+
+    #[test]
+    fn a_refresh_gives_the_executor_the_parents_of_the_journal() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-parents-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        kapel_wire::viewchange::record_request(&mut core, "demo", "new view").unwrap();
+        kapel_wire::viewchange::record_retelling(&mut core, "demo", "view-1", "retold", &[46]).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(Parents(seen.clone())),
+            Box::new(Script([Some(10); 1].into(), Vec::new())),
+        );
+        driver.turn(&mut core);
+        let ids: Vec<String> = seen.lock().unwrap().iter().map(|(id, _)| id.clone()).collect();
+        assert_eq!(ids, ["view:view-1"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_view_or_declined_version_after_a_cached_refresh_reaches_the_executor() {
+        for declined in [false, true] {
+            let dir = std::env::temp_dir().join(format!("kapel-drive-late-{declined}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+            let inputs = GiveOutInputs {
+                base_tip: None,
+                env_version_checked: true,
+                known_requirements: vec!["R-1".into()],
+            };
+            let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let mut driver = Driver::new(
+                kapel_plan::parse_plan(PLAN).unwrap(),
+                "demo".into(),
+                inputs,
+                Settings::default(),
+                Vec::new(),
+                Box::new(Parents(seen.clone())),
+                Box::new(Script([Some(10); 3].into(), Vec::new())),
+            );
+            driver.turn(&mut core);
+            driver.turn(&mut core);
+            assert!(seen.lock().unwrap().is_empty());
+            let folds = driver.folds;
+            let want = if declined {
+                let data = serde_json::json!({"version": "0.2.0", "reason": "too soon"});
+                core.record(about("version_declined", "program", "", data)).unwrap();
+                "version:0.2.0"
+            } else {
+                kapel_wire::viewchange::record_request(&mut core, "demo", "new view").unwrap();
+                kapel_wire::viewchange::record_retelling(&mut core, "demo", "view-1", "retold", &[46]).unwrap();
+                "view:view-1"
+            };
+            driver.turn(&mut core);
+            assert!(driver.folds > folds);
+            let ids: Vec<String> = seen.lock().unwrap().iter().map(|(id, _)| id.clone()).collect();
+            assert_eq!(ids, [want]);
+            std::fs::remove_dir_all(&dir).unwrap();
         }
     }
 
@@ -1142,6 +1263,45 @@ mod tests {
         driver.generation += 1;
         driver.refresh_plan(&mut core);
         assert_eq!(driver.folds, 3);
+    }
+
+    #[test]
+    fn the_record_passes_skip_while_the_journal_is_quiet() {
+        let dir = crate::testdir::TestDir::new("kapel-drive", "passes").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let readings = std::iter::repeat_n(Some(10), 8).collect();
+        let mut driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Script(readings, Vec::new())),
+        );
+        let run = || PASSES_RUN.with(|n| n.get());
+        // Turns settle: each pass may record its own findings, which makes the next turn run them again.
+        for _ in 0..3 {
+            driver.turn(&mut core);
+        }
+        let settled = run();
+        driver.turn(&mut core);
+        assert_eq!(run(), settled);
+        core.record_owner_command("go", &serde_json::json!({})).unwrap();
+        driver.turn(&mut core);
+        assert!(run() > settled);
+        let settled = run();
+        driver.turn(&mut core);
+        assert_eq!(run(), settled);
+        driver.base.units.clear();
+        driver.generation += 1;
+        driver.turn(&mut core);
+        assert!(run() > settled);
     }
 
     #[test]
@@ -1535,6 +1695,10 @@ mod tests {
             let confirmed = device_event("device_confirmed", &id, serde_json::json!({}));
             core.record(confirmed).unwrap();
             record_run_queued(&mut core, "demo", RunId(1), "U-9").unwrap();
+            if busy {
+                record_run_queued(&mut core, "other", RunId(7), "U-7").unwrap();
+                kapel_wire::runevents::record_run_started(&mut core, "other", RunId(7), "U-7", "local").unwrap();
+            }
             let mut desk = DeviceDesk::open(&mut core, "demo", Box::new(LocalAlive)).unwrap();
             if busy {
                 let load = Load {

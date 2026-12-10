@@ -10,14 +10,25 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 
 const STATUS_KIND: &str = "item_status";
+const OUTCOME_KIND: &str = "item_outcome";
 
 /// The status of every item of the plan, with the center's cuts applied, in plan order.
 pub fn of(plan: &PlanFile, events: &[Recorded], project: &str) -> Vec<(String, ItemStatus)> {
+    of_with(plan, events, events, project)
+}
+
+/// As `of`, with the outcomes read from `mine`, the project's events (or only its outcome events), in journal order.
+fn of_with<'a>(
+    plan: &PlanFile,
+    events: &[Recorded],
+    mine: impl IntoIterator<Item = &'a Recorded, IntoIter: DoubleEndedIterator> + Clone + 'a,
+    project: &str,
+) -> Vec<(String, ItemStatus)> {
     // In the view a cut unit is replaced by its parts, so its drop does not count for the item.
     let view = with_cuts(plan, events, project);
     let state = State::shared(events);
     let status = |item: &str| {
-        if let Some(set) = set_by_outcome(events, project, item) {
+        if let Some(set) = set_by_outcome(mine.clone(), project, item) {
             return set;
         }
         let own = view.units.iter().filter(|u| u.item == item);
@@ -45,8 +56,12 @@ fn from_units(units: &[Option<UnitStatus>]) -> ItemStatus {
 }
 
 /// The status the latest withdraw or defer holds the item in, unless a later continue or cut_finer lifted it.
-fn set_by_outcome(events: &[Recorded], project: &str, item: &str) -> Option<ItemStatus> {
-    let mut outcomes = read_back::<ItemOutcome>(events, project, item, "item_outcome", "outcome");
+fn set_by_outcome<'a>(
+    events: impl IntoIterator<Item = &'a Recorded, IntoIter: DoubleEndedIterator>,
+    project: &str,
+    item: &str,
+) -> Option<ItemStatus> {
+    let mut outcomes = read_back::<ItemOutcome>(events, project, item, OUTCOME_KIND, "outcome");
     // An override says nothing about the status, so it neither sets nor lifts one.
     match outcomes.find(|o| *o != ItemOutcome::Override)? {
         ItemOutcome::Withdraw => Some(ItemStatus::Dropped),
@@ -56,14 +71,14 @@ fn set_by_outcome(events: &[Recorded], project: &str, item: &str) -> Option<Item
 }
 
 /// The readable values of `key` in the item's events of one kind, newest first.
-fn read_back<'a, T: DeserializeOwned>(
-    events: &'a [Recorded],
-    project: &'a str,
-    item: &'a str,
-    kind: &'a str,
-    key: &'a str,
-) -> impl Iterator<Item = T> + 'a {
-    let newest_first = events.iter().rev().map(Recorded::event);
+fn read_back<'a, 's, T: DeserializeOwned>(
+    events: impl IntoIterator<Item = &'a Recorded, IntoIter: DoubleEndedIterator>,
+    project: &'s str,
+    item: &'s str,
+    kind: &'s str,
+    key: &'s str,
+) -> impl Iterator<Item = T> {
+    let newest_first = events.into_iter().rev().map(Recorded::event);
     let own = move |e: &&Event| e.kind == kind && e.project == project;
     newest_first.filter(own).filter_map(move |e| {
         let data = e.data.as_ref().filter(|d| d["item"] == item)?;
@@ -72,15 +87,23 @@ fn read_back<'a, T: DeserializeOwned>(
 }
 
 /// The last recorded status of the item; a status string outside the list of R-040 is not read.
-pub fn last(events: &[Recorded], project: &str, item: &str) -> Option<ItemStatus> {
+pub fn last<'a>(
+    events: impl IntoIterator<Item = &'a Recorded, IntoIter: DoubleEndedIterator> + 'a,
+    project: &'a str,
+    item: &'a str,
+) -> Option<ItemStatus> {
     read_back(events, project, item, STATUS_KIND, "status").next()
 }
 
 /// Records, in one batch, the status of each item whose computed status differs from the recorded one.
 pub fn record(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), CoreError> {
     core.batch(|core| {
-        for (item, status) in of(plan, core.events_after(0), project) {
-            if last(core.events_after(0), project, &item) != Some(status) {
+        let wanted = {
+            let outcomes = core.events_of_kind(project, OUTCOME_KIND);
+            of_with(plan, core.events_after(0), outcomes, project)
+        };
+        for (item, status) in wanted {
+            if last(core.events_of_kind(project, STATUS_KIND), project, &item) != Some(status) {
                 let data = json!({"item": item, "status": status});
                 core.record(draft_in(project, STATUS_KIND, Role::Program, None, data))?;
             }
@@ -206,6 +229,48 @@ mod tests {
         assert_eq!(last(core.events_after(0), "p", "P"), Some(InProgress));
         // The opening events, two first records, the unknown one, the unit status and one change.
         assert_eq!(core.events_after(0).len(), opened + 5);
+        Ok(())
+    }
+
+    #[test]
+    fn record_ignores_statuses_of_other_projects_and_kinds() -> R {
+        let (_dir, mut core, plan) = setup("foreign")?;
+        let foreign = json!({"item": "P", "status": "in_progress"});
+        core.record(draft_in("other", STATUS_KIND, Role::Program, None, foreign))?;
+        let note = json!({"item": "P", "status": "in_progress"});
+        core.record(draft_in("p", "note", Role::Program, None, note))?;
+        unit_is(&mut core, "A", UnitStatus::Running)?;
+        record(&mut core, "p", &plan)?;
+        let wanted = of(&plan, core.events_after(0), "p");
+        for (item, status) in &wanted {
+            assert_eq!(last(core.events_after(0), "p", item), Some(*status), "{item}");
+            assert_eq!(
+                last(core.events_of_kind("p", STATUS_KIND), "p", item),
+                Some(*status),
+                "{item}"
+            );
+        }
+        assert_eq!(last(core.events_after(0), "other", "P"), Some(InProgress));
+        assert_eq!(last(core.events_after(0), "p", "P"), Some(InProgress));
+        Ok(())
+    }
+
+    #[test]
+    fn record_reads_the_outcomes_of_its_project_only() -> R {
+        let (_dir, mut core, plan) = setup("outcomes-of")?;
+        let data = json!({"item": "P", "outcome": "withdraw"});
+        core.record(draft_in("other", OUTCOME_KIND, Role::Center, None, data))?;
+        let data = json!({"item": "Q", "outcome": "defer"});
+        core.record(draft_in("p", OUTCOME_KIND, Role::Center, None, data))?;
+        unit_is(&mut core, "A", UnitStatus::Running)?;
+        let wanted = of(&plan, core.events_after(0), "p");
+        assert_eq!(wanted, [("P".to_string(), InProgress), ("Q".to_string(), Postponed)]);
+        let outcomes = core.events_of_kind("p", OUTCOME_KIND);
+        assert_eq!(of_with(&plan, core.events_after(0), outcomes, "p"), wanted);
+        record(&mut core, "p", &plan)?;
+        for (item, status) in &wanted {
+            assert_eq!(last(core.events_of_kind("p", STATUS_KIND), "p", item), Some(*status));
+        }
         Ok(())
     }
 }
