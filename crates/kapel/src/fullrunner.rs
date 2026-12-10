@@ -105,12 +105,14 @@ impl FullRunner {
     /// Ends a finished full run, or else takes a snapshot and starts its run; the signals come only
     /// after their events are written.
     pub fn advance(&mut self, core: &mut Core, parts: &FeedParts) -> Vec<Signal> {
+        let mut part = kapel_core::turnmark::part("full sweep of left runs");
         // Never while a revert is checked or a bisection runs: their own entries are open then.
         if !self.swept && self.rolling.is_none() && self.bisecting.is_none() {
             let reverts = noted(gaterun::end_left_reverts(core, &parts.project.name));
             let bisects = noted(gaterun::end_left_bisects(core, &parts.project.name));
             self.swept = reverts.is_some() && bisects.is_some();
         }
+        part.next("full deferred versions");
         if core.journal_fault().is_none() {
             let (name, repo) = (&parts.project.name, &parts.repo);
             if !self.restored && wanted(core.events_after(0), name, "fast") {
@@ -122,16 +124,20 @@ impl FullRunner {
                 if Instant::now() < *due {
                     return true;
                 }
+                let _keep = kapel_core::turnmark::part("full keep fast");
                 let wait = keep_fast(core, name, repo, *version, &parts.limiter);
                 wait.inspect(|wait| *due = Instant::now() + *wait).is_some()
             });
         }
+        part.next("full unversioned green");
         if core.journal_fault().is_none()
             && let Some(commit) = unversioned_green(core.events_after(0), &parts.project.name)
             && self.unpublished.as_ref() != Some(&commit)
         {
+            part.next("full publish");
             publish(core, parts, &commit, (&mut self.unpublished, &mut self.unkept));
         }
+        part.next("full going run check");
         if let Some(mut going) = self.going.take() {
             // Asked before the flag is read: a finished thread has set it, if it ever does.
             let finished = going.thread.is_finished();
@@ -143,6 +149,7 @@ impl FullRunner {
             }
             return self.finish(core, parts, going);
         }
+        part.next("full fold");
         let runs = fold(core, &parts.project.name);
         if runs.open_red.is_some() {
             self.red(core, parts, &runs);
@@ -156,9 +163,12 @@ impl FullRunner {
             return Vec::new();
         }
         let units: Vec<String> = runs.awaiting.into_iter().map(|merge| merge.0).collect();
+        part.next("full steps");
         let steps = full_steps(&parts.project, &parts.plan, &units, core.events_after(0));
+        part.next("full reused");
         let commands: Vec<String> = steps.iter().map(|step| step.run.clone()).collect();
         let reuse = reused(core.events_after(0), &head, &parts.project.env_version, &commands);
+        part.next("full snapshot taken");
         let Ok(number) = snapshot_taken(core, &parts.project.name, &head, &units) else {
             return Vec::new();
         };
@@ -166,6 +176,7 @@ impl FullRunner {
             let versions = (&mut self.unpublished, &mut self.unkept);
             return green(core, parts, number, &head, units, true, versions);
         }
+        part.next("full start");
         self.going = Some(start(
             core,
             parts,
@@ -182,6 +193,7 @@ impl FullRunner {
     /// step is journaled and printed, and the red stays open, so the merge queue stays stopped. A red
     /// that does not reproduce is resolved instead, once per head.
     fn red(&mut self, core: &mut Core, parts: &FeedParts, runs: &FullRuns) {
+        let _part = kapel_core::turnmark::part("full red");
         let data = runs.open_red.as_ref().and_then(|red| red.data.as_ref());
         let number = data.and_then(|data| data["number"].as_u64()).unwrap_or_default();
         if let Some((unit, change, run, thread)) = self.rolling.take() {
@@ -386,6 +398,7 @@ impl FullRunner {
     }
 
     fn finish(&mut self, core: &mut Core, parts: &FeedParts, going: Going) -> Vec<Signal> {
+        let _part = kapel_core::turnmark::part("full finish");
         let project = &parts.project.name;
         let Going {
             number,
@@ -656,6 +669,7 @@ fn green(
     reused: bool,
     versions: (&mut Option<String>, &mut Vec<(Version, Instant)>),
 ) -> Vec<Signal> {
+    let _part = kapel_core::turnmark::part("full green");
     if let Err(error) = snapshot_green(core, &parts.project.name, number, head, &units, reused) {
         eprintln!("kapel: an event is not recorded: {error}");
         return Vec::new();
@@ -814,6 +828,15 @@ mod tests {
             .filter(|e| e.kind == kind)
             .filter_map(|e| e.data.clone())
             .collect()
+    }
+
+    #[test]
+    fn an_advance_on_an_idle_runner_leaves_no_part_standing() -> Outcome {
+        let (_temp, parts, mut core) = merged("fullrun-idle-marks", PROJECT, "exit 1")?;
+        let mut runner = FullRunner::default();
+        runner.advance(&mut core, &parts);
+        assert!(kapel_core::turnmark::Marker::global().stand().is_empty());
+        Ok(())
     }
 
     #[test]
