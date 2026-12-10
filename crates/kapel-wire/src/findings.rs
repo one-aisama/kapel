@@ -2,6 +2,7 @@
 
 use crate::base::draft_in;
 use crate::centercutapply::cut_lineage;
+use crate::inbox::{record_withdrawal, waiting_from_events};
 use crate::settingslog::settings_from_events;
 use kapel_core::core::{Core, CoreError};
 use kapel_model::Role;
@@ -38,6 +39,27 @@ pub(crate) fn record_findings(
     record_findings_for(core, project, unit, commit, review, false)
 }
 
+/// Withdraws the project's open `edit-notes-<project>-<root>` owner items once: findings are project notes now. The
+/// `findings_noted` fact of the root unit is recorded when none with that id exists.
+fn withdraw_notes_items(core: &mut Core, project: &str) -> Result<(), CoreError> {
+    let prefix = format!("edit-notes-{project}-");
+    let open = waiting_from_events(core.events_after(0));
+    for item in open.iter().filter(|i| i.project == project) {
+        let Some(root) = item.id.strip_prefix(&prefix) else {
+            continue;
+        };
+        record_withdrawal(core, project, &item.id, "findings are project notes now")?;
+        let events = core.events_after(0).iter().map(|r| r.event());
+        let mut events = events.filter(|e| e.project == project && e.kind == NOTE_NOTICE);
+        if !events.any(|e| e.data.as_ref().is_some_and(|d| d["id"] == json!(item.id))) {
+            let text = format!("Review findings of {root} are project notes");
+            let data = json!({"id": item.id, "text": text});
+            core.record(draft_in(project, NOTE_NOTICE, Role::Program, Some(root), data))?;
+        }
+    }
+    Ok(())
+}
+
 /// As [`record_findings`]; with `to_notes` (a guard's own review) every finding line is a `project_note`, as for an edit unit.
 pub(crate) fn record_findings_for(
     core: &mut Core,
@@ -47,6 +69,7 @@ pub(crate) fn record_findings_for(
     review: &str,
     to_notes: bool,
 ) -> Result<(), CoreError> {
+    withdraw_notes_items(core, project)?;
     let limit = settings_from_events(core.events_after(0), project)
         .ok()
         .and_then(|s| s.get("edit_units_per_unit"))
@@ -265,6 +288,46 @@ mod tests {
         limited(&mut core, 1)?;
         record_findings(&mut core, "web", "U-1", "abc", REVIEW)?;
         assert_eq!((count(&core, "edit_proposed"), count(&core, "project_note")), (1, 1));
+        Ok(())
+    }
+
+    fn add_item(core: &mut Core, project: &str, id: &str) -> R {
+        let data = json!({"id": id, "project": project, "kind": "question"});
+        core.record(draft_in(project, "inbox_item_added", Role::Program, Some("U-1"), data))?;
+        Ok(())
+    }
+
+    #[test]
+    fn an_open_edit_notes_item_is_withdrawn_once_with_one_findings_noted() -> R {
+        let dir = TestDir::new("findings", "withdraw")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        add_item(&mut core, "web", "edit-notes-web-U-1")?;
+        record_findings(&mut core, "web", "U-2", "abc", "")?;
+        assert_eq!(
+            (count(&core, "inbox_item_withdrawn"), count(&core, "findings_noted")),
+            (1, 1)
+        );
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
+        record_findings(&mut core, "web", "U-2", "def", "")?;
+        assert_eq!(
+            (count(&core, "inbox_item_withdrawn"), count(&core, "findings_noted")),
+            (1, 1)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn other_projects_and_other_id_forms_are_left_open() -> R {
+        let dir = TestDir::new("findings", "withdraw-other")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        add_item(&mut core, "app", "edit-notes-app-U-1")?;
+        add_item(&mut core, "web", "plan-web-U-1")?;
+        record_findings(&mut core, "web", "U-2", "abc", "")?;
+        assert_eq!(
+            (count(&core, "inbox_item_withdrawn"), count(&core, "findings_noted")),
+            (0, 0)
+        );
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 2);
         Ok(())
     }
 }
