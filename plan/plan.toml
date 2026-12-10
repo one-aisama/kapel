@@ -39616,3 +39616,25 @@ files = ["crates/kapel-wire/src/findings.rs"]
 size = 60
 check = "cargo test -p kapel-wire -- findings"
 what = """Serves R-018 and the center decision of planning pass 24 (5). In crates/kapel-wire/src/findings.rs add `withdraw_notes_items(core, project)`: each open inbox item of the project whose id has the form edit-notes-<project>-<root> (added by inbox_item_added, not answered or withdrawn) is withdrawn once with inbox::record_withdrawal (reason: findings are project notes now), and a findings_noted event is recorded for its root unit when none with that id exists. Call it at the start of record_findings_for, so the pass runs with the next findings of the project. Test first, red before the change: a journal with one open edit-notes item: after the pass it is withdrawn and one findings_noted exists; a second pass records nothing; an item of another project or another id form is untouched."""
+
+# ---------- units added by a sub-center for item P-114: SC-202: live parts 'host events' (1-5 s) and 'full advance' (once 13.6 s) are not folds that the index reaches; mark their inner steps so the live line names the step (center request, SC-L7)
+
+[[unit]]
+id = "U-3585"
+item = "P-114"
+title = "The full run advance marks its inner steps (R-010)"
+deps = []
+files = ["crates/kapel/src/fullrunner.rs"]
+size = 60
+check = "cargo test -p kapel --lib fullrunner"
+what = """In crates/kapel/src/fullrunner.rs FullRunner::advance (and what it calls directly: the sweep of left reverts and bisects, deferred/keep_fast, unversioned_green and publish, the going-run check, fold, full_steps, reused, snapshot_taken, green, red, finish): mark each of them with `let mut part = crate::turnmark::part(...)` / `part.next(...)` (the module is kapel_core::turnmark; use the import the other marked files use) named after the step, so that the five-largest-parts line of a slow tick names them. A step that runs git or waits for the limiter gets its own part. No behaviour change. A test that runs advance once on an idle runner and checks `Marker::global().stand()` is empty afterwards."""
+
+[[unit]]
+id = "U-3586"
+item = "P-114"
+title = "The feed's host events pass marks its inner steps (R-010)"
+deps = []
+files = ["crates/kapel/src/feed.rs"]
+size = 60
+check = "cargo test -p kapel --lib feed"
+what = """In crates/kapel/src/feed.rs LocalFeed::signals, the `host events` part (the loop over `self.parts.host.drain()`): mark inside it, with kapel_core::turnmark::part, the steps `host events: flush` (every `lines.flush(core)` call), `host events: map lines` (map_incoming and the push), `host events: turn ended` (the call of `turn_ended`), `host events: steps` (the creation step keeper call) and `host events: other` for the remaining branches, as nested parts of the existing part so that the five-largest line names the step. No behaviour change. A test that a drain with one session line leaves `Marker::global().stand()` empty afterwards (use an existing feed test setup)."""
