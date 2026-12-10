@@ -39062,3 +39062,55 @@ files = ["crates/kapel-tui/src/pages/notices.rs", "crates/kapel-tui/src/pages/se
 size = 80
 check = "cargo test -p kapel-tui"
 what = """SC-L7 saw the toast 'answer not accepted' (locales notices.refused and sessions.refused) with no reason on a first key 1 on a View-word question (R-012); the same key a minute later was accepted. In crates/kapel-tui/src/pages/notices.rs (report) and sessions.rs (answer) show the Refusal's reason text with the toast instead of dropping it (Err(_)). Find why the first key was refused (suspect: the list was redrawn between the key and the answer so the selected item no longer matched, or the item was answered or changed in the core meanwhile) and fix the cause if it is a race with a list redraw: the answer must go to the item the owner saw. Tests first: a refused answer shows its reason; an answer after a list redraw reaches the same item."""
+
+# ---------- units added by a sub-center for item P-114: SC-202: the core names a slow or stuck part of its serve turn (center decision: Fourth live check, stalls of the serve turn)
+
+[[unit]]
+id = "U-3534"
+item = "P-114"
+title = "A shared part marker: a part longer than 5 s is written to core.log with its name and duration (R-010)"
+deps = []
+files = ["crates/kapel-core/src/turnmark.rs", "crates/kapel-core/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-core turnmark"
+what = """New module crates/kapel-core/src/turnmark.rs (add `pub mod turnmark;` to lib.rs). A `Marker` holds a mutex over a map from thread id to a stack of (name, start Instant), a slow limit (Duration) and a sink `Box<dyn Fn(String) + Send + Sync>`. `Marker::new(slow, sink)`; `Marker::global()` is a OnceLock marker with limit 5 s whose sink is eprintln. Free function `part(name: &str) -> Part` marks on the global marker. `Part` is a must_use guard of the calling thread: `Part::next(&mut self, name)` ends the current part and starts the next one, Drop ends it. When a part ends after longer than the limit, the sink gets one line `kapel serve: slow part <path> took <seconds> s` where path is the names of the thread's stack from the outermost to this part joined by ` > `, seconds with one decimal. `Marker::part(&self, name)` is the same on a given marker (used by tests). `Marker::stand(&self) -> Vec<(String, Duration)>` returns, per thread with an open stack, the path and the time since its outermost part began (for the watchdog unit). Tests with a small limit and a collecting sink: a short part writes nothing; a slow nested part names the full path and its time; `next` ends the first part and a slow first part is reported; the stack of one thread is not touched by another thread."""
+
+[[unit]]
+id = "U-3535"
+item = "P-114"
+title = "A watchdog names the part a serve turn stands in, after 60 s and then every 60 s (R-010)"
+deps = ["U-3534"]
+files = ["crates/kapel-core/src/turnmark.rs"]
+size = 90
+check = "cargo test -p kapel-core turnmark"
+what = """In crates/kapel-core/src/turnmark.rs: `Marker::turn(&self, name) -> Part` marks the outermost part of a serve turn and records the thread as a turn thread; `turn(name)` free function on the global marker. `Marker::watch_once(&self, now: Instant, limit: Duration, last: &mut Option<Instant>)` (or an equivalent small pure method) writes to the sink `kapel serve: the turn has not ended after <seconds> s, it stands in <path>` for every turn thread whose turn is older than `limit`, and again only when `limit` passed since the last report for that turn. `Marker::spawn_watchdog(self: &'static, interval, limit)` starts one detached thread that calls it every `interval`; the global function `start_watchdog()` starts it once (OnceLock) with a poll of 1 s and a limit of 60 s. Test with a stand-in part that sleeps: a marker with limit 100 ms, a turn that sleeps 350 ms inside a nested part `sleepy`; the sink got at least two reports naming the path with `sleepy`, none after the turn ended, and a fast turn gets none."""
+
+[[unit]]
+id = "U-3536"
+item = "P-114"
+title = "The serve tick and the client requests of the server mark their parts and the watchdog starts (R-010)"
+deps = ["U-3535"]
+files = ["crates/kapel-core/src/server.rs"]
+size = 40
+check = "cargo test -p kapel-core"
+what = """In crates/kapel-core/src/server.rs: serve_pages calls turnmark::start_watchdog() once before it spawns the tick thread; run_ticks wraps every `tick(&mut locked)` call in `turnmark::turn("tick")`; serve_client marks `part("request")` around answer_line (with the locks held), `part("request slow part")` around `slow()` plus finish_lines, and `part("request events")` around pending_events, so a slow request is named in core.log. Test: after a server with a recording tick served one request, `Marker::global().stand()` is empty (parts are balanced) and the earlier server tests stay green."""
+
+[[unit]]
+id = "U-3537"
+item = "P-114"
+title = "The driver turn and the serve loop tick mark their parts (R-010)"
+deps = ["U-3535"]
+files = ["crates/kapel/src/drive.rs"]
+size = 70
+check = "cargo test -p kapel --lib drive"
+what = """In crates/kapel/src/drive.rs: in serve_loop_serving's tick, mark with turnmark::part: health_tick, local watch, serving drain, newcomers, and one part per driver named `driver <project name>` (use the driver's project name). In Driver::turn mark with `let mut part = turnmark::part(...)` and `part.next(...)` each step of the turn by its function name: hand_on_stops, journal open, reload, read_changed_plan, cleaner, remover, held_by_desk, reading, settings refresh, refresh_plan (both), feed signals, outlinecheck, fixplan, wavekeeper, env pass, substop running, versions follow, steps, deadruns, start_first, itemstatus, next step, stick_idle, substop apply. A test that runs one driver turn and checks `Marker::global().stand()` is empty afterwards. No behaviour change."""
+
+[[unit]]
+id = "U-3538"
+item = "P-114"
+title = "The feed's signals mark their parts (R-010)"
+deps = ["U-3535"]
+files = ["crates/kapel/src/feed.rs"]
+size = 60
+check = "cargo test -p kapel --lib feed"
+what = """In crates/kapel/src/feed.rs: in LocalFeed::signals (Feed impl) mark with `let mut part = turnmark::part("feed signals")` and `part.next("<name>")` before every call of the function (stops, reaping, lines flush, withdraw_requests, remote_ends, fast advance, reviews advance, findings record, gatenotice, merges, wire_help, full advance, and each other call that reads the journal or a session), named after the called function. Also mark `reading`. No behaviour change. A test that calls signals once on an idle feed and checks `Marker::global().stand()` is empty afterwards."""
