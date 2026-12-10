@@ -63,8 +63,8 @@ pub fn apply_ask(
 }
 
 /// Withdraws the project's open `center-<seq>` questions whose subject is neither a unit nor a plan item, once each.
-/// Deviation: it runs in `apply_ask` (the unit's file limit), not once per start; other questions are left alone.
-fn withdraw_unplanned_questions(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), CoreError> {
+/// It runs in `apply_ask` and once per core run from the center desk's first pass; other questions are left alone.
+pub fn withdraw_unplanned_questions(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), CoreError> {
     let named = |s: &str| plan.units.iter().any(|u| u.id == s) || plan.items.iter().any(|i| i.id == s);
     let open: Vec<String> = waiting_from_events(core.events_after(0))
         .into_iter()
