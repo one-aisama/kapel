@@ -1609,7 +1609,7 @@ mod tests {
     #[test]
     fn only_the_newest_refusal_is_told_while_the_requirements_keep_its_text() -> Result<(), Box<dyn std::error::Error>>
     {
-        let (dir, mut core) = crate::viewtell::tests::told_view("keeper-refused", false, false)?;
+        let (dir, mut core) = crate::viewtell::tests::told_view("keeper-refused", false, true)?;
         add_session(&mut core, "p", "creation-1", true)?;
         std::fs::create_dir_all(dir.join(".kapel"))?;
         let project = "name = \"p\"\nplan = \"plan.toml\"\nrequirements = \"r.md\"\nmain_branch = \"main\"\nunits_folder = \"u\"\nrequired_systems = [\"linux\"]\nenv_version = \"1\"\nroles.executor = { model = \"a\", effort = \"medium\" }\nroles.reviewer = { model = \"b\", effort = \"high\" }";
@@ -1638,6 +1638,15 @@ mod tests {
         let outbox = &fresh.sessions["creation-1"].outbox;
         assert_eq!(outbox.len(), 1);
         assert!(outbox[0].contains("newest flaw") && outbox[0].contains("reviews them again"));
+        let made = Event {
+            kind: "baseline_made".into(),
+            data: Some(serde_json::json!({"number": 3, "requirements_sha256": sha})),
+            ..kapel_project::steplog::step_event("p", Step::BaseVersion, who)
+        };
+        core.record(made)?;
+        let mut answered = StepKeeper::new(dir.to_path_buf(), "claude".into(), Limiter::default());
+        answered.tell_refused(core.events_after(0), "p", &host);
+        assert!(answered.sessions.values().all(|session| session.outbox.is_empty()));
         std::fs::write(dir.join("r.md"), "changed")?;
         let mut later = StepKeeper::new(dir.to_path_buf(), "claude".into(), Limiter::default());
         later.tell_refused(core.events_after(0), "p", &host);
