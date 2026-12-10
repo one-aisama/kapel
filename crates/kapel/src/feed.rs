@@ -1446,9 +1446,17 @@ mod tests {
         // The session task takes a command only after it has passed on that line; it refuses this one.
         let refused = feed.parts.host.say("7", "ignored");
         assert_eq!(refused, Err("session 7 takes no messages of the owner".into()));
+        let outer = kapel_core::turnmark::part("batch-feed-test");
         feed.signals(&mut core);
-        // Every inner step of the host events pass is closed again.
-        assert_eq!(kapel_core::turnmark::Marker::global().stand(), []);
+        // Every inner step of the host events pass is closed again; only this thread's parts count.
+        let stand = kapel_core::turnmark::Marker::global().stand();
+        let own: Vec<_> = stand
+            .iter()
+            .filter(|(name, _)| name.starts_with("batch-feed-test"))
+            .collect();
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0].0, "batch-feed-test");
+        drop(outer);
         let text = std::fs::read_to_string(&journal)?;
         let written = text.lines().skip(before).map(serde_json::from_str::<Value>);
         let written = written.collect::<Result<Vec<_>, _>>()?;
