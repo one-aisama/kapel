@@ -39414,3 +39414,65 @@ files = ["crates/kapel/src/main.rs", "crates/kapel/tests/core_log_start.rs"]
 size = 60
 check = "cargo test -p kapel --test core_log_start"
 what = """At the start of the serve command (after logstamp is installed, crates/kapel/src/main.rs) write one line 'kapel core <CARGO_PKG_VERSION> started, pid <pid>' to stderr, so each run begins its log part with a stamped start line. Add a build id if the repository already has a build.rs or env for it; otherwise the package version only. Test: a serve run on a temp journal (follow tests that start serve, e.g. crates/kapel/tests/owner_withdraw.rs) leaves a core.log whose first line starts with a time and holds 'started' and the version; a second run appends another start line."""
+
+# ---------- units added by a sub-center for item P-114: SC-202: a quiet serve tick costs 2 s on a 77k-event journal (about 40 whole-journal passes per project); quiet parts skip their passes (center request, SC-L7)
+
+[[unit]]
+id = "U-3566"
+item = "P-114"
+title = "Quiet: a part skips its folds while the journal has not moved since it last finished (R-010)"
+deps = []
+files = ["crates/kapel/src/quiet.rs", "crates/kapel/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel --lib quiet"
+what = """New module crates/kapel/src/quiet.rs (add it to lib.rs): `Quiet` keeps `Option<(u64 key, Instant)>`. `Quiet::due(&self, core: &Core, extra: u64, cap: Duration) -> bool` is true when the part never finished, or the journal's last seq or `extra` differs from the values stored by `done`, or `cap` has passed since `done`. `Quiet::done(&mut self, core: &Core, extra: u64)` stores the journal's last seq (read after the part ran, so the part's own writes count as seen) and the time. `Quiet::reset(&mut self)` makes it due. The last seq is `core.events_after(0).last()` event seq, 0 for an empty journal; read it without a pass over the journal if Core offers a cheaper accessor, else add none. Tests: due at first; not due after done while nothing is recorded; due after a record; due after the cap (use a tiny cap); due when `extra` differs; reset."""
+
+[[unit]]
+id = "U-3567"
+item = "P-114"
+title = "refresh_plan keeps its view while the journal and its inputs are unchanged (R-010)"
+deps = ["U-3566"]
+files = ["crates/kapel/src/drive.rs"]
+size = 70
+check = "cargo test -p kapel --lib drive"
+what = """In crates/kapel/src/drive.rs: Driver::refresh_plan folds the whole journal twice per call (planview::view and the with_fixes loop) and runs twice per turn. Keep the last PlanView in the driver together with a Quiet (crate::quiet) and a generation counter that is bumped wherever `self.base` or `self.requirements` is assigned; when `Quiet::due(core, generation, cap 10 s)` is false return a clone of the kept view without folding or recording; otherwise do what it does now and call `done` after it. A plan intake or fix write inside the call moves the journal, so the next call folds again once. Tests: two calls on an unchanged journal fold once (count folds in a test-only counter as centerdesk does) and give equal views; a recorded event or a changed base makes the next call fold; behaviour of the existing drive tests stays."""
+
+[[unit]]
+id = "U-3568"
+item = "P-114"
+title = "The pure record passes of a driver turn skip while the journal is quiet (R-010)"
+deps = ["U-3567"]
+files = ["crates/kapel/src/drive.rs"]
+size = 80
+check = "cargo test -p kapel --lib drive"
+what = """In crates/kapel/src/drive.rs Driver::turn: outlinecheck::record, fixplan::record_fixes, wavekeeper::keep, itemstatus::record and deadruns::close each read the journal and the plan and record only what is missing. Give each its own Quiet (crate::quiet) with extra = the plan's unit count and a cap of 10 s; run the pass only when due, call `done` after it. Before changing a pass, read it and confirm it depends only on the journal, the plan and the project name (not on the clock or the host); a pass that reads the clock or a session keeps running every turn, and the unit's text in the code comment names it. Tests: on an unchanged journal a second turn runs none of the passes that are guarded (count with a test-only counter); a recorded event or a changed plan length makes them run; existing drive tests stay green."""
+
+[[unit]]
+id = "U-3569"
+item = "P-114"
+title = "The center desk advance skips its whole-journal looks while the journal is quiet (R-010)"
+deps = ["U-3566"]
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 70
+check = "cargo test -p kapel --lib centerdesk"
+what = """In crates/kapel/src/centerdesk.rs CenterDesk::advance: count_system_counters, center_turn, limited_session, overdue_view and the cases fold each walk the journal on every call (about 0.25 s per project on a 77k-event journal). Add a Quiet (crate::quiet) field: when it is not due (extra = plan unit count, cap 5 s because center_turn and the limits read the clock) and no session of this desk is open or being started, return at once; call `done` when the call ends in a return that started or closed nothing. A session start, close, view call or any journal write makes the next call run in full. Read the function first and keep every early return that changes state as it is. Tests: a second advance on an unchanged journal does not fold again (use the existing `folds` counter plus a counter for the first passes); after a recorded event it does."""
+
+[[unit]]
+id = "U-3570"
+item = "P-114"
+title = "The merge stack's fill skips its journal passes while nothing it reads has moved (R-010)"
+deps = ["U-3566"]
+files = ["crates/kapel/src/mergestack.rs"]
+size = 70
+check = "cargo test -p kapel --lib mergestack"
+what = """In crates/kapel/src/mergestack.rs MergeStack::step: when no merge thread is running and nothing is released, `fill` folds the journal to pick the next merge (about 0.13 s per project on a 77k-event journal). Add a Quiet (crate::quiet): skip `fill` when it is not due, with extra = a hash of the base tip and the held set (read what fill reads from the git side and from `held`; if the picked merge depends on anything else outside the journal, include it) and a cap of 10 s; call `done` after a fill that started no merge. A fill that started a merge resets it. Tests: a second step on an unchanged journal, base tip and held set does not run fill's pick again (count); a recorded event, a moved tip or a changed held set does."""
+
+[[unit]]
+id = "U-3571"
+item = "P-114"
+title = "The sub-center stop pass skips while the journal is quiet (R-010)"
+deps = ["U-3566"]
+files = ["crates/kapel/src/subdesk.rs"]
+size = 60
+check = "cargo test -p kapel --lib subdesk"
+what = """In crates/kapel/src/subdesk.rs `stop_ended` (it calls subcenterreport::ended, settings_from_events and active_now, a few whole-journal passes per project per turn): add a Quiet (crate::quiet) to the desk and skip the pass when it is not due (extra = 0, cap 10 s); call `done` after a pass that stopped nothing; a stop resets it. Read the function first; if it reads the clock or a session beyond the journal in a way a quiet journal can change, keep that part running every turn. Tests: a second call on an unchanged journal does not run the passes (count); a recorded event does."""
