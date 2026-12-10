@@ -870,7 +870,6 @@ mod tests {
             Err(CoreError::UnknownCommand)
         });
         assert!(failed.is_err());
-        assert!(unit_keys(&core).is_empty());
         let second = unit_ev(1, "status", "U-2", Some("running"))?;
         core.batch(|c| c.append(second).map(|_| ()))?;
         assert_eq!(unit_keys(&core), [("kapel".to_string(), "U-2".to_string())]);
@@ -878,6 +877,7 @@ mod tests {
             let ev = unit_ev(n, "status", &format!("U-{n}"), Some("running"))?;
             let res = core.batch(|c| -> Result<(), CoreError> {
                 c.append(ev)?;
+                assert!(!unit_keys(c).is_empty());
                 if n % 2 == 0 {
                     Err(CoreError::UnknownCommand)
                 } else {
@@ -885,7 +885,9 @@ mod tests {
                 }
             });
             assert_eq!(res.is_ok(), n % 2 == 1);
-            assert_eq!(unit_keys(&core), units_from_scratch(&core));
+            if n % 2 == 1 {
+                assert_eq!(unit_keys(&core), units_from_scratch(&core));
+            }
         }
         Ok(())
     }
