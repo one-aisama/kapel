@@ -39114,3 +39114,45 @@ files = ["crates/kapel/src/feed.rs"]
 size = 60
 check = "cargo test -p kapel --lib feed"
 what = """In crates/kapel/src/feed.rs: in LocalFeed::signals (Feed impl) mark with `let mut part = turnmark::part("feed signals")` and `part.next("<name>")` before every call of the function (stops, reaping, lines flush, withdraw_requests, remote_ends, fast advance, reviews advance, findings record, gatenotice, merges, wire_help, full advance, and each other call that reads the journal or a session), named after the called function. Also mark `reading`. No behaviour change. A test that calls signals once on an idle feed and checks `Marker::global().stand()` is empty afterwards."""
+
+# ---------- units added by a sub-center for item P-020: SC-203: creation edit committed, answered case rework and reopen (planning pass 24)
+
+[[unit]]
+id = "U-3539"
+item = "P-020"
+title = "The creation session's structure edit is committed at the end of its turn"
+deps = []
+files = ["crates/kapel/src/stepkeeper.rs"]
+size = 45
+check = "cargo test -p kapel stepkeeper"
+what = """When the template is finished and the structure file under the template folder is changed in the local main checkout, commit only that path at the end of the creation session's turn, with the message "structure: baseline <N>, waiting for review" (N = the current baseline). Same rules as commit_view_edit: nothing for a remote project; a failed commit is tried again at the next turn end. The requirements-file commit stays unchanged. Test, fails before: template finished, baseline 2 recorded, the session writes the structure file, turn_ended, advance: the last commit has the message and the porcelain status is empty. Reason: a dirty main checkout refuses every merge (fourth live check)."""
+
+[[unit]]
+id = "U-3540"
+item = "P-020"
+title = "At a core start, a creation edit left uncommitted is committed"
+deps = ["U-3539"]
+files = ["crates/kapel/src/stepkeeper.rs"]
+size = 25
+check = "cargo test -p kapel stepkeeper"
+what = """The first advance of a fresh keeper runs the same structure-file commit, also when no view is pending (take_up must not return early before it). Test, fails before: a fresh keeper on a repo with a dirty structure file commits it on its first advance."""
+
+[[unit]]
+id = "U-3541"
+item = "P-020"
+title = "A rework on an answered case may speak of the owner's question"
+deps = []
+files = ["crates/kapel-wire/src/centerapply.rs"]
+size = 25
+check = "cargo test -p kapel-wire centerapply"
+what = """apply_rework skips the claims_owner_asked refusal when case.kind is Answered (the owner was asked and answered). Tests, fail before: a rework note saying the owner's values are still pending, on an answered case, is applied; the same note on a run_failed case with no owner item is still refused."""
+
+[[unit]]
+id = "U-3542"
+item = "P-020"
+title = "A given-up answered or unclear case of a unit that still waits for an answer opens again, at most three times, then one owner item"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerheld.rs"]
+size = 60
+check = "cargo test -p kapel-wire center"
+what = """In centercase.rs, reopens covers Answered and Unclear cases while the unit's status is WaitsAnswer, at most three give-ups. In centerheld.rs, after the third give-up raise one owner item 'The center gave up the answered case of <unit> three times' with waits_unit = the unit, with options for these kinds, so the owner's answer releases the unit to the center as a new answered case. Tests, fail before: one give-up leaves the case open again; three give-ups leave no open case and exactly one item with waits_unit; answering it opens a new answered case. A held unit never waits in silence."""
