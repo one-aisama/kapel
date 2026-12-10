@@ -18,6 +18,19 @@ pub fn structure_failed_rounds(events: &[Recorded], project: &str) -> usize {
     rounds_since(events, project, Step::Structure, STRUCTURE_FAILED)
 }
 
+/// The `rebaseline_refused` events of `project` after its latest `baseline_made`, whatever the text.
+pub fn rebaseline_failed_rounds(events: &[Recorded], project: &str) -> usize {
+    let mine = events
+        .iter()
+        .map(Recorded::event)
+        .filter(|event| event.project == project);
+    mine.fold(0, |count, event| match event.kind.as_str() {
+        "baseline_made" => 0,
+        "rebaseline_refused" => count + 1,
+        _ => count,
+    })
+}
+
 /// Whether `failed` rounds have reached the setting `base_review_rounds`, which both reviews share.
 pub fn at_limit(events: &[Recorded], project: &str, failed: usize) -> bool {
     let rounds = "base_review_rounds";
@@ -85,6 +98,32 @@ mod tests {
         assert_eq!(failed_rounds(&events, "demo"), 2);
         assert_eq!(failed_rounds(&events, "other"), 1);
         assert_eq!(failed_rounds(&events[..2], "demo"), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn rebaseline_rounds_count_refusals_of_the_project_since_the_latest_baseline()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let path = std::env::temp_dir().join(format!("kapel-rebase-rounds-{}.jsonl", std::process::id()));
+        let mut journal = Journal::open(&path)?;
+        let made = |kind: &str, project| Event {
+            kind: kind.into(),
+            ..step_event(project, Step::Stack, who())
+        };
+        for (kind, project) in [
+            ("rebaseline_refused", "demo"),
+            ("baseline_made", "demo"),
+            ("rebaseline_refused", "demo"),
+            ("rebaseline_refused", "other"),
+            ("rebaseline_refused", "demo"),
+        ] {
+            journal.append(made(kind, project))?;
+        }
+        let events = read_all(&path)?.events;
+        std::fs::remove_file(&path)?;
+        assert_eq!(rebaseline_failed_rounds(&events, "demo"), 2);
+        assert_eq!(rebaseline_failed_rounds(&events, "other"), 1);
+        assert_eq!(rebaseline_failed_rounds(&events[..2], "demo"), 0);
         Ok(())
     }
 }
