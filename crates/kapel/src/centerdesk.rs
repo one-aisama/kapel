@@ -1,6 +1,7 @@
 //! The center desk: one center session at a time answers waiting units and ended waves (R-014, R-091, R-039, R-043).
 
 use crate::centerlaunch::{CenterParts, launch_center, launch_prompted};
+use crate::quiet::Quiet;
 use crate::sessionnumbers::next_name;
 use crate::viewdesk::{self, ViewCall};
 use kapel_core::core::Core;
@@ -34,7 +35,7 @@ use kapel_wire::waveanswer;
 use kapel_wire::wavereview::{self, Review};
 use kapel_word::{InboxItem, InboxKind};
 use serde_json::{Value, json};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Why a launched center session was not recorded.
 enum Launch {
@@ -51,6 +52,9 @@ impl From<Launch> for String {
         }
     }
 }
+
+/// How long a quiet journal may go unlooked at: the turn and the limits depend on the clock.
+const QUIET_CAP: Duration = Duration::from_secs(5);
 
 /// What a center session is called about.
 enum Subject {
@@ -74,6 +78,11 @@ pub struct CenterDesk {
     /// How many times the journal was folded into cases and reviews.
     #[cfg(test)]
     folds: usize,
+    /// How many full passes of `advance` ran.
+    #[cfg(test)]
+    passes: usize,
+    /// When the journal has not moved since a pass that started and closed nothing, the pass is skipped (R-010).
+    quiet: Quiet,
 }
 
 /// What one fold of the journal found: the open cases, the pending wave review and the pending report.
@@ -94,6 +103,9 @@ impl CenterDesk {
             folded: None,
             #[cfg(test)]
             folds: 0,
+            #[cfg(test)]
+            passes: 0,
+            quiet: Quiet::default(),
         }
     }
 
@@ -135,6 +147,32 @@ impl CenterDesk {
     /// has to be free, without them the usage has to be low enough. A busy center whose connection is limited is
     /// ended: its case or review goes to a successor, or stays open until a connection is free.
     pub fn advance(&mut self, core: &mut Core, reading: UsageReading) {
+        // The plan unit count and the usage percent decide what a pass finds, so a change of either makes it due.
+        let extra = (self.parts.plan.units.len() as u64) << 32 | u64::from(reading.percent);
+        // The turn and the limits read the clock, so a quiet journal is looked at again after 5 s.
+        if self.open.is_none() && self.view.is_none() && !self.quiet.due(core, extra, QUIET_CAP) {
+            return;
+        }
+        let state = |desk: &Self, core: &Core| {
+            let last = core.events_after(0).last().map(|r| r.event().seq);
+            let numbers = (
+                desk.open.as_ref().map(|o| o.0.clone()),
+                desk.view.as_ref().map(|v| v.number.clone()),
+            );
+            (last, numbers)
+        };
+        let before = state(self, core);
+        self.pass(core, reading);
+        if state(self, core) == before {
+            self.quiet.done(core, extra);
+        }
+    }
+
+    fn pass(&mut self, core: &mut Core, reading: UsageReading) {
+        #[cfg(test)]
+        {
+            self.passes += 1;
+        }
         let project = self.parts.project.name.clone();
         if self.parts.project.roles.center.is_none() {
             return;
@@ -410,6 +448,7 @@ impl CenterDesk {
 
     /// Takes the end of a center turn: applies the answer, nudges once or closes the call.
     pub fn turn_ended(&mut self, core: &mut Core, number: &str, is_error: bool, text: &str) -> Vec<Signal> {
+        self.quiet.reset();
         if self.view_ended(core, number, is_error, text) {
             return Vec::new();
         }
@@ -467,6 +506,7 @@ impl CenterDesk {
     /// A session ended without an answer: its end is recorded if the registry lacks it. The open call of a session
     /// that broke off is only forgotten, so a successor takes its work; else its subject or view request is given up.
     pub fn dropped(&mut self, core: &mut Core, number: &str, why: Option<String>) {
+        self.quiet.reset();
         let why = why.unwrap_or("the center session ended".into());
         record_end(core, &self.parts.project.name, number, &why);
         if broke_off(core.events_after(0), number) {
@@ -1501,7 +1541,7 @@ mod tests {
         let mut desk = CenterDesk::new(parts, 80);
         desk.advance(&mut core, UsageReading { percent: 10 });
         desk.advance(&mut core, UsageReading { percent: 10 });
-        assert_eq!(desk.folds, 1);
+        assert_eq!((desk.folds, desk.passes), (1, 1));
         let mut plan = desk.parts.plan.clone();
         plan.units = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?.units;
         desk.replan(&plan);
@@ -1511,6 +1551,26 @@ mod tests {
             (2, true),
             "a case that appeared is found"
         );
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_quiet_journal_skips_the_pass_until_an_event_is_recorded() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, mut parts) = stuck_unit("quiet-pass")?;
+        parts.plan = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
+        let mut desk = CenterDesk::new(parts, 80);
+        for _ in 0..3 {
+            desk.advance(&mut core, UsageReading { percent: 10 });
+        }
+        let first = desk.passes;
+        assert!(first <= 2, "only the passes that wrote or found nothing new run");
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!(desk.passes, first, "an unchanged journal is not looked at again");
+        let report = event("demo", "research_report", Role::Program, None, json!({"text": "late"}));
+        core.record(report)?;
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!((desk.passes, desk.folds), (first + 1, 2));
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
