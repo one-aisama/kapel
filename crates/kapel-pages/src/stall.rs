@@ -34,7 +34,7 @@ fn held_files(events: &[Recorded], project: &str) -> Option<Vec<String>> {
     None
 }
 
-/// Why nothing moves; `None` while any unit runs, is at the gate or waits for a slot, or nothing holds.
+/// Why nothing moves; `None` while any unit runs, is at the gate or waits on the limiter, or nothing holds.
 pub fn stall(events: &[Recorded]) -> Option<Stall> {
     let mut status = BTreeMap::new();
     for event in events.iter().map(Recorded::event).filter(|e| e.kind == STATUS_KIND) {
@@ -47,10 +47,29 @@ pub fn stall(events: &[Recorded]) -> Option<Stall> {
             parsed.unwrap_or(UnitStatus::InList),
         );
     }
-    let busy = [UnitStatus::Running, UnitStatus::AtGate, UnitStatus::WaitsSlot];
-    if status.values().any(|s| busy.contains(s)) {
-        return None;
+    let mut reasons = BTreeMap::new();
+    for (at, event) in events
+        .iter()
+        .map(Recorded::event)
+        .enumerate()
+        .filter(|(_, e)| e.kind == "run_waits")
+    {
+        let reason = event.data.as_ref().and_then(|d| d["reason"].as_str());
+        reasons.insert((&event.project, event.unit.as_ref()), (at, reason.unwrap_or_default()));
     }
+    let mut counts: BTreeMap<&str, u32> = BTreeMap::new();
+    for (key, state) in &status {
+        // A unit without its own wait takes the project's (the device desk journals it without a unit).
+        let latest = reasons.get(key).into_iter().chain(reasons.get(&(key.0, None))).max();
+        match (state, latest) {
+            (UnitStatus::Running | UnitStatus::AtGate, _) => return None,
+            (UnitStatus::WaitsSlot, None | Some((_, "limiter busy"))) => return None,
+            (UnitStatus::WaitsSlot, Some((_, reason))) => *counts.entry(reason).or_default() += 1,
+            _ => {}
+        }
+    }
+    let waits_slot = counts.values().sum();
+    let slot_reasons: Vec<_> = counts.into_iter().map(|(r, n)| (r.to_owned(), n)).collect();
     let stuck = status.values().filter(|s| **s == UnitStatus::Stuck).count() as u32;
     let waits_owner = waiting_from_events(events)
         .iter()
@@ -67,12 +86,13 @@ pub fn stall(events: &[Recorded]) -> Option<Stall> {
         })
         .filter(|h| !h.files.is_empty())
         .collect();
-    let nothing = held.is_empty() && waits_owner == 0 && stuck == 0;
+    let nothing = held.is_empty() && waits_owner == 0 && stuck == 0 && waits_slot == 0;
     (!nothing).then_some(Stall {
         held,
         waits_owner,
         stuck,
-        waits_slot: 0,
+        waits_slot,
+        slot_reasons,
     })
 }
 
@@ -120,11 +140,61 @@ mod tests {
             waits_owner: 1,
             stuck: 1,
             waits_slot: 0,
+            slot_reasons: vec![],
         };
         assert_eq!(stall(core.events_after(0)), Some(want));
         put(&mut core, "checkout_clean", None, json!({}))?;
         let after = stall(core.events_after(0)).ok_or("no stall")?;
         assert_eq!((after.held, after.waits_owner, after.stuck), (vec![], 1, 1));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn units_waiting_for_a_slot_for_another_reason_than_the_limiter_are_named() -> R {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-stall-slot-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for unit in ["U-1", "U-2"] {
+            put(&mut core, STATUS_KIND, Some(unit), json!({"status": "waits_slot"}))?;
+            put(&mut core, "run_waits", Some(unit), json!({"reason": "busy"}))?;
+        }
+        let want = Stall {
+            held: vec![],
+            waits_owner: 0,
+            stuck: 0,
+            waits_slot: 2,
+            slot_reasons: vec![("busy".into(), 2)],
+        };
+        assert_eq!(stall(core.events_after(0)), Some(want));
+        put(&mut core, "run_waits", Some("U-2"), json!({"reason": "limiter busy"}))?;
+        assert_eq!(stall(core.events_after(0)), None);
+        put(&mut core, "run_waits", Some("U-2"), json!({"reason": "busy"}))?;
+        put(&mut core, STATUS_KIND, Some("U-3"), json!({"status": "running"}))?;
+        assert_eq!(stall(core.events_after(0)), None);
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn units_held_by_a_wait_of_the_project_are_named_by_that_reason() -> R {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-stall-line-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for unit in ["U-1", "U-2"] {
+            put(&mut core, STATUS_KIND, Some(unit), json!({"status": "waits_slot"}))?;
+        }
+        put(&mut core, "run_waits", None, json!({"reason": "busy"}))?;
+        let want = Stall {
+            held: vec![],
+            waits_owner: 0,
+            stuck: 0,
+            waits_slot: 2,
+            slot_reasons: vec![("busy".into(), 2)],
+        };
+        assert_eq!(stall(core.events_after(0)), Some(want));
+        put(&mut core, "run_waits", None, json!({"reason": "limiter busy"}))?;
+        assert_eq!(stall(core.events_after(0)), None);
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }

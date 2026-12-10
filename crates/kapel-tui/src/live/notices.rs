@@ -257,6 +257,7 @@ mod tests {
             waits_owner: 2,
             stuck: 1,
             waits_slot: 3,
+            slot_reasons: Vec::new(),
         };
         let (source, _) = live(Ok(Page::Stall(Some(fact.clone()))), Ok(Done { seq: None }));
         assert_eq!(source.stall(), Some(fact));
