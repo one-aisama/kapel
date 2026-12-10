@@ -39815,3 +39815,35 @@ files = ["crates/kapel-wire/src/centerask.rs"]
 size = 70
 check = "cargo test -p kapel-wire centerask"
 what = """In centerask.rs apply_ask (and its helper ask_item): the subject of the question (the case's unit field) must be a unit of the plan (with cuts) or a plan item of the plan; otherwise the decision is refused with 'an owner question must name a unit or a plan item of the project, not <subject>' and nothing is recorded. Live finding: a center session asked the owner about its own session id and the subject 'start:...'. Adapt existing tests that ask on a pseudo subject. Tests: ask on a unit, ask on a plan item (uncomposed case) accepted; ask on 'center-7026', on 'start:U-1:why' and on an unknown id refused with nothing recorded."""
+
+# ---------- units added by a sub-center for item P-057: Planning pass 25 point 1 (G4): sessions in an own folder read the project's main checkout with the code tools
+
+[[unit]]
+id = "U-3603"
+item = "P-057"
+title = "Own-folder center sessions read the project's main checkout with the code tools"
+deps = ["U-3582"]
+files = ["crates/kapel/src/centerlaunch.rs"]
+size = 45
+check = "cargo test -p kapel centerlaunch"
+what = """In centerlaunch.rs the code root of a launched session is parts.repo when the session folder is not a unit worktree (it has no .git entry), else the folder; one small helper code_root(folder, repo) serves launch_session, gifted_launch and the research launch. The read guard keeps the session folder. Test, fails before: launch_session in a fresh units/center-1 folder over a repo holding src/a.py: the session's code_map lists src/a.py."""
+
+[[unit]]
+id = "U-3604"
+item = "P-057"
+title = "Sub-centers read the project's main checkout with the code tools"
+deps = ["U-3603"]
+files = ["crates/kapel/src/harness.rs"]
+size = 35
+check = "cargo test -p kapel harness"
+what = """In harness.rs the Role::Center branch of start_in passes parts.repo as the CodeTools root (the helper code_root of centerlaunch.rs, made pub(crate)); the session folder stays sub-N and the read guard keeps it. Test, fails before: a sub-center start over a repo holding docs/x.md: its code_map lists docs/x.md."""
+
+[[unit]]
+id = "U-3605"
+item = "P-057"
+title = "Prompts of sessions without a shell name the tools that list and search"
+deps = []
+files = ["crates/kapel-wire/src/subcenterhandoff.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 30
+check = "cargo test -p kapel-wire subcenterhandoff"
+what = """In subcenterhandoff.rs RULES stop promising Glob and Grep (the line and the allowed-tools text name Read, Task and Agent only). In centerfacts.rs NO_SHELL gains one line: List files with mcp__kapel__code_map and search with mcp__kapel__code_search; their paths are relative to the project's main checkout. Test: the hand-over prompt and the case prompt hold the line and no Glob."""
