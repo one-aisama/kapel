@@ -75,6 +75,9 @@ pub struct CenterDesk {
     /// How many times the journal was folded into cases and reviews.
     #[cfg(test)]
     folds: usize,
+    /// The clock of the desk in milliseconds; tests set it, otherwise the system time is read.
+    #[cfg(test)]
+    clock: Option<u64>,
 }
 
 /// What one fold of the journal found: the open cases, the pending wave review and the pending report.
@@ -95,7 +98,18 @@ impl CenterDesk {
             folded: None,
             #[cfg(test)]
             folds: 0,
+            #[cfg(test)]
+            clock: None,
         }
+    }
+
+    fn now_ms(&self) -> u64 {
+        #[cfg(test)]
+        if let Some(at) = self.clock {
+            return at;
+        }
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        u64::try_from(now.as_millis()).unwrap_or(u64::MAX)
     }
 
     /// Replaces the plan the desk reads its cases from.
@@ -256,7 +270,7 @@ impl CenterDesk {
         next: Option<(String, Option<CenterRef>)>,
     ) {
         let project = self.parts.project.name.clone();
-        if paused(core, events, &project) {
+        if paused(core, events, &project, self.now_ms()) {
             return;
         }
         // Another open central session blocks a next one: the case stays open for a later turn.
@@ -372,7 +386,7 @@ impl CenterDesk {
         request: ViewRequest,
         next: Option<(String, Option<CenterRef>)>,
     ) {
-        if paused(core, events, &self.parts.project.name) {
+        if paused(core, events, &self.parts.project.name, self.now_ms()) {
             return;
         }
         // Another open central session blocks a next one: the request stays pending, nothing is launched.
@@ -620,14 +634,7 @@ fn tell_owner(core: &mut Core, project: &str, review: &Review, (prefix, title): 
 
 /// Whether the breaker holds the project's center calls; a new pause is recorded with one owner item. The owner's
 /// answer 'resume' or a later `center_decision` ends a pause.
-fn paused(core: &mut Core, events: &[Recorded], project: &str) -> bool {
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
-    let Some(cases) = tripped(events, project, u64::try_from(now_ms).unwrap_or(u64::MAX)) else {
-        return false;
-    };
+fn paused(core: &mut Core, events: &[Recorded], project: &str, now_ms: u64) -> bool {
     let mine = |r: &Recorded, kind: &str| r.event().project == project && r.event().kind == kind;
     let latest = events.iter().rposition(|r| mine(r, "center_paused"));
     if let Some(at) = latest.filter(|at| !events[at + 1..].iter().any(|r| mine(r, "center_decision"))) {
@@ -640,6 +647,9 @@ fn paused(core: &mut Core, events: &[Recorded], project: &str) -> bool {
         };
         return !events[at + 1..].iter().any(|r| resumed(r.event()));
     }
+    let Some(cases) = tripped(events, project, now_ms) else {
+        return false;
+    };
     let data = json!({"cases": cases});
     let pause = Event {
         kind: "center_paused".into(),
@@ -914,7 +924,18 @@ mod tests {
         assert_eq!((called(&core, "center_paused"), called(&core, "center_called")), (1, 4));
         assert_eq!((items.len(), items[0].kind.as_str()), (1, "center_question"));
         assert!(desk.open.is_none());
-        assert!(tripped(core.events_after(0), "other", u64::MAX / 2).is_none());
+        let real = desk.now_ms();
+        assert!(tripped(core.events_after(0), "demo", real).is_some());
+        assert!(tripped(core.events_after(0), "other", real).is_none());
+        desk.clock = Some(real + 10 * 60_000);
+        for _ in 0..3 {
+            desk.advance(&mut core, UsageReading { percent: 10 });
+        }
+        assert_eq!((called(&core, "center_paused"), called(&core, "center_called")), (1, 4));
+        assert_eq!(
+            (waiting_from_events(core.events_after(0)).len(), desk.open.is_none()),
+            (1, true)
+        );
         let answer = Event {
             kind: "inbox_item_answered".into(),
             data: Some(json!({"item_id": items[0].id, "choice": 0})),
