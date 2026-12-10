@@ -22,6 +22,11 @@ pub fn structure(plan: &PlanFile, project: &str, events: &[Recorded]) -> Structu
     let statuses = itemstatus::of(plan, events, project);
     let active = jobs(events, Some(project)).active;
     let waits = |unit: &str| waits(events, &active, project, unit);
+    let reason = |unit: &str| {
+        let mut own = events.iter().map(Recorded::event).rev();
+        let wait = own.find(|e| e.kind == "run_waits" && e.project == project && e.unit.as_deref() == Some(unit));
+        wait.and_then(|e| e.data.as_ref()?["reason"].as_str().map(str::to_owned))
+    };
     let parts = plan.items.iter().map(|item| {
         let mut held = statuses.iter().filter(|(id, _)| *id == item.id);
         let held = held.find(|(_, s)| matches!(s, ItemStatus::Dropped | ItemStatus::Postponed));
@@ -29,7 +34,7 @@ pub fn structure(plan: &PlanFile, project: &str, events: &[Recorded]) -> Structu
             return held_part(item, *status, project, events);
         }
         let own = plan.units.iter().filter(|unit| unit.item == item.id);
-        part(item, own, project, &state, waits, word(item, project, events))
+        part(item, own, project, &state, (waits, reason), word(item, project, events))
     });
     Structure {
         parts: parts.collect(),
@@ -62,6 +67,7 @@ fn held_part(item: &Item, status: ItemStatus, project: &str, events: &[Recorded]
         title,
         status: serde_json::json!(status).as_str().unwrap_or_default().to_string(),
         word: word(item, project, events),
+        wait: None,
     };
     Part {
         name: item.title.clone(),
@@ -103,7 +109,7 @@ fn part<'a>(
     units: impl Iterator<Item = &'a Unit>,
     project: &str,
     state: &State,
-    waits: impl Fn(&str) -> Option<&'static str>,
+    (waits, reason): (impl Fn(&str) -> Option<&'static str>, impl Fn(&str) -> Option<String>),
     word: Option<String>,
 ) -> Part {
     let mut works = Vec::new();
@@ -118,11 +124,13 @@ fn part<'a>(
         let machine_name = serde_json::json!(status.unwrap_or(UnitStatus::InList));
         let waits = waits(&unit.id).filter(|_| status != Some(UnitStatus::Stuck));
         let shown = waits.or_else(|| machine_name.as_str());
+        let wait = reason(&unit.id).filter(|_| shown == Some("waits_slot"));
         works.push(Work {
             id: unit.id.clone(),
             title: unit.title.clone(),
             status: shown.unwrap_or_default().to_string(),
             word: word.clone(),
+            wait,
         });
     }
     let state = match (in_progress, works.is_empty()) {

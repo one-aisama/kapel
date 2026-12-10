@@ -5,6 +5,7 @@ use crate::data::Refusal;
 use crate::data::card::{Section, Work as Item, WorkState};
 use crate::draw::rows::{kv, kv_styled};
 use crate::draw::view::{View, hints};
+use crate::pages::stallline::slot_reason;
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
 use crate::theme;
@@ -28,6 +29,14 @@ fn label(state: WorkState) -> String {
         WorkState::Postponed => "card.work_postponed",
         WorkState::New => "card.work_new",
     })
+}
+
+/// The name of a state, with the reason of the wait for a slot in parentheses when there is one.
+fn state_text(state: WorkState, wait: Option<&str>) -> String {
+    match wait {
+        Some(reason) => format!("{} ({})", label(state), slot_reason(reason)),
+        None => label(state),
+    }
 }
 
 /// The work with this id and the titles of the sections that lead to it.
@@ -66,7 +75,7 @@ impl PageImpl for Work {
         };
         let mut rows = vec![
             kv(&t("card.detail_title"), &found.title),
-            kv(&t("card.detail_state"), label(found.state)),
+            kv(&t("card.detail_state"), state_text(found.state, found.wait.as_deref())),
             kv(&t("card.detail_path"), path),
             word,
         ];
@@ -308,5 +317,15 @@ mod tests {
         );
         assert!(app.toast.is_none() && app.edit.is_none());
         assert_eq!(app.source.structure("shop-bot"), before);
+    }
+
+    #[test]
+    fn the_state_carries_the_wait_reason_only_when_there_is_one() {
+        crate::text::set_lang(crate::text::Lang::En);
+        assert_eq!(state_text(WorkState::WaitsRun, None), "waits for a run");
+        assert_eq!(
+            state_text(WorkState::WaitsRun, Some("busy")),
+            "waits for a run (all devices busy)"
+        );
     }
 }
