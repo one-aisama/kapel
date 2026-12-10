@@ -40,7 +40,7 @@ pub(crate) fn is_placeholder(entry: &Entry, project: &str) -> bool {
 /// The number of the project's main center among those with no starter: the latest unended one, else the latest ended
 /// one; a placeholder only when there is no other.
 pub fn main_center(events: &[Recorded], project: &str) -> Option<String> {
-    let registry = Registry::from_events(events);
+    let registry = Registry::shared(events);
     let created = events.iter().rev().map(Recorded::event);
     created
         .filter(|e| e.kind == "session_created" && e.project == project)
@@ -61,7 +61,7 @@ pub fn center_turn(events: &[Recorded], project: &str, now_secs: u64) -> CenterT
         return CenterTurn::NoConnection;
     };
     let limited = limited_connections(events, now_secs);
-    let registry = Registry::from_events(events);
+    let registry = Registry::shared(events);
     let sessions = registry.by_project_role(project, Role::Center);
     let latest = sessions
         .into_iter()
