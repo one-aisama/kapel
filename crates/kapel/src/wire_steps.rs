@@ -416,6 +416,16 @@ pub(crate) fn record_step_journaled(
             if !said_no.is_empty() {
                 return Err(refused(said_no.join("; ")));
             }
+            let path = &files.file.requirements;
+            let status = std::process::Command::new("git")
+                .args(["status", "--porcelain", "--"])
+                .arg(path)
+                .current_dir(&files.repo)
+                .output()
+                .map_err(|error| refused(format!("git status: {error}")))?;
+            if !status.stdout.is_empty() {
+                return Err(refused(format!("the requirements file {path} has uncommitted changes")));
+            }
             let role = &files.file.roles.reviewer;
             let requirements = &files.requirements;
             let digest = format!("{:x}", Sha256::digest(requirements));
@@ -1949,6 +1959,23 @@ done
         );
         assert!(git(&["ls-tree", "--name-only", "requirements-v1"])?.contains(FILES[2].0));
         assert!(set_baseline_tag(&dir.0, 1).is_ok());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_base_version_step_refuses_uncommitted_requirements() -> Outcome {
+        let mut dir = Dir::new("base-tag-dirty")?;
+        walk(&mut dir, Step::BaseVersion)?;
+        let env = stand_in(&dir, "pass")?;
+        std::fs::write(dir.0.join(FILES[2].0), format!("{}\n", FILES[2].1))?;
+        let error = record_step(&dir.0, &dir.events()?, who(), Step::BaseVersion, &env).err();
+        assert!(error.is_some_and(|e| e.to_string().contains("uncommitted changes")));
+        let tags = std::process::Command::new("git")
+            .args(["tag", "--list"])
+            .current_dir(&dir.0)
+            .output()?;
+        assert!(tags.stdout.is_empty());
         Ok(())
     }
 }
