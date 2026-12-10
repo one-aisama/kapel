@@ -1,6 +1,7 @@
 //! Duplicate plan items: the center marks one, and the program merges the two by the mark (R-032).
 
 use crate::base::draft_in;
+use crate::planrebuild::Events;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
 use kapel_model::Role;
@@ -22,8 +23,8 @@ pub enum DuplicateError {
 }
 
 /// The data of the project's duplicate marks, in journal order.
-fn marks<'a>(events: &'a [Recorded], project: &'a str) -> impl Iterator<Item = &'a Value> {
-    let events = events.iter().map(Recorded::event);
+fn marks<'a>(events: impl Events<'a>, project: &'a str) -> impl Iterator<Item = &'a Value> {
+    let events = events.into_iter().map(Recorded::event);
     let own = events.filter(move |e| e.kind == MARKED && e.project == project);
     own.filter_map(|e| e.data.as_ref())
 }
@@ -62,7 +63,7 @@ pub fn mark(
 }
 
 /// The plan with each marked item merged into the item it duplicates, in journal order.
-pub fn merged(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFile {
+pub fn merged<'a>(plan: &PlanFile, events: impl Events<'a>, project: &'a str) -> PlanFile {
     let mut view = plan.clone();
     for data in marks(events, project) {
         if let (Some(item), Some(of)) = (data["item"].as_str(), data["of"].as_str()) {

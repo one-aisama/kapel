@@ -1,6 +1,7 @@
 //! Snapshots of the main branch and the results of full runs in the journal (R-078, R-049, R-079, R-099).
 
 use crate::base::draft_in;
+use crate::planrebuild::Events;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, Recorded, State};
 use kapel_merge::snapshot::{Snapshot, SnapshotState, Tracker};
@@ -163,8 +164,8 @@ pub fn snapshot_red_steps(
 }
 
 /// The red steps of the snapshot_red event of this number; empty when the field is missing (old journals).
-pub fn red_steps(events: &[Recorded], project: &str, number: u64) -> Vec<RedStep> {
-    let red = events.iter().map(|r| r.event()).find(|e| {
+pub fn red_steps<'a>(events: impl Events<'a>, project: &str, number: u64) -> Vec<RedStep> {
+    let red = events.into_iter().map(Recorded::event).find(|e| {
         let of_number = e.data.as_ref().is_some_and(|d| d["number"].as_u64() == Some(number));
         e.kind == "snapshot_red" && e.project == project && of_number
     });
@@ -174,8 +175,14 @@ pub fn red_steps(events: &[Recorded], project: &str, number: u64) -> Vec<RedStep
 
 /// The red steps a fix unit must keep green: from the fix_unit_needed of `fix` (or of the whole fix when `fix` is a
 /// cut part "<fix>-..."), the newest rollback of its unit before it, and the snapshot that rollback names (R-079).
-pub fn red_steps_of_fix(events: &[Recorded], project: &str, fix: &str) -> Vec<RedStep> {
-    let of_project = || events.iter().map(|r| r.event()).filter(|e| e.project == project);
+pub fn red_steps_of_fix<'a>(events: impl Events<'a>, project: &str, fix: &str) -> Vec<RedStep> {
+    let of_project = || {
+        events
+            .clone()
+            .into_iter()
+            .map(Recorded::event)
+            .filter(|e| e.project == project)
+    };
     let is_fix = |e: &Event| {
         let named = e.data.as_ref().and_then(|d| d["fix"].as_str());
         e.kind == "fix_unit_needed"
