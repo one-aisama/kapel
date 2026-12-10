@@ -39156,3 +39156,15 @@ files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerhel
 size = 60
 check = "cargo test -p kapel-wire center"
 what = """In centercase.rs, reopens covers Answered and Unclear cases while the unit's status is WaitsAnswer, at most three give-ups. In centerheld.rs, after the third give-up raise one owner item 'The center gave up the answered case of <unit> three times' with waits_unit = the unit, with options for these kinds, so the owner's answer releases the unit to the center as a new answered case. Tests, fail before: one give-up leaves the case open again; three give-ups leave no open case and exactly one item with waits_unit; answering it opens a new answered case. A held unit never waits in silence."""
+
+# ---------- units added by a sub-center for item P-050: SC-203: view and declined-version parents have a text
+
+[[unit]]
+id = "U-3543"
+item = "P-050"
+title = "A view or declined-version parent has a text"
+deps = []
+files = ["crates/kapel-wire/src/viewchange.rs"]
+size = 45
+check = "cargo test -p kapel-wire viewchange"
+what = """Add pub fn journal_parents(events, project) -> Vec<(String, String)>. Per view_recorded: ("view:<id>", the owner's words, the confirmed retelling, and the requirements it changed, e.g. R-001, ...). Per version_declined: ("version:<v>", "The owner declined version <v>: <reason>"). Tests on both kinds."""
