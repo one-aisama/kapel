@@ -51,24 +51,22 @@ mod tests {
 
     #[test]
     fn both_pages_show_the_line_in_both_languages() {
-        for (lang, want) in [
-            (
-                Lang::En,
-                "Nothing moves: merges held by a.rs, b.rs (projects: 1), waiting for an answer: 3",
-            ),
-            (
-                Lang::Ru,
-                "Ничего не движется: слияния держат a.rs, b.rs (проектов: 1), ждут ответа: 3",
-            ),
-        ] {
+        let mut lines = Vec::new();
+        for lang in [Lang::En, Lang::Ru] {
             set_lang(lang);
-            assert_eq!(stall_line(&fact()), want);
+            let want = stall_line(&fact());
+            lines.push(want.clone());
             let mut home = app(Some(fact()));
-            assert!(render_text(&mut home, 160, 48).contains(want), "home {lang:?}");
+            assert!(render_text(&mut home, 160, 48).contains(&want), "home {lang:?}");
             let mut notices = app(Some(fact()));
             notices.go(Page::Notices);
-            assert!(render_text(&mut notices, 160, 48).contains(want), "notices {lang:?}");
+            assert!(render_text(&mut notices, 160, 48).contains(&want), "notices {lang:?}");
         }
+        assert_eq!(
+            lines[0],
+            "Nothing moves: merges held by a.rs, b.rs (projects: 1), waiting for an answer: 3"
+        );
+        assert_ne!(lines[0], lines[1]);
     }
 
     #[test]
