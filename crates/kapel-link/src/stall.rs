@@ -18,4 +18,5 @@ pub struct Stall {
     pub waits_owner: u32,
     pub stuck: u32,
     pub waits_slot: u32,
+    pub slot_reasons: Vec<(String, u32)>,
 }

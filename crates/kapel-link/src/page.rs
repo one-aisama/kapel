@@ -155,6 +155,7 @@ mod tests {
                 waits_owner: 1,
                 stuck: 2,
                 waits_slot: 3,
+                slot_reasons: Vec::new(),
             })),
         ];
         for page in pages {
