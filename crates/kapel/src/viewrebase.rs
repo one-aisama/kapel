@@ -118,7 +118,8 @@ impl ViewRebase {
                 }
                 Ok(Err(Stop::Refused(text))) => {
                     eprintln!("{text}");
-                    if let Err(error) = record_refused(core, project, folder, &text) {
+                    let view = self.tried.as_ref().map_or("", |key| key.0.as_str());
+                    if let Err(error) = record_refused(core, project, folder, view, &text) {
                         eprintln!("re-baseline refusal not recorded: {error}");
                     }
                 }
@@ -187,7 +188,8 @@ impl ViewRebase {
         let key = (id, sha, words);
         // The word count tells keys apart only while the last review waited for the owner.
         let same = |tried: &Key| tried.0 == key.0 && tried.1 == key.1 && (!self.waited || tried.2 == key.2);
-        if self.tried.as_ref().is_some_and(same) {
+        let refused = !self.waited && refused_since_baseline(events, project, &key.1, &key.0);
+        if refused || self.tried.as_ref().is_some_and(same) {
             if !key.0.is_empty() {
                 self.trace(format!("re-baseline of {} waits: this review was already tried", key.0));
             }
@@ -232,8 +234,25 @@ fn committed_subject(repo: &Path, file: &str) -> Option<String> {
     git(&["log", "-1", "--format=%s"]).filter(|subject| !subject.is_empty())
 }
 
-/// Journals a refused review with the sha of the requirements, which opens a center case.
-fn record_refused(core: &mut Core, project: &str, folder: &Path, review: &str) -> Result<(), String> {
+/// Whether a review of this text and view was refused after the project's latest baseline entry (a refusal without a view matches any view).
+fn refused_since_baseline(events: &[kapel_journal::Recorded], project: &str, sha: &str, view: &str) -> bool {
+    let of_project = |r: &&kapel_journal::Recorded| r.event().project == project;
+    let based = |r: &&kapel_journal::Recorded| {
+        let event = r.event();
+        event.kind == "baseline_made" || event.data.as_ref().is_some_and(|data| data.get("baseline").is_some())
+    };
+    let mine: Vec<_> = events.iter().filter(of_project).collect();
+    let after = mine.iter().rposition(|r| based(r)).map_or(0, |at| at + 1);
+    mine.iter().skip(after).any(|r| {
+        let data = r.event().data.as_ref();
+        r.event().kind == "rebaseline_refused"
+            && data.and_then(|d| d["requirements_sha256"].as_str()) == Some(sha)
+            && data.and_then(|d| d["view"].as_str()).is_none_or(|v| v == view)
+    })
+}
+
+/// Journals a refused review with the sha of the requirements and its view id, which opens a center case.
+fn record_refused(core: &mut Core, project: &str, folder: &Path, view: &str, review: &str) -> Result<(), String> {
     let events = core.events_after(0).to_vec();
     let files = load_project_or(folder, |name| from_journal(&events, name))?;
     let sha = format!("{:x}", Sha256::digest(&files.requirements));
@@ -245,7 +264,7 @@ fn record_refused(core: &mut Core, project: &str, folder: &Path, review: &str) -
     };
     let event = Event {
         kind: "rebaseline_refused".into(),
-        data: Some(json!({ "requirements_sha256": sha, "review": review })),
+        data: Some(json!({ "requirements_sha256": sha, "view": view, "review": review })),
         ..step_event(project, Step::BaseVersion, who)
     };
     core.record(event).map(drop).map_err(|error| format!("{error:?}"))
@@ -475,6 +494,39 @@ mod tests {
         assert_eq!(refusals(&core), 1);
         settle(&mut desk, &mut core, &dir, &fail);
         assert_eq!(refusals(&core), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_refusal_is_not_reviewed_again_after_a_restart_until_the_file_is_committed() -> Outcome {
+        let dir = Dir::new("viewrebase-restart")?;
+        let git = |args: &[&str]| -> Outcome {
+            let mut git = Command::new("git");
+            git.arg("-C")
+                .arg(&dir.0)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"]);
+            let status = git.args(["-c", "commit.gpgsign=false"]).args(args).status()?;
+            assert!(status.success(), "git {args:?}");
+            Ok(())
+        };
+        git(&["init", "-q"])?;
+        git(&["add", "requirements.md"])?;
+        git(&["commit", "-q", "-m", "first text"])?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let env = Arc::new(stand_in(&dir.0, "fail")?);
+        impact(&mut core)?;
+        settle(&mut ViewRebase::default(), &mut core, &dir, &env);
+        assert_eq!(refusals(&core), 1);
+        let mut desk = ViewRebase::default();
+        settle(&mut desk, &mut core, &dir, &env);
+        assert_eq!((refusals(&core), desk.running.is_none()), (1, true));
+        let path = dir.0.join("requirements.md");
+        std::fs::write(&path, format!("{}\n", std::fs::read_to_string(&path)?))?;
+        git(&["commit", "-q", "-a", "-m", "sharper wording"])?;
+        settle(&mut desk, &mut core, &dir, &env);
+        settle(&mut desk, &mut core, &dir, &env);
+        assert_eq!(refusals(&core), 2);
         Ok(())
     }
 
