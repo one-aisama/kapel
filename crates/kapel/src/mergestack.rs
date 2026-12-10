@@ -351,7 +351,7 @@ fn tell_at(core: &mut Core, name: &str, files: &[String], now: u64) {
             item.options = ["Commit them", "Discard them", "Leave them, I will handle it"]
                 .map(String::from)
                 .to_vec();
-            drop(noted(record_item(core, &item)));
+            let _ = noted(record_item(core, &item));
         }
         Err(error) => eprintln!("kapel: cannot tell the owner about the checkout of main: {error}"),
     }
