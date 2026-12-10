@@ -39018,3 +39018,35 @@ files = ["crates/kapel-core/src/core.rs"]
 size = 60
 check = "cargo test -p kapel-core core"
 what = """Sampling of a replay of the third live stall with a client polling the window's requests shows Core::units as the largest leaf: each call collects a BTreeSet of every (project, unit) of all events (68k events) and many callers (pick::statuses, handle_state) call it several times per turn and per request. Fix in core.rs: Core keeps a cache (a RefCell) with the set of unit keys and the number of events it covers; units() extends it with the events after that number and builds its list from it; the cache is reset (emptied) wherever the events are truncated or replaced: the rollback in batch and any reopen or recovery path that rewrites events. Behaviour does not change; status and last move still come from State::shared. Test first (fails before): units() after a failed batch that had recorded a unit event no longer lists that unit, and after a second batch recording a different unit lists only the second; units() equals the list rebuilt from scratch (a test-only reference function) after a series of records and rollbacks."""
+
+# ---------- units added by a sub-center for item P-076: SC-L7 re-baseline review refuses the owner's view round after round (center decision: Fourth live check, the re-baseline review and the owner's view)
+
+[[unit]]
+id = "U-3530"
+item = "P-076"
+title = "The re-baseline review is given the owner's view and keeps to it"
+deps = []
+files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/wire_rebaseline.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/wire_basereview.rs extend rebaseline_ask with the owner's view: its words and the confirmed retelling (the view_recorded events of the project that have the owner's yes; helpers in crates/kapel-wire/src/viewchange.rs and crates/kapel-reqs/src/view.rs, redirect.rs), and pass them from make_rebaseline in crates/kapel/src/wire_rebaseline.rs. The ask states the rule: what the view explicitly asks for is given; judge only whether the rewritten requirements state the view faithfully, are checkable, agree with each other and with the unchanged requirements, and add nothing beyond the view; never refuse the view itself. Tests first: the ask text holds the view words, the retelling and the rule; with no view the ask is as before."""
+
+[[unit]]
+id = "U-3531"
+item = "P-076"
+title = "The re-baseline review sees its earlier refusals of this re-baseline"
+deps = ["U-3530"]
+files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/wire_rebaseline.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """The re-baseline ask also carries the texts of the earlier rebaseline_refused events of the project since its latest baseline (the review field), and the diff of the requirements since the last refused text (reuse the diff code of rebaseline_ask). The ask says: a point on text unchanged since it was raised is not raised again. The parse of the verdict stays. Files: crates/kapel/src/wire_basereview.rs (ask), crates/kapel/src/wire_rebaseline.rs (collect the refusals; the refused sha is in the event data requirements_sha256, the old text of a refused sha is read as last_reviewed reads a baseline entry, or kept as the text when the event holds it). Tests first on the ask text: earlier refusal texts and the diff since the last refused text are in it; none when there was no refusal."""
+
+[[unit]]
+id = "U-3532"
+item = "P-076"
+title = "The rounds limit applies to re-baseline refusals"
+deps = ["U-3531"]
+files = ["crates/kapel/src/basereviewrounds.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_rebaseline.rs", "crates/kapel/src/viewrebase.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """After base_review_rounds refusals (rebaseline_refused events since the latest baseline, same sha or any text) of one re-baseline the owner gets an inbox item as for the Base version review (crates/kapel/src/basereviewrounds.rs, at_limit; the item in crates/kapel/src/wire_steps.rs near the Step::BaseVersion arm): accept the text as it is or say what to change, with the last refusal text in the title and a target like rebaseline/<sha>. The owner's Yes on that target lets make_rebaseline (crates/kapel/src/wire_rebaseline.rs) skip the review and make the baseline_made event; viewrebase.rs (crates/kapel/src/viewrebase.rs) then tags it as record_made does. Add a failed-rounds counter for re-baseline refusals in basereviewrounds.rs. Test that fails before: after the limit the item exists and an accepted text makes a baseline and its tag without a review run."""
