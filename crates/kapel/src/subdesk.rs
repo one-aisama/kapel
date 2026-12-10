@@ -1,7 +1,7 @@
 //! The sub-center desk: starts sub-centers from the queue of scopes, sends them their cases and stops the ended ones (R-016, R-039).
 
 use std::collections::{HashMap, HashSet};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kapel_core::core::Core;
 use kapel_plan::{PlanFile, UsageDecision, UsageReading, decide};
@@ -9,15 +9,16 @@ use kapel_project::localproject::LocalProject;
 use kapel_sessions::{SessionState, created_event};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::centercase::{Case, open_cases};
-use kapel_wire::scopequeue::{live_subcenters, next_scope};
+use kapel_wire::scopequeue::{live_subcenters, live_subcenters_in, next_scope};
 use kapel_wire::session::registry_of;
-use kapel_wire::settingslog::settings_from_events;
+use kapel_wire::settingslog::{settings_from_events, settings_from_iter};
 use kapel_wire::subcentercase::{case_owner, handle_subcenter_answer};
 use kapel_wire::subcenterreport::{EndReason, ended, record_reports};
 use serde_json::json;
 
 use crate::centerdesk::CenterDesk;
 use crate::host::Host;
+use crate::quiet::Quiet;
 
 /// The cases in work at the sub-centers: each live sub-center gets one at a time (R-016).
 #[derive(Default)]
@@ -26,6 +27,7 @@ pub struct SubDesk {
     /// for a case was first seen (R-091).
     ready: HashMap<String, Option<u64>>,
     open: HashMap<String, Case>,
+    quiet: Quiet,
 }
 
 impl SubDesk {
@@ -58,6 +60,29 @@ impl SubDesk {
         for number in woken {
             record_sent(core, project, &number);
         }
+    }
+
+    /// Runs `stop_ended` only when the journal or the usage reading moved since the last pass that stopped
+    /// nothing, or ten seconds passed; true when the pass ran.
+    pub fn stop_ended(
+        &mut self,
+        core: &mut Core,
+        project: &str,
+        plan: &PlanFile,
+        host: &Host,
+        reading: UsageReading,
+        finished: &mut HashSet<String>,
+    ) -> Result<bool, String> {
+        let key = u64::from(reading.percent);
+        if !self.quiet.due(core, key, Duration::from_secs(10)) {
+            return Ok(false);
+        }
+        let stopped = stop_ended(core, project, plan, host, reading, finished);
+        match stopped {
+            Ok(false) => self.quiet.done(core, key),
+            _ => self.quiet.reset(),
+        }
+        stopped.map(|_| true)
     }
 
     /// Takes the end of a sub-center's turn: the answer to its case, if one is in work, is applied or escalated.
@@ -111,22 +136,25 @@ pub fn stop_ended(
     host: &Host,
     reading: UsageReading,
     finished: &mut HashSet<String>,
-) -> Result<(), String> {
-    let settings = settings_from_events(core.events_after(0), project).map_err(|e| e.to_string())?;
+) -> Result<bool, String> {
+    let events = core.events_of(project);
+    let settings = settings_from_iter(events.iter().copied(), project).map_err(|e| e.to_string())?;
     let stop = settings.get("usage_stop_percent");
     let stop = stop.and_then(|value| u32::try_from(value).ok()).unwrap_or(99);
     let ends = match decide(reading, stop) {
-        UsageDecision::Stop => (live_subcenters(core, project).into_iter())
+        UsageDecision::Stop => (live_subcenters_in(core, events.iter().copied(), project).into_iter())
             .map(|number| (number, EndReason::UsageStop))
             .collect(),
         UsageDecision::Proceed => ended(core, project, plan),
     };
-    let cached = crate::subwake::cached(core, project);
+    let cached = crate::subwake::cached_in(core, events.iter().copied(), project);
     record_reports(core, project, plan, &ends).map_err(|e| e.to_string())?;
     let ends = ends.into_iter().filter(|(number, _)| !cached.contains(number));
     let ends = ends.map(|(number, reason)| (number, reason.name()));
     let fresh = cached.iter().map(|number| (number.clone(), crate::subwake::CACHE));
+    let mut stopped = false;
     for (number, reason) in fresh.chain(ends) {
+        stopped = true;
         host.close(&number);
         let registry = registry_of(core);
         let Some(entry) = registry.get(&number) else { continue };
@@ -147,7 +175,7 @@ pub fn stop_ended(
         core.record(end.into_event(0)).map_err(|e| e.to_string())?;
         finished.insert(number);
     }
-    Ok(())
+    Ok(stopped)
 }
 
 #[cfg(test)]
@@ -160,8 +188,9 @@ mod tests {
     use kapel_model::{Role, UnitStatus};
     use kapel_plan::MoveProof;
     use kapel_sessions::SessionState;
+    use kapel_wire::scopequeue::{live_subcenters, live_subcenters_in};
     use kapel_wire::session::registry_of;
-    use kapel_wire::settingslog::change_setting;
+    use kapel_wire::settingslog::{change_setting, settings_from_events, settings_from_iter};
     use serde_json::json;
     use std::time::{Duration, Instant};
 
@@ -197,6 +226,41 @@ mod tests {
     fn count(core: &Core, kind: &str) -> usize {
         let events = core.events_after(0).iter();
         events.filter(|r| r.event().kind == kind).count()
+    }
+
+    #[test]
+    fn the_indexed_events_of_a_project_give_the_results_of_the_whole_journal() -> R {
+        let dir = crate::testdir::TestDir::new("subdesk", "index")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for (project, owner) in [("p", "S-1"), ("q", "S-2"), ("p", "S-3")] {
+            let mut scope = crate::recover::program_event(project, "subcenter_scope", None);
+            scope.data = Some(json!({"owner": owner, "items": ["P-1"], "areas": []}));
+            core.record(scope)?;
+        }
+        for (project, owner) in [("p", "S-3"), ("q", "S-2")] {
+            let mut report = crate::recover::program_event(project, "subcenter_report", None);
+            report.data = Some(json!({"session": owner, "items": ["P-1"], "reason": crate::subwake::CACHE}));
+            core.record(report)?;
+        }
+        for project in ["p", "q"] {
+            let events = core.events_of(project);
+            let own = || events.iter().copied();
+            assert_eq!(
+                live_subcenters_in(&core, own(), project),
+                live_subcenters(&core, project)
+            );
+            assert_eq!(
+                crate::subwake::cached_in(&core, own(), project),
+                crate::subwake::cached(&core, project)
+            );
+            let (all, indexed) = (
+                settings_from_events(core.events_after(0), project)?,
+                settings_from_iter(own(), project)?,
+            );
+            assert_eq!(all.get("usage_stop_percent"), indexed.get("usage_stop_percent"));
+        }
+        assert_eq!(crate::subwake::cached(&core, "p"), ["S-3"]);
+        Ok(())
     }
 
     #[test]
@@ -413,6 +477,22 @@ mod tests {
         let entry = registry.get(&by).ok_or("not registered")?;
         assert!(entry.record.started_by.is_some(), "{by}");
         assert_eq!(entry.state, Some(SessionState::Working));
+        Ok(())
+    }
+
+    #[test]
+    fn a_quiet_journal_skips_the_stop_pass_and_a_record_or_a_stop_brings_it_back() -> R {
+        let (_dir, mut core, _driver) = desk("subdesk-quiet", STARTED)?;
+        let host = crate::host::Host::new()?;
+        let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
+        let mut finished = std::collections::HashSet::new();
+        let mut subs = super::SubDesk::default();
+        let low = kapel_plan::UsageReading { percent: 10 };
+        assert!(subs.stop_ended(&mut core, "demo", &plan, &host, low, &mut finished)?);
+        assert!(!subs.stop_ended(&mut core, "demo", &plan, &host, low, &mut finished)?);
+        core.record_owner_command("go", &json!({}))?;
+        assert!(subs.stop_ended(&mut core, "demo", &plan, &host, low, &mut finished)?);
+        assert!(!subs.stop_ended(&mut core, "demo", &plan, &host, low, &mut finished)?);
         Ok(())
     }
 }

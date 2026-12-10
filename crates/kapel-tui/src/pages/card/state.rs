@@ -216,6 +216,7 @@ mod tests {
             title: "a".to_owned(),
             state,
             note: None,
+            wait: None,
         };
         let part = Section {
             works: states.map(work).to_vec(),

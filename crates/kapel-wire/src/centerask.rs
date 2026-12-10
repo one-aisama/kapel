@@ -78,6 +78,10 @@ fn ask_item(
     change: Option<PlanChange>,
 ) -> Result<InboxItem, ApplyError> {
     let refused = |e: InboxError| ApplyError::Refused(format!("{e:?}"));
+    if !plan.units.iter().any(|u| u.id == unit) && !plan.items.iter().any(|i| i.id == unit) {
+        let said = format!("an owner question must name a unit or a plan item of the project, not {unit}");
+        return Err(ApplyError::Refused(said));
+    }
     let waits = Some(unit.to_string());
     if let Some(change) = change {
         let found = plan.units.iter().find(|u| u.id == unit);
@@ -252,7 +256,9 @@ mod tests {
 
     #[test]
     fn an_uncomposed_case_asks_with_a_plan_change_on_its_own_item() -> R {
-        let (_dir, mut core, plan, case) = with_case("uncomposed", &[InList, Running])?;
+        let (_dir, mut core, mut plan, case) = with_case("uncomposed", &[InList, Running])?;
+        let items = "wave=1\n[[item]]\nid='P-2'\ntitle='t'\nwave=1\n";
+        plan.items = parse_plan(items).map_err(|e| format!("{e:?}"))?.items;
         let other = Case {
             unit: "P-2".to_string(),
             kind: CaseKind::Uncomposed,
@@ -297,6 +303,24 @@ mod tests {
         let refused = ask(&mut core, &plan, &case, 1, About::View, None);
         assert_eq!(refused, Err(ApplyError::Refused("OptionCount".to_string())));
         assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_question_on_a_subject_outside_the_plan_is_refused_and_nothing_is_recorded() -> R {
+        let (_dir, mut core, plan, case) = with_case("subject", &[InList, Running])?;
+        let before = core.events_after(0).len();
+        for subject in ["center-7026", "start:U-1:why", "U-99"] {
+            let other = Case {
+                unit: subject.to_string(),
+                kind: CaseKind::Uncomposed,
+                seq: case.seq + 1,
+            };
+            let want = format!("an owner question must name a unit or a plan item of the project, not {subject}");
+            let refused = ask(&mut core, &plan, &other, 2, About::View, None);
+            assert_eq!(refused, Err(ApplyError::Refused(want)), "{subject}");
+            assert_eq!(core.events_after(0).len(), before, "{subject}");
+        }
         Ok(())
     }
 }

@@ -917,7 +917,7 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         let mut harness = harness(&dir, "claude")?;
         let plan = PLAN.replace(r#"["R-001"]"#, r#"["view:view-1"]"#);
         harness.parts.plan = kapel_plan::parse_plan(&plan).map_err(|e| format!("{e:?}"))?;
-        assert!(harness.parents("U-1").is_empty());
+        assert!(!harness.parents("U-1")[0].text.contains("make it faster"));
         harness.reparent(&kapel_wire::viewchange::journal_parents(core.events_after(0), "demo"));
         let parents = harness.parents("U-1");
         assert_eq!(parents.len(), 1);

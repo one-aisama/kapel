@@ -1,5 +1,6 @@
 //! What item outcomes change: titles, restored removed items, and the items held back from give-out (R-043, R-044).
 
+use crate::planrebuild::Events;
 use crate::planrebuild::last_entry_of;
 use kapel_journal::Recorded;
 use kapel_plan::{ItemOutcome, PlanFile};
@@ -8,8 +9,8 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The item, outcome and data of each readable outcome of the project, in journal order.
-fn outcomes<'a>(events: &'a [Recorded], project: &'a str) -> impl Iterator<Item = (&'a str, ItemOutcome, &'a Value)> {
-    let events = events.iter().map(Recorded::event);
+fn outcomes<'a>(events: impl Events<'a>, project: &'a str) -> impl Iterator<Item = (&'a str, ItemOutcome, &'a Value)> {
+    let events = events.into_iter().map(Recorded::event);
     let own = events.filter(move |e| e.kind == "item_outcome" && e.project == project);
     own.filter_map(|e| {
         let data = e.data.as_ref()?;
@@ -19,7 +20,7 @@ fn outcomes<'a>(events: &'a [Recorded], project: &'a str) -> impl Iterator<Item 
 }
 
 /// The items of the project whose latest outcome is defer or withdraw (R-043, R-044).
-pub fn held(events: &[Recorded], project: &str) -> BTreeSet<String> {
+pub fn held<'a>(events: impl Events<'a>, project: &'a str) -> BTreeSet<String> {
     let latest: BTreeMap<&str, ItemOutcome> = outcomes(events, project).map(|(id, o, _)| (id, o)).collect();
     let stopped = latest
         .into_iter()
@@ -29,14 +30,14 @@ pub fn held(events: &[Recorded], project: &str) -> BTreeSet<String> {
 
 /// The plan with each overridden item of the project under its latest new title (units keep theirs), and
 /// with every withdrawn, deferred or overridden item that it lacks restored with its units from the journal.
-pub fn with_outcomes(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFile {
+pub fn with_outcomes<'a>(plan: &PlanFile, events: impl Events<'a>, project: &'a str) -> PlanFile {
     let mut view = plan.clone();
-    for (id, outcome, data) in outcomes(events, project) {
+    for (id, outcome, data) in outcomes(events.clone(), project) {
         if matches!(outcome, ItemOutcome::Continue | ItemOutcome::CutFiner) {
             continue;
         }
         if !view.items.iter().any(|i| i.id == id)
-            && let Some((item, mut units)) = last_entry_of(events, project, id)
+            && let Some((item, mut units)) = last_entry_of(events.clone(), project, id)
         {
             units.retain(|u| !view.units.iter().any(|held| held.id == u.id));
             view.items.push(item);

@@ -110,6 +110,7 @@ mod tests {
             waits_owner: 1,
             stuck: 0,
             waits_slot: 0,
+            slot_reasons: Vec::new(),
         };
         sample.notices.stall = Some(fact.clone());
         assert_eq!(sample.stall(), Some(fact));

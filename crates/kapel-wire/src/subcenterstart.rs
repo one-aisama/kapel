@@ -57,9 +57,19 @@ pub(crate) fn start_subcenter_step(
 
 /// The scopes of the project's sub-centers whose sessions have not ended.
 pub(crate) fn live_scopes(core: &Core, project: &str) -> Vec<Scope> {
+    live_scopes_in(core, core.events_after(0), project)
+}
+
+/// The same for events given one by one, such as the project's events from the index.
+pub(crate) fn live_scopes_in<'a>(
+    core: &Core,
+    events: impl IntoIterator<Item = &'a Recorded>,
+    project: &str,
+) -> Vec<Scope> {
     let registry = registry_of(core);
-    let events = core.events_after(0).iter().map(Recorded::event);
     events
+        .into_iter()
+        .map(Recorded::event)
         .filter(|e| e.kind == SCOPE_KIND && e.project == project)
         .filter_map(|e| scope_of(e.data.as_ref()?))
         .filter(|scope| {

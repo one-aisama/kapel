@@ -691,14 +691,18 @@ impl Driver {
         {
             self.folds += 1;
         }
-        let view = kapel_wire::planview::view(&self.base, core.events_after(0), &self.project, &self.requirements);
+        let view = {
+            let events = core.events_of(&self.project);
+            kapel_wire::planview::view(&self.base, events.iter().copied(), &self.project, &self.requirements)
+        };
         if let Err(e) = kapel_wire::planintake::record(core, &self.project, &view.rejects) {
             eprintln!("kapel serve: a rejected plan item is not recorded: {e:?}");
         }
+        let events = core.events_of(&self.project);
         let mut cut = view.plan.clone();
         // The fix of a part of a cut fix finds its unit only after that cut: added until nothing changes.
         loop {
-            let fixed = kapel_wire::fixplan::with_fixes(&cut, core.events_after(0), &self.project);
+            let fixed = kapel_wire::fixplan::with_fixes(&cut, events.iter().copied(), &self.project);
             if fixed == cut {
                 break;
             }
@@ -1695,6 +1699,10 @@ mod tests {
             let confirmed = device_event("device_confirmed", &id, serde_json::json!({}));
             core.record(confirmed).unwrap();
             record_run_queued(&mut core, "demo", RunId(1), "U-9").unwrap();
+            if busy {
+                record_run_queued(&mut core, "other", RunId(7), "U-7").unwrap();
+                kapel_wire::runevents::record_run_started(&mut core, "other", RunId(7), "U-7", "local").unwrap();
+            }
             let mut desk = DeviceDesk::open(&mut core, "demo", Box::new(LocalAlive)).unwrap();
             if busy {
                 let load = Load {

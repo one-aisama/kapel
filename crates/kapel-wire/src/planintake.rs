@@ -1,6 +1,7 @@
 //! Plan intake: an item without a known parent is rejected with a record (R-032).
 
 use crate::base::draft_in;
+use crate::planrebuild::Events;
 use crate::rulereport::rule_items;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
@@ -18,7 +19,7 @@ pub struct Reject {
 }
 
 /// The external parents that exist: the requirements, the project's published versions and owner's remarks.
-pub fn known_parents(events: &[Recorded], project: &str, requirements: &[String]) -> Vec<String> {
+pub fn known_parents<'a>(events: impl Events<'a>, project: &str, requirements: &[String]) -> Vec<String> {
     let mut known = requirements.to_vec();
     known.extend(
         [
@@ -30,7 +31,12 @@ pub fn known_parents(events: &[Recorded], project: &str, requirements: &[String]
         ]
         .map(String::from),
     );
-    for e in events.iter().map(Recorded::event).filter(|e| e.project == project) {
+    for e in events
+        .clone()
+        .into_iter()
+        .map(Recorded::event)
+        .filter(|e| e.project == project)
+    {
         let (prefix, field) = match e.kind.as_str() {
             "version_published" => ("version", "version"),
             "owner_remark" => ("remark", "id"),

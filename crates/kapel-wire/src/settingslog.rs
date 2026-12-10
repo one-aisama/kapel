@@ -98,9 +98,17 @@ pub fn change_list_setting(
 
 /// The settings of one project rebuilt from the events in order; a record that does not parse is an error.
 pub fn settings_from_events(events: &[Recorded], project: &str) -> Result<Settings, SettingsLogError> {
+    settings_from_iter(events, project)
+}
+
+/// The same for events given one by one, such as the project's events from the index.
+pub fn settings_from_iter<'a>(
+    events: impl IntoIterator<Item = &'a Recorded>,
+    project: &str,
+) -> Result<Settings, SettingsLogError> {
     let mut values = Vec::new();
     let mut lists = Vec::new();
-    for e in events.iter().map(Recorded::event).filter(|e| e.project == project) {
+    for e in events.into_iter().map(Recorded::event).filter(|e| e.project == project) {
         let data = || e.data.clone().unwrap_or_default();
         match e.kind.as_str() {
             KIND => values.push(from_value(data())?),

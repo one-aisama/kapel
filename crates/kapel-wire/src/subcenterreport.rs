@@ -3,7 +3,7 @@
 use crate::active::{ActiveKind, active_in};
 use crate::base::draft_in;
 use crate::pick::statuses;
-use crate::subcenterstart::live_scopes;
+use crate::subcenterstart::live_scopes_in;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, Recorded};
 use kapel_model::{Role, UnitStatus};
@@ -54,7 +54,7 @@ pub fn ended(core: &Core, project: &str, plan: &PlanFile) -> Vec<(String, EndRea
         (!busy && lines_started(events.iter().copied(), project, &scope.owner) >= cap).then_some(EndReason::LineCap)
     };
     let reported = reported(events.iter().copied(), project);
-    let live = live_scopes(core, project).into_iter();
+    let live = live_scopes_in(core, events.iter().copied(), project).into_iter();
     live.filter(|scope| !reported.contains(&scope.owner.as_str()))
         .filter_map(|scope| reason(&scope).map(|reason| (scope.owner, reason)))
         .collect()
@@ -69,10 +69,12 @@ pub fn record_reports(
 ) -> Result<(), CoreError> {
     core.batch(|core| {
         for (owner, reason) in ends {
-            let live = live_scopes(core, project).into_iter().find(|s| s.owner == *owner);
-            let Some(scope) = live else { continue };
-            let events = core.events_after(0);
-            if reported(events, project).contains(&owner.as_str()) {
+            let events = core.events_of(project);
+            let live = live_scopes_in(core, events.iter().copied(), project);
+            let Some(scope) = live.into_iter().find(|s| s.owner == *owner) else {
+                continue;
+            };
+            if reported(events.iter().copied(), project).contains(&owner.as_str()) {
                 continue;
             }
             let known = statuses(core, project);
@@ -83,7 +85,7 @@ pub fn record_reports(
             };
             let data = json!({
                 "session": owner, "items": scope.items, "reason": reason.name(),
-                "lines_started": lines_started(events, project, owner),
+                "lines_started": lines_started(events.iter().copied(), project, owner),
                 "units_done": units(&[UnitStatus::Done, UnitStatus::Merged]),
                 "units_stuck_or_waiting": units(&[UnitStatus::Stuck, UnitStatus::WaitsSlot, UnitStatus::WaitsAnswer]),
             });
