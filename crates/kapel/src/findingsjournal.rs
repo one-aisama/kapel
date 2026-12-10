@@ -14,6 +14,8 @@ use kapel_runs::local::{Limiter, Step, Unstarted, run_gate_report};
 use kapel_runs::sandbox::Sandbox;
 use serde_json::{Value, json};
 
+use kapel_wire::quarantinelog::{outcomes_data, replay};
+
 use crate::feed::write;
 use crate::gatejob::SYSTEM_CHECK;
 use crate::gatenotice;
@@ -123,16 +125,15 @@ pub(crate) enum Told {
     Findings(CheckFindings),
     /// A step that ended red or with no result, with the end of its output.
     Ended(StepEnd),
-    /// A test outcome line of a step, with the commit as its input (R-150).
-    Outcome(TestOutcome),
+    /// The test outcome lines of the gate of a commit, with the commit as their input (R-150).
+    Outcomes(TestOutcomes),
 }
 
-/// One outcome of a test in the gate of a commit.
-pub(crate) struct TestOutcome {
+/// The outcomes of the tests in the gate of a commit.
+pub(crate) struct TestOutcomes {
     unit: String,
     commit: String,
-    test: String,
-    pass: bool,
+    results: Vec<(String, bool)>,
 }
 
 /// How a step of the gate of a commit ended, and the end of its output.
@@ -249,23 +250,21 @@ pub(crate) fn tell_no_result(to: &Sender<Told>, (unit, commit): (&str, &str), st
     })));
 }
 
-/// Sends each test outcome line in the kept output of each step of `gate` in the clone `folder`.
+/// Sends the test outcome lines in the kept output of all steps of `gate` in the clone `folder` as
+/// one message; a gate with no outcome line sends nothing.
 pub(crate) fn tell_outcomes(to: &Sender<Told>, (unit, commit): (&str, &str), folder: &Path, gate: &Gate) {
+    let mut results = Vec::new();
     for index in 0..gate.steps.len() {
-        let Ok(text) = tail(&folder.join(output_of(cfg!(windows), index)), OUTCOME_BYTES) else {
-            continue;
-        };
-        for (test, pass) in parse_outcomes(&text) {
-            let (unit, commit) = (unit.to_owned(), commit.to_owned());
-            // A feed that is gone journals nothing any more.
-            drop(to.send(Told::Outcome(TestOutcome {
-                unit,
-                commit,
-                test,
-                pass,
-            })));
+        if let Ok(text) = tail(&folder.join(output_of(cfg!(windows), index)), OUTCOME_BYTES) {
+            results.extend(parse_outcomes(&text));
         }
     }
+    if results.is_empty() {
+        return;
+    }
+    let (unit, commit) = (unit.to_owned(), commit.to_owned());
+    // A feed that is gone journals nothing any more.
+    drop(to.send(Told::Outcomes(TestOutcomes { unit, commit, results })));
 }
 
 /// The findings the gate threads of one feed have sent and that wait for the journal.
@@ -293,9 +292,10 @@ impl FindingsJournal {
         for told in self.receiver.try_iter() {
             let found = match told {
                 Told::Findings(found) => found,
-                Told::Outcome(one) => {
-                    let data = json!({"test": one.test, "input": one.commit, "pass": one.pass});
-                    let mut event = program_event(project, "test_outcome", Some(&one.unit));
+                Told::Outcomes(one) => {
+                    let observed = replay(core.events_after(0), project).0;
+                    let data = outcomes_data(&observed, &one.commit, &one.results);
+                    let mut event = program_event(project, "test_outcomes", Some(&one.unit));
                     event.data = Some(data);
                     event.commit = Some(one.commit);
                     write(core, event);
@@ -533,37 +533,93 @@ mod tests {
         Ok(())
     }
 
+    /// Runs a gate of 40 tests, t1 failing when `t1` is "fail", and tells its outcomes.
+    fn run_forty(dir: &TestDir, journal: &FindingsJournal, t1: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let run =
+            format!("for i in $(seq 2 40); do echo \"test-outcome: t$i | pass\"; done; echo 'test-outcome: t1 | {t1}'");
+        let step = Step {
+            name: "tests".to_owned(),
+            run,
+            heavy: false,
+            timeout_secs: 30,
+        };
+        let steps = keeping_output(vec![step]);
+        let gate = run_gate_report(dir, &steps, &Limiter::default(), &Sandbox::default()).gate;
+        tell_outcomes(&journal.sender(), ("U-1", "abc"), dir, &gate);
+        Ok(())
+    }
+
     #[test]
-    fn an_outcome_line_journals_a_test_outcome_with_the_commit_as_input() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_run_of_tests_journals_one_test_outcomes_event_with_the_commit_as_input()
+    -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("kapel-findings", "outcomes")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let journal = FindingsJournal::default();
         std::fs::create_dir(dir.join(".git"))?;
-        for line in ["fail", "pass"] {
-            let step = Step {
-                name: "tests".to_owned(),
-                run: format!("echo 'test-outcome: t1 | {line}'"),
-                heavy: false,
-                timeout_secs: 30,
-            };
-            let gate = run_gate_report(
-                &dir,
-                &keeping_output(vec![step]),
-                &Limiter::default(),
-                &Sandbox::default(),
-            )
-            .gate;
-            tell_outcomes(&journal.sender(), ("U-1", "abc"), &dir, &gate);
-        }
+        run_forty(&dir, &journal, "fail")?;
         journal.record(&mut core, "demo");
         let events = core.events_after(0).iter().map(|recorded| recorded.event());
-        let found: Vec<_> = events.filter(|event| event.kind == "test_outcome").collect();
-        assert_eq!(found.len(), 2);
-        assert_eq!(found[0].commit.as_deref(), Some("abc"));
+        let found: Vec<_> = events.filter(|event| event.kind.starts_with("test_outcome")).collect();
+        assert_eq!(found.len(), 1);
         assert_eq!(
-            found[0].data,
-            Some(json!({"test": "t1", "input": "abc", "pass": false}))
+            (found[0].kind.as_str(), found[0].commit.as_deref()),
+            ("test_outcomes", Some("abc"))
         );
+        let data = found[0].data.clone().unwrap_or_default();
+        assert_eq!(
+            (&data["input"], &data["passed"], &data["failed"]),
+            (&json!("abc"), &json!(39), &json!(1))
+        );
+        assert_eq!(data["failing"], json!(["t1"]));
+        // A gate with no outcome line sends nothing.
+        let empty = Gate { steps: Vec::new() };
+        tell_outcomes(&journal.sender(), ("U-1", "abc"), &dir, &empty);
+        assert!(journal.receiver.try_recv().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_test_that_failed_then_passes_on_one_commit_is_quarantined_with_old_events_read()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-findings", "flaky")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let journal = FindingsJournal::default();
+        std::fs::create_dir(dir.join(".git"))?;
+        crate::firststart::prepare(&mut core)?;
+        let owner = kapel_journal::Who {
+            role: kapel_model::Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        };
+        let kind = kapel_project::card::ProjectKind::New;
+        let registered = crate::wire_register::register_event(core.events_after(0), "demo", kind, owner.clone())?;
+        core.record(registered.ok_or("registered twice")?.1)?;
+        kapel_wire::projectlife::switch_project_system(&mut core, "demo", owner, "default")
+            .map_err(|e| format!("{e:?}"))?;
+        // An old journal holds one event per test: t2 gave two outcomes on one input.
+        for pass in [true, false] {
+            let mut event = program_event("demo", "test_outcome", None);
+            event.data = Some(json!({"test": "t2", "input": "old", "pass": pass}));
+            core.record(event)?;
+        }
+        // The setting flaky_quarantine is on by default.
+        for t1 in ["fail", "pass"] {
+            run_forty(&dir, &journal, t1)?;
+            journal.record(&mut core, "demo");
+        }
+        let events = core.events_after(0).iter().map(|recorded| recorded.event());
+        let found: Vec<_> = events.filter(|event| event.kind == "test_outcomes").collect();
+        assert_eq!(found.len(), 2);
+        let second = found[1].data.clone().unwrap_or_default();
+        assert_eq!(second["now_passing"], json!(["t1"]));
+        let events = core.events_after(0).iter().map(|recorded| recorded.event());
+        let mut named: Vec<_> = events
+            .filter(|e| e.kind == "test_quarantined")
+            .filter_map(|e| e.data.as_ref()?["test"].as_str())
+            .collect();
+        named.sort_unstable();
+        assert_eq!(named, ["t1", "t2"]);
         Ok(())
     }
 }
