@@ -1476,7 +1476,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn a_turn_end_with_an_edited_requirements_file_commits_it_once_for_the_pending_view()
     -> Result<(), Box<dyn std::error::Error>> {
-        use crate::wire_rebaseline::tests::{based, core_of, who};
+        use crate::wire_rebaseline::tests::{based, core_of, stand_in, who};
         use kapel_project::steplog::step_event;
         use kapel_wire::viewchange::{record_request, record_retelling};
         let dir = Dir::new("keeper-view-commit")?;
@@ -1494,12 +1494,21 @@ mod tests {
             data,
             ..step_event("demo", Step::BaseVersion, who())
         })?;
-        let mut keeper = StepKeeper::new(dir.0.clone(), "claude".into(), Limiter::default());
+        let mut keeper = StepKeeper::new(dir.0.clone(), stand_in(&dir.0, "fail")?.claude, Limiter::default());
         let host = Host::new()?;
         let commits = || -> Result<String, String> {
             Ok(String::from_utf8_lossy(&git(&["rev-list", "--count", "HEAD", "--", "requirements.md"])?).into())
         };
-        let status = || -> Result<Vec<u8>, String> { git(&["status", "--porcelain", "--", "requirements.md"]) };
+        let status = || -> Result<Vec<u8>, String> {
+            git(&[
+                "status",
+                "--porcelain",
+                "--untracked-files=no",
+                "--",
+                ".",
+                ":!journal.jsonl",
+            ])
+        };
         keeper.turn_ended("creation-1");
         keeper.advance(&mut core, "demo", &host)?;
         while keeper.running.is_some() {
