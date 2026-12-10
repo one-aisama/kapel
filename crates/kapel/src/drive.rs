@@ -742,6 +742,7 @@ impl Driver {
         part.next("read_changed_plan");
         self.read_changed_plan(core);
         part.next("fresh runs");
+        // A unit stopped by a start refusal gets one run per new build; its center ask is withdrawn with it.
         match kapel_wire::freshrun::apply_fresh_runs(core, &self.project) {
             Ok(units) => {
                 for unit in units {
