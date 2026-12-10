@@ -30,6 +30,8 @@ pub struct State {
 struct Cached {
     state: Arc<State>,
     len: usize,
+    addr: usize,
+    epoch: u64,
     samples: Vec<(usize, Recorded)>,
 }
 
@@ -46,7 +48,9 @@ fn sampled(events: &[Recorded]) -> Vec<(usize, Recorded)> {
 }
 
 fn same_prefix(cached: &Cached, events: &[Recorded]) -> bool {
-    cached.samples.iter().all(|(at, rec)| events.get(*at) == Some(rec))
+    cached.addr == events.as_ptr() as usize
+        && cached.epoch == crate::epoch::epoch()
+        && cached.samples.iter().all(|(at, rec)| events.get(*at) == Some(rec))
 }
 
 static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
@@ -86,11 +90,13 @@ impl State {
 
     /// Same as `from_events`, but the fold of the last call is kept process-wide: a slice that
     /// goes on from the kept one (every sampled event of the kept fold equals the event of the
-    /// slice at its position) folds only the new events; any other slice is folded whole and replaces the kept fold.
+    /// slice at its position, at the same buffer address and in the same journal epoch) folds only
+    /// the new events; any other slice is folded whole and replaces the kept fold.
     pub fn shared(events: &[Recorded]) -> Arc<State> {
         if events.is_empty() {
             return Arc::new(Self::default());
         }
+        let epoch = crate::epoch::epoch();
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         let state = match cache.as_ref() {
             Some(c) if c.len == events.len() && same_prefix(c, events) => return c.state.clone(),
@@ -104,6 +110,8 @@ impl State {
         *cache = Some(Cached {
             state: state.clone(),
             len: events.len(),
+            addr: events.as_ptr() as usize,
+            epoch,
             samples: sampled(events),
         });
         state
@@ -274,5 +282,23 @@ mod tests {
         check(&one);
         let longer = vec![first, at(2, "U-4", "done", 20), last, at(4, "U-5", "running", 40)];
         check(&longer);
+    }
+
+    #[test]
+    fn shared_keeps_two_live_journals_apart_and_folds_again_after_a_bump() {
+        let at =
+            |seq, unit: &str, status, at_ms| Recorded::stamp(ev(seq, STATUS_KIND, Some(unit), Some(status)), at_ms);
+        let first = at(1, "U-1", "running", 10);
+        let last = at(3, "U-1", "done", 30);
+        let one = vec![first.clone(), at(2, "U-2", "stuck", 20), last.clone()];
+        let two = vec![first, at(2, "U-3", "merged", 20), last];
+        for events in [&one, &two, &one, &two] {
+            assert_eq!(*State::shared(events), State::from_events(events));
+        }
+        let before = State::shared(&one);
+        crate::epoch::bump();
+        let after = State::shared(&one);
+        assert!(!Arc::ptr_eq(&before, &after));
+        assert_eq!(*after, State::from_events(&one));
     }
 }

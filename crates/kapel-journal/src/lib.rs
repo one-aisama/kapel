@@ -6,6 +6,7 @@
 
 pub mod chain;
 pub mod corelog;
+pub mod epoch;
 pub mod event;
 pub mod read;
 pub mod secrets;
