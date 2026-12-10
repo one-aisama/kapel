@@ -834,8 +834,16 @@ mod tests {
     fn an_advance_on_an_idle_runner_leaves_no_part_standing() -> Outcome {
         let (_temp, parts, mut core) = merged("fullrun-idle-marks", PROJECT, "exit 1")?;
         let mut runner = FullRunner::default();
+        let outer = kapel_core::turnmark::part("idle-full-test");
         runner.advance(&mut core, &parts);
-        assert!(kapel_core::turnmark::Marker::global().stand().is_empty());
+        let stand = kapel_core::turnmark::Marker::global().stand();
+        assert!(
+            stand
+                .iter()
+                .filter(|(name, _)| name.starts_with("idle-full-test"))
+                .all(|(name, _)| name == "idle-full-test")
+        );
+        drop(outer);
         Ok(())
     }
 
