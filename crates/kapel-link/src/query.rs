@@ -89,6 +89,7 @@ pub enum Query {
         path: String,
     },
     Health,
+    Stall,
     Journal {
         project: Option<String>,
         unit: Option<String>,
@@ -158,6 +159,7 @@ mod tests {
                 path: "a\nb".to_string(),
             },
             Query::Health,
+            Query::Stall,
             Query::Journal {
                 project: Some(project()),
                 unit: None,
