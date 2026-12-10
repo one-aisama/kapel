@@ -41,6 +41,8 @@ an executor always starts from its own base, never another unit's branch.
 - ask: the owner, only about how the product is built, money, risk to data or security, or release of a version; \
 set withdraw_item true to ask to withdraw the item of this unit; \
 also ask when a gate cannot run for a cause outside the code (a missing tool, a full machine).
+An owner answer can only: release the unit to you with a note (rework), wait, defer, withdraw the item, \
+or change a setting; an option that nothing in the program carries out has no effect.
 ";
 
 /// The kinds of events about a unit that the center reads.
@@ -332,8 +334,42 @@ fn answered_part(events: &[Recorded], case: &Case) -> String {
         "The owner's answer: {data}\n\
          When the option the owner chose keeps a breach of a code rule, answer DECISION: rework and carry \
          accepted [{{rule, files}}] with the rule and the files the owner allowed; \
-         without it review demands the rule again.\n"
+         without it review demands the rule again.\n\
+         An answer can cause only: release of the unit with a note (rework), wait, defer, \
+         withdrawal of the item, a setting change; an option that nothing in the program carries out \
+         has no effect, and the unit comes back to you unchanged.\n"
     )
+}
+
+/// A repeated ask: the owner already answered an earlier ask of this unit with the same options.
+fn repeated_ask_part(events: &[Recorded], project: &str, case: &Case) -> String {
+    let asks: Vec<&Event> = events
+        .iter()
+        .map(Recorded::event)
+        .filter(|e| e.kind == "center_decision" && e.project == project && e.unit.as_deref() == Some(&case.unit))
+        .filter(|e| e.data.as_ref().is_some_and(|d| d["outcome"] == "ask"))
+        .collect();
+    let Some((last, earlier)) = asks.split_last() else {
+        return String::new();
+    };
+    let options = |e: &Event| e.data.as_ref().map(|d| d["options"].clone());
+    for ask in earlier.iter().filter(|a| options(a) == options(last)) {
+        let item = ask.data.as_ref().map(|d| d["item_id"].clone()).unwrap_or_default();
+        let answer = events.iter().map(Recorded::event).find(|e| {
+            let d = e.data.as_ref().unwrap_or(&Value::Null);
+            e.kind == "inbox_item_answered" && d["item_id"] == item && d["unit_to_release"] == case.unit.as_str()
+        });
+        let Some(answer) = answer else { continue };
+        let choice = answer.data.as_ref().map(|d| d["choice"].as_u64()).unwrap_or_default();
+        let chosen = choice.and_then(|i| options(ask)?.get(usize::try_from(i).ok()?).cloned());
+        return format!(
+            "The owner already chose {} on {}; it did not take effect because the unit came back to you \
+             unchanged; do not ask again: decide (rework, cut, withdraw) or withdraw the item.\n",
+            chosen.unwrap_or(Value::Null),
+            item.as_str().unwrap_or_default()
+        );
+    }
+    String::new()
 }
 
 /// The dead dependency behind a unit, and what to decide (R-031).
@@ -499,6 +535,7 @@ pub fn case_prompt(
     text += &unchanged_part(events, project, case);
     text += &declined_part(events, case);
     text += &answered_part(events, case);
+    text += &repeated_ask_part(events, project, case);
     text += &rebaseline_part(events, case);
     text += &view_finished_part(events, project, plan, case);
     text += &redirected_part(events, case);
@@ -1013,6 +1050,66 @@ because each part carries its own check";
         case.kind = CaseKind::Stuck;
         let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
         assert!(!text.contains("accepted [{rule, files}]"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_repeated_ask_with_equal_options_says_do_not_ask_again_and_a_first_ask_does_not()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "repeated")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let ask = |id: &str| json!({"outcome": "ask", "options": ["write a parent", "wait"], "item_id": id});
+        core.record(draft_in(
+            "mine",
+            "center_decision",
+            Role::Center,
+            Some("U-1"),
+            ask("I-1"),
+        ))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 1,
+        };
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        assert!(!text.contains("do not ask again"));
+        let data = json!({"item_id": "I-1", "choice": 0, "unit_to_release": "U-1"});
+        core.record(draft_in("w", "inbox_item_answered", Role::Owner, None, data))?;
+        core.record(draft_in(
+            "mine",
+            "center_decision",
+            Role::Center,
+            Some("U-1"),
+            ask("I-2"),
+        ))?;
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        assert!(text.contains("The owner already chose \"write a parent\" on I-1"));
+        assert!(text.contains("do not ask again"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_answered_prompt_lists_what_an_answer_can_cause() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "effects")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"unit_to_release": "U-1"});
+        let answer = core.record(draft_in(
+            "mine",
+            "inbox_item_answered",
+            Role::Program,
+            Some("U-1"),
+            data,
+        ))?;
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Answered,
+            seq: answer.event().seq,
+        };
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        assert!(text.contains("release of the unit with a note (rework), wait, defer"));
+        assert!(text.contains("nothing in the program carries out has no effect"));
         Ok(())
     }
 
