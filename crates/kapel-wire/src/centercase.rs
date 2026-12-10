@@ -304,8 +304,9 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
     let rejected = events.iter().map(Recorded::event);
     let rejected = rejected.filter(|e| e.kind == "session_start_rejected" && e.project == project);
     let twice = rejected.filter_map(|e| {
-        let reason = e.data.as_ref()?.get("reason")?.as_str()?;
-        let unit = e.unit.as_deref()?;
+        let data = e.data.as_ref()?;
+        let reason = data.get("reason")?.as_str()?;
+        let unit = data.get("unit").and_then(Value::as_str).or(e.unit.as_deref())?;
         let count = refused_starts.entry((unit, reason)).or_insert(0);
         *count += 1;
         (*count == 2).then(|| Case {
@@ -707,19 +708,24 @@ mod tests {
             .collect())
     }
 
+    /// A `session_start_rejected` event as the product writes it: the unit in `data`, no top-level unit.
+    fn rejected(core: &mut Core, unit: &str, reason: &str) -> R<u64> {
+        let data = json!({"reason": reason, "unit": unit});
+        let event = draft_in("kapel", "session_start_rejected", Role::Program, None, data);
+        Ok(core.record(event)?.event().seq)
+    }
+
     #[test]
     fn a_start_refused_twice_for_one_reason_opens_one_case_naming_both() -> R {
         let (_dir, mut core) = journal("start-twice")?;
-        let why = json!({"reason": "version_mismatch"});
-        note(&mut core, "session_start_rejected", "kapel", "U-1", why.clone())?;
+        rejected(&mut core, "U-1", "version_mismatch")?;
         assert!(cases(&core, "kapel")?.is_empty());
-        let other = json!({"reason": "missing_capabilities"});
-        note(&mut core, "session_start_rejected", "kapel", "U-1", other)?;
+        rejected(&mut core, "U-1", "missing_capabilities")?;
         assert!(cases(&core, "kapel")?.is_empty());
-        let second = note(&mut core, "session_start_rejected", "kapel", "U-1", why.clone())?;
+        let second = rejected(&mut core, "U-1", "version_mismatch")?;
         let want = [format!("start:U-1:version_mismatch start_refused {second}")];
         assert_eq!(cases(&core, "kapel")?, want);
-        note(&mut core, "session_start_rejected", "kapel", "U-1", why)?;
+        rejected(&mut core, "U-1", "version_mismatch")?;
         assert_eq!(cases(&core, "kapel")?, want);
         Ok(())
     }
