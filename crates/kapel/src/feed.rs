@@ -462,9 +462,12 @@ impl Feed for LocalFeed {
         part.next("host events");
         let mut lines = LineBatch::default();
         for HostEvent { tag, seen } in self.parts.host.drain() {
+            let mut step = kapel_core::turnmark::part("host events: other");
             // Only further lines may come before the waiting events are written.
             if !matches!(seen, Seen::Line(_)) {
+                step.next("host events: flush");
                 lines.flush(core);
+                step.next("host events: other");
             }
             if quiet.as_ref().is_some_and(|own| own.contains(&tag.record.number)) {
                 crate::archivequiet::keep_lines(&mut lines, &tag, &self.parts.project.name, &seen);
@@ -480,6 +483,7 @@ impl Feed for LocalFeed {
                         && !kapel_wire::research::is_research(&tag.record.number)
                         && tag.record.role == Role::Center
                         && tag.record.started_by.is_some();
+                    step.next("host events: map lines");
                     for new in map_incoming(&tag.record, &self.parts.project.name, &line) {
                         let mut event = new.into_event(0);
                         event.unit = unit_of(&tag.unit);
@@ -491,8 +495,10 @@ impl Feed for LocalFeed {
                     }
                     // A result is handled on a journal that holds every line so far.
                     if matches!(line, Incoming::Result { .. }) {
+                        step.next("host events: flush");
                         lines.flush(core);
                     }
+                    step.next("host events: steps");
                     // A creation session that ended its turn is due for its next template step (R-109).
                     if let (Incoming::Result { is_error: false, .. }, Some(keeper)) = (&line, &mut self.steps)
                         && tag.unit.is_empty()
@@ -500,6 +506,7 @@ impl Feed for LocalFeed {
                     {
                         keeper.turn_ended(&tag.record.number);
                     }
+                    step.next("host events: other");
                     if let (Incoming::Result { text, .. }, true) = (&line, researching) {
                         self.research_ended(core, &tag.record.number, Some(text));
                     } else if owner && matches!(line, Incoming::Result { .. }) {
@@ -509,7 +516,10 @@ impl Feed for LocalFeed {
                         && tag.unit.is_empty()
                         && !self.finished.contains(&tag.record.number)
                         && !self.stopped.contains(&tag.record.number)
-                        && let Some(settled) = crate::systemturn::turn_ended(core, &self.parts.host, &tag, *is_error)
+                        && let Some(settled) = ({
+                            step.next("host events: turn ended");
+                            crate::systemturn::turn_ended(core, &self.parts.host, &tag, *is_error)
+                        })
                     {
                         // A nudged system session lives on: only a closed one is finished (R-011).
                         if settled == Settled::Closed {
@@ -539,6 +549,7 @@ impl Feed for LocalFeed {
                         && !self.finished.contains(&tag.record.number)
                         && !self.stopped.contains(&tag.record.number)
                     {
+                        step.next("host events: turn ended");
                         let turn = EndedTurn::new(&tag, text, *is_error);
                         self.turn_ended(core, &turn, None, &mut signals);
                     }
@@ -1438,7 +1449,17 @@ mod tests {
         // The session task takes a command only after it has passed on that line; it refuses this one.
         let refused = feed.parts.host.say("7", "ignored");
         assert_eq!(refused, Err("session 7 takes no messages of the owner".into()));
+        let outer = kapel_core::turnmark::part("batch-feed-test");
         feed.signals(&mut core);
+        // Every inner step of the host events pass is closed again; only this thread's parts count.
+        let stand = kapel_core::turnmark::Marker::global().stand();
+        let own: Vec<_> = stand
+            .iter()
+            .filter(|(name, _)| name.starts_with("batch-feed-test"))
+            .collect();
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0].0, "batch-feed-test");
+        drop(outer);
         let text = std::fs::read_to_string(&journal)?;
         let written = text.lines().skip(before).map(serde_json::from_str::<Value>);
         let written = written.collect::<Result<Vec<_>, _>>()?;
