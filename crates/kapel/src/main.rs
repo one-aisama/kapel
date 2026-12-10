@@ -424,6 +424,11 @@ fn main() {
                 if let Err(e) = &stamped {
                     eprintln!("kapel serve: the log lines get no time: {e}");
                 }
+                eprintln!(
+                    "kapel core {} started, pid {}",
+                    env!("CARGO_PKG_VERSION"),
+                    std::process::id()
+                );
                 let served =
                     marked.and_then(|()| serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)), build));
                 let code = served.map_or_else(
