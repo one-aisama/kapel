@@ -904,4 +904,25 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         assert!(!folder.exists());
         Ok(())
     }
+
+    #[test]
+    fn a_unit_under_a_view_parent_gives_its_reviewer_the_owners_words() -> Outcome {
+        let dir = temp("view-parent");
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = kapel_core::core::Core::open(&dir.0.join("journal.jsonl"))?;
+        let id = kapel_wire::viewchange::record_request(&mut core, "demo", "make it faster")
+            .map_err(|e| format!("{e:?}"))?;
+        kapel_wire::viewchange::record_retelling(&mut core, "demo", &id, "faster please", &[1])
+            .map_err(|e| format!("{e:?}"))?;
+        let mut harness = harness(&dir, "claude")?;
+        let plan = PLAN.replace(r#"["R-001"]"#, r#"["view:view-1"]"#);
+        harness.parts.plan = kapel_plan::parse_plan(&plan).map_err(|e| format!("{e:?}"))?;
+        assert!(harness.parents("U-1").is_empty());
+        harness.reparent(&kapel_wire::viewchange::journal_parents(core.events_after(0), "demo"));
+        let parents = harness.parents("U-1");
+        assert_eq!(parents.len(), 1);
+        assert!(parents[0].text.contains("make it faster"));
+        assert!(kapel_gate::reviewtask::build_review_task("One", "Item", &parents).is_ok());
+        Ok(())
+    }
 }
