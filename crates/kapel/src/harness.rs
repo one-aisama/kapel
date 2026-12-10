@@ -85,6 +85,8 @@ pub struct HarnessParts {
     pub host: Arc<Host>,
     /// What every worker's init line has to show; None checks nothing.
     pub pin: Option<Pin>,
+    /// The texts of the parents the journal's views and declined versions give, as (parent, text).
+    pub journal: Vec<(String, String)>,
 }
 
 /// Asks for the executor and reviewer sessions of a local run.
@@ -250,6 +252,10 @@ impl Harness for LocalHarness {
         self.parts.plan = plan.clone();
     }
 
+    fn reparent(&mut self, pairs: &[(String, String)]) {
+        self.parts.journal = pairs.to_vec();
+    }
+
     fn must_wait(&mut self, _unit: &str, needs: &Requirements) -> bool {
         if *needs == Requirements::default() {
             return false;
@@ -279,6 +285,7 @@ impl Harness for LocalHarness {
             &self.parts.plan,
             &self.parts.requirements,
             &unitdirs::rule_texts(&self.parts.repo, &self.parts.project),
+            &self.parts.journal,
             unit,
         )
     }
@@ -472,6 +479,7 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
             claude: claude.into(),
             host: Arc::new(Host::new()?),
             pin: None,
+            journal: Vec::new(),
         };
         Ok(LocalHarness::new(parts, 7))
     }

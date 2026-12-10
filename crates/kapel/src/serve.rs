@@ -523,6 +523,7 @@ fn build_hosted(
         claude,
         host: host.clone(),
         pin,
+        journal: Vec::new(),
     };
     let loaded = crate::wire_rules::load_rules(&repo, &file)?;
     crate::wire_rules::check_rules(core, &file, &loaded, &mut settings)?;
