@@ -1,6 +1,6 @@
 //! The end of a sub-center: which live ones ended and why, their reports and the reports not yet read (R-016).
 
-use crate::active::{ActiveKind, active_now};
+use crate::active::{ActiveKind, active_in};
 use crate::base::draft_in;
 use crate::pick::statuses;
 use crate::subcenterstart::live_scopes;
@@ -33,9 +33,9 @@ impl EndReason {
 
 /// The live sub-centers without a report whose scope is done or whose line cap is reached with no line active.
 pub fn ended(core: &Core, project: &str, plan: &PlanFile) -> Vec<(String, EndReason)> {
-    let events = core.events_after(0);
+    let events = core.events_of(project);
     let known = statuses(core, project);
-    let active = active_now(events);
+    let active = active_in(events.iter().copied());
     let closed = |id: &str| {
         matches!(
             known.get(id),
@@ -50,10 +50,10 @@ pub fn ended(core: &Core, project: &str, plan: &PlanFile) -> Vec<(String, EndRea
         let busy = active
             .iter()
             .any(|a| a.kind == ActiveKind::Line && a.started_by == scope.owner);
-        let cap = line_cap(events, project, &scope.owner)?;
-        (!busy && lines_started(events, project, &scope.owner) >= cap).then_some(EndReason::LineCap)
+        let cap = line_cap(events.iter().copied(), project, &scope.owner)?;
+        (!busy && lines_started(events.iter().copied(), project, &scope.owner) >= cap).then_some(EndReason::LineCap)
     };
-    let reported = reported(events, project);
+    let reported = reported(events.iter().copied(), project);
     let live = live_scopes(core, project).into_iter();
     live.filter(|scope| !reported.contains(&scope.owner.as_str()))
         .filter_map(|scope| reason(&scope).map(|reason| (scope.owner, reason)))
@@ -108,8 +108,8 @@ pub fn unread_reports<'a>(events: &'a [Recorded], project: &str) -> Vec<&'a Even
 }
 
 /// The sessions of the project's sub-centers that have a report.
-pub(crate) fn reported<'a>(events: &'a [Recorded], project: &str) -> Vec<&'a str> {
-    let all = events.iter().map(Recorded::event);
+pub(crate) fn reported<'a>(events: impl IntoIterator<Item = &'a Recorded>, project: &str) -> Vec<&'a str> {
+    let all = events.into_iter().map(Recorded::event);
     all.filter(|e| e.kind == "subcenter_report" && e.project == project)
         .filter_map(|e| e.data.as_ref()?.get("session")?.as_str())
         .collect()
@@ -117,24 +117,24 @@ pub(crate) fn reported<'a>(events: &'a [Recorded], project: &str) -> Vec<&'a str
 
 /// The data of the project's events of the kind whose `key` names the sub-center.
 fn of<'a>(
-    events: &'a [Recorded],
+    events: impl IntoIterator<Item = &'a Recorded>,
     project: &'a str,
     kind: &'a str,
     key: &'a str,
     owner: &'a str,
 ) -> impl Iterator<Item = &'a Value> {
-    let all = events.iter().map(Recorded::event);
+    let all = events.into_iter().map(Recorded::event);
     all.filter(move |e| e.kind == kind && e.project == project)
         .filter_map(|e| e.data.as_ref())
         .filter(move |data| data.get(key).and_then(Value::as_str) == Some(owner))
 }
 
-fn line_cap(events: &[Recorded], project: &str, owner: &str) -> Option<u64> {
+fn line_cap<'a>(events: impl IntoIterator<Item = &'a Recorded>, project: &'a str, owner: &'a str) -> Option<u64> {
     let mut scopes = of(events, project, "subcenter_scope", "owner", owner);
     scopes.find_map(|data| data.get("line_cap")?.as_u64())
 }
 
-fn lines_started(events: &[Recorded], project: &str, owner: &str) -> u64 {
+fn lines_started<'a>(events: impl IntoIterator<Item = &'a Recorded>, project: &'a str, owner: &'a str) -> u64 {
     let started = of(events, project, "active_started", "started_by", owner);
     started.filter(|data| data["kind"] == "line").map(|_| 1).sum()
 }
@@ -150,6 +150,25 @@ mod tests {
     use kapel_metrics::settings::Settings;
     use kapel_plan::{MoveProof, UsageReading, parse_plan};
     use serde_json::json;
+
+    #[test]
+    fn the_ends_of_one_project_do_not_see_the_lines_of_another() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("subcenterreport", "two")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan =
+            parse_plan("wave = 1\n[[item]]\nid = \"P-1\"\ntitle = \"t\"\nwave = 1\n").map_err(|e| format!("{e:?}"))?;
+        for project in ["p", "q"] {
+            let data = json!({"owner": "C-1", "items": ["P-1"], "areas": [], "line_cap": 1});
+            core.record(draft_in(project, "subcenter_scope", Role::Program, None, data))?;
+        }
+        record_active_started(&mut core, "q", ActiveKind::Line, "L1", Some("U-1"), "C-1")?;
+        assert_eq!(ended(&core, "p", &plan), []);
+        assert_eq!(ended(&core, "q", &plan), []);
+        record_active_ended(&mut core, "q", ActiveKind::Line, "L1")?;
+        assert_eq!(ended(&core, "p", &plan), []);
+        assert_eq!(ended(&core, "q", &plan), [("C-1".to_string(), EndReason::LineCap)]);
+        Ok(())
+    }
 
     #[test]
     fn ended_subcenters_report_once_and_only_an_unfinished_item_is_offered_again()
