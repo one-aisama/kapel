@@ -34,14 +34,23 @@ pub fn stamp(mut reader: impl BufRead, mut writer: impl Write, clock: impl Fn() 
     Ok(())
 }
 
+/// The stamping of stderr; `finish` gives stderr back and lets the last lines reach the file.
+#[cfg(unix)]
+pub struct Stamped(std::os::fd::OwnedFd, std::thread::JoinHandle<()>);
+
+/// Other systems keep their stderr as it is.
+#[cfg(not(unix))]
+pub struct Stamped;
+
 /// Replaces stderr by a pipe whose reader thread writes every line, stamped, to the file stderr was.
 #[cfg(unix)]
-pub fn install() -> io::Result<()> {
+pub fn install() -> io::Result<Stamped> {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let log = std::fs::File::from(rustix::io::dup(io::stderr())?);
+    let original = rustix::io::dup(io::stderr())?;
+    let log = std::fs::File::from(rustix::io::dup(&original)?);
     let (reader, writer) = io::pipe()?;
     rustix::stdio::dup2_stderr(&writer)?;
-    std::thread::spawn(move || {
+    let thread = std::thread::spawn(move || {
         let clock = || {
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -51,13 +60,27 @@ pub fn install() -> io::Result<()> {
         // The log is the only place left to report to.
         drop(stamp(io::BufReader::new(reader), log, clock));
     });
-    Ok(())
+    Ok(Stamped(original, thread))
 }
 
 /// Other systems keep their stderr as it is.
 #[cfg(not(unix))]
-pub fn install() -> io::Result<()> {
-    Ok(())
+pub fn install() -> io::Result<Stamped> {
+    Ok(Stamped)
+}
+
+impl Stamped {
+    /// Puts the original stderr back and waits (at most 2 s) until the pipe is read to its end.
+    pub fn finish(self) {
+        #[cfg(unix)]
+        {
+            rustix::stdio::dup2_stderr(&self.0).ok();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while !self.1.is_finished() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
