@@ -153,7 +153,7 @@ fn gave_up(events: &[Recorded], project: &str, case: &Case) -> usize {
 
 /// The cases of `open_cases`, where a reopened kind is handled after `limit` give-ups.
 fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: usize) -> Vec<Case> {
-    let state = State::from_events(events);
+    let state = State::shared(events);
     let handled = |case: &Case| {
         let answered = |kinds: &[&str]| {
             events.iter().map(Recorded::event).any(|e| {
