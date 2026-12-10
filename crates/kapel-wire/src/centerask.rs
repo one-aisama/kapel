@@ -3,9 +3,9 @@
 use crate::centeranswer::About;
 use crate::centerapply::{ApplyError, record_decision};
 use crate::centercase::{Case, CaseKind};
-use crate::inbox::record_item;
+use crate::inbox::{record_item, record_withdrawal, waiting_from_events};
 use crate::status::record_move_in;
-use kapel_core::core::Core;
+use kapel_core::core::{Core, CoreError};
 use kapel_journal::State;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{MoveProof, PlanFile};
@@ -43,6 +43,7 @@ pub fn apply_ask(
         change,
     )?;
     core.batch(|core| {
+        withdraw_unplanned_questions(core, project, plan).map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
         let status = State::from_events(core.events_after(0)).status_in(project, unit);
         let data = json!({"outcome": "ask", "question": question, "options": options,
             "recommended": recommended, "withdraw_item": change == Some(PlanChange::Withdraw),
@@ -59,6 +60,29 @@ pub fn apply_ask(
         }
         Ok(())
     })
+}
+
+/// Withdraws the project's open owner questions whose subject is neither a unit nor a plan item, once each.
+fn withdraw_unplanned_questions(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), CoreError> {
+    let named = |s: &str| plan.units.iter().any(|u| u.id == s) || plan.items.iter().any(|i| i.id == s);
+    let open: Vec<String> = waiting_from_events(core.events_after(0))
+        .into_iter()
+        .map(|i| i.id)
+        .collect();
+    let added = core.events_after(0).iter().map(|r| r.event());
+    let added = added.filter(|e| e.project == project && e.kind == "inbox_item_added");
+    let mut off = Vec::new();
+    for data in added.filter_map(|e| e.data.as_ref()) {
+        let text = |key: &str| data.get(key).and_then(|v| v.as_str()).unwrap_or_default();
+        let asked = matches!(text("kind"), "center_question" | "view_question");
+        if asked && open.iter().any(|i| i == text("id")) && !named(text("subject")) {
+            off.push(text("id").to_string());
+        }
+    }
+    for id in off {
+        record_withdrawal(core, project, &id, "the question did not name a unit of the plan")?;
+    }
+    Ok(())
 }
 
 /// The inbox item of an ask: a proposed change goes before what the question is about (R-017, R-045).
@@ -321,6 +345,28 @@ mod tests {
             assert_eq!(refused, Err(ApplyError::Refused(want)), "{subject}");
             assert_eq!(core.events_after(0).len(), before, "{subject}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn an_open_question_off_the_plan_is_withdrawn_once() -> R {
+        let (_dir, mut core, plan, _case) = with_case("withdraw", &[])?;
+        let options = vec!["a".to_string(), "b".to_string()];
+        for (id, subject, kind) in [
+            ("center-7026", "start:U-1:why", InboxKind::ViewQuestion),
+            ("real-1", "U-1", InboxKind::CenterQuestion),
+        ] {
+            let item = InboxItem::question(id, "web", "Why?", subject, options.clone(), 0, None);
+            let mut item = item.map_err(|e| format!("{e:?}"))?;
+            item.kind = kind;
+            record_item(&mut core, &item)?;
+        }
+        withdraw_unplanned_questions(&mut core, "web", &plan)?;
+        let after = core.events_after(0).len();
+        withdraw_unplanned_questions(&mut core, "web", &plan)?;
+        assert_eq!(core.events_after(0).len(), after);
+        let ids = waiting_from_events(core.events_after(0)).into_iter().map(|i| i.id);
+        assert_eq!(ids.collect::<Vec<_>>(), ["real-1".to_string()]);
         Ok(())
     }
 }
