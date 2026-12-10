@@ -13,6 +13,7 @@ use kapel_env::declared::Value as Setting;
 use kapel_journal::Recorded;
 use kapel_merge::growth::Kind;
 use kapel_merge::trailers::lines;
+use kapel_metrics::settings::Settings;
 use kapel_model::RunOutcome;
 use kapel_plan::ChangeKind;
 use kapel_project::projectfolders::project_folders;
@@ -183,7 +184,12 @@ impl MergeStack {
             // A rollback shares the notice and may have taken it back.
             Ok(true) => tell(core, &parts.project.name, &files),
             Ok(false) => {
-                for unit in std::mem::take(&mut self.dirty).into_keys() {
+                // Only a hold on units ends here; a notice left from before a restart may be the device folder's.
+                let units = std::mem::take(&mut self.dirty);
+                if !units.is_empty() {
+                    note(core, parts, "checkout_clean", "", json!({}));
+                }
+                for unit in units.into_keys() {
                     held.remove(&unit);
                 }
                 self.withdraw(core, parts);
@@ -209,6 +215,10 @@ impl MergeStack {
         match followed {
             Ok(Follow::Dirty(files)) => {
                 self.device_failed = false;
+                if self.device_dirty.is_none() {
+                    let data = json!({"reason": "the device folder is not clean", "files": &files});
+                    note(core, parts, "merge_blocked", "", data);
+                }
                 tell(core, name, &files);
                 self.device_dirty = Some(files);
                 return;
@@ -225,6 +235,7 @@ impl MergeStack {
             Err(error) => return eprintln!("kapel: main of the device folder cannot follow: {error}"),
         }
         if self.device_dirty.take().is_some() {
+            note(core, parts, "checkout_clean", "", json!({}));
             withdraw_notice(core, name);
         }
     }
@@ -281,17 +292,60 @@ fn is_waiting(core: &Core, id: &str) -> bool {
     waiting.iter().any(|item| item.id == id)
 }
 
-/// Tells the owner that `files` hold the merges, unless such a notice already waits (R-041).
+/// Tells the owner that `files` hold the merges, once they have held them longer than
+/// `dirty_checkout_notice_minutes`, unless such a notice already waits (R-041).
 pub(crate) fn tell(core: &mut Core, name: &str, files: &[String]) {
+    tell_at(core, name, files, crate::silent::now_ms());
+}
+
+/// Whether a hold that began at `start` ms has lasted longer than `limit` ms at `now` ms.
+fn held_longer(start: u64, now: u64, limit: u64) -> bool {
+    now.saturating_sub(start) > limit
+}
+
+/// The recorded time of the first blocked merge with files since the latest merge of main or clean state.
+fn hold_start(events: &[Recorded], name: &str) -> Option<u64> {
+    let mut start = None;
+    let mut failed = Vec::new();
+    for recorded in events.iter().rev() {
+        let event = recorded.event();
+        if event.project != name {
+            continue;
+        }
+        let files = event.data.as_ref().is_some_and(|data| data["files"].is_array());
+        match event.kind.as_str() {
+            "main_move_failed" => failed.push(event.data.as_ref().map(|data| data["new"].clone())),
+            // A move that failed later is no merge of main: the hold goes on.
+            "main_move_started" if failed.contains(&event.data.as_ref().map(|data| data["new"].clone())) => {}
+            "main_move_started" | "checkout_clean" => break,
+            "merge_blocked" if files => start = Some(recorded.at_ms()),
+            _ => {}
+        }
+    }
+    start
+}
+
+fn tell_at(core: &mut Core, name: &str, files: &[String], now: u64) {
     let id = notice_id(name);
     if is_waiting(core, &id) {
+        return;
+    }
+    let events = core.events_after(0);
+    let setting = "dirty_checkout_notice_minutes";
+    let minutes = settings_from_events(events, name)
+        .ok()
+        .and_then(|settings| settings.get(setting))
+        .or_else(|| Settings::default_of(setting))
+        .unwrap_or_default();
+    let limit = minutes.saturating_mul(60_000);
+    if !hold_start(events, name).is_some_and(|start| held_longer(start, now, limit)) {
         return;
     }
     let mut named = files[..files.len().min(NAMED)].join(", ");
     if files.len() > NAMED {
         named += &format!(" and {} more", files.len() - NAMED);
     }
-    let title = format!("Merges wait for a clean checkout of main: {named}");
+    let title = format!("Merges wait: the main checkout has uncommitted changes in {named}; commit or discard them");
     match InboxItem::new(&id, name, InboxKind::CenterQuestion, &title, name) {
         Ok(item) => drop(noted(record_item(core, &item))),
         Err(error) => eprintln!("kapel: cannot tell the owner about the checkout of main: {error}"),
@@ -504,10 +558,14 @@ mod tests {
         let events = core.events_after(0).iter().map(Recorded::event);
         let kinds: Vec<_> = events.map(|e| e.kind.as_str()).collect();
         assert_eq!(kinds.iter().filter(|kind| **kind == "merge_blocked").count(), 2);
-        assert_eq!(kinds.iter().filter(|kind| **kind == "inbox_item_added").count(), 1);
+        // The hold is young: nothing is raised until it is longer than the setting.
+        assert_eq!(kinds.iter().filter(|kind| **kind == "inbox_item_added").count(), 0);
+        let late = crate::silent::now_ms() + 16 * 60_000;
+        tell_at(&mut core, "demo", &["shared".to_owned()], late);
         let waiting = waiting_from_events(core.events_after(0));
         assert_eq!(waiting[0].id, "dirty-main-demo");
-        assert_eq!(waiting[0].title, "Merges wait for a clean checkout of main: shared");
+        let title = "Merges wait: the main checkout has uncommitted changes in shared; commit or discard them";
+        assert_eq!(waiting[0].title, title);
         // Another restart: the notice left by the earlier process goes once the checkout is clean.
         (stack, held) = (MergeStack::default(), HashSet::new());
         temp.git(&["checkout", "-q", "shared"])?;
@@ -519,6 +577,54 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(matches!(signals[..], [Signal::Merged { .. }]) && held.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn the_notice_of_a_dirty_checkout_waits_for_the_setting_and_goes_with_the_hold() -> Result<(), Box<dyn Error>> {
+        assert!(!held_longer(100, 160, 60) && held_longer(100, 161, 60));
+        let temp = Temp::forked("stack-notice-wait", "unit.rs")?;
+        let project = "name = \"demo\"\nplan = \"p\"\nrequirements = \"r\"\nmain_branch = \"main\"\n\
+            units_folder = \"u\"\nrequired_systems = [\"linux\"]\nenv_version = \"1\"\n\
+            roles.executor = { model = \"a\", effort = \"medium\" }\nroles.reviewer = { model = \"b\", effort = \"high\" }";
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        };
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let files: Vec<String> = ["a", "b", "c", "d"].map(str::to_owned).to_vec();
+        note(&mut core, &parts, "merge_blocked", "U-1", json!({"files": &files}));
+        let now = crate::silent::now_ms();
+        tell_at(&mut core, "demo", &files, now + 60_000);
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
+        tell_at(&mut core, "demo", &files, now + 16 * 60_000);
+        tell_at(&mut core, "demo", &files, now + 17 * 60_000);
+        let waiting = waiting_from_events(core.events_after(0));
+        let title =
+            "Merges wait: the main checkout has uncommitted changes in a, b, c and 1 more; commit or discard them";
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].title, title);
+        withdraw_notice(&mut core, "demo");
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
+        // A restart: the refused retry journals a failed move and a newer block; the hold keeps its start.
+        let first = core
+            .events_after(0)
+            .iter()
+            .find(|r| r.event().kind == "merge_blocked")
+            .map(Recorded::at_ms);
+        std::thread::sleep(Duration::from_millis(5));
+        let moved = json!({"units": ["U-1"], "new": "n1"});
+        note(&mut core, &parts, "main_move_started", "U-1", moved);
+        note(&mut core, &parts, "main_move_failed", "U-1", json!({"new": "n1"}));
+        note(&mut core, &parts, "merge_blocked", "U-1", json!({"files": &files}));
+        assert_eq!(hold_start(core.events_after(0), "demo"), first);
+        tell_at(&mut core, "demo", &files, first.unwrap_or_default() + 16 * 60_000);
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
         Ok(())
     }
 
@@ -546,7 +652,13 @@ mod tests {
         // The notice an earlier start made about the checkout that did not follow.
         let blocked = json!({"files": ["unit.rs"]});
         note(&mut core, &parts, "merge_blocked", "U-1", blocked);
-        tell(&mut core, "demo", &["unit.rs".to_owned()]);
+        tell_at(
+            &mut core,
+            "demo",
+            &["unit.rs".to_owned()],
+            crate::silent::now_ms() + 16 * 60_000,
+        );
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
         MergeStack::default().step(&mut core, &parts, &mut HashSet::new());
         assert_eq!(temp.git(&["status", "--porcelain", "--untracked-files=no"])?, "");
         assert!(waiting_from_events(core.events_after(0)).is_empty());
@@ -864,6 +976,13 @@ mod tests {
             stack.step(&mut core, &parts, &mut held);
             std::thread::sleep(Duration::from_millis(10));
         }
+        assert!(waiting_from_events(core.events_after(0)).is_empty() && stack.device_dirty.is_some());
+        tell_at(
+            &mut core,
+            "demo",
+            &["shared".to_owned()],
+            crate::silent::now_ms() + 16 * 60_000,
+        );
         assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
         assert!(stack.running.is_empty());
         core_git(&temp.0.join("dev"), &["checkout", "-q", "--", "shared"])?;

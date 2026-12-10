@@ -1366,7 +1366,7 @@ mod tests {
         assert!(runner.rolling.is_none());
         assert!(of_kind(&core, "rollback_failed").is_empty());
         assert_eq!(of_kind(&core, "merge_blocked")[0]["files"], json!(["shared"]));
-        assert_eq!(of_kind(&core, "inbox_item_added").len(), 1);
+        assert!(of_kind(&core, "inbox_item_added").is_empty());
         assert_eq!(temp.git(&["rev-parse", "main"])?, head);
         temp.git(&["checkout", "-q", "shared"])?;
         while of_kind(&core, "fix_unit_needed").is_empty() && Instant::now() < deadline {

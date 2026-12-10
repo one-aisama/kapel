@@ -320,7 +320,8 @@ mod tests {
             let dirty = waiting.filter(|w| w.id == "dirty-main-p");
             dirty.map(|w| w.title).collect::<Vec<_>>()
         };
-        assert_eq!(notices(&core), ["Merges wait for a clean checkout of main: x.txt"]);
+        // The hold is young: the owner is not told yet.
+        assert!(notices(&core).is_empty());
         git(&repo, &["checkout", "-q", "x.txt"])?;
         let pool = kapel_device::Pool::new();
         let mut mirror = RunMirror::from_events(core.events_after(0), "p");
