@@ -111,7 +111,11 @@ fn review_task(
     let unit = plan.units.iter().find(|u| u.id == unit_id).ok_or_else(unknown)?;
     let item = plan.items.iter().find(|i| i.id == unit.item).ok_or_else(unknown)?;
     if !parents.iter().map(|p| &p.id).eq(&item.parent) {
-        return Err(StartError::ParentTexts);
+        return Err(StartError::ParentTexts {
+            item: item.id.clone(),
+            expected: item.parent.clone(),
+            got: parents.iter().map(|p| p.id.clone()).collect(),
+        });
     }
     build_review_task_with(
         &unit.title,
@@ -120,7 +124,7 @@ fn review_task(
         &added.questions,
         &added.security_rules,
     )
-    .map_err(|_| StartError::ParentTexts)
+    .map_err(|_| StartError::NoParents(item.id.clone()))
 }
 
 #[cfg(test)]
@@ -253,14 +257,40 @@ unit = [
 
     #[test]
     fn missing_extra_and_reordered_parent_texts_are_refused() {
-        for ids in [&["R-1"][..], &["R-1", "R-2", "R-3"], &["R-2", "R-1"]] {
-            assert_refused(reviewer(), "U-001", ids, StartError::ParentTexts);
+        for (ids, got) in [
+            (&["R-1"][..], "R-1"),
+            (&["R-1", "R-2", "R-3"], "R-1, R-2, R-3"),
+            (&["R-2", "R-1"], "R-2, R-1"),
+        ] {
+            let error = StartError::ParentTexts {
+                item: "P-001".into(),
+                expected: vec!["R-1".into(), "R-2".into()],
+                got: ids.iter().map(|id| id.to_string()).collect(),
+            };
+            let want = format!(
+                "the parent texts do not match the parents of plan item P-001: expected [R-1, R-2], got [{got}]"
+            );
+            assert_eq!(error.to_string(), want);
+            assert_refused(reviewer(), "U-001", ids, error);
         }
     }
 
     #[test]
     fn item_without_parents_is_refused() {
-        assert_refused(reviewer(), "U-002", &[], StartError::ParentTexts);
+        let error = StartError::NoParents("P-002".into());
+        assert_eq!(error.to_string(), "plan item P-002 has no parents");
+        assert_refused(reviewer(), "U-002", &[], error);
+    }
+
+    #[test]
+    fn parent_texts_for_an_item_without_parents_are_a_mismatch() {
+        let error = StartError::ParentTexts {
+            item: "P-002".into(),
+            expected: Vec::new(),
+            got: vec!["R-1".into()],
+        };
+        assert!(error.to_string().ends_with("expected [], got [R-1]"));
+        assert_refused(reviewer(), "U-002", &["R-1"], error);
     }
 
     #[test]
