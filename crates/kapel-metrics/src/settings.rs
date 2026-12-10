@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 
 /// Built-in defaults. Every value is a placeholder that metrics may refine later.
 pub const DEFAULTS: &[(&str, u64)] = &[
+    // Minutes a dirty checkout of the main branch may hold merges before the owner is told.
+    ("dirty_checkout_notice_minutes", 15),
     // Share of a check's triggers in percent above which it is fixed (R-089).
     ("check_not_helped_percent", 10),
     // Maximum lines of code and tests in one unit (placeholder, refinable by metrics).
@@ -331,6 +333,7 @@ mod tests {
             ("read_limit_lines", 400),
             ("unit_folder_retry_secs", 300),
             ("session_silent_secs", 1800),
+            ("dirty_checkout_notice_minutes", 15),
         ];
         for (name, value) in want {
             assert_eq!(s.get(name), Some(value), "{name}");
@@ -395,6 +398,22 @@ mod tests {
             assert_eq!(Settings::default_of(name), Some(value), "{name}");
             assert_eq!(s.get(name), Some(value), "{name}");
         }
+    }
+
+    #[test]
+    fn dirty_checkout_notice_default_and_recorded_change() {
+        assert_eq!(Settings::default_of("dirty_checkout_notice_minutes"), Some(15));
+        let mut s = Settings::default();
+        assert_eq!(
+            s.change("dirty_checkout_notice_minutes", 30, "owner", "calmer", 7),
+            Ok(())
+        );
+        assert_eq!(s.get("dirty_checkout_notice_minutes"), Some(30));
+        let changes: Vec<(u64, u64)> = s
+            .history_of("dirty_checkout_notice_minutes")
+            .map(|c| (c.was, c.became))
+            .collect();
+        assert_eq!(changes, vec![(15, 30)]);
     }
 
     #[test]
