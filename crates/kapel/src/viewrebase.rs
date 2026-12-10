@@ -7,7 +7,7 @@ use crate::stepmail::owner_words;
 use crate::steprun::Mirror;
 use crate::viewpending::{pending, view_why};
 use crate::wire_rebaseline::{Made, Stop, make_rebaseline, raise_waiting};
-use crate::wire_steps::StepEnv;
+use crate::wire_steps::{StepEnv, set_baseline_tag};
 use kapel_core::core::Core;
 use kapel_journal::{Event, Who};
 use kapel_model::Role;
@@ -75,7 +75,7 @@ impl ViewRebase {
             self.waited = false;
             match handle.join() {
                 Ok(Ok(made)) => {
-                    if let Err(error) = record_made(core, made) {
+                    if let Err(error) = record_made(core, made, folder) {
                         eprintln!("re-baseline not recorded: {error}");
                     }
                 }
@@ -274,12 +274,20 @@ fn record_refused(core: &mut Core, project: &str, view: &str, sha: &str, review:
     core.record(event).map(drop).map_err(|error| format!("{error:?}"))
 }
 
-fn record_made(core: &mut Core, made: Made) -> Result<(), String> {
+/// Records the review and the baseline, then tags the project repository HEAD `requirements-v<N>` (R-028); a failed tag stays on the core log.
+fn record_made(core: &mut Core, made: Made, repo: &Path) -> Result<(), String> {
+    let project = made.event.project.clone();
     for event in made.review {
         let seq = core.next_seq().map_err(|e| format!("{e:?}"))?;
         core.append(event.into_event(seq)).map_err(|e| format!("{e:?}"))?;
     }
-    core.record(made.event).map(drop).map_err(|e| format!("{e:?}"))
+    core.record(made.event).map_err(|e| format!("{e:?}"))?;
+    if let Some(entry) = entries(&project, core.events_after(0)).pop()
+        && let Err(error) = set_baseline_tag(repo, entry.number as usize)
+    {
+        eprintln!("baseline {} not tagged: {error}", entry.number);
+    }
+    Ok(())
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -320,6 +328,13 @@ mod tests {
     #[test]
     fn a_view_impact_with_changed_requirements_makes_baseline_two() -> Outcome {
         let dir = Dir::new("viewrebase")?;
+        for args in [&["init", "-q"][..], &["add", "."], &["commit", "-q", "-m", "text"]] {
+            let mut git = Command::new("git");
+            git.arg("-C")
+                .arg(&dir.0)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"]);
+            assert!(git.args(["-c", "commit.gpgsign=false"]).args(args).status()?.success());
+        }
         based(&dir, "old")?;
         let mut core = core_of(&dir)?;
         let env = Arc::new(stand_in(&dir.0, "pass")?);
@@ -328,6 +343,12 @@ mod tests {
         settle(&mut desk, &mut core, &dir, &env);
         let last = entries("demo", core.events_after(0)).pop().map(|e| (e.number, e.why));
         assert_eq!(last, Some((2, "view change view-1".to_string())));
+        let tags = Command::new("git")
+            .arg("-C")
+            .arg(&dir.0)
+            .args(["tag", "--list"])
+            .output()?;
+        assert_eq!(String::from_utf8_lossy(&tags.stdout).trim(), "requirements-v2");
         Ok(())
     }
 
