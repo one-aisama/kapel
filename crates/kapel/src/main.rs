@@ -420,15 +420,21 @@ fn main() {
                 let build = (!projects.is_empty())
                     .then(|| -> DriverBuilder { Box::new(move |core| local_drivers(core, projects, device)) });
                 let marked = mark_core().map_err(|e| format!("cannot mark the process: {e}"));
+                let stamped = kapel::logstamp::install();
+                if let Err(e) = &stamped {
+                    eprintln!("kapel serve: the log lines get no time: {e}");
+                }
                 let served =
                     marked.and_then(|()| serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)), build));
-                served.map_or_else(
+                let code = served.map_or_else(
                     |e| {
                         eprintln!("kapel serve: {e}");
                         1
                     },
                     |()| 0,
-                )
+                );
+                stamped.into_iter().for_each(kapel::logstamp::Stamped::finish);
+                code
             }
             _ => {
                 eprintln!("kapel serve: no home directory; pass --journal and --socket");
