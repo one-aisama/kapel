@@ -39847,3 +39847,25 @@ files = ["crates/kapel-wire/src/subcenterhandoff.rs", "crates/kapel-wire/src/cen
 size = 30
 check = "cargo test -p kapel-wire subcenterhandoff"
 what = """In subcenterhandoff.rs RULES stop promising Glob and Grep (the line and the allowed-tools text name Read, Task and Agent only). In centerfacts.rs NO_SHELL gains one line: List files with mcp__kapel__code_map and search with mcp__kapel__code_search; their paths are relative to the project's main checkout. Test: the hand-over prompt and the case prompt hold the line and no Glob."""
+
+# ---------- units added by a sub-center for item P-051: SC-210 pass 25 points (3) and (4): rule units do not wait on the owner and are not starved by a refused product unit
+
+[[unit]]
+id = "U-3606"
+item = "P-051"
+title = "One rule unit per item counts only active units"
+deps = []
+files = ["crates/kapel-wire/src/ruleunit.rs"]
+size = 40
+check = "cargo test -p kapel-wire ruleunit"
+what = """Serves R-087 and the center decision of planning pass 25 (3). In ruleunit.rs one_per_item, a sibling of the same item holds the rule unit back only while its status is Running, AtGate, InMergeQueue or Merged. A sibling that is Stuck, waits for an answer of the owner or the center, or is in any other status does not hold it. Replace the past_list helper by an explicit active-status test. Tests first: a rule unit whose sibling is Stuck is not returned as waiting; the same with a sibling waiting for an answer; a Running, AtGate, InMergeQueue and Merged sibling each still hold it; the existing tests keep passing."""
+
+[[unit]]
+id = "U-3607"
+item = "P-051"
+title = "Give-out tries product units first, then rule units in the same call"
+deps = ["U-3606"]
+files = ["crates/kapel-wire/src/pick.rs", "crates/kapel-wire/src/ruleunit.rs"]
+size = 90
+check = "cargo test -p kapel-wire pick"
+what = """Serves R-087 and the center decision of planning pass 25 (4). In pick.rs give_out_ready, the ready list is split into the product units and the rule units (is_rule_unit), both after the one-per-item filter. The loop over the product units is unchanged; when it gave out no unit and ended without a usage threshold refusal, the same call runs the same loop over the rule units, so a product unit refused on a lasting condition (unclear, requirement link, size, file list, check) no longer holds every rule unit. Remove waits_for_product and its tests from ruleunit.rs once nothing calls it. Keep the public API of pick.rs. Tests first: a ready product unit refused for a missing parent requirement and a ready rule unit: the rule unit is given out in the same call and Picked.refused names the product unit; a product unit that passes is given out and the rule unit stays in the list; a usage threshold refusal on a product unit ends the call without trying the rule units."""
