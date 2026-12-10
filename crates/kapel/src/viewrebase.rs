@@ -118,8 +118,11 @@ impl ViewRebase {
                 }
                 Ok(Err(Stop::Refused(text))) => {
                     eprintln!("{text}");
-                    let view = self.tried.as_ref().map_or("", |key| key.0.as_str());
-                    if let Err(error) = record_refused(core, project, folder, view, &text) {
+                    let (view, sha) = self
+                        .tried
+                        .as_ref()
+                        .map_or(("", ""), |key| (key.0.as_str(), key.1.as_str()));
+                    if let Err(error) = record_refused(core, project, view, sha, &text) {
                         eprintln!("re-baseline refusal not recorded: {error}");
                     }
                 }
@@ -239,7 +242,11 @@ fn refused_since_baseline(events: &[kapel_journal::Recorded], project: &str, sha
     let of_project = |r: &&kapel_journal::Recorded| r.event().project == project;
     let based = |r: &&kapel_journal::Recorded| {
         let event = r.event();
-        event.kind == "baseline_made" || event.data.as_ref().is_some_and(|data| data.get("baseline").is_some())
+        let first = event.kind == "project_step_done"
+            && event.data.as_ref().is_some_and(|data| {
+                data["step"] == json!(Step::BaseVersion) && data.get("baseline").is_some_and(|number| number.is_u64())
+            });
+        event.kind == "baseline_made" || first
     };
     let mine: Vec<_> = events.iter().filter(of_project).collect();
     let after = mine.iter().rposition(based).map_or(0, |at| at + 1);
@@ -251,11 +258,8 @@ fn refused_since_baseline(events: &[kapel_journal::Recorded], project: &str, sha
     })
 }
 
-/// Journals a refused review with the sha of the requirements and its view id, which opens a center case.
-fn record_refused(core: &mut Core, project: &str, folder: &Path, view: &str, review: &str) -> Result<(), String> {
-    let events = core.events_after(0).to_vec();
-    let files = load_project_or(folder, |name| from_journal(&events, name))?;
-    let sha = format!("{:x}", Sha256::digest(&files.requirements));
+/// Journals a refused review with the sha of the text that was reviewed and its view id, which opens a center case.
+fn record_refused(core: &mut Core, project: &str, view: &str, sha: &str, review: &str) -> Result<(), String> {
     let who = Who {
         role: Role::Program,
         session: None,
@@ -445,6 +449,30 @@ mod tests {
         settle(&mut desk, &mut core, &dir, &env);
         settle(&mut desk, &mut core, &dir, &env);
         assert_eq!(refusals(&core), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_release_after_a_refusal_does_not_hide_it_from_a_new_desk() -> Outcome {
+        let dir = Dir::new("viewrebase-release")?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let env = Arc::new(stand_in(&dir.0, "fail")?);
+        impact(&mut core)?;
+        settle(&mut ViewRebase::default(), &mut core, &dir, &env);
+        let who = Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        };
+        core.record(Event {
+            kind: "version_released".into(),
+            data: Some(json!({ "baseline": 1 })),
+            ..step_event("demo", Step::BaseVersion, who)
+        })?;
+        settle(&mut ViewRebase::default(), &mut core, &dir, &env);
+        assert_eq!(refusals(&core), 1);
         Ok(())
     }
 
