@@ -60,8 +60,11 @@ fn finish_unit_folder(units: &Path, unit: &str, folder: &Path, base: String) -> 
     std::fs::write(&file, base).map_err(|error| format!("cannot write {}: {error}", file.display()))
 }
 
-/// The text of one parent id: a project requirement `R-NNN`, the program's `kapel:R-NNN`, the title of another plan
-/// item, or the text of a project code rule; None for an unknown id.
+/// The text of a parent `R-NNN` that the current requirements no longer hold.
+const REMOVED_REQUIREMENT: &str = "This requirement no longer exists in the current requirements: a new baseline replaced it. Judge the unit against the other parents.";
+
+/// The text of one parent id: a project requirement `R-NNN` (a removed one gets a fixed text), the program's
+/// `kapel:R-NNN`, the title of another plan item, or the text of a project code rule; None for another unknown id.
 pub fn parent_text(
     id: &str,
     items: &[(String, String)],
@@ -85,14 +88,19 @@ pub fn parent_text(
         return found(block.text);
     }
     let pairs = items.iter().chain(rules).chain(journal);
-    pairs
-        .into_iter()
-        .find(|(key, _)| key == id)
-        .and_then(|(_, text)| found(text.clone()))
+    let known = pairs.into_iter().find(|(key, _)| key == id);
+    if let Some((_, text)) = known {
+        return found(text.clone());
+    }
+    let digits = id.strip_prefix("R-").unwrap_or("");
+    if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+        return found(REMOVED_REQUIREMENT.to_string());
+    }
+    None
 }
 
 /// The texts of the parents of the unit's plan item, in the item's order.
-/// An id without a text is left out: the reviewer start then refuses.
+/// An id of another kind without a text is left out: the reviewer start then refuses.
 pub fn parent_texts(
     plan: &PlanFile,
     requirements: &str,
@@ -137,7 +145,7 @@ mod tests {
     fn parents_come_in_the_item_order_without_the_unknown_one() -> Result<(), String> {
         let plan = r#"
 wave = 1
-item = [{ id = "P-001", title = "Item", parent = ["R-002", "R-009", "R-001"], wave = 1 }]
+item = [{ id = "P-001", title = "Item", parent = ["R-002", "no-such-id", "R-001"], wave = 1 }]
 unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what = "do one" }]
 "#;
         let plan = kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?;
@@ -152,6 +160,31 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
             text: text.into(),
         });
         assert_eq!(found, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn a_removed_requirement_parent_keeps_its_place_with_a_fixed_text() -> Result<(), String> {
+        let plan = r#"
+wave = 1
+item = [{ id = "P-026", title = "Item", parent = ["R-002", "R-005", "R-006"], wave = 1 }]
+unit = [{ id = "U-1", item = "P-026", title = "One", files = [], size = 10, what = "w" }]
+"#;
+        let plan = kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?;
+        let requirements = "### R-005 Five\n- What: five\n### R-006 Six\n- What: six\n";
+        let found = parent_texts(&plan, requirements, &[], &[], "U-1");
+        let ids: Vec<&str> = found.iter().map(|parent| parent.id.as_str()).collect();
+        assert_eq!(ids, ["R-002", "R-005", "R-006"]);
+        let first = found.first().map(|parent| parent.text.as_str());
+        assert_eq!(first, Some(REMOVED_REQUIREMENT));
+        assert!(found.get(1).is_some_and(|parent| parent.text.starts_with("### R-005 ")));
+        // A later baseline that holds the id again gives its real text.
+        let again = parent_texts(&plan, "### R-002 Two\n- What: two\n", &[], &[], "U-1");
+        assert!(
+            again
+                .first()
+                .is_some_and(|parent| parent.text.starts_with("### R-002 "))
+        );
         Ok(())
     }
 
