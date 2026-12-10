@@ -1123,6 +1123,7 @@ mod tests {
             .map(|d| d["reason"].clone());
         assert_eq!(reason, Some(json!("the program changed")));
         assert!(waiting_from_events(core.events_after(0)).is_empty());
+        desk.open = None;
         calls(&mut core, &mut desk)?;
         assert_eq!(
             (
