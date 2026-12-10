@@ -224,6 +224,8 @@ impl StepKeeper {
 
     /// After a core restart marks the latest creation session of an unfinished project due.
     fn take_up(&mut self, events: &[Recorded], project: &str) {
+        // A creation edit left uncommitted before the restart is committed on the first advance.
+        self.turn_over = true;
         let finished = progress(project, events).next().is_none();
         if finished && crate::viewpending::pending(events, project).is_none() {
             return;
@@ -1340,6 +1342,22 @@ mod tests {
             "structure: baseline 2, waiting for review"
         );
         assert!(git(&["status", "--porcelain", "--", ".kapel/template"])?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_fresh_keeper_commits_a_dirty_structure_file_on_its_first_advance() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, _) = structure_keeper("keeper-structure-fresh", "pass")?;
+        let mut keeper = StepKeeper::new(dir.to_path_buf(), "claude".into(), Limiter::default());
+        let git = |args: &[&str]| core_git(&dir, &[&AS_KAPEL[..], args].concat());
+        git(&["init", "-q", "-b", "main"])?;
+        keeper.advance(&mut core, "p", &Host::new()?)?;
+        let last = git(&["log", "-1", "--format=%s"])?;
+        assert_eq!(
+            String::from_utf8_lossy(&last).trim(),
+            "structure: baseline 2, waiting for review"
+        );
         Ok(())
     }
 
