@@ -39913,3 +39913,15 @@ files = ["crates/kapel/src/centerdesk.rs", "crates/kapel-wire/src/wavereview.rs"
 size = 90
 check = "cargo test -p kapel --lib centerdesk"
 what = """In crates/kapel/src/centerdesk.rs: wavereview::pending, reportcase::pending, count_system_counters and record_exhausted_items still read `core.events_after(0)`. Switch each to the merged feed of the project's events and the project-less events (the helper of the previous unit: `core.events_of(project)` merged in seq order with `core.events_of("")`), after reading each one: an event kind that it reads with an empty project must stay in its feed. Bodies generic over `impl IntoIterator<Item = &Recorded> + Clone`, old signatures kept for other callers. No change of results. Tests: old and new entries equal on a journal with events of two projects and project-less events recorded as the product records them."""
+
+# ---------- units added by a sub-center for item P-052: Planning pass 25 point 1 (G4-3): the code map lists every text file
+
+[[unit]]
+id = "U-3612"
+item = "P-052"
+title = "The code map lists every text file of the checkout"
+deps = []
+files = ["crates/kapel-sessions/src/codetools.rs"]
+size = 40
+check = "cargo test -p kapel-sessions codetools"
+what = """In codetools.rs is_source becomes: a file whose bytes are UTF-8 text up to MAX_BYTES, not 12 extensions, so package.json, yaml, sh, Makefile, requirements.txt, rb and cs files are found; dot folders stay skipped and a binary file is left out. Test, fails before: a folder with package.json, run.sh, Makefile: code_map lists them and code_search finds a word in run.sh; a binary file is not listed."""
