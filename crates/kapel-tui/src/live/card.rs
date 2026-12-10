@@ -32,6 +32,7 @@ fn work(work: kapel_link::Work) -> Work {
     };
     Work {
         note: work.word,
+        wait: work.wait,
         id: work.id,
         title: work.title,
         state,
@@ -290,6 +291,7 @@ mod tests {
             title: "t".to_owned(),
             status: status.to_owned(),
             word: None,
+            wait: None,
         };
         let part = |name: &str, works, parts| Part {
             name: name.to_owned(),
@@ -452,6 +454,7 @@ mod tests {
                 title: title.to_owned(),
                 status: "running".to_owned(),
                 word: (self.0 > 1).then(|| "keep".to_owned()),
+                wait: None,
             };
             let part = Part {
                 name: "top".to_owned(),

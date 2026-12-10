@@ -21,6 +21,9 @@ pub struct Work {
     /// The owner's latest override of the plan item of this work (R-045).
     #[serde(default)]
     pub word: Option<String>,
+    /// The reason of the latest wait for a slot of this work, when it waits for one.
+    #[serde(default)]
+    pub wait: Option<String>,
 }
 
 /// A part of the project structure with its sub-parts.
@@ -160,6 +163,7 @@ mod tests {
                 title: "a\nb".to_string(),
                 status: "s".to_string(),
                 word: Some("o".to_string()),
+                wait: None,
             }],
             parts: Vec::new(),
         };

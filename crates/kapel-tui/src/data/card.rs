@@ -24,6 +24,8 @@ pub struct Work {
     pub title: String,
     pub state: WorkState,
     pub note: Option<String>,
+    /// The reason of the latest wait for a slot.
+    pub wait: Option<String>,
 }
 
 /// The state of a section, derived from its live works.
@@ -453,6 +455,7 @@ mod tests {
             title,
             state,
             note: None,
+            wait: None,
         }
     }
 

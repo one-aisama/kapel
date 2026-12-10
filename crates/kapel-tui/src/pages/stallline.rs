@@ -1,7 +1,17 @@
 //! The line that tells why nothing moves, for the home screen and the Notifications page (R-124).
 
-use crate::text::fill;
+use crate::text::{fill, t};
 use kapel_link::Stall;
+
+/// The plain words of a wait reason; a reason of no known kind is shown as it is.
+pub fn slot_reason(reason: &str) -> String {
+    match reason {
+        "busy" => t("common.slot_busy"),
+        "no device" => t("common.slot_no_device"),
+        "limiter busy" => t("common.slot_limiter"),
+        other => other.to_owned(),
+    }
+}
 
 /// One text from the parts of the fact that are not zero.
 pub fn stall_line(stall: &Stall) -> String {
@@ -11,10 +21,20 @@ pub fn stall_line(stall: &Stall) -> String {
         "common.stall_held",
         &[("files", &files.join(", ")), ("n", &stall.held.len().to_string())],
     );
+    let reasons: Vec<String> = stall
+        .slot_reasons
+        .iter()
+        .map(|(r, n)| format!("{} x{n}", slot_reason(r)))
+        .collect();
+    let slot = fill(
+        "common.stall_slot",
+        &[("n", &stall.waits_slot.to_string()), ("reasons", &reasons.join(", "))],
+    );
     let parts = [
         (!stall.held.is_empty()).then_some(held),
         (stall.waits_owner > 0).then(|| fill("common.stall_owner", &[("n", &stall.waits_owner.to_string())])),
         (stall.stuck > 0).then(|| fill("common.stall_stuck", &[("n", &stall.stuck.to_string())])),
+        (stall.waits_slot > 0).then_some(slot),
     ];
     let parts: Vec<String> = parts.into_iter().flatten().collect();
     fill("common.stall_line", &[("parts", &parts.join(", "))])
@@ -68,6 +88,27 @@ mod tests {
             "Nothing moves: merges held by a.rs, b.rs (projects: 1), waiting for an answer: 3"
         );
         assert_ne!(lines[0], lines[1]);
+    }
+
+    #[test]
+    fn waiting_for_a_slot_is_told_with_its_reasons() {
+        set_lang(Lang::En);
+        let stall = Stall {
+            held: Vec::new(),
+            waits_slot: 3,
+            slot_reasons: vec![("busy".to_owned(), 2), ("no device".to_owned(), 1)],
+            ..fact()
+        };
+        assert_eq!(
+            stall_line(&stall),
+            "Nothing moves: waiting for an answer: 3, 3 units wait for a slot: all devices busy x2, no device fits x1"
+        );
+    }
+
+    #[test]
+    fn a_stall_without_waits_slot_is_told_as_before() {
+        set_lang(Lang::En);
+        assert!(!stall_line(&fact()).contains("slot"));
     }
 
     #[test]
