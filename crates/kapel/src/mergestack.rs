@@ -372,8 +372,7 @@ fn hold_start(events: &[Recorded], name: &str) -> Option<u64> {
 }
 
 pub(crate) fn tell_at(core: &mut Core, name: &str, files: &[String], now: u64) {
-    let id = notice_id(name);
-    if is_waiting(core, &id) {
+    if is_waiting(core, &notice_id(name)) || is_waiting(core, &crate::dirtyanswer::confirm_id(name)) {
         return;
     }
     let events = core.events_after(0);
@@ -440,7 +439,7 @@ fn finish_left_move(core: &Core, parts: &FeedParts) {
 /// The files of the notice that waits since before a restart: those of the last move it stopped.
 fn left_notice(core: &Core, parts: &FeedParts) -> Option<Vec<String>> {
     let name = &parts.project.name;
-    if !is_waiting(core, &notice_id(name)) {
+    if !is_waiting(core, &notice_id(name)) && !is_waiting(core, &crate::dirtyanswer::confirm_id(name)) {
         return None;
     }
     let events = core.events_after(0).iter().rev().map(Recorded::event);

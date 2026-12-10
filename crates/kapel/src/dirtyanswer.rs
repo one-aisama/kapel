@@ -67,8 +67,21 @@ pub(crate) fn carry_out(core: &mut Core, parts: &FeedParts) {
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect();
+    // A clean checkout or a merge of main after the block ends the hold: its files are no longer the owner's.
+    let last = of_name.clone().rev().find(|e| {
+        matches!(
+            e.kind.as_str(),
+            "merge_blocked" | "checkout_clean" | "main_move_started"
+        )
+    });
+    let stale = last.is_some_and(|e| e.kind != "merge_blocked");
     if let (Some(Some(0)), false) = (confirms.last(), handled("confirm", confirmed)) {
-        let result = match discard_files(&parts.repo, &files) {
+        let result = match if stale {
+            Ok(())
+        } else {
+            discard_files(&parts.repo, &files)
+        } {
+            Ok(()) if stale => "stale",
             Ok(()) => "discarded",
             Err(error) => {
                 write(core, program_event(parts, "note", "", json!({"text": &error})));
@@ -220,6 +233,8 @@ mod tests {
         stack.step(&mut core, &parts, &mut HashSet::new());
         assert_eq!(std::fs::read_to_string(parts.repo.join("shared"))?, "owner edit");
         assert_eq!(waiting(&core), 1);
+        tell_at(&mut core, "demo", &files, crate::silent::now_ms() + 16 * 60_000);
+        assert_eq!(waiting(&core), 1);
         answer(&mut core, "dirty-main-confirm-demo", 0);
         stack.step(&mut core, &parts, &mut HashSet::new());
         assert_eq!(temp.git(&["status", "--porcelain"])?, "?? other.txt");
@@ -240,6 +255,14 @@ mod tests {
         assert_eq!(waiting(&core), 1);
         crate::mergestack::withdraw_notice(&mut core, "demo");
         assert_eq!(waiting(&core), 0);
+        // A stale yes after a clean checkout discards nothing.
+        hold(&mut core);
+        answer(&mut core, "dirty-main-demo", 1);
+        stack.step(&mut core, &parts, &mut HashSet::new());
+        write(&mut core, program_event(&parts, "checkout_clean", "", json!({})));
+        answer(&mut core, "dirty-main-confirm-demo", 0);
+        stack.step(&mut core, &parts, &mut HashSet::new());
+        assert_eq!(std::fs::read_to_string(parts.repo.join("shared"))?, "owner edit");
         Ok(())
     }
 }
