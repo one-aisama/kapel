@@ -39891,3 +39891,25 @@ files = ["crates/kapel/src/centerdesk.rs", "crates/kapel-wire/src/centerbreaker.
 size = 80
 check = "cargo test -p kapel centerdesk"
 what = """In centerdesk.rs paused() and centerbreaker.rs: (a) after the owner's resume answer, count only the center_called events after that answer (tripped takes a lower bound on seq), and trip a new pause (a second center_paused and a second owner item) when more than 3 calls follow within 5 minutes; (b) the choice 'leave them paused' must not leave the project paused with nothing the owner can press: drop that option so the item offers only 'resume the calls', and an answered item of the pause that is not a resume keeps the pause and raises a fresh resume item once. The answer event inbox_item_answered is recorded with an empty project: keep reading all events for it. Tests, fail before: 4 calls, pause, resume, 4 more calls within 5 minutes give a second center_paused and a second item; after any answer other than resume the owner still has an open item that resumes."""
+
+# ---------- cut of U-3577 by the center: SC-202: planner note: events_of(project) misses the events recorded with an empty project (owner answers, core starts, owner words, rate limits) that the center's case folds read; the text must carry the merged feed. U-3577 dropped; its draft is on unit/U-3577.
+
+[[unit]]
+id = "U-3610"
+item = "P-114"
+title = "The center case folds read the project's events merged with the project-less events from the index (R-010, R-014, R-018)"
+deps = ["U-3572"]
+files = ["crates/kapel/src/centerdesk.rs", "crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerturn.rs"]
+size = 100
+check = "cargo test -p kapel --lib centerdesk"
+what = """In crates/kapel/src/centerdesk.rs `advance` and the folds it calls over `core.events_after(0)`: center_turn, open_cases (crates/kapel-wire/src/centercase.rs), limited_session, overdue_view. Read the feed once per call as the project's events (`core.events_of(project)`) MERGED IN SEQ ORDER with the events recorded with an empty project (`core.events_of("")`): inbox_item_answered (owner answers), core_started, owner_word and the rate_limit events of sessionconn are recorded with project "" and open_cases and limited_session read them without a project filter (centercase.rs: `began` = the latest core_started, the Answered cases from inbox_item_answered with unit_to_release or item_id; limited_connections reads rate_limit). Give each fold a body generic over `impl IntoIterator<Item = &Recorded> + Clone` and keep the old signatures for other callers. Add one helper that builds the merged feed, with its own test. No change of results (R-010); an owner's answer must still reach the center (R-014, R-018). Tests: the old and the new entry give equal results, built the way the product records them: an inbox_item_answered with project "" and unit_to_release U-1, and a core_started with project "", plus events of two projects; open_cases holds the Answered case through both entries and the test fails on a feed of the project's events alone; the `start_refused` rule that counts only rejections after the latest core start still sees that core_started."""
+
+[[unit]]
+id = "U-3611"
+item = "P-114"
+title = "The remaining center desk passes read the same merged feed (R-010)"
+deps = ["U-3610"]
+files = ["crates/kapel/src/centerdesk.rs", "crates/kapel-wire/src/wavereview.rs", "crates/kapel-wire/src/reportcase.rs"]
+size = 90
+check = "cargo test -p kapel --lib centerdesk"
+what = """In crates/kapel/src/centerdesk.rs: wavereview::pending, reportcase::pending, count_system_counters and record_exhausted_items still read `core.events_after(0)`. Switch each to the merged feed of the project's events and the project-less events (the helper of the previous unit: `core.events_of(project)` merged in seq order with `core.events_of("")`), after reading each one: an event kind that it reads with an empty project must stay in its feed. Bodies generic over `impl IntoIterator<Item = &Recorded> + Clone`, old signatures kept for other callers. No change of results. Tests: old and new entries equal on a journal with events of two projects and project-less events recorded as the product records them."""
