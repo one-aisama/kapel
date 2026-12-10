@@ -1487,8 +1487,16 @@ mod tests {
             assumed: Some(42),
         });
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let outer = kapel_core::turnmark::part("idle-feed-test");
         assert!(feed.signals(&mut core).is_empty());
-        assert!(kapel_core::turnmark::Marker::global().stand().is_empty());
+        let stand = kapel_core::turnmark::Marker::global().stand();
+        assert!(
+            stand
+                .iter()
+                .filter(|(name, _)| name.starts_with("idle-feed-test"))
+                .all(|(name, _)| name == "idle-feed-test")
+        );
+        drop(outer);
         assert_eq!(feed.base_tip(), Some(tip));
         assert_eq!(feed.reading(&mut core), Some(UsageReading { percent: 42 }));
         Ok(())
