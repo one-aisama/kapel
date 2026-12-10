@@ -1,5 +1,7 @@
 //! The session overview: one row for every session, with its state group (R-139).
 
+use std::collections::HashMap;
+
 use kapel_journal::Recorded;
 use kapel_model::Role;
 use serde_json::Value;
@@ -25,11 +27,44 @@ pub struct SessionRow {
 
 /// One row for every session of every project, in the registry's list order.
 pub fn session_rows(registry: &Registry, events: &[Recorded], now_ms: u64) -> Vec<SessionRow> {
+    let index = index_events(events);
     registry
         .list()
         .into_iter()
-        .map(|entry| row(entry, events, now_ms))
+        .map(|entry| row(entry, index.get(entry.record.number.as_str()), now_ms))
         .collect()
+}
+
+/// What one session's events give the overview row.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Seen<'a> {
+    /// The unit and time of the first session_created event.
+    created: Option<(Option<&'a str>, u64)>,
+    /// The tool of the latest permission_request event, if it names one.
+    open_tool: Option<&'a str>,
+}
+
+/// One pass over the events: per session number, the first session_created and the latest request.
+fn index_events(events: &[Recorded]) -> HashMap<&str, Seen<'_>> {
+    let mut index: HashMap<&str, Seen> = HashMap::new();
+    for recorded in events {
+        let event = recorded.event();
+        let Some(number) = event.who.session.as_deref() else {
+            continue;
+        };
+        match event.kind.as_str() {
+            "session_created" => {
+                let seen = index.entry(number).or_default();
+                seen.created.get_or_insert((event.unit.as_deref(), recorded.at_ms()));
+            }
+            "permission_request" => {
+                let tool = event.data.as_ref().and_then(|data| data.get("tool"));
+                index.entry(number).or_default().open_tool = tool.and_then(Value::as_str);
+            }
+            _ => {}
+        }
+    }
+    index
 }
 
 /// Kapel's sessions by state group, and apart from them the sessions from outside (R-009).
@@ -80,27 +115,19 @@ fn ended_turn(row: &SessionRow, events: &[Recorded]) -> Option<SessionState> {
     })
 }
 
-fn row(entry: &Entry, events: &[Recorded], now_ms: u64) -> SessionRow {
+fn row(entry: &Entry, seen: Option<&Seen>, now_ms: u64) -> SessionRow {
     let number = entry.record.number.as_str();
-    let mut own = events
-        .iter()
-        .filter(|r| r.event().who.session.as_deref() == Some(number));
-    let created = own.clone().find(|r| r.event().kind == "session_created");
-    let open_tool = own
-        .rfind(|r| r.event().kind == "permission_request")
-        .and_then(|r| r.event().data.as_ref())
-        .and_then(|data| data.get("tool"))
-        .and_then(Value::as_str);
+    let created = seen.and_then(|s| s.created);
     SessionRow {
         number: number.into(),
         role: entry.record.role,
         name: created
-            .and_then(|r| r.event().unit.clone())
-            .unwrap_or_else(|| format!("session {number}")),
+            .and_then(|(unit, _)| unit)
+            .map_or_else(|| format!("session {number}"), Into::into),
         project: entry.project.clone(),
-        age_ms: created.map_or(0, |r| now_ms.saturating_sub(r.at_ms())),
+        age_ms: created.map_or(0, |(_, at)| now_ms.saturating_sub(at)),
         state: entry.state,
-        group: group_of(entry.state, entry.record.role, open_tool),
+        group: group_of(entry.state, entry.record.role, seen.and_then(|s| s.open_tool)),
     }
 }
 
@@ -321,5 +348,67 @@ mod tests {
         assert_eq!(states, [finished, Some(SessionState::Error), finished]);
         let waiting = Some(SessionState::WaitingPermission);
         assert!(overview.groups[0].1.iter().all(|r| r.state == waiting));
+    }
+
+    /// The per-session scan the index replaced.
+    fn scanned_row(entry: &Entry, events: &[Recorded], now_ms: u64) -> SessionRow {
+        let number = entry.record.number.as_str();
+        let mut own = events
+            .iter()
+            .filter(|r| r.event().who.session.as_deref() == Some(number));
+        let created = own.clone().find(|r| r.event().kind == "session_created");
+        let open_tool = own
+            .rfind(|r| r.event().kind == "permission_request")
+            .and_then(|r| r.event().data.as_ref())
+            .and_then(|data| data.get("tool"))
+            .and_then(Value::as_str);
+        SessionRow {
+            number: number.into(),
+            role: entry.record.role,
+            name: created
+                .and_then(|r| r.event().unit.clone())
+                .unwrap_or_else(|| format!("session {number}")),
+            project: entry.project.clone(),
+            age_ms: created.map_or(0, |r| now_ms.saturating_sub(r.at_ms())),
+            state: entry.state,
+            group: group_of(entry.state, entry.record.role, open_tool),
+        }
+    }
+
+    #[test]
+    fn the_index_holds_the_first_creation_and_latest_request_and_rows_match_the_scan() {
+        let [one, two, three, four] = ["1", "2", "3", "4"].map(|n| record(n, Role::Executor));
+        let ask = |r: &SessionRecord, data: Value| (event(r, "permission_request", data), None);
+        let events = journal(vec![
+            (created_event(&one, "p"), Some("U-1")),
+            (created_event(&two, "p"), None),
+            ask(&one, json!({"tool": "Bash"})),
+            (created_event(&one, "p"), Some("U-late")),
+            ask(&two, json!({"tool": "Read"})),
+            ask(&one, json!({"tool": QUESTION_TOOL})),
+            (event(&three, "session_init", json!({})), None),
+            (created_event(&four, "p"), Some("U-4")),
+            ask(&four, json!({"tool": "Bash"})),
+            ask(&four, json!({})),
+            (event(&one, "session_init", json!({})), None),
+        ]);
+        let index = index_events(&events);
+        let first = |n: usize, unit| Some((unit, events[n].at_ms()));
+        let seen = |created, open_tool| Seen { created, open_tool };
+        assert_eq!(index["1"], seen(first(0, Some("U-1")), Some(QUESTION_TOOL)));
+        assert_eq!(index["2"], seen(first(1, None), Some("Read")));
+        assert!(!index.contains_key("3"));
+        assert_eq!(index["4"], seen(first(7, Some("U-4")), None));
+        assert_eq!(index.len(), 3);
+        let registry = Registry::from_events(&events);
+        let now = events[10].at_ms() + 1000;
+        let rows = session_rows(&registry, &events, now);
+        let scanned: Vec<_> = registry
+            .list()
+            .into_iter()
+            .map(|e| scanned_row(e, &events, now))
+            .collect();
+        assert_eq!(rows, scanned);
+        assert_eq!(rows.len(), 3);
     }
 }
