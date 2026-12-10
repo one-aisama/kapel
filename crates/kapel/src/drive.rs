@@ -1032,6 +1032,48 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[test]
+    fn a_new_view_or_declined_version_after_a_cached_refresh_reaches_the_executor() {
+        for declined in [false, true] {
+            let dir = std::env::temp_dir().join(format!("kapel-drive-late-{declined}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+            let inputs = GiveOutInputs {
+                base_tip: None,
+                env_version_checked: true,
+                known_requirements: vec!["R-1".into()],
+            };
+            let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let mut driver = Driver::new(
+                kapel_plan::parse_plan(PLAN).unwrap(),
+                "demo".into(),
+                inputs,
+                Settings::default(),
+                Vec::new(),
+                Box::new(Parents(seen.clone())),
+                Box::new(Script([Some(10); 3].into(), Vec::new())),
+            );
+            driver.turn(&mut core);
+            driver.turn(&mut core);
+            assert!(seen.lock().unwrap().is_empty());
+            let folds = driver.folds;
+            let want = if declined {
+                let data = serde_json::json!({"version": "0.2.0", "reason": "too soon"});
+                core.record(about("version_declined", "program", "", data)).unwrap();
+                "version:0.2.0"
+            } else {
+                kapel_wire::viewchange::record_request(&mut core, "demo", "new view").unwrap();
+                kapel_wire::viewchange::record_retelling(&mut core, "demo", "view-1", "retold", &[46]).unwrap();
+                "view:view-1"
+            };
+            driver.turn(&mut core);
+            assert!(driver.folds > folds);
+            let ids: Vec<String> = seen.lock().unwrap().iter().map(|(id, _)| id.clone()).collect();
+            assert_eq!(ids, [want]);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
     /// One scripted reading per turn; the signals are handed out when first taken.
     struct Script(VecDeque<Option<u32>>, Vec<Signal>);
 
