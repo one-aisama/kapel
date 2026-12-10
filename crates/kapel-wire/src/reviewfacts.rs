@@ -36,13 +36,6 @@ pub fn unit_verdict(
     text: &str,
 ) -> Result<Verdict, FactsError> {
     let ours = || events.iter().map(Recorded::event).filter(|e| e.project == project);
-    let hand_in = ours().rev().find(|e| {
-        let data = e.data.as_ref();
-        e.kind == "result_handed_in" && field(data, "unit") == Some(unit) && field(data, "commit") == Some(commit)
-    });
-    let (commit_at, executor) = hand_in
-        .and_then(|e| Some((e.seq, field(e.data.as_ref(), "session")?)))
-        .ok_or(FactsError::NoHandIn)?;
     // A reviewer's creation names no unit; one that does must name this unit.
     let start = ours()
         .find(|e| {
@@ -53,6 +46,17 @@ pub fn unit_verdict(
                 && field(data, "role") == Some("reviewer")
         })
         .ok_or(FactsError::NoReviewer)?;
+    let handed = |e: &&kapel_journal::Event| {
+        let data = e.data.as_ref();
+        e.kind == "result_handed_in" && field(data, "unit") == Some(unit) && field(data, "commit") == Some(commit)
+    };
+    // The hand-in the reviewer was started for: the latest one recorded before its creation.
+    let hand_in = ours().filter(handed).filter(|e| e.seq < start.seq).last();
+    let (commit_at, executor) = match hand_in.and_then(|e| Some((e.seq, field(e.data.as_ref(), "session")?))) {
+        Some(found) => found,
+        None if ours().any(|e| handed(&e)) => return Err(FactsError::NotFresh(NotFresh::StartedBeforeCommit)),
+        None => return Err(FactsError::NoHandIn),
+    };
     let facts = ReviewerFacts {
         reviewer_session: reviewer.to_string(),
         executor_session: executor.to_string(),
@@ -132,10 +136,19 @@ mod tests {
         let events = core.events_after(0);
         let passed = unit_verdict(events, "p", "U-1", "c1", "env-1", "2", true, "fine")?;
         assert!(passed.accepted());
-        // The latest hand-in of the commit decides.
+        Ok(())
+    }
+
+    #[test]
+    fn a_reviewer_is_fresh_against_the_hand_in_it_was_started_for() -> R {
+        let dir = TestDir::new("reviewfacts", "again")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        record_created_for(&mut core, &session("1", Role::Executor)?, "p", "U-1")?;
         hand_in_c1(&mut core)?;
-        let early = Err(FactsError::NotFresh(NotFresh::StartedBeforeCommit));
-        assert_eq!(ask(&core, "p", "c1", "2"), early);
+        record_created(&mut core, &session("2", Role::Reviewer)?, "p")?;
+        // The same commit handed in again later does not date the reviewer's start.
+        hand_in_c1(&mut core)?;
+        assert!(ask(&core, "p", "c1", "2").is_ok());
         Ok(())
     }
 
