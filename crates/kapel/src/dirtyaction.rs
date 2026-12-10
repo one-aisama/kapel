@@ -11,6 +11,7 @@ const NAMES_SHOWN: usize = 5;
 /// Runs git in `repo` and returns its trimmed stdout, or the stderr text on failure.
 fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
+        .arg("--literal-pathspecs")
         .arg("-C")
         .arg(repo)
         .args(args)
@@ -56,13 +57,19 @@ pub(crate) fn commit_files(repo: &Path, files: &[String]) -> Result<String, Stri
     git(repo, &["rev-parse", "HEAD"])
 }
 
-/// Returns tracked `files` to their committed text and removes the untracked ones.
+/// Returns files known to HEAD to their committed state (index and tree) and removes the others.
 pub(crate) fn discard_files(repo: &Path, files: &[String]) -> Result<(), String> {
     check_files(files)?;
     for file in files {
-        if git(repo, &["ls-files", "--error-unmatch", "--", file]).is_ok() {
-            git(repo, &["checkout", "--", file])?;
+        if git(repo, &["cat-file", "-e", &format!("HEAD:{file}")]).is_ok() {
+            git(
+                repo,
+                &["restore", "--source=HEAD", "--staged", "--worktree", "--", file],
+            )?;
         } else {
+            if git(repo, &["ls-files", "--error-unmatch", "--", file]).is_ok() {
+                git(repo, &["rm", "-q", "--cached", "--", file])?;
+            }
             std::fs::remove_file(repo.join(file)).map_err(|error| format!("cannot remove {file}: {error}"))?;
         }
     }
@@ -89,13 +96,15 @@ mod tests {
         fs::write(repo.join("start"), "changed")?;
         fs::write(repo.join("shared"), "other")?;
         fs::write(repo.join("new.txt"), "new")?;
+        fs::write(repo.join("staged"), "staged")?;
+        temp.git(&["add", "staged"])?;
         let id = commit_files(&repo, &names(&["start", "new.txt"]))?;
         assert_eq!(id, temp.git(&["rev-parse", "HEAD"])?);
         assert_eq!(
             temp.git(&["show", "--name-only", "--format=%s", "HEAD"])?,
             "Commit uncommitted files: start, new.txt\n\nnew.txt\nstart"
         );
-        assert_eq!(temp.git(&["status", "--porcelain"])?, "M shared");
+        assert_eq!(temp.git(&["status", "--porcelain"])?, "M shared\nA  staged");
         Ok(())
     }
 
@@ -109,6 +118,18 @@ mod tests {
         discard_files(&repo, &names(&["start", "new.txt"]))?;
         assert_eq!(fs::read_to_string(repo.join("start"))?, committed);
         assert!(!repo.join("new.txt").exists());
+        assert_eq!(temp.git(&["status", "--porcelain"])?, "");
+        Ok(())
+    }
+
+    #[test]
+    fn discard_undoes_staged_changes() -> Result<(), Box<dyn Error>> {
+        let temp = Temp::forked("dirty-staged", "unit.rs")?;
+        let repo = temp.0.join("repo");
+        fs::write(repo.join("start"), "changed")?;
+        fs::write(repo.join("new.txt"), "new")?;
+        temp.git(&["add", "start", "new.txt"])?;
+        discard_files(&repo, &names(&["start", "new.txt"]))?;
         assert_eq!(temp.git(&["status", "--porcelain"])?, "");
         Ok(())
     }
