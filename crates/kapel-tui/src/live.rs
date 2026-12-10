@@ -11,10 +11,10 @@ mod settings;
 mod systemset;
 mod work;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
-use kapel_link::{Action, Link, LinkError, Page, Query};
+use kapel_link::{Action, Link, LinkError, Notification, Page, Query};
 
 use crate::data::Refusal;
 use crate::data::projects::{ProjectRow, ProjectState, ProjectsSource};
@@ -27,6 +27,10 @@ pub struct Live {
     answers: BTreeMap<String, work::Answers>,
     /// The ids of the notifications in the order this window first saw them.
     seen: RefCell<Vec<String>>,
+    /// The last list of notifications a query gave, shown while a query fails.
+    kept: RefCell<Vec<Notification>>,
+    /// Whether the last notifications query failed.
+    waiting: Cell<bool>,
 }
 
 impl Live {
@@ -36,6 +40,8 @@ impl Live {
             link: RefCell::new(link),
             answers: BTreeMap::new(),
             seen: RefCell::new(Vec::new()),
+            kept: RefCell::new(Vec::new()),
+            waiting: Cell::new(false),
         }
     }
 
