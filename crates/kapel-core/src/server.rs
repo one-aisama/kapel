@@ -8,6 +8,7 @@ use crate::handler::{Answer, Session, answer_line, finish_lines, later_lines, pe
 use crate::pages::{NoPages, Pages};
 use crate::peer::is_agent_client;
 use crate::protocol::PROTOCOL_VERSION;
+use crate::turnmark;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -81,6 +82,7 @@ fn serve_client(
             // Lock order: always the core first, then the hook.
             let mut core = core.lock().map_err(busy)?;
             let mut pages = pages.lock().map_err(busy)?;
+            let _request = turnmark::part("request");
             answer = answer_line(&mut core, &mut session, text, pages.as_mut());
             line.clear();
         }
@@ -89,15 +91,16 @@ fn serve_client(
             Answer::Now(lines) => lines,
             Answer::Later(later) => later_lines(later),
             Answer::ActLater(slow) => {
+                let _part = turnmark::part("request slow part");
                 let finish = slow();
                 finish_lines(&mut *core.lock().map_err(busy)?, finish)
             }
         };
-        lines.extend(
+        let events = {
+            let _part = turnmark::part("request events");
             pending_events(&*core.lock().map_err(busy)?, &mut session)
-                .iter()
-                .filter_map(|r| encode_line(r).ok()),
-        );
+        };
+        lines.extend(events.iter().filter_map(|r| encode_line(r).ok()));
         let sent = send(&mut out, &lines);
         // Also after a failed write: the command is already recorded.
         if session.stop_requested {
@@ -128,7 +131,10 @@ fn run_ticks(core: &Mutex<Core>, stop: &AtomicBool, every: Duration, mut tick: i
     let _stop_on_exit = StopOnDrop(stop);
     while !stop.load(Ordering::Relaxed) {
         let Ok(mut locked) = core.lock() else { return };
-        tick(&mut locked);
+        {
+            let _turn = turnmark::turn("tick");
+            tick(&mut locked);
+        }
         drop(locked);
         let rest = Instant::now();
         while !stop.load(Ordering::Relaxed) && rest.elapsed() < every {
@@ -179,6 +185,7 @@ pub fn serve_pages(
         return Err(e);
     }
     listener.set_nonblocking(true)?;
+    turnmark::start_watchdog();
     let (core, pages, stop) = (Mutex::new(core), Mutex::new(pages), &*stop);
     let mut result = Ok(());
     std::thread::scope(|scope| {
@@ -331,6 +338,21 @@ mod tests {
         seqs.recv_timeout(WAIT)?;
         assert!(seqs.recv_timeout(Duration::from_millis(100)).is_err());
         finish(live)
+    }
+
+    #[test]
+    fn parts_are_balanced_after_a_request() -> R {
+        let (live, seqs) = start_recording("parts", Duration::from_secs(3600))?;
+        seqs.recv_timeout(WAIT)?;
+        request(&live.1, STATE, WAIT)?;
+        finish(live)?;
+        // Servers of other tests share the global marker: wait until their parts end too.
+        let started = Instant::now();
+        while !turnmark::Marker::global().stand().is_empty() && started.elapsed() < WAIT {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(turnmark::Marker::global().stand(), []);
+        Ok(())
     }
 
     #[test]
