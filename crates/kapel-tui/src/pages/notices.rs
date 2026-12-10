@@ -222,6 +222,18 @@ fn reason_option(notice: &Notice) -> Option<usize> {
     (notice.kind == NoticeKind::Release).then_some(1)
 }
 
+/// The toast of a refused answer: the reason the core gave, or a word for the other refusals.
+pub(crate) fn refused_why(refusal: &Refusal, key: &str) -> String {
+    let reason = match refusal {
+        Refusal::Said(reason) => reason.clone(),
+        Refusal::Unavailable => t("notices.why_unavailable"),
+        Refusal::NotFound | Refusal::Finished => t("notices.why_gone"),
+        Refusal::Already | Refusal::UsedBy(_) => t("notices.why_already"),
+        Refusal::Invalid => t("notices.why_invalid"),
+    };
+    fill(key, &[("reason", &reason)])
+}
+
 /// Says how the answer went and keeps the selection on an item.
 fn report(app: &mut App, notice: &Notice, word: &str, result: Result<(), Refusal>) {
     let done = match notice.kind {
@@ -232,7 +244,7 @@ fn report(app: &mut App, notice: &Notice, word: &str, result: Result<(), Refusal
     };
     match result {
         Ok(()) => app.say(fill(done, &[("source", &notice.source), ("answer", word)])),
-        Err(_) => app.say(t("notices.refused")),
+        Err(refusal) => app.say(refused_why(&refusal, "notices.refused_why")),
     }
     app.seen_notices.borrow_mut().clear();
     let left = app.source.notices().len();
@@ -297,6 +309,39 @@ mod tests {
         let shown = render_text(&mut app, 160, 48);
         assert!(shown.contains(&t("notices.empty")));
         assert!(shown.contains(&format!("{}0", t("shell.notices"))));
+    }
+
+    #[test]
+    fn a_refused_answer_says_why() {
+        let mut app = sample_app();
+        let notice = app.source.notices().remove(0);
+        report(
+            &mut app,
+            &notice,
+            "yes",
+            Err(Refusal::Said("the session is busy".to_owned())),
+        );
+        assert_eq!(
+            app.toast,
+            Some(fill("notices.refused_why", &[("reason", "the session is busy")]))
+        );
+        report(&mut app, &notice, "yes", Err(Refusal::Unavailable));
+        let why = t("notices.why_unavailable");
+        assert_eq!(app.toast, Some(fill("notices.refused_why", &[("reason", &why)])));
+    }
+
+    #[test]
+    fn an_answer_after_the_list_changed_reaches_the_item_the_owner_saw() {
+        let mut app = sample_app();
+        ctrl(&mut app, 'w');
+        render_text(&mut app, 160, 48);
+        press(&mut app, &[KeyCode::Down]);
+        let ids: Vec<_> = app.source.notices().into_iter().map(|n| n.id).collect();
+        // The first item leaves the list after the draw: the row under the cursor is now the third.
+        assert_eq!(app.source.answer_notice(&ids[0], 0), Ok(()));
+        typed(&mut app, "y");
+        let left: Vec<_> = app.source.notices().into_iter().map(|n| n.id).collect();
+        assert_eq!(left, [ids[2].clone()]);
     }
 
     fn long_options_item(options: Vec<String>) -> App {
