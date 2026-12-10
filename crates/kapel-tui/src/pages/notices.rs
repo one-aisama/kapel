@@ -118,8 +118,13 @@ impl PageImpl for Notices {
             '1'..='9' => return app.say(t("notices.need_yes_no")),
             _ => return,
         };
+        // A question without options takes the owner's own word.
+        let free = by_digit && notice.options.is_empty();
         let Some((_, word)) = answers(&notice).into_iter().nth(option) else {
-            return app.say(t("notices.no_option"));
+            if !free {
+                return app.say(t("notices.no_option"));
+            }
+            return open_entry(app, notice.id, "notices.reason_entry");
         };
         // A no, or switching a check off, is recorded with the owner's reason.
         if reason_option(&notice) == Some(option) {
@@ -128,15 +133,7 @@ impl PageImpl for Notices {
             } else {
                 "notices.reason_entry_no"
             };
-            if let Some(w) = app.win_mut() {
-                w.open = [notice.id].into();
-            }
-            app.edit = Some(Edit {
-                kind: EditKind::Remark,
-                label: entry.to_owned(),
-                text: String::new(),
-            });
-            return;
+            return open_entry(app, notice.id, entry);
         }
         let result = app.source.answer_notice(&notice.id, option);
         report(app, &notice, &word, result);
@@ -149,13 +146,26 @@ impl PageImpl for Notices {
         let Some(notice) = asked.filter(|_| !reason.is_empty()) else {
             return;
         };
-        let Some(option) = reason_option(&notice) else {
+        let free = notice.kind.by_digit() && notice.options.is_empty();
+        let Some(option) = reason_option(&notice).or(free.then_some(0)) else {
             return;
         };
         let result = app.source.answer_with_reason(&notice.id, option, reason);
         let word = answers(&notice).into_iter().nth(option).map(|(_, word)| word);
         report(app, &notice, &word.unwrap_or_default(), result);
     }
+}
+
+/// Opens the typed-word entry for an item.
+fn open_entry(app: &mut App, id: String, label: &str) {
+    if let Some(w) = app.win_mut() {
+        w.open = [id].into();
+    }
+    app.edit = Some(Edit {
+        kind: EditKind::Remark,
+        label: label.to_owned(),
+        text: String::new(),
+    });
 }
 
 /// The item the owner saw at the selected row: found by its id from the last draw; when it has

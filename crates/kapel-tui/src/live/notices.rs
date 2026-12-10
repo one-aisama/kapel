@@ -498,6 +498,31 @@ mod tests {
     }
 
     #[test]
+    fn a_question_without_options_takes_the_typed_word() {
+        let ask = item("creation-1/7", NotificationKind::Question, None, &[]);
+        let (source, sent) = live(Ok(Page::Notifications(vec![ask])), Ok(Done { seq: None }));
+        let mut app = App::new(Box::new(source));
+        ctrl(&mut app, 'w');
+        typed(&mut app, "1");
+        assert!(sent.borrow().is_empty());
+        assert!(app.edit.is_some());
+        typed(&mut app, "  ");
+        press(&mut app, &[KeyCode::Enter]);
+        assert!(sent.borrow().is_empty());
+        typed(&mut app, "1use the second plan");
+        press(&mut app, &[KeyCode::Enter]);
+        let reply = Reply::Choice {
+            index: 0,
+            text: "use the second plan".to_owned(),
+        };
+        let expected = Action::Answer {
+            notification: "creation-1/7".to_owned(),
+            reply,
+        };
+        assert_eq!(*sent.borrow(), [expected]);
+    }
+
+    #[test]
     fn a_yes_on_a_step_item_sends_at_once() {
         let step = item("inbox/step/p/7", NotificationKind::Question, None, &["Yes", "No"]);
         let (source, sent) = live(Ok(Page::Notifications(vec![step])), Ok(Done { seq: None }));
