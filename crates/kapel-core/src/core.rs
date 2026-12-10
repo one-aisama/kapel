@@ -5,6 +5,7 @@ use crate::protocol::{Response, UnitView};
 use kapel_journal::{Event, Journal, JournalError, KAPEL_WIDE, ReadError, Recorded, Secrets, State, Who, read_all};
 use kapel_model::Role;
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -104,6 +105,8 @@ pub struct Core {
     journal_fault: Option<String>,
     path: PathBuf,
     events: Vec<Recorded>,
+    /// The (project, unit) keys of the first `.1` events; reset wherever events are truncated or replaced.
+    unit_keys: RefCell<(BTreeSet<(String, String)>, usize)>,
     torn_tail: bool,
     /// `Some` while a batch is open; true once an inner batch has failed.
     batch: Option<bool>,
@@ -188,6 +191,7 @@ impl Core {
             journal_fault: None,
             path: path.to_path_buf(),
             events: outcome.events,
+            unit_keys: RefCell::default(),
             torn_tail: outcome.torn_tail,
             batch: None,
             secrets: Arc::default(),
@@ -262,6 +266,7 @@ impl Core {
         if result.is_err() {
             self.journal.rollback_batch();
             self.events.truncate(start);
+            self.unit_keys.take();
             kapel_journal::epoch::bump();
         }
         result
@@ -355,6 +360,7 @@ impl Core {
         }
         self.journal.reopen(&self.path)?;
         self.events = read_all(&self.path)?.events;
+        self.unit_keys.take();
         let event = self.new_event("journal_recovered", Role::Program, None, json!({}))?;
         self.write(event)?;
         self.journal_fault = None;
@@ -364,12 +370,19 @@ impl Core {
     /// All (project, unit) pairs named by events, sorted by project then id, rebuilt from the recorded events.
     pub fn units(&self) -> Vec<UnitView> {
         let state = State::shared(&self.events);
-        let keys: BTreeSet<(&String, &String)> = self
-            .events
-            .iter()
-            .filter_map(|r| r.event().unit.as_ref().map(|unit| (&r.event().project, unit)))
-            .collect();
-        keys.into_iter()
+        let mut cache = self.unit_keys.borrow_mut();
+        let (keys, covered) = &mut *cache;
+        if *covered > self.events.len() {
+            keys.clear();
+            *covered = 0;
+        }
+        for r in &self.events[*covered..] {
+            if let Some(unit) = r.event().unit.as_ref() {
+                keys.insert((r.event().project.clone(), unit.clone()));
+            }
+        }
+        *covered = self.events.len();
+        keys.iter()
             .map(|(project, id)| UnitView {
                 project: project.clone(),
                 id: id.clone(),
@@ -830,6 +843,52 @@ mod tests {
         assert_eq!(after, [("U-1".to_string(), Some(UnitStatus::Running))]);
         core.append(unit_ev(2, "status", "U-1", Some("done"))?)?;
         assert_eq!(core.units()[0].status, Some(UnitStatus::Done));
+        Ok(())
+    }
+
+    fn units_from_scratch(core: &Core) -> Vec<(String, String)> {
+        let keys: BTreeSet<_> = core
+            .events
+            .iter()
+            .filter_map(|r| r.event().unit.clone().map(|u| (r.event().project.clone(), u)))
+            .collect();
+        keys.into_iter().collect()
+    }
+
+    fn unit_keys(core: &Core) -> Vec<(String, String)> {
+        core.units().into_iter().map(|u| (u.project, u.id)).collect()
+    }
+
+    #[test]
+    fn unit_list_drops_rolled_back_units_and_matches_a_rebuild() -> R {
+        let dir = tmp("keycache")?;
+        let mut core = Core::open_quiet(&dir.join("j.jsonl"))?;
+        let first = unit_ev(1, "status", "U-1", Some("running"))?;
+        let failed = core.batch(|c| -> Result<(), CoreError> {
+            c.append(first)?;
+            assert_eq!(unit_keys(c).len(), 1);
+            Err(CoreError::UnknownCommand)
+        });
+        assert!(failed.is_err());
+        let second = unit_ev(1, "status", "U-2", Some("running"))?;
+        core.batch(|c| c.append(second).map(|_| ()))?;
+        assert_eq!(unit_keys(&core), [("kapel".to_string(), "U-2".to_string())]);
+        for n in 3..8_u64 {
+            let ev = unit_ev(n, "status", &format!("U-{n}"), Some("running"))?;
+            let res = core.batch(|c| -> Result<(), CoreError> {
+                c.append(ev)?;
+                assert!(!unit_keys(c).is_empty());
+                if n % 2 == 0 {
+                    Err(CoreError::UnknownCommand)
+                } else {
+                    Ok(())
+                }
+            });
+            assert_eq!(res.is_ok(), n % 2 == 1);
+            if n % 2 == 1 {
+                assert_eq!(unit_keys(&core), units_from_scratch(&core));
+            }
+        }
         Ok(())
     }
 
