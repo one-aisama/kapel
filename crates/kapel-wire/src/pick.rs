@@ -3,7 +3,7 @@
 use crate::giveout::{GiveOutError, GiveOutInputs, give_out_next};
 use crate::outcomeview::held;
 use crate::refusals::record_refusal;
-use crate::ruleunit::{one_per_item, waits_for_product};
+use crate::ruleunit::{is_rule_unit, one_per_item};
 use crate::safetyheld::{SAFETY_NET_HELD, covered_spots};
 use crate::safetynet::{SAFETY_NET, spots_without_net};
 use crate::skeletongate::awaits_skeleton;
@@ -146,8 +146,8 @@ fn held_spots(core: &Core, project: &str) -> Vec<String> {
         .collect()
 }
 
-/// Gives out the first ready unit in plan order that is not refused, at most one per call;
-/// a usage threshold refusal ends the call. A new project before a ready skeleton and an archived project get none
+/// Gives out the first ready product unit in plan order that is not refused, at most one per call; when none is given out
+/// and no usage threshold refusal came, the same loop runs over the ready rule units (R-087). A usage threshold refusal ends the call. A new project before a ready skeleton and an archived project get none
 /// (R-091, R-039, R-110, R-134).
 pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading) -> Result<Picked, MoveRecordError> {
     enlist(core, ctx.project, ctx.plan)?;
@@ -163,42 +163,48 @@ pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading)
     }
     let current = statuses(core, ctx.project);
     let mut ready = ready_units(&open, &current);
-    let waiting = waits_for_product(&open, &ready);
     let one_at_a_time = one_per_item(&open, &ready, &current);
-    ready.retain(|id| !waiting.contains(id) && !one_at_a_time.contains(id));
+    ready.retain(|id| !one_at_a_time.contains(id));
     if !ready.is_empty() && awaits_skeleton(ctx.project, core.events_after(0)) {
         picked.awaiting_skeleton = true;
         return Ok(picked);
     }
     record_waiting(core, ctx)?;
-    for id in ready {
-        let result = give_out_next(
-            core,
-            ctx.project,
-            ctx.plan,
-            id,
-            ctx.inputs,
-            reading,
-            ctx.settings,
-            ctx.running_subcenters,
-        );
-        match result {
-            Ok(()) => {
-                record_system(core, ctx.project, id)?;
-                waitslot::sync(core, ctx.project, &open)?;
-                picked.unit = Some(id.to_string());
-                break;
-            }
-            Err(GiveOutError::Refused(refusals)) => {
-                record_refusal(core, ctx.project, id, &refusals)?;
-                let usage_stop = refusals.iter().any(|r| r.kind == RefusalKind::UsageThreshold);
-                picked.refused.push((id.to_string(), refusals));
-                if usage_stop {
+    let (rules, products): (Vec<&str>, Vec<&str>) = ready.into_iter().partition(|id| is_rule_unit(&open, id));
+    for group in [products, rules] {
+        let mut usage_stop = false;
+        for id in group {
+            let result = give_out_next(
+                core,
+                ctx.project,
+                ctx.plan,
+                id,
+                ctx.inputs,
+                reading,
+                ctx.settings,
+                ctx.running_subcenters,
+            );
+            match result {
+                Ok(()) => {
+                    record_system(core, ctx.project, id)?;
+                    waitslot::sync(core, ctx.project, &open)?;
+                    picked.unit = Some(id.to_string());
                     break;
                 }
+                Err(GiveOutError::Refused(refusals)) => {
+                    record_refusal(core, ctx.project, id, &refusals)?;
+                    usage_stop = refusals.iter().any(|r| r.kind == RefusalKind::UsageThreshold);
+                    picked.refused.push((id.to_string(), refusals));
+                    if usage_stop {
+                        break;
+                    }
+                }
+                Err(GiveOutError::Move(e)) => return Err(e),
+                Err(GiveOutError::Core(e)) => return Err(e.into()),
             }
-            Err(GiveOutError::Move(e)) => return Err(e),
-            Err(GiveOutError::Core(e)) => return Err(e.into()),
+        }
+        if picked.unit.is_some() || usage_stop {
+            break;
         }
     }
     Ok(picked)
@@ -440,6 +446,102 @@ mod tests {
         assert_eq!(journaled(&core), [expected]);
         assert_eq!(statuses(&core, "demo")["U-1"], UnitStatus::InList);
         assert_eq!(statuses(&core, "demo")["U-2"], UnitStatus::Running);
+    }
+
+    #[test]
+    fn a_refused_product_unit_does_not_hold_a_ready_rule_unit() {
+        let dir = TestDir::new("pick", "refused-rule").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let text = PLAN
+            .replace("deps = [\"U-1\"]", "")
+            .replacen("item = \"P-1\"", "item = \"P-2\"", 1)
+            .replace("item = \"P-1\"", "item = \"RULE-1\"")
+            .replace(
+                "wave = 1 }]",
+                "wave = 1 }, { id = \"P-2\", title = \"t\", parent = [\"R-2\"], wave = 1 }, \
+                 { id = \"RULE-1\", title = \"t\", parent = [\"R-1\"], wave = 1 }]",
+            );
+        let plan = parse_plan(&text).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+            now_ms: 0,
+        };
+        let picked = give_out_ready(&mut core, &ctx, UsageReading { percent: 10 }).unwrap();
+        assert_eq!(picked.unit.as_deref(), Some("U-2"));
+        let refused: Vec<_> = picked.refused.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(refused, ["U-1"]);
+    }
+
+    #[test]
+    fn a_product_unit_that_passes_leaves_the_rule_unit_in_the_list() {
+        let dir = TestDir::new("pick", "product-first").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let text = PLAN
+            .replace("deps = [\"U-1\"]", "")
+            .replacen("item = \"P-1\"", "item = \"RULE-1\"", 1)
+            .replace(
+                "wave = 1 }]",
+                "wave = 1 }, { id = \"RULE-1\", title = \"t\", parent = [\"R-1\"], wave = 1 }]",
+            );
+        let plan = parse_plan(&text).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+            now_ms: 0,
+        };
+        let picked = give_out_ready(&mut core, &ctx, UsageReading { percent: 10 }).unwrap();
+        assert_eq!(picked.unit.as_deref(), Some("U-2"));
+        assert!(picked.refused.is_empty());
+        assert_eq!(statuses(&core, "demo")["U-1"], UnitStatus::InList);
+    }
+
+    #[test]
+    fn a_usage_refusal_on_a_product_unit_does_not_try_the_rule_units() {
+        let dir = TestDir::new("pick", "usage-rule").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let text = PLAN
+            .replace("deps = [\"U-1\"]", "")
+            .replacen("item = \"P-1\"", "item = \"RULE-1\"", 1)
+            .replace(
+                "wave = 1 }]",
+                "wave = 1 }, { id = \"RULE-1\", title = \"t\", parent = [\"R-1\"], wave = 1 }]",
+            );
+        let plan = parse_plan(&text).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+            now_ms: 0,
+        };
+        let picked = give_out_ready(&mut core, &ctx, UsageReading { percent: 99 }).unwrap();
+        assert_eq!(picked.unit, None);
+        assert_eq!(picked.refused.len(), 1);
+        assert_eq!(picked.refused[0].0, "U-2");
+        assert_eq!(statuses(&core, "demo")["U-1"], UnitStatus::InList);
     }
 
     #[test]
