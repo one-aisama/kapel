@@ -41,28 +41,43 @@ pub struct Registry {
     worded: Option<String>,
 }
 
-/// The folded registry with the events it covers: their number and the first and last of them.
+/// The folded registry with the events it covers: their number and clones of sampled events of them.
 struct Cached {
     registry: Arc<Registry>,
     len: usize,
-    first: Recorded,
-    last: Recorded,
+    samples: Vec<(usize, Recorded)>,
+}
+
+/// Positions checked in a fold of `len` events: all up to 4096, else the first 64, the last 64
+/// and every 997th.
+fn sampled(events: &[Recorded]) -> Vec<(usize, Recorded)> {
+    let len = events.len();
+    let positions: Vec<usize> = if len <= 4096 {
+        (0..len).collect()
+    } else {
+        (0..64).chain(len - 64..len).chain((0..len).step_by(997)).collect()
+    };
+    positions.into_iter().map(|at| (at, events[at].clone())).collect()
+}
+
+fn same_prefix(cached: &Cached, events: &[Recorded]) -> bool {
+    cached.samples.iter().all(|(at, rec)| events.get(*at) == Some(rec))
 }
 
 static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
 
 impl Registry {
     /// Same as `from_events`, but the fold of the last call is kept process-wide: a slice that
-    /// goes on from the kept one (same first event, same event at the kept position) folds only
-    /// the new events; any other slice is folded whole and replaces the kept fold.
+    /// goes on from the kept one (every sampled event of the kept fold equals the event of the
+    /// slice at its position) folds only the new events; any other slice is folded whole and replaces the kept fold.
     pub fn shared(events: &[Recorded]) -> Arc<Registry> {
-        let (Some(first), Some(last)) = (events.first(), events.last()) else {
+        if events.is_empty() {
             return Arc::new(Self::default());
-        };
+        }
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         let registry = match cache.as_ref() {
-            Some(c) if c.len == events.len() && c.first == *first && c.last == *last => return c.registry.clone(),
-            Some(c) if c.len < events.len() && c.first == *first && c.last == events[c.len - 1] => {
+            Some(c) if c.len == events.len() && same_prefix(c, events) => return c.registry.clone(),
+            Some(c) if c.len < events.len() && same_prefix(c, events) => {
                 let mut registry = (*c.registry).clone();
                 for recorded in &events[c.len..] {
                     registry.apply(recorded);
@@ -74,8 +89,7 @@ impl Registry {
         *cache = Some(Cached {
             registry: registry.clone(),
             len: events.len(),
-            first: first.clone(),
-            last: last.clone(),
+            samples: sampled(events),
         });
         registry
     }
@@ -380,6 +394,37 @@ mod tests {
         check(&with_tail("shared-rolled", &["9", "11", "12"]));
         check(&with_tail("shared-rewritten", &["9", "13", "14", "15"]));
         check(&[]);
+    }
+
+    #[test]
+    fn shared_rejects_a_journal_with_a_different_middle() {
+        let made = |name: &str, numbers: &[&str]| {
+            let items = numbers
+                .iter()
+                .map(|n| created_event(&rec(n, "dev-a", Role::Executor, RoleVariant::Executor), "p"))
+                .collect();
+            journal_events(name, items)
+        };
+        let check = |events: &[Recorded]| {
+            assert_eq!(
+                format!("{:?}", Registry::shared(events)),
+                format!("{:?}", Registry::from_events(events))
+            );
+        };
+        let one = made("middle-one", &["1", "2", "3"]);
+        let with_middle = |name: &str, numbers: &[&str]| -> Vec<Recorded> {
+            let other = made(name, numbers);
+            let mut events = vec![one[0].clone(), other[1].clone()];
+            events.extend(one[2..].iter().cloned());
+            events
+        };
+        check(&one);
+        let two = with_middle("middle-two", &["1", "4", "3"]);
+        check(&two);
+        check(&one);
+        let mut longer = with_middle("middle-longer", &["1", "5", "3"]);
+        longer.extend(made("middle-tail", &["6"]));
+        check(&longer);
     }
 
     #[test]
