@@ -39925,3 +39925,55 @@ files = ["crates/kapel-sessions/src/codetools.rs"]
 size = 40
 check = "cargo test -p kapel-sessions codetools"
 what = """In codetools.rs is_source becomes: a file whose bytes are UTF-8 text up to MAX_BYTES, not 12 extensions, so package.json, yaml, sh, Makefile, requirements.txt, rb and cs files are found; dot folders stay skipped and a binary file is left out. Test, fails before: a folder with package.json, run.sh, Makefile: code_map lists them and code_search finds a word in run.sh; a binary file is not listed."""
+
+# ---------- units added by a sub-center for item P-057: SC-210 pass 25 points (2) and (5): a stuck unit gets one fresh run on a newer program build; idle sub-centers end instead of keep-alive turns
+
+[[unit]]
+id = "U-3613"
+item = "P-057"
+title = "The core start event records the program build"
+deps = []
+files = ["crates/kapel-core/src/failures.rs", "crates/kapel-core/src/core.rs"]
+size = 60
+check = "cargo test -p kapel-core core_started"
+what = """Serves the center decision of planning pass 25 (2). The core_started event (kapel-core failures.rs, core_started_after, used by Core::open) gets a key build in its data: a string that changes with every new build of the program, the modification time in seconds of the running executable (std::env::current_exe metadata), or an empty string when it cannot be read. Put the reading in one small function that takes the path so a test can use a temp file. Tests first: the event carries build; the same file gives the same string and a rewritten file gives a larger one; an unreadable path gives an empty string. Existing core_started tests keep passing."""
+
+[[unit]]
+id = "U-3614"
+item = "P-057"
+title = "A newer program build gives a unit stopped by a program refusal one fresh run"
+deps = ["U-3613"]
+files = ["crates/kapel-wire/src/freshrun.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire freshrun"
+what = """Serves the center decision of planning pass 25 (2) and D-3 of the planning report. New pure module in kapel-wire (add it to lib.rs): `fresh_run_units(events: &[Recorded], project: &str) -> Vec<String>` returns each unit of the project that is Stuck (latest status event) and whose last stop was a session_start_rejected event (the unit in its data, as centercase.rs reads it), when the latest core_started event has a build that is non-empty and different from the build of the last core_started before that stop, and no unit_fresh_run event of the unit names this latest build. Add `fresh_run_event(project, unit, build)` building the program event unit_fresh_run {build}. Tests first with hand-made events: stopped before a rebuild gives the unit; the same build gives none; a stop that was not a start refusal gives none; a unit already given the run for this build gives none; a second refusal after the fresh run on the same build gives none until the next build."""
+
+[[unit]]
+id = "U-3615"
+item = "P-057"
+title = "The fresh run is applied and the center ask raised from the stop is withdrawn"
+deps = ["U-3614"]
+files = ["crates/kapel-wire/src/freshrun.rs"]
+size = 80
+check = "cargo test -p kapel-wire freshrun"
+what = """Serves the center decision of planning pass 25 (2). New function `apply_fresh_runs(core, project) -> Result<Vec<String>, CoreError>` in freshrun.rs, not yet hooked in: for each unit of fresh_run_units: in one core.batch record unit_fresh_run, move the unit from Stuck back to the list status with the existing move helper, and withdraw the open center ask of that unit (the inbox item raised by a center_decision ask of the unit, waits_unit) with inbox::record_withdrawal and the reason "the program changed; the unit was tried again". If the same refusal comes back on the same build, the existing path raises it again and fresh_run_units gives none. Tests first: a journal with a stuck unit, its start refusal, an open center ask and a later core_started with a new build: after one pass the unit is back in the list, the item is withdrawn with the reason, unit_fresh_run is recorded; a second pass changes nothing; an ask of the owner for another unit stays open."""
+
+[[unit]]
+id = "U-3616"
+item = "P-057"
+title = "The driver applies fresh runs of stuck units"
+deps = ["U-3615"]
+files = ["crates/kapel/src/drive.rs"]
+size = 40
+check = "cargo test -p kapel drive"
+what = """Serves the center decision of planning pass 25 (2). In drive.rs, in the turn where the driver already withdraws notices whose cause is gone (next to the record_withdrawal calls), call kapel_wire::freshrun::apply_fresh_runs for the project and print one line per unit given a fresh run to stderr in the style of the neighbouring messages. Test first: a driver over a journal with a stuck unit stopped by a start refusal, an open center ask, and a core_started with a newer build: after one turn the unit is in the list again and the ask is withdrawn."""
+
+[[unit]]
+id = "U-3617"
+item = "P-057"
+title = "A sub-center with no movable unit ends with its report and starts again when a unit of its scope moves"
+deps = []
+files = ["crates/kapel/src/subwake.rs", "crates/kapel/src/subdesk.rs"]
+size = 90
+check = "cargo test -p kapel subwake"
+what = """Serves the center decision of planning pass 25 (5). In subwake.rs sweep, before the keep-alive wake: when no unit of the sub-center's scope (its items from the subcenter_scope event) is movable, meaning every unit of those items is Done, Dropped, Stuck or waiting for an answer, the sub-center is ended with its report as for a fresh start (the same report path) with reason idle instead of being sent the keep-alive. The existing restart (next_start/next_scope, which gives a scope again when a unit of it can move) starts it again; check that cached_in/next_start treat the reason idle like cache for closing the session, and name it as a constant next to CACHE. Tests first: a waiting sub-center whose only unit is Stuck gets the report with reason idle at the wake time and no keep-alive; one with a running or listed unit still gets the keep-alive; after the unit moves to the list a start is offered for its scope."""
