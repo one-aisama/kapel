@@ -968,9 +968,12 @@ mod tests {
         assert!(tripped(core.events_after(0), "demo", real).is_some());
         assert!(tripped(core.events_after(0), "other", real).is_none());
         desk.clock = Some(real + 10 * 60_000);
+        let passes = desk.passes;
         for _ in 0..3 {
+            desk.quiet.reset();
             desk.advance(&mut core, UsageReading { percent: 10 });
         }
+        assert_eq!(desk.passes, passes + 3);
         assert_eq!((called(&core, "center_paused"), called(&core, "center_called")), (1, 4));
         assert_eq!(
             (waiting_from_events(core.events_after(0)).len(), desk.open.is_none()),
