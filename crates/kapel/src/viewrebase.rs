@@ -242,7 +242,7 @@ fn refused_since_baseline(events: &[kapel_journal::Recorded], project: &str, sha
         event.kind == "baseline_made" || event.data.as_ref().is_some_and(|data| data.get("baseline").is_some())
     };
     let mine: Vec<_> = events.iter().filter(of_project).collect();
-    let after = mine.iter().rposition(|r| based(r)).map_or(0, |at| at + 1);
+    let after = mine.iter().rposition(based).map_or(0, |at| at + 1);
     mine.iter().skip(after).any(|r| {
         let data = r.event().data.as_ref();
         r.event().kind == "rebaseline_refused"
