@@ -36,6 +36,7 @@ use crate::localos::local_os;
 use crate::mergejob::{Checked, MergeAsk, Ran, Settled, merge_sandbox};
 use crate::mergestack::{tell, withdraw_notice};
 use crate::placer::Placer;
+use crate::quiet::Quiet;
 use crate::redbisect::spawn_bisect;
 use crate::remoteclone::RemoteRepo;
 use crate::retryfit::place_fit;
@@ -99,7 +100,15 @@ pub struct FullRunner {
     pub(crate) fleet: BTreeMap<String, Arc<RemoteRepo>>,
     /// The device pool capacity a further try is placed by (R-067).
     pub(crate) capacity: Option<Placer>,
+    /// Whether the last fold pass found nothing to do: it is not repeated until the journal moves (R-010).
+    quiet: Quiet,
+    /// How many times the fold ran.
+    #[cfg(test)]
+    folds: usize,
 }
+
+/// The longest a quiet runner goes without folding.
+const FOLD_CAP: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl FullRunner {
     /// Ends a finished full run, or else takes a snapshot and starts its run; the signals come only
@@ -149,19 +158,31 @@ impl FullRunner {
             }
             return self.finish(core, parts, going);
         }
+        // The pass below reads the journal, the plan and `no_result` (changed only here): nothing else needs a key.
+        if !self.quiet.due(core, 0, FOLD_CAP) {
+            return Vec::new();
+        }
         part.next("full fold");
+        #[cfg(test)]
+        {
+            self.folds += 1;
+        }
         let runs = fold(core, &parts.project.name);
         if runs.open_red.is_some() {
+            self.quiet.reset();
             self.red(core, parts, &runs);
             return Vec::new();
         }
         // The head is the newest main move: after a rollback an older merge commit still holds the guilty change.
         let Some(head) = runs.newest_move.filter(|_| !runs.awaiting.is_empty()) else {
+            self.quiet.done(core, 0);
             return Vec::new();
         };
         if self.no_result.as_ref() == Some(&head) {
+            self.quiet.done(core, 0);
             return Vec::new();
         }
+        self.quiet.reset();
         let units: Vec<String> = runs.awaiting.into_iter().map(|merge| merge.0).collect();
         part.next("full steps");
         let steps = full_steps(&parts.project, &parts.plan, &units, core.events_after(0));
@@ -828,6 +849,22 @@ mod tests {
             .filter(|e| e.kind == kind)
             .filter_map(|e| e.data.clone())
             .collect()
+    }
+
+    #[test]
+    fn a_second_advance_on_an_unchanged_journal_does_not_fold_again() -> Outcome {
+        let (temp, parts, _merged) = merged("fullrun-quiet", PROJECT, "exit 1")?;
+        let mut core = Core::open(&temp.0.join("empty.jsonl"))?;
+        let mut runner = FullRunner::default();
+        runner.advance(&mut core, &parts);
+        let first = runner.folds;
+        assert_eq!(first, 1);
+        runner.advance(&mut core, &parts);
+        assert_eq!(runner.folds, first);
+        core.record_owner_command("go", &json!({}))?;
+        runner.advance(&mut core, &parts);
+        assert_eq!(runner.folds, first + 1);
+        Ok(())
     }
 
     #[test]
