@@ -31,11 +31,17 @@ pub(crate) fn unread_history(id: &str, kind: &str) -> bool {
     id.starts_with("hot-spots-") && kind == "center_question"
 }
 
-/// The open inbox items first, then one item for every session that needs the owner. An item for a held request of
+/// The open inbox items first (the ones that block work above the others, each group newest first), then one item for every session that needs the owner. An item for a held request of
 /// such a session is not listed apart: the oldest of them gives the session's row its title. The items of an archived
 /// project are not listed until it is returned (R-134).
 pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
-    let mut items: Vec<Notification> = waiting_from_events(events)
+    let waiting = waiting_from_events(events);
+    let blocking: BTreeSet<String> = waiting
+        .iter()
+        .filter(|item| item.waits_unit.is_some() || item.id.starts_with("dirty-main-"))
+        .map(|item| format!("inbox/{}", item.id))
+        .collect();
+    let mut items: Vec<Notification> = waiting
         .into_iter()
         .map(|item| {
             let added = events.iter().map(Recorded::event).find(|e| {
@@ -136,7 +142,10 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
     let projects: BTreeSet<String> = items.iter().map(|item| item.project.clone()).collect();
     let gone: BTreeSet<String> = projects.into_iter().filter(|p| archived(p, events)).collect();
     items.retain(|item| !gone.contains(&item.project));
-    items
+    let (mut inbox, rest): (Vec<_>, Vec<_>) = items.into_iter().partition(|item| item.id.starts_with("inbox/"));
+    inbox.reverse();
+    inbox.sort_by_key(|item| !blocking.contains(&item.id));
+    inbox.into_iter().chain(rest).collect()
 }
 
 /// The number of the session that asked, for an inbox item of a project question held for it (R-125).
@@ -254,6 +263,28 @@ mod tests {
     }
 
     #[test]
+    fn blocking_items_come_first_and_each_group_lists_the_newest_first_with_nothing_cut() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-notices-order-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        for n in 0..50 {
+            let id = if n == 3 {
+                "dirty-main-early".to_owned()
+            } else {
+                format!("i{n}")
+            };
+            let item = json!({"id": id, "project": "p", "kind": "center_question", "title": "t"});
+            put(&mut core, "p", None, "inbox_item_added", item)?;
+        }
+        let items = notifications(core.events_after(0), 0);
+        let ids: Vec<_> = items.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(items.len(), 50);
+        assert_eq!(ids[..3], ["inbox/dirty-main-early", "inbox/i49", "inbox/i48"]);
+        assert_eq!(ids[49], "inbox/i0");
+        Ok(())
+    }
+
+    #[test]
     fn an_item_of_a_held_request_and_its_session_are_one_row() -> R {
         let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-notices-held-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
@@ -345,7 +376,7 @@ mod tests {
             let items = notifications(core.events_after(0), 0);
             items.into_iter().map(|n| n.id).collect()
         };
-        let all = ["inbox/p", "inbox/q", "session/1"];
+        let all = ["inbox/q", "inbox/p", "session/1"];
         assert_eq!(listed(&core), all);
         let archive = archive_project("p", core.events_after(0), owner.clone()).map_err(|e| format!("{e:?}"))?;
         core.record(archive)?;

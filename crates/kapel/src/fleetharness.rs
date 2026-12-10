@@ -117,6 +117,10 @@ impl Harness for FleetHarness {
         self.local.replan(plan);
     }
 
+    fn reparent(&mut self, pairs: &[(String, String)]) {
+        self.local.reparent(pairs);
+    }
+
     fn must_wait(&mut self, unit: &str, needs: &Requirements) -> bool {
         let project = &self.local.parts().project.name;
         let lacking = *needs != Requirements::default() && !self.placer.can_take(project, needs);

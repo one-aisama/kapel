@@ -123,6 +123,7 @@ impl CenterDesk {
             &parts.plan,
             &parts.requirements,
             &crate::unitdirs::rule_texts(&parts.repo, &parts.project),
+            &kapel_wire::viewchange::journal_parents(events, &parts.project.name),
             &case.unit,
         );
         let folder = folder.to_string_lossy();

@@ -54,6 +54,10 @@ impl Harness for RemoteHarness {
         self.local.replan(plan);
     }
 
+    fn reparent(&mut self, pairs: &[(String, String)]) {
+        self.local.reparent(pairs);
+    }
+
     fn must_wait(&mut self, _unit: &str, needs: &Requirements) -> bool {
         // The handle knows the system only: the programs and the memory of the device are unknown.
         let programs = needs.programs.iter().cloned().collect();

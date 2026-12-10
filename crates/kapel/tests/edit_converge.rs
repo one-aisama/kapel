@@ -154,7 +154,7 @@ fn findings_of_edit_units_and_of_parts_of_a_cut_one_end_in_the_notes() -> Result
     }
     let notices = events.iter().filter(|e| {
         let id = e.data.as_ref().and_then(|d| d["id"].as_str());
-        e.kind == "inbox_item_added" && id.is_some_and(|id| id.starts_with("edit-notes-"))
+        e.kind == "findings_noted" && id.is_some_and(|id| id.starts_with("edit-notes-"))
     });
     assert_eq!(notices.count(), 1, "{events:#?}");
     Ok(())

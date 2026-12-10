@@ -17,6 +17,7 @@ pub mod page;
 pub mod projects;
 pub mod query;
 pub mod sections;
+pub mod stall;
 pub mod system;
 pub mod versions;
 pub mod work;
@@ -45,6 +46,7 @@ pub use projects::{
 };
 pub use query::Query;
 pub use sections::{Document, EnvironmentSection, FullRunState, MergeSection, MergedUnit, QueuedUnit, TakenBy};
+pub use stall::{HeldMerges, Stall};
 pub use system::{SystemItem, SystemPage, SystemRecord, SystemSection, SystemVersion};
 pub use versions::{KeptFile, KeptRow, VersionRow, VersionsPage};
 pub use work::{

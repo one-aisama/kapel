@@ -39414,3 +39414,322 @@ files = ["crates/kapel/src/main.rs", "crates/kapel/tests/core_log_start.rs"]
 size = 60
 check = "cargo test -p kapel --test core_log_start"
 what = """At the start of the serve command (after logstamp is installed, crates/kapel/src/main.rs) write one line 'kapel core <CARGO_PKG_VERSION> started, pid <pid>' to stderr, so each run begins its log part with a stamped start line. Add a build id if the repository already has a build.rs or env for it; otherwise the package version only. Test: a serve run on a temp journal (follow tests that start serve, e.g. crates/kapel/tests/owner_withdraw.rs) leaves a core.log whose first line starts with a time and holds 'started' and the version; a second run appends another start line."""
+
+# ---------- units added by a sub-center for item P-114: SC-202: a quiet serve tick costs 2 s on a 77k-event journal (about 40 whole-journal passes per project); quiet parts skip their passes (center request, SC-L7)
+
+[[unit]]
+id = "U-3566"
+item = "P-114"
+title = "Quiet: a part skips its folds while the journal has not moved since it last finished (R-010)"
+deps = []
+files = ["crates/kapel/src/quiet.rs", "crates/kapel/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel --lib quiet"
+what = """New module crates/kapel/src/quiet.rs (add it to lib.rs): `Quiet` keeps `Option<(u64 key, Instant)>`. `Quiet::due(&self, core: &Core, extra: u64, cap: Duration) -> bool` is true when the part never finished, or the journal's last seq or `extra` differs from the values stored by `done`, or `cap` has passed since `done`. `Quiet::done(&mut self, core: &Core, extra: u64)` stores the journal's last seq (read after the part ran, so the part's own writes count as seen) and the time. `Quiet::reset(&mut self)` makes it due. The last seq is `core.events_after(0).last()` event seq, 0 for an empty journal; read it without a pass over the journal if Core offers a cheaper accessor, else add none. Tests: due at first; not due after done while nothing is recorded; due after a record; due after the cap (use a tiny cap); due when `extra` differs; reset."""
+
+[[unit]]
+id = "U-3567"
+item = "P-114"
+title = "refresh_plan keeps its view while the journal and its inputs are unchanged (R-010)"
+deps = ["U-3566"]
+files = ["crates/kapel/src/drive.rs"]
+size = 70
+check = "cargo test -p kapel --lib drive"
+what = """In crates/kapel/src/drive.rs: Driver::refresh_plan folds the whole journal twice per call (planview::view and the with_fixes loop) and runs twice per turn. Keep the last PlanView in the driver together with a Quiet (crate::quiet) and a generation counter that is bumped wherever `self.base` or `self.requirements` is assigned; when `Quiet::due(core, generation, cap 10 s)` is false return a clone of the kept view without folding or recording; otherwise do what it does now and call `done` after it. A plan intake or fix write inside the call moves the journal, so the next call folds again once. Tests: two calls on an unchanged journal fold once (count folds in a test-only counter as centerdesk does) and give equal views; a recorded event or a changed base makes the next call fold; behaviour of the existing drive tests stays."""
+
+[[unit]]
+id = "U-3568"
+item = "P-114"
+title = "The pure record passes of a driver turn skip while the journal is quiet (R-010)"
+deps = ["U-3567"]
+files = ["crates/kapel/src/drive.rs"]
+size = 80
+check = "cargo test -p kapel --lib drive"
+what = """In crates/kapel/src/drive.rs Driver::turn: outlinecheck::record, fixplan::record_fixes, wavekeeper::keep, itemstatus::record and deadruns::close each read the journal and the plan and record only what is missing. Give each its own Quiet (crate::quiet) with extra = the plan's unit count and a cap of 10 s; run the pass only when due, call `done` after it. Before changing a pass, read it and confirm it depends only on the journal, the plan and the project name (not on the clock or the host); a pass that reads the clock or a session keeps running every turn, and the unit's text in the code comment names it. Tests: on an unchanged journal a second turn runs none of the passes that are guarded (count with a test-only counter); a recorded event or a changed plan length makes them run; existing drive tests stay green."""
+
+[[unit]]
+id = "U-3569"
+item = "P-114"
+title = "The center desk advance skips its whole-journal looks while the journal is quiet (R-010)"
+deps = ["U-3566"]
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 70
+check = "cargo test -p kapel --lib centerdesk"
+what = """In crates/kapel/src/centerdesk.rs CenterDesk::advance: count_system_counters, center_turn, limited_session, overdue_view and the cases fold each walk the journal on every call (about 0.25 s per project on a 77k-event journal). Add a Quiet (crate::quiet) field: when it is not due (extra = plan unit count, cap 5 s because center_turn and the limits read the clock) and no session of this desk is open or being started, return at once; call `done` when the call ends in a return that started or closed nothing. A session start, close, view call or any journal write makes the next call run in full. Read the function first and keep every early return that changes state as it is. Tests: a second advance on an unchanged journal does not fold again (use the existing `folds` counter plus a counter for the first passes); after a recorded event it does."""
+
+[[unit]]
+id = "U-3570"
+item = "P-114"
+title = "The merge stack's fill skips its journal passes while nothing it reads has moved (R-010)"
+deps = ["U-3566"]
+files = ["crates/kapel/src/mergestack.rs"]
+size = 70
+check = "cargo test -p kapel --lib mergestack"
+what = """In crates/kapel/src/mergestack.rs MergeStack::step: when no merge thread is running and nothing is released, `fill` folds the journal to pick the next merge (about 0.13 s per project on a 77k-event journal). Add a Quiet (crate::quiet): skip `fill` when it is not due, with extra = a hash of the base tip and the held set (read what fill reads from the git side and from `held`; if the picked merge depends on anything else outside the journal, include it) and a cap of 10 s; call `done` after a fill that started no merge. A fill that started a merge resets it. Tests: a second step on an unchanged journal, base tip and held set does not run fill's pick again (count); a recorded event, a moved tip or a changed held set does."""
+
+[[unit]]
+id = "U-3571"
+item = "P-114"
+title = "The sub-center stop pass skips while the journal is quiet (R-010)"
+deps = ["U-3566"]
+files = ["crates/kapel/src/subdesk.rs"]
+size = 60
+check = "cargo test -p kapel --lib subdesk"
+what = """In crates/kapel/src/subdesk.rs `stop_ended` (it calls subcenterreport::ended, settings_from_events and active_now, a few whole-journal passes per project per turn): add a Quiet (crate::quiet) to the desk and skip the pass when it is not due (extra = 0, cap 10 s); call `done` after a pass that stopped nothing; a stop resets it. Read the function first; if it reads the clock or a session beyond the journal in a way a quiet journal can change, keep that part running every turn. Tests: a second call on an unchanged journal does not run the passes (count); a recorded event does."""
+
+# ---------- units added by a sub-center for item P-114: SC-202: the whole-journal passes of a project compare every event's project name; the core keeps an index per project and per project and kind (center request, SC-L7)
+
+[[unit]]
+id = "U-3572"
+item = "P-114"
+title = "Core::events_of(project) and events_of_kind(project, kind) read an index kept by the core (R-010)"
+deps = []
+files = ["crates/kapel-core/src/core.rs"]
+size = 100
+check = "cargo test -p kapel-core core::"
+what = """In crates/kapel-core/src/core.rs: next to `unit_keys` keep a lazily extended index in a RefCell, built exactly like unit_keys: the number of events covered, a map project -> Vec<u32> of positions in `events`, and a map (project, kind) -> Vec<u32>. `Core::events_of(&self, project: &str) -> Vec<&Recorded>` and `Core::events_of_kind(&self, project: &str, kind: &str) -> Vec<&Recorded>` extend the index over the events not yet covered (the pass is paid once per new event) and return the events in journal order; an unknown project or kind gives an empty vec. The index is dropped (take) at every place that truncates or replaces `events` (the batch rollback sets unit_keys.take(); do the same, and check every other place that changes `events` other than push). Tests: events of two projects are split right; kind index gives only that kind; an event appended after a call shows in the next call; after a rolled-back batch the index holds no event of the batch and later appends are indexed right; a reopened core indexes the file."""
+
+[[unit]]
+id = "U-3573"
+item = "P-114"
+title = "Item status recording reads the item_status events of the project from the index (R-010)"
+deps = ["U-3572"]
+files = ["crates/kapel-wire/src/itemstatus.rs"]
+size = 70
+check = "cargo test -p kapel-wire itemstatus"
+what = """In crates/kapel-wire/src/itemstatus.rs: `record` runs `of` and, per item, `last` over the whole journal (about 0.1 s per project per turn on a 77k-event journal). Make `last` and `of` work on `impl IntoIterator<Item = &Recorded>` (keeping a `&[Recorded]` entry for callers elsewhere, found with grep over the crates) and let `record` pass `core.events_of_kind(project, STATUS_KIND)` to `last` and `core.events_of(project)` to `of` (read `of` first: it must still see every event it uses; if it needs other kinds, pass the project events). No change of results. Tests: the existing ones stay; one that `record` on a journal with events of another project and other kinds gives the same statuses as before."""
+
+[[unit]]
+id = "U-3574"
+item = "P-114"
+title = "The plan view and the cut and fix folds read the project's events from the index (R-010)"
+deps = ["U-3572"]
+files = ["crates/kapel-wire/src/planview.rs", "crates/kapel-wire/src/centerplan.rs", "crates/kapel-wire/src/fixplan.rs", "crates/kapel/src/drive.rs"]
+size = 100
+check = "cargo test -p kapel-wire planview"
+what = """In crates/kapel-wire/src/planview.rs (view), centerplan.rs (with_cuts) and fixplan.rs (with_fixes): each takes `events: &[Recorded]` and filters by project. Add a variant of each taking `&[&Recorded]` (the project's events from Core::events_of) or make the body generic over `impl IntoIterator<Item = &Recorded> + Clone`, whichever leaves less duplicated code; keep the old signatures for the other callers (grep over the crates). Then in crates/kapel/src/drive.rs Driver::refresh_plan pass `core.events_of(project)` once per call to all three instead of `core.events_after(0)` three times. No change of results. Tests: view, with_cuts and with_fixes give equal results through the old and the new entry on a journal with events of two projects."""
+
+[[unit]]
+id = "U-3575"
+item = "P-114"
+title = "The full run fold and the sub-center report read the project's events from the index (R-010)"
+deps = ["U-3572"]
+files = ["crates/kapel-wire/src/fullrun.rs", "crates/kapel-wire/src/subcenterreport.rs", "crates/kapel-wire/src/active.rs"]
+size = 80
+check = "cargo test -p kapel-wire fullrun"
+what = """In crates/kapel-wire/src/fullrun.rs `fold(core, project)` and crates/kapel-wire/src/subcenterreport.rs `ended(core, project, plan)` (with active::active_now it calls): walk the whole journal and compare the project of each event. Make their loops read `core.events_of(project)` (fold: mind that it may need events of other kinds or without project: read the function first and use events_of only where every event it uses has the project). Give active_now an entry that takes the project's events if it needs one. No change of results. Tests: equal results on a journal with events of two projects."""
+
+# ---------- units added by a sub-center for item P-114: SC-202: live parts show resume signals, center advance and the sub-center stop pass at 0.5-1.6 s each per project (center request, SC-L7)
+
+[[unit]]
+id = "U-3576"
+item = "P-114"
+title = "Resume signals read the project's events from the index and skip while the journal is quiet (R-010)"
+deps = ["U-3566", "U-3572"]
+files = ["crates/kapel/src/resume.rs", "crates/kapel/src/recover.rs"]
+size = 100
+check = "cargo test -p kapel --lib resume"
+what = """In crates/kapel/src/resume.rs `Resume::signals` (called in feed.rs as `resume signals`, 0.7-1.0 s live) and `recover::to_give_out`: they walk the whole journal several times (core.events_after(0) in resume.rs lines about 58, 70, 71, 121 and recover.rs to_give_out, the reverse orphan search per unit). Make to_give_out take the project's events (`core.events_of(project)` as a Vec of references: give it a body generic over `impl IntoIterator<Item = &Recorded> + Clone`, keep the old signature for other callers found with grep) and read the project's events once per call in `signals`; the per-unit reverse search must not walk the whole journal once per unit (build one map from unit to its last relevant event in the single pass). Add a crate::quiet::Quiet (cap 10 s, extra = plan unit count) so a call on an unchanged journal returns no signals without a pass, only when the existing code shows that a quiet journal cannot make `signals` return something (read it; keep clock- or host-driven parts running). No change of results. Tests: equal signals on a journal of two projects; the second call on an unchanged journal makes no pass (counter) and gives what the first one left open."""
+
+[[unit]]
+id = "U-3577"
+item = "P-114"
+title = "The center desk's folds read the project's events from the index (R-010)"
+deps = ["U-3572"]
+files = ["crates/kapel/src/centerdesk.rs", "crates/kapel-wire/src/centerturn.rs", "crates/kapel-wire/src/centercase.rs"]
+size = 100
+check = "cargo test -p kapel --lib centerdesk"
+what = """In crates/kapel/src/centerdesk.rs `advance` (0.9-1.6 s per project live) and the functions it calls over `core.events_after(0)`: center_turn, limited_session, overdue_view, open_cases, wavereview::pending, reportcase::pending, count_system_counters, record_exhausted_items (find each with grep; files in crates/kapel-wire and crates/kapel). Read the project's events once per call with `core.events_of(project)` and pass that to the folds; give each fold a body generic over `impl IntoIterator<Item = &Recorded> + Clone` and keep the old signatures for other callers. Do the folds with the largest cost first if the size does not fit: first center_turn, open_cases, limited_session and overdue_view. No change of results. Tests: equal results of the old and the new entry of each converted fold on a journal of two projects."""
+
+[[unit]]
+id = "U-3578"
+item = "P-114"
+title = "The sub-center stop pass reads the project's events from the index (R-010)"
+deps = ["U-3572", "U-3575"]
+files = ["crates/kapel/src/subdesk.rs", "crates/kapel-wire/src/settingslog.rs"]
+size = 90
+check = "cargo test -p kapel --lib subdesk"
+what = """In crates/kapel/src/subdesk.rs `stop_ended`: settings_from_events, live_subcenters, subcenterreport::ended and active_now, record_reports and subwake::cached each walk the whole journal (0.5-1.6 s per project live). Pass them `core.events_of(project)` where they filter by project (bodies generic over `impl IntoIterator<Item = &Recorded> + Clone`, old signatures kept for other callers) and read the project's events once per call. No change of results. Tests: equal results on a journal of two projects."""
+
+# ---------- units added by a sub-center for item P-015: Windows check of main is red on two tests with no cause in the failure text; make the next red name its cause
+
+[[unit]]
+id = "U-3579"
+item = "P-015"
+title = "Windows: the parent-of-the-test-process check names the chain it walked"
+deps = []
+files = ["crates/kapel-core/src/peer.rs"]
+size = 30
+check = "cargo test -p kapel-core"
+what = """The test the_parent_of_the_test_process_is_not_an_agent_of_it in crates/kapel-core/src/peer.rs failed on the Windows check of main with no message, so the cause is unknown. Keep the assertion, but make a failure readable: walk the ancestors of the test process with the same parent function (stop at 0, at None, or after 64 steps) and put the list of process ids and the result of is_agent in the assertion message. Do not change is_agent or any non-test code."""
+
+[[unit]]
+id = "U-3580"
+item = "P-015"
+title = "The detach tests show the core log when the core does not answer"
+deps = []
+files = ["crates/kapel/tests/detach.rs"]
+size = 40
+check = "cargo test -p kapel --test detach"
+what = """In crates/kapel/tests/detach.rs the tests start_leaves_a_core_of_its_own and start_through_pipes_returns_while_the_core_runs failed on the Windows check of main with the core answering 'busy' (no answer within 30 s), and the failure text did not hold the core's own log. Add to Guard a method that finds every file named core.log under its folder and returns the last 40 lines of each, and put its result into the message of the failing asserts (the status loop and the stop result) so a red names what the core was doing. Do not change timings or product code."""
+
+# ---------- cut of U-3544 by the center: needs a trait hook in kapel-wire: the harness gets no journal events, only the plan. U-3544 dropped; its draft is on unit/U-3544.
+
+[[unit]]
+id = "U-3581"
+item = "P-026"
+title = "The executor and harness traits carry the journal parents"
+deps = ["U-3543"]
+files = ["crates/kapel-wire/src/sessionexec.rs", "crates/kapel-wire/src/drive.rs"]
+size = 50
+check = "cargo test -p kapel-wire sessionexec"
+what = """In sessionexec.rs add a default method reparent(&mut self, pairs: &[(String, String)]) with an empty body to the Executor trait and to the harness trait, and make SessionExecutor::reparent delegate to the harness. In drive.rs, where Driver::refresh_plan refreshes the plan, also call reparent with journal_parents(core.events_after(0), project). Test: a test harness records the pairs it receives after a refresh, with a view_recorded event in the journal."""
+
+[[unit]]
+id = "U-3582"
+item = "P-026"
+title = "Reviewer starts and center cases resolve view and version parents"
+deps = ["U-3581"]
+files = ["crates/kapel/src/unitdirs.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/fleetharness.rs", "crates/kapel/src/remoteharness.rs", "crates/kapel/src/centerdesk.rs", "crates/kapel/src/centerlaunch.rs"]
+size = 70
+check = "cargo test -p kapel unitdirs"
+what = """parent_text and parent_texts in unitdirs.rs take the journal pairs after items and rules. HarnessParts keeps the pairs; harness.rs, fleetharness.rs and remoteharness.rs implement reparent (the fleet and remote harnesses delegate to the local one) and pass the pairs to parent_texts; centerdesk.rs and centerlaunch.rs pass the pairs where they resolve parents (refresh them where parts.plan is refreshed). Test, fails before: item with parent view:view-1 and a view_recorded event: parent_texts gives one text holding the owner's words, and the reviewer start builds its task."""
+
+# ---------- units added by a sub-center for item P-051: SC-204: gaps found by the planner in planning pass 24 points 4 and 5
+
+[[unit]]
+id = "U-3583"
+item = "P-051"
+title = "A rolled-back unit does not hold the other units of its rule item"
+deps = ["U-3546"]
+files = ["crates/kapel-wire/src/ruleunit.rs"]
+size = 40
+check = "cargo test -p kapel-wire -- ruleunit"
+what = """Serves R-087 and R-049 (a rolled-back unit counts as final for a wave). In crates/kapel-wire/src/ruleunit.rs one_per_item counts RolledBack as an active unit of the item, so the fix of a rolled-back rule unit (it inherits the item) is never given out. Add RolledBack to the statuses past_list does not count (with InList, WaitsSlot, Done, Dropped). Stuck and WaitsAnswer stay active. Test first, red before the change: rule item RULE-1 with unit A rolled back and its fix unit A-fix of the same item ready: one_per_item returns nothing and give_out_ready gives out A-fix; a unit of the item that is Stuck still holds the others."""
+
+[[unit]]
+id = "U-3584"
+item = "P-051"
+title = "Open findings-to-notes owner items are withdrawn"
+deps = ["U-3548"]
+files = ["crates/kapel-wire/src/findings.rs"]
+size = 60
+check = "cargo test -p kapel-wire -- findings"
+what = """Serves R-018 and the center decision of planning pass 24 (5). In crates/kapel-wire/src/findings.rs add `withdraw_notes_items(core, project)`: each open inbox item of the project whose id has the form edit-notes-<project>-<root> (added by inbox_item_added, not answered or withdrawn) is withdrawn once with inbox::record_withdrawal (reason: findings are project notes now), and a findings_noted event is recorded for its root unit when none with that id exists. Call it at the start of record_findings_for, so the pass runs with the next findings of the project. Test first, red before the change: a journal with one open edit-notes item: after the pass it is withdrawn and one findings_noted exists; a second pass records nothing; an item of another project or another id form is untouched."""
+
+# ---------- units added by a sub-center for item P-114: SC-202: live parts 'host events' (1-5 s) and 'full advance' (once 13.6 s) are not folds that the index reaches; mark their inner steps so the live line names the step (center request, SC-L7)
+
+[[unit]]
+id = "U-3585"
+item = "P-114"
+title = "The full run advance marks its inner steps (R-010)"
+deps = []
+files = ["crates/kapel/src/fullrunner.rs"]
+size = 60
+check = "cargo test -p kapel --lib fullrunner"
+what = """In crates/kapel/src/fullrunner.rs FullRunner::advance (and what it calls directly: the sweep of left reverts and bisects, deferred/keep_fast, unversioned_green and publish, the going-run check, fold, full_steps, reused, snapshot_taken, green, red, finish): mark each of them with `let mut part = crate::turnmark::part(...)` / `part.next(...)` (the module is kapel_core::turnmark; use the import the other marked files use) named after the step, so that the five-largest-parts line of a slow tick names them. A step that runs git or waits for the limiter gets its own part. No behaviour change. A test that runs advance once on an idle runner and checks `Marker::global().stand()` is empty afterwards."""
+
+[[unit]]
+id = "U-3586"
+item = "P-114"
+title = "The feed's host events pass marks its inner steps (R-010)"
+deps = []
+files = ["crates/kapel/src/feed.rs"]
+size = 60
+check = "cargo test -p kapel --lib feed"
+what = """In crates/kapel/src/feed.rs LocalFeed::signals, the `host events` part (the loop over `self.parts.host.drain()`): mark inside it, with kapel_core::turnmark::part, the steps `host events: flush` (every `lines.flush(core)` call), `host events: map lines` (map_incoming and the push), `host events: turn ended` (the call of `turn_ended`), `host events: steps` (the creation step keeper call) and `host events: other` for the remaining branches, as nested parts of the existing part so that the five-largest line names the step. No behaviour change. A test that a drain with one session line leaves `Marker::global().stand()` empty afterwards (use an existing feed test setup)."""
+
+# Item added by a sub-center for the center: Windows red: a ring of parent ids (reused process ids) made the agent check walk 4096 steps per call, so the core stayed busy and the parent test hung; verified on the Windows laptop.
+[[item]]
+id = "P-117"
+title = "Windows peer check survives rings of reused process ids"
+parent = ["R-021", "R-133"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-117: Windows red: a ring of parent ids (reused process ids) made the agent check walk 4096 steps per call, so the core stayed busy and the parent test hung; verified on the Windows laptop.
+
+[[unit]]
+id = "U-3587"
+item = "P-117"
+title = "Agent check ends a ring of parent ids at once"
+deps = []
+files = ["crates/kapel-core/src/peer.rs"]
+size = 35
+check = "cargo test -p kapel-core -- peer"
+what = """In crates/kapel-core/src/peer.rs is_agent: keep a set of visited process ids in the parent walk; when an id comes twice, the walk is a ring that never meets the core, so answer false (no descent from the core) instead of walking MAX_DEPTH steps and answering true. Comment why: Windows reuses process ids and rings of parents occur. Add the test a_ring_of_parents_that_misses_the_core_is_no_agent_and_ends_at_once in the same file: a made-up parent function where 5 has parent 692, 692 has parent 1008, 1008 has parent 692, anything else none; assert is_agent(5, 100, parent, empty env) is false and the parent function was called at most 4 times. Verified on Windows: with this change kapel-core lib and the kapel detach tests pass; without it the Windows peer parent test hangs."""
+
+# ---------- units added by a sub-center for item P-047: SC-207: units wait for a slot nobody asked for (fourth live check)
+
+[[unit]]
+id = "U-3588"
+item = "P-047"
+title = "A device with a run limiter lets the limiter decide"
+deps = []
+files = ["crates/kapel/src/devdesk.rs", "crates/kapel/src/serve.rs"]
+size = 90
+check = "cargo test -p kapel devdesk"
+what = """R-067. Cause (read in the code): DevicePool::views (devpool.rs) turns the measured load average into free_cpu_percent (busy cores are the rounded load capped at the cores), and DeviceDesk::offered / decide / startable / publish / unplaceable then treat a device with less than MIN_FREE_CPU (10) percent free as Fit::Busy; on a 12-core machine with load 18 from other programs the share is 0, so every run and every new line waits for a slot although the run limiter has free slots. Change: DeviceDesk gets `with_limiter(self, on: bool)` (stored as a private field, default off); when on, `offered` (the one place that builds the views for decide, startable and publish) sets every view's free_cpu_percent to 100 before the memory-floor step, so only memory floor, places and admission still hold a run, and the limiter's busy answer at the start of the run is the wait. Wire it in serve.rs with_device_desk: on when the parsed limiter of the local config has a non-empty prefix (kapel_runs::local::parse_limiter(config_text)). Tests first in devdesk.rs: a device of 12 cores with load of 18 busy cores and a desk with limiter on lets a waiting run start (startable returns it, decide gives Free, placer can_take is true); the same desk without limiter keeps the run waiting (existing behaviour); a device below the memory floor still waits with the limiter on."""
+
+[[unit]]
+id = "U-3589"
+item = "P-047"
+title = "The free-core fit never waits forever on other programs' load"
+deps = ["U-3588"]
+files = ["crates/kapel/src/devdesk.rs"]
+size = 80
+check = "cargo test -p kapel devdesk"
+what = """R-067. For a device without a limiter, load that other programs make must not hold a run forever: in `offered` (give it the `core: &Core` argument; callers startable, decide and publish have it), a device on which no run of any project runs now (kapel_wire::deviceroom::running_runs of the device is 0 over the journal events) gets free_cpu_percent 100 before the memory-floor step, so a run that needs more free cores than the device can ever show starts when no Kapel run is on it; with Kapel runs on it the load average still counts. Tests first in devdesk.rs: a 4-core device with load 8 and no run on it starts a waiting run (decide Free, startable returns it); with one running run of any project on that device the same run still waits (Busy); a device below the memory floor still waits."""
+
+[[unit]]
+id = "U-3590"
+item = "P-047"
+title = "Nothing moves names units that wait for a slot and why"
+deps = []
+files = ["crates/kapel-pages/src/stall.rs", "crates/kapel-link/src/stall.rs"]
+size = 90
+check = "cargo test -p kapel-pages stall"
+what = """R-124, R-137. Today `stall()` in kapel-pages returns None while any unit is in waits_slot, and Stall.waits_slot is always 0. Change: a unit in waits_slot counts as moving only when its latest run_waits event (journaled once per change by linewait.rs, data.reason: busy, no device, limiter busy, or a free-memory reason) is `limiter busy` or the unit has no run_waits yet; units in waits_slot whose latest wait reason is another one are counted in Stall.waits_slot and their reasons (distinct, with counts) are carried in a new field `slot_reasons: Vec<(String, u32)>` of kapel_link::Stall, and stall() returns Some when nothing runs, is at the gate or waits on the limiter and such units exist. Tests first in kapel-pages stall.rs: only units waiting with reason `busy` and nothing running give a Stall with waits_slot 2 and slot_reasons [(busy,2)]; one unit running gives None; units waiting with `limiter busy` give None. Update the other constructors of Stall that the compiler names."""
+
+[[unit]]
+id = "U-3591"
+item = "P-047"
+title = "Show the wait reason in the Nothing moves line and on the unit"
+deps = ["U-3590"]
+files = ["crates/kapel-link/src/stall.rs", "crates/kapel-tui/src/pages/home.rs"]
+size = 80
+check = "cargo test -p kapel-link stall"
+what = """R-124, R-137. Render the new Stall.slot_reasons: the one-line `Nothing moves: ...` text (find where Stall is turned into text, kapel-link stall.rs or the page that shows it; grep Stall) adds `N units wait for a slot: <reason> x<count>` for waits_slot, with the reasons worded plainly (busy: all devices busy; no device: no device fits; limiter busy). The unit's own row or card (find where UnitStatus::WaitsSlot is shown to the owner, label 'waits for a slot' in kapel-model status.rs) appends the latest run_waits reason of that unit in parentheses when there is one. Tests first: the text with two reasons, the text without waits_slot is unchanged, and the unit label with and without a reason. If the unit's display is spread over more files than listed, change only the minimum and say which."""
+
+# ---------- units added by a sub-center for item P-026: SC-203 review note of U-3581: a new journal event after a cached refresh reaches the executor
+
+[[unit]]
+id = "U-3592"
+item = "P-026"
+title = "A new view or declined-version event after a cached refresh reaches the executor"
+deps = ["U-3581"]
+files = ["crates/kapel/src/drive.rs"]
+size = 40
+check = "cargo test -p kapel drive"
+what = """Test only (plus a fix if it fails): in the drive tests, run a turn, then add a view_recorded event, and in another case a version_declined event, after a cached plan refresh, run the next turn and check that the executor received the new journal pairs."""
+
+# ---------- units added by a sub-center for item P-026: SC-203: stale parent texts after a new baseline (center order, fourth live check)
+
+[[unit]]
+id = "U-3593"
+item = "P-026"
+title = "A parent requirement that a new baseline removed still has a text at a session start"
+deps = ["U-3582"]
+files = ["crates/kapel/src/unitdirs.rs"]
+size = 40
+check = "cargo test -p kapel unitdirs"
+what = """In unitdirs.rs, parent_text/parent_texts: a parent id of the form R-NNN that is no longer among the current requirements gets a text instead of being left out: 'This requirement no longer exists in the current requirements: a new baseline replaced it. Judge the unit against the other parents.' The parents are always taken from the current requirements text at every start; a text captured earlier is never compared. Ids of other kinds (items, rules, own requirements, view and version parents) keep their present behaviour. Live shape, test fails before: plan item with parent R-002, R-005, R-006 where the current requirements hold only R-005 and R-006: parent_texts gives three texts in the item's order and the reviewer start builds its task instead of refusing."""
+
+[[unit]]
+id = "U-3594"
+item = "P-026"
+title = "A session start refused twice for the same reason opens a case that names it"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 60
+check = "cargo test -p kapel-wire centercase"
+what = """When the same unit's session start is rejected a second time with the same reason (the journal records session_start_rejected), the center gets one case that names the unit and the reason, so the loop never repeats in silence: one case per unit and reason, not a new one at every round. Find where session_start_rejected is read for the unit (centercase.rs and the case kinds around it) and add the case there. Test, fails before: two rejections of the same unit with the same reason open one case naming both; one rejection opens none; a different reason does not count as the same."""

@@ -138,6 +138,7 @@
 | `crates/kapel-link/src/projects.rs` | Types of the project and session pages of the client link (R-126, R-127, R-139). |
 | `crates/kapel-link/src/query.rs` | Page queries of the client link: what the TUI asks the core to show (R-120, R-125). |
 | `crates/kapel-link/src/sections.rs` | Types of the Merge and Environment sections of a project in the client link (R-107). |
+| `crates/kapel-link/src/stall.rs` | The stall fact of the client link: why nothing moves (R-124). |
 | `crates/kapel-link/src/system.rs` | Types of the page of one system of the client link: its parts and histories (R-084, R-136). |
 | `crates/kapel-link/src/versions.rs` | Types of the versions page of the client link: the fast and stable channels of a project (R-080, R-081, R-082). |
 | `crates/kapel-link/src/work.rs` | Types of the structure, jobs and processes pages of the client link (R-120, R-127, R-122). |
@@ -211,6 +212,7 @@
 | `crates/kapel-pages/src/remarkaction.rs` | The owner's remark about the product: it is recorded verbatim and becomes a plan item (R-033). |
 | `crates/kapel-pages/src/runpage.rs` | The Run page of one run: its unit, device, state, outcome and tests, from the journal (R-104). |
 | `crates/kapel-pages/src/sessionactions.rs` | The owner's new session, continuation of a closed one and message, interrupt and close of a session, validated for the live host (R-004, R-125). |
+| `crates/kapel-pages/src/stall.rs` | Why nothing moves, folded from the journal: held merges and what waits (R-124, R-041). |
 | `crates/kapel-pages/src/stepword.rs` | The owner's answer to a template step that waits for the word, recorded as an owner word (R-108, R-110, R-124). |
 | `crates/kapel-pages/src/structure.rs` | The Structure tab of a project: its parts, their works and the journal of finished works (R-127). |
 | `crates/kapel-pages/src/systemactions.rs` | The owner's archive of a system (R-136). |
@@ -488,6 +490,7 @@
 | `crates/kapel-tui/src/pages/run.rs` | The page of one run below a job: unit, attempt, device, state and the tests (R-104). |
 | `crates/kapel-tui/src/pages/sessions.rs` | The sessions page: live sessions by project, system and outside ones, the journal, a peek (R-124, R-126). |
 | `crates/kapel-tui/src/pages/settings.rs` | The settings page: the look section, then the settings of the source (R-120, R-121, R-125). |
+| `crates/kapel-tui/src/pages/stallline.rs` | The line that tells why nothing moves, for the home screen and the Notifications page (R-124). |
 | `crates/kapel-tui/src/pages/switch.rs` | The session picker: live sessions by project tree, then system and outside ones (R-123). |
 | `crates/kapel-tui/src/pages/system.rs` | The system page: parts, history and sessions of a system; its change, copy and archive (R-120, R-122). |
 | `crates/kapel-tui/src/pages/system_picker.rs` | The system picker of a project: the systems with their descriptions, the chosen one marked (R-127). |
@@ -833,6 +836,7 @@
 | `crates/kapel/src/projectkeys.rs` | Project keys named in the local config: which core variable holds each key, never the value. |
 | `crates/kapel/src/quarantineact.rs` | Unstable tests are quarantined, each with a drafted plan item to fix it (R-150). |
 | `crates/kapel/src/queued.rs` | The queued unit one project merges next: the first in plan order (R-041, R-091). |
+| `crates/kapel/src/quiet.rs` | A part skips its folds while the journal has not moved since it last finished (R-010). |
 | `crates/kapel/src/recheck.rs` | The check a returned device has to pass on itself before it is back in the pool (R-062, R-063). |
 | `crates/kapel/src/recover.rs` | Restart recovery: drops the old sessions and finds the running units to give out again (R-010, R-099). |
 | `crates/kapel/src/redbisect.rs` | Finds the guilty merge of a red snapshot by bisection over full runs (R-079). |

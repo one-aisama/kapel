@@ -31,6 +31,7 @@ pub mod releasefiles;
 pub mod remarkaction;
 pub mod runpage;
 pub mod sessionactions;
+pub mod stall;
 pub mod stepword;
 pub mod structure;
 pub mod systemactions;

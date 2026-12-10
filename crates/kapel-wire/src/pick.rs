@@ -3,7 +3,7 @@
 use crate::giveout::{GiveOutError, GiveOutInputs, give_out_next};
 use crate::outcomeview::held;
 use crate::refusals::record_refusal;
-use crate::ruleunit::waits_for_product;
+use crate::ruleunit::{one_per_item, waits_for_product};
 use crate::safetyheld::{SAFETY_NET_HELD, covered_spots};
 use crate::safetynet::{SAFETY_NET, spots_without_net};
 use crate::skeletongate::awaits_skeleton;
@@ -161,9 +161,11 @@ pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading)
     if !gives_out(ctx.project, core.events_after(0)) {
         return Ok(picked);
     }
-    let mut ready = ready_units(&open, &statuses(core, ctx.project));
+    let current = statuses(core, ctx.project);
+    let mut ready = ready_units(&open, &current);
     let waiting = waits_for_product(&open, &ready);
-    ready.retain(|id| !waiting.contains(id));
+    let one_at_a_time = one_per_item(&open, &ready, &current);
+    ready.retain(|id| !waiting.contains(id) && !one_at_a_time.contains(id));
     if !ready.is_empty() && awaits_skeleton(ctx.project, core.events_after(0)) {
         picked.awaiting_skeleton = true;
         return Ok(picked);
@@ -328,6 +330,49 @@ mod tests {
         assert_eq!(statuses(&core, "demo")["U-1"], UnitStatus::InList);
         let second = give_out_ready(&mut core, &ctx, reading).unwrap();
         assert_eq!(second.unit.as_deref(), Some("U-1"));
+    }
+
+    #[test]
+    fn two_ready_units_of_one_rule_item_are_given_out_one_after_the_other() {
+        let dir = TestDir::new("pick", "oneitem").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let text = PLAN
+            .replace("deps = [\"U-1\"]", "")
+            .replace("item = \"P-1\"", "item = \"RULE-1\"")
+            .replace("{ id = \"P-1\"", "{ id = \"RULE-1\"");
+        let plan = parse_plan(&text).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+            now_ms: 0,
+        };
+        let reading = UsageReading { percent: 10 };
+        let first = give_out_ready(&mut core, &ctx, reading).unwrap();
+        assert_eq!(first.unit.as_deref(), Some("U-1"));
+        let held = give_out_ready(&mut core, &ctx, reading).unwrap();
+        assert_eq!(held.unit, None);
+        let proof = MoveProof {
+            merged: true,
+            full_run_green: true,
+        };
+        for to in [
+            UnitStatus::AtGate,
+            UnitStatus::InMergeQueue,
+            UnitStatus::Merged,
+            UnitStatus::Done,
+        ] {
+            record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof).unwrap();
+        }
+        let later = give_out_ready(&mut core, &ctx, reading).unwrap();
+        assert_eq!(later.unit.as_deref(), Some("U-2"));
     }
 
     #[test]

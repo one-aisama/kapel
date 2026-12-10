@@ -58,6 +58,8 @@ pub struct DeviceDesk {
     packages: Option<FleetPackages>,
     /// The devices vanished at the start whose card may still come.
     awaited: Vec<String>,
+    /// A run limiter decides the load: the measured processor share no longer holds a run.
+    limiter: bool,
 }
 
 impl DeviceDesk {
@@ -90,6 +92,7 @@ impl DeviceDesk {
             placer: None,
             packages: None,
             awaited: Vec::new(),
+            limiter: false,
         })
     }
 
@@ -97,6 +100,13 @@ impl DeviceDesk {
     /// every tick holds the line.
     pub fn sessions_on(mut self, device: &str) -> Self {
         self.sessions = Some(device.to_owned());
+        self
+    }
+
+    /// R-067: with a run limiter the limiter's busy answer at the start of a run is the wait for the processor, so the
+    /// measured processor share holds no run; memory floor, places and admission still do.
+    pub fn with_limiter(mut self, on: bool) -> Self {
+        self.limiter = on;
         self
     }
 
@@ -215,6 +225,9 @@ impl DeviceDesk {
         let floor = setting(settings, "device_min_free_memory_mb");
         let mut views = self.pool.views(&self.loads);
         for view in &mut views {
+            if self.limiter {
+                view.free_cpu_percent = 100;
+            }
             if self.loads.contains_key(&view.name) && view.free_memory_mb < floor {
                 view.free_cpu_percent = 0;
             }
@@ -772,6 +785,54 @@ mod tests {
         assert_eq!(desk.tick(&mut core, &settings, LATE + 30)?, Verdict::Free);
         let events = core.events_after(0).iter();
         assert_eq!(events.filter(|r| r.event().kind == "run_waits").count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_limiter_lets_a_run_start_on_a_device_whose_cores_are_busy() -> R {
+        for limiter in [true, false] {
+            let mut core = journal(&format!("limiter-{limiter}"))?;
+            record_run_queued(&mut core, "p", RunId(2), "U-2")?;
+            let placer = Placer::default();
+            let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+            let mut desk = desk.with_limiter(limiter).with_placer(placer.clone());
+            let busy_cores = 18;
+            desk.loads.insert(
+                "a".to_owned(),
+                Load {
+                    busy_cores,
+                    ..Load::default()
+                },
+            );
+            let verdict = desk.tick(&mut core, &Settings::default(), LATE)?;
+            let ready = desk.startable(&core, &Settings::default(), LATE)?;
+            let taken = placer.can_take("p", &Requirements::default());
+            let (free, starts) = if limiter {
+                (Verdict::Free, 1)
+            } else {
+                (Verdict::Waits(WaitReason::Busy), 0)
+            };
+            assert_eq!((verdict, ready.len(), taken), (free, starts, limiter));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_limiter_keeps_the_memory_floor() -> R {
+        let mut core = journal("limiter-floor")?;
+        record_run_queued(&mut core, "p", RunId(2), "U-2")?;
+        let used_memory_mib = 7489;
+        let meter = Reports(
+            vec![Load {
+                used_memory_mib,
+                ..Load::default()
+            }]
+            .into_iter(),
+        );
+        let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        let mut desk = desk.with_limiter(true).with_meter(Box::new(meter));
+        let below = desk.tick(&mut core, &Settings::default(), LATE)?;
+        assert_eq!(below, Verdict::Waits(WaitReason::Busy));
         Ok(())
     }
 

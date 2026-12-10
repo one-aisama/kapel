@@ -6,7 +6,7 @@ use crate::{
     AttemptPage, ConnectionRecordRow, ConnectionRow, Conversation, CoveragePage, DeviceCheck, DeviceRow,
     EnvironmentSection, Folders, Health, Jobs, JournalPage, LimitRow, MergeSection, MetricLine, NewProjectChoices,
     NormsPage, Notification, Processes, ProjectInfo, ProjectRow, ProjectSessions, ProjectSettings, ProjectState,
-    RunPage, SessionDefaults, SettingRow, Structure, SystemPage, SystemRow, VersionsPage,
+    RunPage, SessionDefaults, SettingRow, Stall, Structure, SystemPage, SystemRow, VersionsPage,
 };
 
 /// The answer to a page query, one variant for each query.
@@ -44,13 +44,16 @@ pub enum Page {
     NewSessionDefaults(SessionDefaults),
     Folders(Folders),
     Health(Health),
+    Stall(Option<Stall>),
     Journal(JournalPage),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Ask, DeclaredGroup, NotificationKind, SystemItem, SystemRecord, SystemSection, SystemVersion};
+    use crate::{
+        Ask, DeclaredGroup, HeldMerges, NotificationKind, SystemItem, SystemRecord, SystemSection, SystemVersion,
+    };
 
     #[test]
     fn notifications_project_settings_system_norms_and_connection_records_pages_round_trip_through_one_json_line()
@@ -143,6 +146,16 @@ mod tests {
             Page::System(system),
             Page::Norms(norms),
             Page::ConnectionRecords(vec![record]),
+            Page::Stall(None),
+            Page::Stall(Some(Stall {
+                held: vec![HeldMerges {
+                    project: "p".to_string(),
+                    files: vec!["f".to_string()],
+                }],
+                waits_owner: 1,
+                stuck: 2,
+                waits_slot: 3,
+            })),
         ];
         for page in pages {
             let line = serde_json::to_string(&page)?;
