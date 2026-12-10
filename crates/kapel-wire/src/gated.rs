@@ -4,7 +4,7 @@ use crate::active::{ActiveKind, record_active_ended};
 use crate::base::draft_in;
 use crate::buildloop::{LoopError, StepOutcome, is_running};
 use crate::counteract::{counteract, hold_at_limit};
-use crate::findings::record_findings;
+use crate::findings::record_findings_for;
 use crate::gatepath::{GateInput, settle_unit_gate};
 use crate::gateresult::record_gate_result;
 use crate::linestart::open_run;
@@ -88,7 +88,8 @@ pub(crate) fn gated(
     let settled = settle_unit_gate(core, input, &store, ctx.settings, &ctx.plan.settings, verdict)?;
     let unit = input.unit.to_string();
     if settled == CommitSettled::Settled(UnitStatus::InMergeQueue) {
-        record_findings(core, ctx.project, input.unit, input.commit, verdict.text())?;
+        let notes = crate::ruleunit::is_rule_unit(ctx.plan, input.unit);
+        record_findings_for(core, ctx.project, input.unit, input.commit, verdict.text(), notes)?;
         return Ok(StepOutcome::Queued { unit });
     }
     counteract(core, ctx.project, &unit)?;
@@ -621,6 +622,30 @@ mod tests {
         let events = run.core.events_after(0).iter().map(|r| r.event());
         let mut own = events.filter(|e| e.kind == "edit_proposed");
         assert!(own.all(|e| e.who.role == Role::Program && e.unit.as_deref() == Some("U-1")));
+        Ok(())
+    }
+
+    #[test]
+    fn findings_of_a_rule_unit_are_notes_only() -> Result<(), Box<dyn Error>> {
+        let repo = repository("gated-rule-findings")?;
+        std::fs::write(repo.join("lib.rs"), "//! A unit.\n")?;
+        let base = commit(&repo)?;
+        std::fs::write(repo.join("lib.rs"), "//! A unit.\npub fn added() {}\n")?;
+        let tip = commit(&repo)?;
+        let mut settings = Settings::default();
+        settings.change_list("required_systems", &["linux".to_string()], "owner", "start", 1)?;
+        let mut run = GatedLoop::new("rule-findings", settings)?;
+        run.send(Signal::Next).map_err(|e| format!("{e:?}"))?;
+        for unit in run.plan.units.iter_mut().filter(|u| u.id == "U-1") {
+            unit.item = "RULE-1".into();
+        }
+        let mut signal = green_linux(&repo, &base, &tip)?;
+        if let Signal::Gated { verdict, .. } = &mut signal {
+            *verdict = reviewed(&tip, true, "FINDING: src/a.rs | 5 | rename | -")?;
+        }
+        run.send(signal).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(data_of(&run, "edit_proposed").len(), 0);
+        assert_eq!(data_of(&run, "project_note").len(), 1);
         Ok(())
     }
 
