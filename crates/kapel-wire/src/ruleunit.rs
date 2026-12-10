@@ -26,7 +26,7 @@ pub fn waits_for_product<'a>(plan: &PlanFile, ready: &[&'a str]) -> Vec<&'a str>
     ready.iter().copied().filter(|id| is_rule_unit(plan, id)).collect()
 }
 
-/// The ready rule units that must wait for a unit of their own item: a sibling is past the list and not done or dropped,
+/// The ready rule units that must wait for a unit of their own item: a sibling is past the list and not done, dropped or rolled back,
 /// or an earlier ready unit of the item goes on first. Product units are never returned (R-087).
 pub fn one_per_item<'a>(plan: &PlanFile, ready: &[&'a str], statuses: &HashMap<String, UnitStatus>) -> Vec<&'a str> {
     let item_of = |id: &str| plan.units.iter().find(|u| u.id == id).map(|u| u.item.as_str());
@@ -34,7 +34,11 @@ pub fn one_per_item<'a>(plan: &PlanFile, ready: &[&'a str], statuses: &HashMap<S
         s.is_some_and(|s| {
             !matches!(
                 s,
-                UnitStatus::InList | UnitStatus::WaitsSlot | UnitStatus::Done | UnitStatus::Dropped
+                UnitStatus::InList
+                    | UnitStatus::WaitsSlot
+                    | UnitStatus::Done
+                    | UnitStatus::Dropped
+                    | UnitStatus::RolledBack
             )
         })
     };
@@ -108,6 +112,17 @@ mod tests {
         assert_eq!(one_per_item(&plan(), &["U-6"], &status(UnitStatus::Stuck)), ["U-6"]);
         assert!(one_per_item(&plan(), &["U-6"], &status(UnitStatus::Done)).is_empty());
         assert!(one_per_item(&plan(), &["U-6"], &status(UnitStatus::Dropped)).is_empty());
+    }
+
+    #[test]
+    fn a_rolled_back_unit_does_not_hold_its_fix_but_a_stuck_one_does() {
+        let status = |s| HashMap::from([("U-1".to_string(), s)]);
+        assert!(one_per_item(&plan(), &["U-6"], &status(UnitStatus::RolledBack)).is_empty());
+        assert_eq!(one_per_item(&plan(), &["U-6"], &status(UnitStatus::Stuck)), ["U-6"]);
+        assert_eq!(
+            one_per_item(&plan(), &["U-6"], &status(UnitStatus::WaitsAnswer)),
+            ["U-6"]
+        );
     }
 
     #[test]
