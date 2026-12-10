@@ -35,6 +35,18 @@ pub(crate) fn record_findings(
     commit: &str,
     review: &str,
 ) -> Result<(), CoreError> {
+    record_findings_for(core, project, unit, commit, review, false)
+}
+
+/// As [`record_findings`]; with `to_notes` (a guard's own review) every finding line is a `project_note`, as for an edit unit.
+pub(crate) fn record_findings_for(
+    core: &mut Core,
+    project: &str,
+    unit: &str,
+    commit: &str,
+    review: &str,
+    to_notes: bool,
+) -> Result<(), CoreError> {
     let limit = settings_from_events(core.events_after(0), project)
         .ok()
         .and_then(|s| s.get("edit_units_per_unit"))
@@ -48,9 +60,10 @@ pub(crate) fn record_findings(
         .clone()
         .filter(|e| e.kind == PROPOSED_KIND && e.unit.as_deref().is_some_and(in_family))
         .count();
-    let note = events
-        .clone()
-        .any(|e| e.kind == "edit_unit_added" && e.unit.as_deref().is_some_and(|u| lineage.contains(&u)));
+    let note = to_notes
+        || events
+            .clone()
+            .any(|e| e.kind == "edit_unit_added" && e.unit.as_deref().is_some_and(|u| lineage.contains(&u)));
     let of_unit = |kind: &str| {
         events
             .clone()
@@ -139,6 +152,21 @@ mod tests {
         let data = last.and_then(|e| e.data).unwrap_or_default();
         assert_eq!(data["id"], "U-1-F1-2");
         assert_eq!(data["origin_commit"], "abc");
+        Ok(())
+    }
+
+    #[test]
+    fn findings_of_a_guard_go_to_notes_once_per_commit() -> R {
+        let dir = TestDir::new("findings", "to-notes")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        record_findings_for(&mut core, "web", "U-1", "abc", REVIEW, true)?;
+        record_findings_for(&mut core, "web", "U-1", "abc", REVIEW, true)?;
+        assert_eq!((count(&core, "edit_proposed"), count(&core, "project_note")), (0, 2));
+        let events = core.events_after(0).iter().map(|r| r.event());
+        let ids: Vec<_> = events
+            .filter_map(|e| e.data.as_ref().map(|d| d["id"].clone()))
+            .collect();
+        assert_eq!(ids, ["U-1-1", "U-1-2"]);
         Ok(())
     }
 
