@@ -39869,3 +39869,25 @@ files = ["crates/kapel-wire/src/pick.rs", "crates/kapel-wire/src/ruleunit.rs"]
 size = 90
 check = "cargo test -p kapel-wire pick"
 what = """Serves R-087 and the center decision of planning pass 25 (4). In pick.rs give_out_ready, the ready list is split into the product units and the rule units (is_rule_unit), both after the one-per-item filter. The loop over the product units is unchanged; when it gave out no unit and ended without a usage threshold refusal, the same call runs the same loop over the rule units, so a product unit refused on a lasting condition (unclear, requirement link, size, file list, check) no longer holds every rule unit. Remove waits_for_product and its tests from ruleunit.rs once nothing calls it. Keep the public API of pick.rs. Tests first: a ready product unit refused for a missing parent requirement and a ready rule unit: the rule unit is given out in the same call and Picked.refused names the product unit; a product unit that passes is given out and the rule unit stays in the list; a usage threshold refusal on a product unit ends the call without trying the rule units."""
+
+# ---------- units added by a sub-center for item P-026: SC-208: stale owner items, breaker resume
+
+[[unit]]
+id = "U-3608"
+item = "P-026"
+title = "Open owner items whose subject is not a unit or plan item are withdrawn once"
+deps = []
+files = ["crates/kapel-wire/src/centerask.rs"]
+size = 60
+check = "cargo test -p kapel-wire centerask"
+what = """Live finding: nine open view_question items of the fourth live check name session ids through subjects like 'start:<unit>:<reason>' (ids center-7026 and others). In centerask.rs add a pass (called once per core start from the place that already runs the other once-per-start record passes, or at the first turn of the center desk): each open center_question or view_question item of the project whose subject fails the test of apply_ask (a unit of the plan with cuts or a plan item) is withdrawn once, with the reason 'the question did not name a unit of the plan'; a second pass records nothing; an item on a real unit stays open. Follow the way the earlier pass that withdrew findings-to-notes items records a withdrawal. Test with the live shape: an open view_question with subject 'start:U-1:why' and id 'center-7026' is withdrawn once, a second pass records nothing, an item on a real unit stays open."""
+
+[[unit]]
+id = "U-3609"
+item = "P-026"
+title = "The center-call breaker trips again after a resume and always leaves a way back"
+deps = ["U-3601"]
+files = ["crates/kapel/src/centerdesk.rs", "crates/kapel-wire/src/centerbreaker.rs"]
+size = 80
+check = "cargo test -p kapel centerdesk"
+what = """In centerdesk.rs paused() and centerbreaker.rs: (a) after the owner's resume answer, count only the center_called events after that answer (tripped takes a lower bound on seq), and trip a new pause (a second center_paused and a second owner item) when more than 3 calls follow within 5 minutes; (b) the choice 'leave them paused' must not leave the project paused with nothing the owner can press: drop that option so the item offers only 'resume the calls', and an answered item of the pause that is not a resume keeps the pause and raises a fresh resume item once. The answer event inbox_item_answered is recorded with an empty project: keep reading all events for it. Tests, fail before: 4 calls, pause, resume, 4 more calls within 5 minutes give a second center_paused and a second item; after any answer other than resume the owner still has an open item that resumes."""
