@@ -116,6 +116,7 @@ pub mod rulegate;
 pub mod rulereport;
 pub mod rulescheck;
 pub mod rulesortlog;
+pub mod ruleunit;
 pub mod run;
 pub mod runestimate;
 pub mod runevents;
