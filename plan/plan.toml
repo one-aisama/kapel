@@ -38769,3 +38769,42 @@ files = ["crates/kapel/src/findingsjournal.rs"]
 size = 90
 check = "cargo test -p kapel findingsjournal"
 what = """In findingsjournal.rs the gate thread sends one Told::Outcome per test and record() writes one test_outcome event per test (27.7k events in the live check journal). Change it: tell_outcomes collects the (test, pass) results of all steps of the gate of the commit and sends ONE message Told::Outcomes with the unit, the commit and the results; record() builds the data with kapel_wire::quarantinelog::outcomes_data, using the observed state replayed from the journal of the project (replay of the events so far, once per message), and writes ONE test_outcomes event (unit and commit as now), then runs quarantine_unstable as now. A gate run with no outcome lines sends nothing. Update the existing test an_outcome_line_journals_a_test_outcome_with_the_commit_as_input: one run journals exactly one test_outcomes event with counts and the commit as input. Test first (fails before): a run of 40 tests journals one event; a second run of the same commit where one test failed in the first and passes now journals one event whose now_passing has that test, and quarantine_unstable then quarantines it when the setting flaky_quarantine is on (extend the quarantineact style test through the real record path or a direct call); an old journal with per-test test_outcome events is still read by quarantine_unstable."""
+
+# Item added by a sub-center for the center: SC-199 group 2: the window stays usable on a slow core
+[[item]]
+id = "P-112"
+title = "The Notifications window keeps its list while the core is slow and takes a word for a question without options"
+parent = ["R-124", "R-125"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-112: SC-199 group 2: the window stays usable on a slow core
+
+[[unit]]
+id = "U-3509"
+item = "P-112"
+title = "A notification query that fails keeps the last list and says it is waiting"
+deps = []
+files = ["crates/kapel-tui/src/live/notices.rs", "crates/kapel-tui/src/data/notices.rs", "crates/kapel-tui/src/live.rs"]
+size = 80
+check = "cargo test -p kapel-tui notices"
+what = """Cause found: Live::notices() in live/notices.rs returns an empty list when the Notifications query fails or times out (the live core answered slowly, so the list flickered empty), and the test a_failed_query_gives_no_notices asserts exactly that. Fix: Live keeps the last list it got (in a RefCell, next to seen); a failed query returns the kept list, and NoticeSource gets a method waiting(&self) -> bool (default false in data/notices.rs, true in Live while the last query failed, false again after a good one). The kept list is not cleared by a failure; before any good answer the list stays empty. answer_notice and answer_with_reason also use the kept list when the query fails, so a key on an item the owner sees still acts, and the act itself reports the failure as now. Test first (fails before): after a good answer of three items a failing query still returns the three and waiting() is true; after the next good answer waiting() is false and the list is the new one; replace the old empty-list test."""
+
+[[unit]]
+id = "U-3510"
+item = "P-112"
+title = "The Notifications window says it is waiting for the core and does not drop the selected item"
+deps = ["U-3509"]
+files = ["crates/kapel-tui/src/pages/notices.rs", "crates/kapel-tui/locales/en.toml"]
+size = 60
+check = "cargo test -p kapel-tui notices"
+what = """Using NoticeSource::waiting() (added before), the Notifications window draws one line saying the core is slow and the list is the last one received (add a locale key notices.waiting in the English locale and the other locale files the project keeps, same key set), and picked() in pages/notices.rs keeps acting on the item the owner saw while waiting is true. Test first (fails before): with a source whose waiting() is true the rendered window shows the line and the list; with false it shows no such line. Find the locale files first: the key sets of the locales must stay equal."""
+
+[[unit]]
+id = "U-3511"
+item = "P-112"
+title = "A key on a question without options takes the owner's typed word"
+deps = ["U-3510"]
+files = ["crates/kapel-tui/src/pages/notices.rs", "crates/kapel-tui/src/live/notices.rs"]
+size = 90
+check = "cargo test -p kapel-tui notices"
+what = """Cause found in the live item owner-request/creation-62419/62573 of the fourth live check: a question of the center or of a creation session is listed with no options (the journal item has options []), the window treats it as a digit question with zero options, so key 1 finds no option, says there is none and records nothing. Fix: for a question item with no options (and no parts), a digit key opens the typed-word entry (the same Edit flow as the reason entry), and the typed word is sent as the owner's word: Reply::Choice{index 0, text: word} through answer_with_reason (the core accepts a text for an item with no recorded options). A blank word sends nothing. Keep the behaviour of questions with options and of questions with parts. Test first (fails before): a question item with no options, key 1, a typed word, journals one Answer action carrying that word; key 1 alone records nothing and opens the entry; a question with options still answers at once."""
