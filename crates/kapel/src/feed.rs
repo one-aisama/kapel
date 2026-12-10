@@ -88,6 +88,8 @@ pub struct LocalFeed {
     diffs: DiffDesk,
     /// Numbers of the sessions nudged, and of those whose end is handled.
     nudged: HashSet<String>,
+    /// Numbers of the sessions sent back once for a plan change: a second refusal ends the round.
+    plan_sent_back: HashSet<String>,
     pub(crate) finished: HashSet<String>,
     /// What the owner stopped, and the numbers of the sessions stopped so (R-134).
     stops: OwnerStops,
@@ -124,6 +126,7 @@ impl LocalFeed {
             fast: FastDesk::default(),
             diffs: DiffDesk::default(),
             nudged: HashSet::new(),
+            plan_sent_back: HashSet::new(),
             finished: HashSet::new(),
             stops: OwnerStops::default(),
             stopped: HashSet::new(),
@@ -273,7 +276,15 @@ impl LocalFeed {
                     // A remote commit is in the core repository too: the read has fetched it.
                     if let Some((kind, data)) = refusal(&parts.repo, &base, &commit, &parts.project.plan, unit, number)
                     {
+                        // An open session gets the way out; a failed git check and a closed session end the round.
+                        let reason = data["reason"].as_str().unwrap_or_default().to_owned();
+                        let back = kind == "result_refused"
+                            && turn.closed.is_none()
+                            && self.plan_sent_back.insert(number.clone());
                         self.note(core, kind, unit, data);
+                        if back {
+                            return parts.host.send(number, &reason);
+                        }
                         signals.push(Signal::NoHandIn { unit: unit.clone() });
                     } else {
                         let asked = kapel_plan::asked_requirements(&parts.plan, unit);
@@ -1772,6 +1783,93 @@ mod tests {
         record(&mut core, "unit_rolled_back", "U-5", json!({"snapshot": 5}))?;
         record(&mut core, "fix_unit_needed", "U-5", json!({"fix": "U-6"}))?;
         assert_eq!(steps(&parts, "U-6", core.events_after(0)).len(), plain.len());
+        Ok(())
+    }
+
+    #[test]
+    fn a_plan_change_is_sent_back_to_an_open_session_and_ends_the_round_of_a_closed_one()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-plan-{}", std::process::id())));
+        std::fs::create_dir_all(dir.0.join("units"))?;
+        let git = |args: &[&str]| {
+            let mut git = Command::new("git");
+            git.arg("-C")
+                .arg(&dir.0)
+                .args(["-c", "user.name=t", "-c", "user.email=t@localhost"]);
+            let done = git.args(args).output()?;
+            let text = String::from_utf8_lossy(&done.stdout).trim().to_owned();
+            done.status
+                .success()
+                .then_some(text)
+                .ok_or_else(|| std::io::Error::other("git failed"))
+        };
+        git(&["init", "-q", "-b", "main"])?;
+        std::fs::write(dir.0.join("plan.toml"), "wave = 1\n")?;
+        git(&["add", "-A"])?;
+        git(&["commit", "-q", "--no-gpg-sign", "-m", "base"])?;
+        std::fs::write(dir.0.join("units/U-001.base"), git(&["rev-parse", "HEAD"])?)?;
+        std::fs::write(dir.0.join("plan.toml"), "wave = 2\n")?;
+        git(&["commit", "-qa", "--no-gpg-sign", "-m", "plan"])?;
+        let tip = git(&["rev-parse", "HEAD"])?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        for open in [true, false] {
+            let heard = dir.0.join(format!("heard-{open}"));
+            let mut feed = LocalFeed::new(FeedParts {
+                repo: dir.0.clone(),
+                units: dir.0.join("units"),
+                project: kapel_project::localproject::parse_project(project)?,
+                plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+                host: Arc::new(Host::new()?),
+                limiter: toml::from_str("")?,
+                assumed: None,
+            });
+            let mut core = Core::open(&dir.0.join(format!("journal-{open}.jsonl")))?;
+            let script = format!("serve\non\trestore it\tsave-line\t{}\n", heard.display());
+            let launching = crate::sessiontask::tests::launching_script(&script)?;
+            let mut turn = EndedTurn::new(&launching.tag, "done", false);
+            feed.parts.host.launch(launching)?;
+            turn.closed = (!open).then_some(None);
+            let mut signals = Vec::new();
+            feed.turn_ended(
+                &mut core,
+                &turn,
+                Some(Ok(kapel_wire::unitclone::HandInRead::Commit(tip.clone()))),
+                &mut signals,
+            );
+            let refused = core
+                .events_after(0)
+                .iter()
+                .filter(|e| e.event().kind == "result_refused");
+            assert_eq!(refused.count(), 1);
+            if open {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                while !heard.exists() && std::time::Instant::now() < deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                assert!(std::fs::read_to_string(&heard)?.contains("git checkout"));
+                assert!(signals.is_empty() && !feed.finished.contains("7"));
+                // The same session is sent back once: a second plan change ends the round.
+                feed.turn_ended(
+                    &mut core,
+                    &turn,
+                    Some(Ok(kapel_wire::unitclone::HandInRead::Commit(tip.clone()))),
+                    &mut signals,
+                );
+                assert!(matches!(signals.as_slice(), [Signal::NoHandIn { unit }] if unit == "U-001"));
+            } else {
+                assert!(matches!(signals.as_slice(), [Signal::NoHandIn { unit }] if unit == "U-001"));
+            }
+        }
         Ok(())
     }
 }
