@@ -105,7 +105,11 @@ fn a_unit_whose_commit_edits_the_plan_is_not_merged() -> R {
     let data = refused.and_then(|e| e.data.as_ref());
     let data = data.ok_or_else(|| format!("no refusal: {events:#?}"))?;
     assert_eq!(data["unit"], "U-1");
-    assert_eq!(data["reason"], "only the center changes the plan");
+    let reason = data["reason"].as_str().unwrap_or_default();
+    assert!(
+        reason.contains("plan.toml") && reason.contains("restore it in a new commit"),
+        "{reason}"
+    );
     assert!(events.iter().all(|e| e.kind != "result_handed_in"), "{events:#?}");
     assert_eq!(git(&repo, &["show", "main:plan.toml"])?, PLAN);
     assert_eq!(git(&repo, &["ls-tree", "--name-only", "main", "b.txt"])?, "");
