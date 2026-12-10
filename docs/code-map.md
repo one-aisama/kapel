@@ -833,6 +833,7 @@
 | `crates/kapel/src/projectkeys.rs` | Project keys named in the local config: which core variable holds each key, never the value. |
 | `crates/kapel/src/quarantineact.rs` | Unstable tests are quarantined, each with a drafted plan item to fix it (R-150). |
 | `crates/kapel/src/queued.rs` | The queued unit one project merges next: the first in plan order (R-041, R-091). |
+| `crates/kapel/src/quiet.rs` | A part skips its folds while the journal has not moved since it last finished (R-010). |
 | `crates/kapel/src/recheck.rs` | The check a returned device has to pass on itself before it is back in the pool (R-062, R-063). |
 | `crates/kapel/src/recover.rs` | Restart recovery: drops the old sessions and finds the running units to give out again (R-010, R-099). |
 | `crates/kapel/src/redbisect.rs` | Finds the guilty merge of a red snapshot by bisection over full runs (R-079). |

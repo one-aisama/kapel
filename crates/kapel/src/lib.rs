@@ -117,6 +117,7 @@ pub mod projectfiles;
 pub mod projectkeys;
 mod quarantineact;
 pub mod queued;
+pub mod quiet;
 pub mod recheck;
 pub mod recover;
 pub mod redbisect;
