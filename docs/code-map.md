@@ -752,6 +752,7 @@
 | `crates/kapel/src/devpool.rs` | The device pool of the loop: rebuilt from the journal, shown as views (R-060, R-062, R-067). |
 | `crates/kapel/src/devprobe.rs` | The probe of this device itself: its system, memory and processor (R-061, R-062). |
 | `crates/kapel/src/devreturn.rs` | A vanished device that answers again: checked on itself and journaled back into the pool (R-062, R-063). |
+| `crates/kapel/src/dirtyaction.rs` | Git actions for a dirty checkout: commit exactly the listed files, or discard them. |
 | `crates/kapel/src/drive.rs` | Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091). |
 | `crates/kapel/src/dropped.rs` | The git branch and the sessions of a withdrawn unit are closed (R-047). |
 | `crates/kapel/src/envcheck.rs` | The environment package held on this device and the version check before work is given out. |

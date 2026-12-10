@@ -1,0 +1,122 @@
+//! Git actions for a dirty checkout: commit exactly the listed files, or discard them.
+
+use std::path::{Component, Path};
+use std::process::Command;
+
+/// At most this many names go into a commit message.
+const NAMES_SHOWN: usize = 5;
+
+/// Runs git in `repo` and returns its trimmed stdout, or the stderr text on failure.
+fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .map_err(|error| format!("git cannot start: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("git {} failed: {}", args.join(" "), stderr.trim()));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// Refuses an empty list and any path that is absolute or has a `..` part.
+fn check_files(files: &[String]) -> Result<(), String> {
+    if files.is_empty() {
+        return Err("no files listed".to_owned());
+    }
+    for file in files {
+        let path = Path::new(file);
+        if path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
+            return Err(format!("path {file} is outside the repository"));
+        }
+    }
+    Ok(())
+}
+
+/// Makes one commit that holds exactly `files`; returns the new commit id.
+pub(crate) fn commit_files(repo: &Path, files: &[String]) -> Result<String, String> {
+    check_files(files)?;
+    let mut names = files.iter().take(NAMES_SHOWN).cloned().collect::<Vec<_>>().join(", ");
+    if files.len() > NAMES_SHOWN {
+        names.push_str(&format!(" and {} more", files.len() - NAMES_SHOWN));
+    }
+    let message = format!("Commit uncommitted files: {names}");
+    let paths = files.iter().map(String::as_str);
+    let add = ["add", "--"].into_iter().chain(paths.clone()).collect::<Vec<_>>();
+    git(repo, &add)?;
+    let commit = ["commit", "-q", "-m", &message, "--"]
+        .into_iter()
+        .chain(paths)
+        .collect::<Vec<_>>();
+    git(repo, &commit)?;
+    git(repo, &["rev-parse", "HEAD"])
+}
+
+/// Returns tracked `files` to their committed text and removes the untracked ones.
+pub(crate) fn discard_files(repo: &Path, files: &[String]) -> Result<(), String> {
+    check_files(files)?;
+    for file in files {
+        if git(repo, &["ls-files", "--error-unmatch", "--", file]).is_ok() {
+            git(repo, &["checkout", "--", file])?;
+        } else {
+            std::fs::remove_file(repo.join(file)).map_err(|error| format!("cannot remove {file}: {error}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::mergejob::tests::Temp;
+    use std::error::Error;
+    use std::fs;
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn commit_takes_only_the_listed_files() -> Result<(), Box<dyn Error>> {
+        let temp = Temp::forked("dirty-commit", "unit.rs")?;
+        let repo = temp.0.join("repo");
+        temp.git(&["config", "user.name", "test"])?;
+        temp.git(&["config", "user.email", "test@example.invalid"])?;
+        fs::write(repo.join("start"), "changed")?;
+        fs::write(repo.join("shared"), "other")?;
+        fs::write(repo.join("new.txt"), "new")?;
+        let id = commit_files(&repo, &names(&["start", "new.txt"]))?;
+        assert_eq!(id, temp.git(&["rev-parse", "HEAD"])?);
+        assert_eq!(
+            temp.git(&["show", "--name-only", "--format=%s", "HEAD"])?,
+            "Commit uncommitted files: start, new.txt\n\nnew.txt\nstart"
+        );
+        assert_eq!(temp.git(&["status", "--porcelain"])?, "M shared");
+        Ok(())
+    }
+
+    #[test]
+    fn discard_restores_tracked_and_removes_untracked() -> Result<(), Box<dyn Error>> {
+        let temp = Temp::forked("dirty-discard", "unit.rs")?;
+        let repo = temp.0.join("repo");
+        let committed = fs::read_to_string(repo.join("start"))?;
+        fs::write(repo.join("start"), "changed")?;
+        fs::write(repo.join("new.txt"), "new")?;
+        discard_files(&repo, &names(&["start", "new.txt"]))?;
+        assert_eq!(fs::read_to_string(repo.join("start"))?, committed);
+        assert!(!repo.join("new.txt").exists());
+        assert_eq!(temp.git(&["status", "--porcelain"])?, "");
+        Ok(())
+    }
+
+    #[test]
+    fn bad_lists_are_refused() {
+        let repo = Path::new("/nonexistent");
+        for list in [names(&[]), names(&["/etc/passwd"]), names(&["a/../b"])] {
+            assert!(commit_files(repo, &list).is_err());
+            assert!(discard_files(repo, &list).is_err());
+        }
+    }
+}
