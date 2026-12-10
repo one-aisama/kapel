@@ -640,6 +640,50 @@ mod tests {
         }
     }
 
+    struct Shifting {
+        list: std::rc::Rc<std::cell::RefCell<Vec<Notification>>>,
+        sent: std::rc::Rc<std::cell::RefCell<Vec<Action>>>,
+    }
+
+    impl kapel_link::Link for Shifting {
+        fn page(&mut self, _: &Query) -> Result<Page, LinkError> {
+            Ok(Page::Notifications(self.list.borrow().clone()))
+        }
+
+        fn act(&mut self, action: &Action) -> Result<Done, LinkError> {
+            self.sent.borrow_mut().push(action.clone());
+            Ok(Done { seq: None })
+        }
+    }
+
+    #[test]
+    fn the_cursor_stays_on_its_item_when_a_new_one_comes_on_top() {
+        let one = |id: &str| item(id, NotificationKind::Question, None, &["a"]);
+        let list = std::rc::Rc::new(std::cell::RefCell::new(vec![one("a"), one("b")]));
+        let sent = std::rc::Rc::default();
+        let link = Shifting {
+            list: std::rc::Rc::clone(&list),
+            sent: std::rc::Rc::clone(&sent),
+        };
+        let mut app = App::new(Box::new(Live::new(Box::new(link))));
+        ctrl(&mut app, 'w');
+        render_text(&mut app, 100, 30);
+        press(&mut app, &[KeyCode::Down]);
+        render_text(&mut app, 100, 30);
+        *list.borrow_mut() = vec![one("c"), one("a"), one("b")];
+        render_text(&mut app, 100, 30);
+        typed(&mut app, "1");
+        let reply = Reply::Choice {
+            index: 0,
+            text: "a".to_owned(),
+        };
+        let expected = Action::Answer {
+            notification: "b".to_owned(),
+            reply,
+        };
+        assert_eq!(*sent.borrow(), [expected]);
+    }
+
     #[test]
     fn a_failed_query_keeps_the_last_list_and_waits() {
         let (source, _) = live(Ok(Page::Notifications(Vec::new())), Ok(Done { seq: None }));
