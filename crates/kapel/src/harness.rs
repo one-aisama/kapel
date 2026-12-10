@@ -1,6 +1,7 @@
 //! The harness of a local run: workers are sessions of the session host on this device (R-005, R-013).
 
 use crate::cardversions::CardVersions;
+use crate::centerlaunch::code_root;
 use crate::claudeargs::claude_flags;
 use crate::devcheck::run_within;
 use crate::devprobe::probe_this_device;
@@ -377,7 +378,10 @@ impl LocalHarness {
             notes: notes.clone(),
         };
         let code = CodeTools {
-            root: folder.to_path_buf(),
+            root: match record.role {
+                Role::Center => code_root(folder, &parts.repo),
+                _ => folder.to_path_buf(),
+            },
         };
         let read = self.read_limit.map(|lines| ReadGuard {
             limit_lines: usize::try_from(lines).unwrap_or(usize::MAX),
@@ -876,6 +880,35 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         };
         assert_eq!(note.kind, "read_refused");
         assert_eq!(note.data["limit"], 3);
+        Ok(())
+    }
+
+    #[test]
+    fn a_sub_center_reads_the_main_checkout_with_the_code_tools() -> Outcome {
+        let dir = temp("subcode");
+        std::fs::create_dir_all(dir.0.join("repo").join("docs"))?;
+        std::fs::write(dir.0.join("repo").join("docs").join("x.md"), "# Title\n")?;
+        let call = r#"{"type":"control_request","request_id":"m1","request":{"subtype":"mcp_message","server_name":"kapel","message":{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"code_map","arguments":{}}}}}"#;
+        let saved = dir.0.join("claude.answers");
+        let script = format!(
+            "serve\non\t\"type\":\"user\"\tprint\t{call}\non\t\"type\":\"control_response\"\tsave-line\t{}\n",
+            saved.display()
+        );
+        let claude = crate::standin::install(&dir.0, "claude", &script)?;
+        let mut harness = harness(&dir, &claude.to_string_lossy())?;
+        let request = harness.request(Role::Center, "")?;
+        let started =
+            kapel_sessions::start_center(request, "demo", "", "lead".into()).map_err(|refused| refused.error)?;
+        harness.launch(&started)?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut answer = String::new();
+        while !answer.contains("m1") {
+            assert!(std::time::Instant::now() < deadline, "no answer: {answer}");
+            std::thread::sleep(Duration::from_millis(10));
+            answer = std::fs::read_to_string(&saved).unwrap_or_default();
+        }
+        assert!(answer.contains("docs/x.md"), "{answer}");
+        harness.parts.host.close(&started.record.number);
         Ok(())
     }
 
