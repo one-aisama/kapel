@@ -1,6 +1,6 @@
 //! Part marker: a part of a turn longer than the slow limit is reported with its path and duration (R-010).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
@@ -11,6 +11,7 @@ type Stack = Vec<(String, Instant)>;
 /// Open parts per thread; a part ending after longer than `slow` goes to `sink` as one line.
 pub struct Marker {
     stacks: Mutex<HashMap<ThreadId, Stack>>,
+    turns: Mutex<HashSet<ThreadId>>,
     slow: Duration,
     sink: Sink,
 }
@@ -20,12 +21,14 @@ pub struct Marker {
 pub struct Part<'a> {
     marker: &'a Marker,
     thread: ThreadId,
+    turn: bool,
 }
 
 impl Marker {
     pub fn new(slow: Duration, sink: Sink) -> Self {
         Marker {
             stacks: Mutex::new(HashMap::new()),
+            turns: Mutex::new(HashSet::new()),
             slow,
             sink,
         }
@@ -41,7 +44,56 @@ impl Marker {
     pub fn part(&self, name: &str) -> Part<'_> {
         let thread = thread::current().id();
         self.push(thread, name);
-        Part { marker: self, thread }
+        Part {
+            marker: self,
+            thread,
+            turn: false,
+        }
+    }
+
+    /// Opens the outermost part of a serve turn and records the thread as a turn thread.
+    pub fn turn(&self, name: &str) -> Part<'_> {
+        let mut part = self.part(name);
+        part.turn = true;
+        self.turns.lock().unwrap_or_else(|e| e.into_inner()).insert(part.thread);
+        part
+    }
+
+    /// Reports each turn older than `limit` with its path, unless `last` is less than `limit` old.
+    pub fn watch_once(&self, now: Instant, limit: Duration, last: &mut Option<Instant>) {
+        if last.is_some_and(|l| now.duration_since(l) < limit) {
+            return;
+        }
+        let turns = self.turns.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let old: Vec<(String, Duration)> = {
+            let stacks = self.lock();
+            let open = stacks.iter().filter(|(t, _)| turns.contains(t));
+            open.filter_map(|(_, s)| {
+                let age = now.saturating_duration_since(s.first()?.1);
+                let names: Vec<&str> = s.iter().map(|(n, _)| n.as_str()).collect();
+                (age > limit).then(|| (names.join(" > "), age))
+            })
+            .collect()
+        };
+        for (path, age) in old {
+            let secs = age.as_secs();
+            (self.sink)(format!(
+                "kapel serve: the turn has not ended after {secs} s, it stands in {path}"
+            ));
+            *last = Some(now);
+        }
+    }
+
+    /// Starts one detached thread that calls `watch_once` every `interval`.
+    pub fn spawn_watchdog(self: &'static Self, interval: Duration, limit: Duration) {
+        let run = move || {
+            let mut last = None;
+            loop {
+                thread::sleep(interval);
+                self.watch_once(Instant::now(), limit, &mut last);
+            }
+        };
+        let _ = thread::Builder::new().name("turn-watchdog".into()).spawn(run);
     }
 
     /// Per thread with an open stack: its path and the time since its outermost part began.
@@ -104,12 +156,30 @@ impl Part<'_> {
 impl Drop for Part<'_> {
     fn drop(&mut self) {
         self.marker.pop(self.thread);
+        if self.turn {
+            self.marker
+                .turns
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&self.thread);
+        }
     }
 }
 
 /// Opens a part on the global marker.
 pub fn part(name: &str) -> Part<'static> {
     Marker::global().part(name)
+}
+
+/// Opens a turn on the global marker.
+pub fn turn(name: &str) -> Part<'static> {
+    Marker::global().turn(name)
+}
+
+/// Starts the global watchdog once: poll 1 s, limit 60 s.
+pub fn start_watchdog() {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    STARTED.get_or_init(|| Marker::global().spawn_watchdog(Duration::from_secs(1), Duration::from_secs(60)));
 }
 
 #[cfg(test)]
@@ -173,5 +243,31 @@ mod tests {
         let stand = m.stand();
         assert_eq!(stand.len(), 1);
         assert_eq!(stand[0].0, "main");
+    }
+
+    #[test]
+    fn watchdog_names_the_part_of_a_long_turn() {
+        let (m, lines) = collecting(10_000);
+        let m: &'static Marker = Box::leak(Box::new(m));
+        m.spawn_watchdog(Duration::from_millis(20), Duration::from_millis(100));
+        {
+            let _turn = m.turn("turn");
+            let _s = m.part("sleepy");
+            thread::sleep(Duration::from_millis(350));
+        }
+        let n = lines.lock().unwrap().len();
+        assert!(n >= 2, "{n} reports");
+        assert!(
+            lines
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|l| l.ends_with("it stands in turn > sleepy"))
+        );
+        thread::sleep(Duration::from_millis(250));
+        assert_eq!(lines.lock().unwrap().len(), n);
+        drop(m.turn("fast"));
+        thread::sleep(Duration::from_millis(250));
+        assert_eq!(lines.lock().unwrap().len(), n);
     }
 }
