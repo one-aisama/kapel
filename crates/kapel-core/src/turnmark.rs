@@ -23,6 +23,7 @@ struct Open {
 pub struct Marker {
     stacks: Mutex<HashMap<ThreadId, Stack>>,
     turns: Mutex<HashSet<ThreadId>>,
+    sums: Mutex<HashMap<String, Duration>>,
     slow: Duration,
     sink: Sink,
 }
@@ -40,6 +41,7 @@ impl Marker {
         Marker {
             stacks: Mutex::new(HashMap::new()),
             turns: Mutex::new(HashSet::new()),
+            sums: Mutex::new(HashMap::new()),
             slow,
             sink,
         }
@@ -121,6 +123,14 @@ impl Marker {
             .collect()
     }
 
+    /// The largest `top` parts by own time summed over all parts that ended, largest first; clears the sums.
+    pub fn take_sums(&self, top: usize) -> Vec<(String, Duration)> {
+        let mut all: Vec<(String, Duration)> = self.sums.lock().unwrap_or_else(|e| e.into_inner()).drain().collect();
+        all.sort_by_key(|(_, d)| std::cmp::Reverse(*d));
+        all.truncate(top);
+        all
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<ThreadId, Stack>> {
         self.stacks.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -135,7 +145,7 @@ impl Marker {
     }
 
     fn pop(&self, thread: ThreadId) {
-        let (path, took, top) = {
+        let (path, took, own, top) = {
             let mut stacks = self.lock();
             let Some(stack) = stacks.get_mut(&thread) else {
                 return;
@@ -159,8 +169,14 @@ impl Marker {
                 stacks.remove(&thread);
                 top = open.inner;
             }
-            (path, took, top)
+            (path, took, own, top)
         };
+        *self
+            .sums
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(path.clone())
+            .or_default() += own;
         if took > self.slow {
             let secs = took.as_secs_f64();
             (self.sink)(format!("kapel serve: slow part {path} took {secs:.1} s"));
@@ -195,6 +211,22 @@ impl Drop for Part<'_> {
                 .remove(&self.thread);
         }
     }
+}
+
+/// The line that names the largest parts of a busy core with a quiet journal; None for an empty list.
+pub fn sums_line(sums: &[(String, Duration)], span: Duration) -> Option<String> {
+    if sums.is_empty() {
+        return None;
+    }
+    let named: Vec<String> = sums
+        .iter()
+        .map(|(p, d)| format!("{p} {:.1} s", d.as_secs_f64()))
+        .collect();
+    Some(format!(
+        "kapel serve: busy with a quiet journal, the largest parts over the last {:.1} s: {}",
+        span.as_secs_f64(),
+        named.join(", ")
+    ))
 }
 
 /// Opens a part on the global marker.
@@ -357,5 +389,40 @@ mod tests {
             sleep_part(&m, "a", 5);
         }
         assert!(lines.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn sums_add_up_every_part_and_take_clears() {
+        let (m, lines) = collecting(10_000);
+        for _ in 0..3 {
+            sleep_part(&m, "big", 30);
+            sleep_part(&m, "small", 10);
+        }
+        assert!(lines.lock().unwrap().is_empty());
+        let top = m.take_sums(1);
+        assert_eq!(top.len(), 1);
+        assert_eq!(top[0].0, "big");
+        assert!(top[0].1 >= Duration::from_millis(90));
+        assert!(m.take_sums(5).is_empty());
+        sleep_part(&m, "small", 10);
+        sleep_part(&m, "small", 10);
+        let all = m.take_sums(5);
+        assert_eq!(all.len(), 1);
+        assert!(all[0].1 >= Duration::from_millis(20));
+    }
+
+    #[test]
+    fn sums_line_names_parts_or_is_none() {
+        let sums = vec![
+            ("a > b".to_string(), Duration::from_millis(2300)),
+            ("c".to_string(), Duration::from_millis(400)),
+        ];
+        assert_eq!(
+            sums_line(&sums, Duration::from_secs(30)).as_deref(),
+            Some(
+                "kapel serve: busy with a quiet journal, the largest parts over the last 30.0 s: a > b 2.3 s, c 0.4 s"
+            )
+        );
+        assert_eq!(sums_line(&[], Duration::from_secs(30)), None);
     }
 }
