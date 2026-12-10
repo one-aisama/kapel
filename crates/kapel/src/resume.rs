@@ -5,14 +5,16 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::Duration;
 
 use kapel_core::core::Core;
-use kapel_journal::{Recorded, State};
+use kapel_journal::State;
 use kapel_model::UnitStatus;
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_wire::buildloop::Signal;
 
-use crate::recover::{handed_in, recover, to_give_out};
+use crate::quiet::Quiet;
+use crate::recover::{give_out, handed_in, recover};
 use crate::reviewanswers::{self, Answer};
 use crate::reviews::Reviews;
 use crate::unitdirs::base_of;
@@ -30,6 +32,8 @@ pub struct Resume {
     percent: Option<u32>,
     /// At the last Rework of each unit: the usage percent and the number of its latest `unit_orphaned` event.
     tried: HashMap<String, (Option<u32>, Option<u64>)>,
+    /// The journal the last full pass saw: only a moved journal or usage percent can give a new signal.
+    quiet: Quiet,
 }
 
 impl Resume {
@@ -39,7 +43,11 @@ impl Resume {
     }
 
     pub fn reading(&mut self, reading: Option<&UsageReading>) {
-        self.percent = reading.map(|r| r.percent);
+        let percent = reading.map(|r| r.percent);
+        if percent != self.percent {
+            self.quiet.reset();
+        }
+        self.percent = percent;
     }
 
     /// The resume signals of this turn: after a first successful recovery the Rework of every
@@ -47,6 +55,9 @@ impl Resume {
     /// leaves the unit orphaned).
     pub fn signals(&mut self, core: &mut Core, project: &str, plan: &PlanFile) -> Vec<Signal> {
         let mut signals = Vec::new();
+        if self.recovered && !self.quiet.due(core, plan.units.len() as u64, Duration::from_secs(10)) {
+            return signals;
+        }
         if !self.recovered {
             if let Err(error) = recover(core, project, plan) {
                 eprintln!("kapel: the restart recovery failed, it runs again: {error}");
@@ -67,16 +78,14 @@ impl Resume {
                 })
                 .collect();
         }
-        for unit in to_give_out(core.events_after(0), project, plan) {
-            let orphaned = (core.events_after(0).iter().rev().map(Recorded::event))
-                .find(|e| e.kind == "unit_orphaned" && e.project == project && e.unit.as_deref() == Some(&unit))
-                .map(|e| e.seq);
+        for (unit, orphaned) in give_out(core.events_of(project), project, plan) {
             let mark = (self.percent, orphaned);
             if self.tried.get(&unit) != Some(&mark) {
                 self.tried.insert(unit.clone(), mark);
                 signals.push(Signal::Rework { unit });
             }
         }
+        self.quiet.done(core, plan.units.len() as u64);
         signals
     }
 
@@ -100,6 +109,7 @@ mod tests {
     use crate::reviews::ReviewCtx;
     use kapel_device::card::Os;
     use kapel_gate::steps::Gate;
+    use kapel_journal::Recorded;
     use kapel_journal::state::STATUS_KIND;
     use kapel_runs::local::GateRun;
     use kapel_runs::run::RunId;
@@ -261,6 +271,34 @@ mod tests {
             assert_eq!((waits, reviews.waits_for_review("U-1")), (!answered, !answered));
             drop(std::fs::remove_dir_all(&dir));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_quiet_journal_makes_no_pass_and_two_projects_give_the_same_signals() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let path = std::env::temp_dir().join(format!("kapel-resume-quiet-{}.jsonl", std::process::id()));
+        let unit = "[[unit]]\nid='U-1'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
+        let plan = kapel_plan::parse_plan(&format!("wave = 1\n{unit}")).map_err(|e| format!("{e:?}"))?;
+        let mut core = Core::open(&path)?;
+        for project in ["p", "other"] {
+            let mut status = crate::recover::program_event(project, STATUS_KIND, Some("U-1"));
+            status.data = Some(json!({"status": "running"}));
+            core.record(status)?;
+            core.record(crate::recover::program_event(project, "unit_orphaned", Some("U-1")))?;
+        }
+        let rework = Signal::Rework { unit: "U-1".into() };
+        let whole = crate::recover::to_give_out(core.events_after(0), "p", &plan);
+        assert_eq!(give_out(core.events_of("p"), "p", &plan).len(), whole.len());
+        let mut resume = Resume::default();
+        resume.skip_recovery();
+        assert_eq!(resume.signals(&mut core, "p", &plan), std::slice::from_ref(&rework));
+        // A pass would give the unit out again once its mark is forgotten, but a quiet journal makes none.
+        resume.tried.clear();
+        assert!(resume.signals(&mut core, "p", &plan).is_empty());
+        core.record(crate::recover::program_event("other", "note", None))?;
+        assert_eq!(resume.signals(&mut core, "p", &plan), [rework]);
+        drop(std::fs::remove_file(&path));
         Ok(())
     }
 }

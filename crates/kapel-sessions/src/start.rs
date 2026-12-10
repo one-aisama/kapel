@@ -63,8 +63,14 @@ pub enum StartError {
     UnknownUnit(String),
     #[error("a batch review needs at least one unit")]
     EmptyBatch,
-    #[error("the parent texts do not match the parents of the plan item")]
-    ParentTexts,
+    #[error("the parent texts do not match the parents of plan item {item}: expected [{}], got [{}]", .expected.join(", "), .got.join(", "))]
+    ParentTexts {
+        item: String,
+        expected: Vec<String>,
+        got: Vec<String>,
+    },
+    #[error("plan item {0} has no parents")]
+    NoParents(String),
     #[error("a sub-center must be started by the center's session")]
     NoStarter,
     #[error("worktree root is not absolute: {0}")]

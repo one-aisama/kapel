@@ -197,6 +197,7 @@ mod tests {
             title: name.to_owned(),
             state,
             note: None,
+            wait: None,
         };
         Section {
             title: title.to_owned(),

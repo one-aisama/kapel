@@ -29,6 +29,7 @@ fn leaf(title: &str, works: Works) -> Section {
         title: t.to_owned(),
         state,
         note: None,
+        wait: None,
     };
     Section {
         title: title.to_owned(),
@@ -185,6 +186,7 @@ impl CardSource for Sample {
             title: text.to_owned(),
             state: WorkState::New,
             note: Some(text::t("card.remark_note")),
+            wait: None,
         });
         Ok(())
     }
