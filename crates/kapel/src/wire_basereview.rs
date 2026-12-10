@@ -170,8 +170,9 @@ pub fn requirements_ask(requirements: &str) -> String {
     )
 }
 
-/// What the reviewer of a re-baseline is asked: the last reviewed text and the diff to `new` (R-028, R-046).
-pub fn rebaseline_ask(old: &str, new: &str) -> String {
+/// What the reviewer of a re-baseline is asked: the last reviewed text and the diff to `new`, and the owner's
+/// confirmed views as (words, retelling) pairs (R-028, R-046).
+pub fn rebaseline_ask(old: &str, new: &str, views: &[(String, String)]) -> String {
     let (before, after): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
     // The lengths of the longest common tails, so the walk below can pick the shared lines.
     let mut tail = vec![vec![0usize; after.len() + 1]; before.len() + 1];
@@ -202,9 +203,22 @@ pub fn rebaseline_ask(old: &str, new: &str) -> String {
     } else {
         "Diff to the new text (lines starting with '+ ' are added, '- ' removed, two spaces unchanged):\n"
     };
+    let view = if views.is_empty() {
+        String::new()
+    } else {
+        let told: String = views
+            .iter()
+            .map(|(words, retelling)| format!("- Owner's words: {words}\n  Confirmed retelling: {retelling}\n"))
+            .collect();
+        format!(
+            "\nThe owner's view behind this change:\n{told}\
+             What the view explicitly asks for is given. Judge only whether the rewritten requirements state the view faithfully, are checkable, agree with each other and with the unchanged requirements, and add nothing beyond the view. \
+             Never refuse the view itself.\n"
+        )
+    };
     format!(
         "Review the change of these project requirements since the last passed review.\n\
-         {}\n\
+         {}\n{view}\
          Judge only the changed requirements and the contradictions they make with the rest. \
          Text that is unchanged since the last passed review is not to be judged. \
          Never ask for new features, new cases, new limits or more detail than the requirements need.\n\
@@ -426,7 +440,7 @@ done
 
     #[test]
     fn the_rebaseline_ask_gives_the_diff_and_spares_the_unchanged() {
-        let ask = rebaseline_ask("R-001 a\nR-002 same", "R-001 b\nR-002 same");
+        let ask = rebaseline_ask("R-001 a\nR-002 same", "R-001 b\nR-002 same", &[]);
         assert!(
             ask.contains("Last reviewed requirements:\nR-001 a\nR-002 same"),
             "{ask}"
@@ -434,9 +448,23 @@ done
         assert!(ask.contains("- R-001 a\n+ R-001 b\n  R-002 same\n"), "{ask}");
         assert!(ask.contains("is not to be judged"), "{ask}");
         assert!(ask.contains("Is it more complex than needed now?"), "{ask}");
-        let same = rebaseline_ask("R-001 a", "R-001 a");
+        let same = rebaseline_ask("R-001 a", "R-001 a", &[]);
         assert!(same.contains("Nothing changed"), "{same}");
         assert!(!same.contains("+ ") && !same.contains("- R"), "{same}");
+    }
+
+    #[test]
+    fn the_rebaseline_ask_holds_the_view_and_its_rule_only_when_there_is_one() {
+        let views = [("make it blue".to_string(), "the page is blue".to_string())];
+        let ask = rebaseline_ask("R-001 a", "R-001 b", &views);
+        assert!(ask.contains("Owner's words: make it blue"), "{ask}");
+        assert!(ask.contains("Confirmed retelling: the page is blue"), "{ask}");
+        assert!(ask.contains("What the view explicitly asks for is given."), "{ask}");
+        assert!(ask.contains("add nothing beyond the view"), "{ask}");
+        assert!(ask.contains("Never refuse the view itself."), "{ask}");
+        let none = rebaseline_ask("R-001 a", "R-001 b", &[]);
+        assert!(!none.contains("owner's view"), "{none}");
+        assert!(none.contains("Judge only the changed requirements"), "{none}");
     }
 
     #[test]

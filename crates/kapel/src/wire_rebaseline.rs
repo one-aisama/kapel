@@ -21,6 +21,7 @@ use kapel_sessions::NewEvent;
 use kapel_wire::inbox::{record_item, waiting_from_events};
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::reqtopics::uncovered_topics;
+use kapel_wire::viewchange::view_record;
 use kapel_wire::word::words_from_events;
 use kapel_word::{InboxItem, WordKind};
 use sha2::{Digest, Sha256};
@@ -137,6 +138,30 @@ pub enum Stop {
     Refused(String),
 }
 
+/// The owner's words and retelling of each view of the project whose retelling has the owner's latest yes.
+fn confirmed_views(events: &[Recorded], project: &str) -> Vec<(String, String)> {
+    let words = words_from_events(events);
+    let mut seen = Vec::new();
+    let recorded = events
+        .iter()
+        .map(Recorded::event)
+        .filter(|e| e.project == project && e.kind == "view_recorded");
+    for id in recorded.filter_map(|e| e.data.as_ref()?["id"].as_str()) {
+        let Some(record) = view_record(events, project, id) else {
+            continue;
+        };
+        let target = record.target();
+        let latest = words
+            .iter()
+            .rev()
+            .find(|w| w.kind == WordKind::View && w.subject.project == project && w.subject.target == target);
+        if latest.is_some_and(|w| w.verdict == Some(kapel_word::Verdict::Yes)) {
+            seen.push((record.text().to_string(), record.retelling().to_string()));
+        }
+    }
+    seen
+}
+
 /// Checks the changed requirements, reviews them and builds the baseline_made event; the core is not touched.
 pub fn make_rebaseline(
     project_dir: &Path,
@@ -178,7 +203,7 @@ pub fn make_rebaseline(
         .last()
         .and_then(|entry| last_reviewed(&files.repo, &files.file.requirements, entry))
     {
-        Some(old) => rebaseline_ask(&old, &files.requirements),
+        Some(old) => rebaseline_ask(&old, &files.requirements, &confirmed_views(events, project)),
         None => requirements_ask(&files.requirements),
     };
     let (passed, review) = ask_reviewer(&env.claude, &record, events, &ask, env.review_timeout).map_err(refused)?;
@@ -262,6 +287,7 @@ pub(crate) mod tests {
     use kapel_project::card::ProjectKind;
     use kapel_project::steplog::step_event;
     use kapel_project::template::Step;
+    use kapel_wire::viewchange::{record_request, record_retelling};
     use kapel_wire::word::word_event;
     use kapel_word::{OwnerWord, Subject, Verdict};
     use std::time::Duration;
@@ -356,6 +382,37 @@ pub(crate) mod tests {
             record_rebaseline(&dir.0, &mut core, who(), "x", "y", &failed)
                 .is_err_and(|e| e.contains("ReviewNotAccepted"))
         );
+        Ok(())
+    }
+
+    /// Journals the view request `text` of `project` with its retelling and, in order, the owner's words on it.
+    fn told(core: &mut Core, project: &str, text: &str, said: &[Verdict]) -> Outcome {
+        let id = record_request(core, project, text).map_err(|e| format!("{e:?}"))?;
+        record_retelling(core, project, &id, &format!("retold {text}"), &[1]).map_err(|e| format!("{e:?}"))?;
+        let record = view_record(core.events_after(0), project, &id).ok_or("record")?;
+        for verdict in said {
+            let subject = Subject {
+                project: project.into(),
+                target: record.target(),
+            };
+            let word = OwnerWord::new(WordKind::View, "w".into(), subject, 1, Some(*verdict), None, None);
+            let event = word_event(&word.map_err(|e| format!("{e:?}"))?);
+            let seq = core.next_seq().map_err(|e| format!("{e:?}"))?;
+            core.append(Event { seq, ..event }).map_err(|e| format!("{e:?}"))?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_views_of_the_project_whose_latest_word_is_yes_are_confirmed() -> Outcome {
+        let dir = Dir::new("rebaseline-confirmed")?;
+        let mut core = Core::open(&dir.0.join("confirmed.jsonl"))?;
+        told(&mut core, "demo", "kept", &[Verdict::Yes])?;
+        told(&mut core, "demo", "withdrawn", &[Verdict::Yes, Verdict::No])?;
+        told(&mut core, "demo", "unanswered", &[])?;
+        told(&mut core, "other", "foreign", &[Verdict::Yes])?;
+        let views = confirmed_views(core.events_after(0), "demo");
+        assert_eq!(views, [("kept".to_string(), "retold kept".to_string())]);
         Ok(())
     }
 
