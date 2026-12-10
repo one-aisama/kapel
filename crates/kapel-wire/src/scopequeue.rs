@@ -3,18 +3,26 @@
 use crate::buildloop::SubcenterAsk;
 use crate::pick::statuses;
 use crate::subcenterreport::reported;
-use crate::subcenterstart::live_scopes;
+use crate::subcenterstart::{live_scopes, live_scopes_in};
 use kapel_core::core::Core;
+use kapel_journal::Recorded;
 use kapel_metrics::settings::Settings;
 use kapel_model::UnitStatus;
 use kapel_plan::{PlanFile, UsageDecision, UsageReading, decide};
 
 /// The numbers of the project's sub-centers whose sessions have not ended.
 pub fn live_subcenters(core: &Core, project: &str) -> Vec<String> {
-    live_scopes(core, project)
-        .into_iter()
-        .map(|scope| scope.owner)
-        .collect()
+    live_subcenters_in(core, core.events_after(0), project)
+}
+
+/// The same for events given one by one, such as the project's events from the index.
+pub fn live_subcenters_in<'a>(
+    core: &Core,
+    events: impl IntoIterator<Item = &'a Recorded>,
+    project: &str,
+) -> Vec<String> {
+    let scopes = live_scopes_in(core, events, project);
+    scopes.into_iter().map(|scope| scope.owner).collect()
 }
 
 /// The next scope to deploy: the first item of the current wave, in plan order, that has an unfinished unit and no live

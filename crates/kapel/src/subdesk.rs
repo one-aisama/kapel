@@ -9,9 +9,9 @@ use kapel_project::localproject::LocalProject;
 use kapel_sessions::{SessionState, created_event};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::centercase::{Case, open_cases};
-use kapel_wire::scopequeue::{live_subcenters, next_scope};
+use kapel_wire::scopequeue::{live_subcenters, live_subcenters_in, next_scope};
 use kapel_wire::session::registry_of;
-use kapel_wire::settingslog::settings_from_events;
+use kapel_wire::settingslog::{settings_from_events, settings_from_iter};
 use kapel_wire::subcentercase::{case_owner, handle_subcenter_answer};
 use kapel_wire::subcenterreport::{EndReason, ended, record_reports};
 use serde_json::json;
@@ -112,16 +112,17 @@ pub fn stop_ended(
     reading: UsageReading,
     finished: &mut HashSet<String>,
 ) -> Result<(), String> {
-    let settings = settings_from_events(core.events_after(0), project).map_err(|e| e.to_string())?;
+    let events = core.events_of(project);
+    let settings = settings_from_iter(events.iter().copied(), project).map_err(|e| e.to_string())?;
     let stop = settings.get("usage_stop_percent");
     let stop = stop.and_then(|value| u32::try_from(value).ok()).unwrap_or(99);
     let ends = match decide(reading, stop) {
-        UsageDecision::Stop => (live_subcenters(core, project).into_iter())
+        UsageDecision::Stop => (live_subcenters_in(core, events.iter().copied(), project).into_iter())
             .map(|number| (number, EndReason::UsageStop))
             .collect(),
         UsageDecision::Proceed => ended(core, project, plan),
     };
-    let cached = crate::subwake::cached(core, project);
+    let cached = crate::subwake::cached_in(core, events.iter().copied(), project);
     record_reports(core, project, plan, &ends).map_err(|e| e.to_string())?;
     let ends = ends.into_iter().filter(|(number, _)| !cached.contains(number));
     let ends = ends.map(|(number, reason)| (number, reason.name()));
@@ -160,8 +161,9 @@ mod tests {
     use kapel_model::{Role, UnitStatus};
     use kapel_plan::MoveProof;
     use kapel_sessions::SessionState;
+    use kapel_wire::scopequeue::{live_subcenters, live_subcenters_in};
     use kapel_wire::session::registry_of;
-    use kapel_wire::settingslog::change_setting;
+    use kapel_wire::settingslog::{change_setting, settings_from_events, settings_from_iter};
     use serde_json::json;
     use std::time::{Duration, Instant};
 
@@ -197,6 +199,41 @@ mod tests {
     fn count(core: &Core, kind: &str) -> usize {
         let events = core.events_after(0).iter();
         events.filter(|r| r.event().kind == kind).count()
+    }
+
+    #[test]
+    fn the_indexed_events_of_a_project_give_the_results_of_the_whole_journal() -> R {
+        let dir = crate::testdir::TestDir::new("subdesk", "index")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for (project, owner) in [("p", "S-1"), ("q", "S-2"), ("p", "S-3")] {
+            let mut scope = crate::recover::program_event(project, "subcenter_scope", None);
+            scope.data = Some(json!({"owner": owner, "items": ["P-1"], "areas": []}));
+            core.record(scope)?;
+        }
+        for (project, owner) in [("p", "S-3"), ("q", "S-2")] {
+            let mut report = crate::recover::program_event(project, "subcenter_report", None);
+            report.data = Some(json!({"session": owner, "items": ["P-1"], "reason": crate::subwake::CACHE}));
+            core.record(report)?;
+        }
+        for project in ["p", "q"] {
+            let events = core.events_of(project);
+            let own = || events.iter().copied();
+            assert_eq!(
+                live_subcenters_in(&core, own(), project),
+                live_subcenters(&core, project)
+            );
+            assert_eq!(
+                crate::subwake::cached_in(&core, own(), project),
+                crate::subwake::cached(&core, project)
+            );
+            let (all, indexed) = (
+                settings_from_events(core.events_after(0), project)?,
+                settings_from_iter(own(), project)?,
+            );
+            assert_eq!(all.get("usage_stop_percent"), indexed.get("usage_stop_percent"));
+        }
+        assert_eq!(crate::subwake::cached(&core, "p"), ["S-3"]);
+        Ok(())
     }
 
     #[test]
