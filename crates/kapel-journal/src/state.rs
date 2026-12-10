@@ -26,12 +26,27 @@ pub struct State {
     by_project: BTreeMap<(String, String), UnitState>,
 }
 
-/// The folded state with the events it covers: their number and the first and last of them.
+/// The folded state with the events it covers: their number and clones of sampled events of them.
 struct Cached {
     state: Arc<State>,
     len: usize,
-    first: Recorded,
-    last: Recorded,
+    samples: Vec<(usize, Recorded)>,
+}
+
+/// Positions checked in a fold of `len` events: all up to 4096, else the first 64, the last 64
+/// and every 997th.
+fn sampled(events: &[Recorded]) -> Vec<(usize, Recorded)> {
+    let len = events.len();
+    let positions: Vec<usize> = if len <= 4096 {
+        (0..len).collect()
+    } else {
+        (0..64).chain(len - 64..len).chain((0..len).step_by(997)).collect()
+    };
+    positions.into_iter().map(|at| (at, events[at].clone())).collect()
+}
+
+fn same_prefix(cached: &Cached, events: &[Recorded]) -> bool {
+    cached.samples.iter().all(|(at, rec)| events.get(*at) == Some(rec))
 }
 
 static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
@@ -70,16 +85,16 @@ impl State {
     }
 
     /// Same as `from_events`, but the fold of the last call is kept process-wide: a slice that
-    /// goes on from the kept one (same first event, same event at the kept position) folds only
-    /// the new events; any other slice is folded whole and replaces the kept fold.
+    /// goes on from the kept one (every sampled event of the kept fold equals the event of the
+    /// slice at its position) folds only the new events; any other slice is folded whole and replaces the kept fold.
     pub fn shared(events: &[Recorded]) -> Arc<State> {
-        let (Some(first), Some(last)) = (events.first(), events.last()) else {
+        if events.is_empty() {
             return Arc::new(Self::default());
-        };
+        }
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         let state = match cache.as_ref() {
-            Some(c) if c.len == events.len() && c.first == *first && c.last == *last => return c.state.clone(),
-            Some(c) if c.len < events.len() && c.first == *first && c.last == events[c.len - 1] => {
+            Some(c) if c.len == events.len() && same_prefix(c, events) => return c.state.clone(),
+            Some(c) if c.len < events.len() && same_prefix(c, events) => {
                 let mut state = (*c.state).clone();
                 state.extend(&events[c.len..]);
                 Arc::new(state)
@@ -89,8 +104,7 @@ impl State {
         *cache = Some(Cached {
             state: state.clone(),
             len: events.len(),
-            first: first.clone(),
-            last: last.clone(),
+            samples: sampled(events),
         });
         state
     }
@@ -244,5 +258,21 @@ mod tests {
         ];
         check(&rewritten);
         check(&[]);
+    }
+
+    #[test]
+    fn shared_rejects_a_journal_with_a_different_middle() {
+        let at =
+            |seq, unit: &str, status, at_ms| Recorded::stamp(ev(seq, STATUS_KIND, Some(unit), Some(status)), at_ms);
+        let check = |events: &[Recorded]| assert_eq!(*State::shared(events), State::from_events(events));
+        let first = at(1, "U-1", "running", 10);
+        let last = at(3, "U-1", "done", 30);
+        let one = vec![first.clone(), at(2, "U-2", "stuck", 20), last.clone()];
+        let two = vec![first.clone(), at(2, "U-3", "merged", 20), last.clone()];
+        check(&one);
+        check(&two);
+        check(&one);
+        let longer = vec![first, at(2, "U-4", "done", 20), last, at(4, "U-5", "running", 40)];
+        check(&longer);
     }
 }
