@@ -342,11 +342,26 @@ pub fn step(
             if !is_running(events, ctx.project, &unit) || open_run(events, ctx.project, &unit).is_some() {
                 return Err(LoopError::NotRunning(unit));
             }
-            let stop = core.batch(|core| check_usage(core, reading, ctx.settings, ctx.running_subcenters))?;
+            let reason = format!("Usage reached the stop threshold: unit {unit} gets no new run.");
+            let stop = core.batch(|core| {
+                let stop = check_usage(core, reading, ctx.settings, ctx.running_subcenters)?;
+                if stop.refuse_give_out {
+                    // The journal must tell this refusal from a rework on its way (R-064).
+                    let data = json!({"reason": reason});
+                    core.record(draft_in(
+                        ctx.project,
+                        "rework_refused",
+                        Role::Program,
+                        Some(&unit),
+                        data,
+                    ))?;
+                }
+                Ok::<_, CoreError>(stop)
+            })?;
             outcomes.push(if stop.refuse_give_out {
                 let refusal = Refusal {
                     kind: RefusalKind::UsageThreshold,
-                    reason: format!("Usage reached the stop threshold: unit {unit} gets no new run."),
+                    reason,
                 };
                 StepOutcome::Refused {
                     unit,
@@ -970,7 +985,7 @@ pub(crate) mod tests {
             assert!(matches!(refusals.as_slice(), [r] if r.kind == RefusalKind::UsageThreshold));
             let after = core.events_after(0).iter().skip(recorded);
             let kinds: Vec<_> = after.map(|r| r.event().kind.as_str()).collect();
-            assert_eq!(kinds, ["usage_stop", "waiting_notice"]);
+            assert_eq!(kinds, ["usage_stop", "waiting_notice", "rework_refused"]);
             let reworked = send(&mut core, rework).map_err(|e| format!("{e:?}"))?;
             let unit = "U-1".to_string();
             assert_eq!(reworked, [StepOutcome::Started { unit, run: RunId(2) }]);

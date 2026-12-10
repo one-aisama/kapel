@@ -572,6 +572,11 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
         };
         tool.is_some() && last_seq(events, |e| e.seq > missed.seq && settled(e)).is_none()
     };
+    // A decision newer than the last run, with no run queued and no refusal since, is a rework on its way (R-064).
+    let rework_on_its_way = || {
+        let decision = latest("center_decision");
+        decision > latest(RUN_FINISHED) && latest(RUN_QUEUED) < decision && latest("rework_refused") < decision
+    };
     match status {
         UnitStatus::Stuck => case(CaseKind::Stuck, moved),
         // The repair of a rolled-back unit with a fix is the new unit, not a case (R-079).
@@ -582,8 +587,14 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
         {
             None
         }
-        UnitStatus::Running | UnitStatus::AtGate if open_run(events, project, unit).is_none() && !tool_waits() => {
-            case(CaseKind::RunFailed, moved.max(latest(RUN_FINISHED)?))
+        UnitStatus::Running | UnitStatus::AtGate
+            if open_run(events, project, unit).is_none() && !tool_waits() && !rework_on_its_way() =>
+        {
+            let refused = latest("rework_refused").filter(|r| Some(*r) > latest("center_decision"));
+            case(
+                CaseKind::RunFailed,
+                moved.max(latest(RUN_FINISHED)?).max(refused.unwrap_or(0)),
+            )
         }
         UnitStatus::InMergeQueue => {
             // A dirty checkout is a case too: the center names the file and its cause.
@@ -796,6 +807,52 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
         assert_eq!(cases(&core, "kapel")?, [format!("U-1 run_failed {gate}")]);
         record_run_started(&mut core, "kapel", RunId(3), "U-1", "d")?;
         assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_rework_on_its_way_is_no_failed_run_until_it_is_queued_refused_or_finished() -> R {
+        let (_dir, mut core) = journal("rework")?;
+        moves(&mut core, "U-1", &[InList, Running])?;
+        record_run_started(&mut core, "kapel", RunId(1), "U-1", "d")?;
+        record_run_finished(&mut core, "kapel", RunId(1), "U-1", Some("d"), RunOutcome::NoResult)?;
+        moves(&mut core, "U-1", &[AtGate])?;
+        for outcome in ["unclear", "rework"] {
+            note(
+                &mut core,
+                "center_decision",
+                "kapel",
+                "U-1",
+                json!({"outcome": outcome}),
+            )?;
+            moves(&mut core, "U-1", &[Running])?;
+            assert!(cases(&core, "kapel")?.is_empty());
+            moves(&mut core, "U-1", &[AtGate])?;
+        }
+        moves(&mut core, "U-1", &[Running])?;
+        let refused = note(&mut core, "rework_refused", "kapel", "U-1", json!({"reason": "usage"}))?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 run_failed {refused}")]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_queued_rework_that_ended_without_a_hand_in_is_a_failed_run() -> R {
+        let (_dir, mut core) = journal("queued")?;
+        moves(&mut core, "U-1", &[InList, Running, AtGate])?;
+        note(
+            &mut core,
+            "center_decision",
+            "kapel",
+            "U-1",
+            json!({"outcome": "rework"}),
+        )?;
+        moves(&mut core, "U-1", &[Running])?;
+        record_run_queued(&mut core, "kapel", RunId(1), "U-1")?;
+        record_run_finished(&mut core, "kapel", RunId(1), "U-1", Some("d"), RunOutcome::NoResult)?;
+        assert_eq!(
+            cases(&core, "kapel")?,
+            [format!("U-1 run_failed {}", core.next_seq()? - 1)]
+        );
         Ok(())
     }
 

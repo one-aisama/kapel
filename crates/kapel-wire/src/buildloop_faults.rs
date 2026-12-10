@@ -135,7 +135,7 @@ fn a_failed_write_leaves_only_whole_batches_and_launches_no_unqueued_session() -
         ("worked", false, 1, &[0; 6]),
         ("merged", false, 2, &[0; 4]),
         ("mergefailed", true, 2, &[0; 3]),
-        ("rework", true, 3, &[0; 2]),
+        ("rework", true, 3, &[0; 3]),
         ("fullrun", false, 3, &[0, 1, 2, 3, 4, 4, 4, 7, 8, 8, 8]),
     ];
     for (name, merge_fails, at, kept) in cases {
@@ -182,7 +182,7 @@ fn a_failed_write_leaves_only_whole_batches_and_launches_no_unqueued_session() -
                 }
                 if name == "rework" {
                     let kinds: Vec<_> = written.iter().map(|(kind, _)| kind.as_str()).collect();
-                    assert_eq!(kinds, ["usage_stop", "waiting_notice"]);
+                    assert_eq!(kinds, ["usage_stop", "waiting_notice", "rework_refused"]);
                 }
                 full = written;
                 continue;
