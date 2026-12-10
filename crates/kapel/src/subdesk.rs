@@ -54,7 +54,7 @@ impl SubDesk {
             host.send(number, text);
             woken.push(number.to_owned());
         };
-        if let Err(e) = crate::subwake::sweep(core, project, &mut self.ready, now, send) {
+        if let Err(e) = crate::subwake::sweep(core, project, plan, &mut self.ready, now, send) {
             eprintln!("kapel: the waiting sub-centers are not woken: {e}");
         }
         for number in woken {
@@ -124,7 +124,9 @@ pub fn next_start(core: &Core, project: &LocalProject, plan: &PlanFile, reading:
         return None;
     }
     let settings = settings_from_events(core.events_after(0), &project.name).ok()?;
-    next_scope(core, &project.name, plan, &settings, reading).map(Signal::StartSubcenter)
+    // An item whose units cannot move holds no scope: it would start and end again at once.
+    let plan = crate::subwake::movable_plan(core, &project.name, plan);
+    next_scope(core, &project.name, &plan, &settings, reading).map(Signal::StartSubcenter)
 }
 
 /// Records the report of every ended sub-center, at the usage stop threshold of every live one, closes its session
