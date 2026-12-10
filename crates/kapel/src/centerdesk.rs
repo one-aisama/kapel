@@ -11,6 +11,7 @@ use kapel_plan::{PlanFile, UsageReading};
 use kapel_sessions::{SessionRecord, SessionState, created_event};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::centerapply::{ApplyError, give_up};
+use kapel_wire::centerbreaker::tripped;
 use kapel_wire::centercase::{Case, open_cases};
 use kapel_wire::centerfacts::case_prompt;
 use kapel_wire::centerhandover::{HandoverError, another_open, start_next_center};
@@ -255,6 +256,9 @@ impl CenterDesk {
         next: Option<(String, Option<CenterRef>)>,
     ) {
         let project = self.parts.project.name.clone();
+        if paused(core, events, &project) {
+            return;
+        }
         // Another open central session blocks a next one: the case stays open for a later turn.
         let previous = next
             .as_ref()
@@ -368,6 +372,9 @@ impl CenterDesk {
         request: ViewRequest,
         next: Option<(String, Option<CenterRef>)>,
     ) {
+        if paused(core, events, &self.parts.project.name) {
+            return;
+        }
         // Another open central session blocks a next one: the request stays pending, nothing is launched.
         let previous = next
             .as_ref()
@@ -611,6 +618,65 @@ fn tell_owner(core: &mut Core, project: &str, review: &Review, (prefix, title): 
     }
 }
 
+/// Whether the breaker holds the project's center calls; a new pause is recorded with one owner item. The owner's
+/// answer 'resume' or a later `center_decision` ends a pause.
+fn paused(core: &mut Core, events: &[Recorded], project: &str) -> bool {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let Some(cases) = tripped(events, project, u64::try_from(now_ms).unwrap_or(u64::MAX)) else {
+        return false;
+    };
+    let mine = |r: &Recorded, kind: &str| r.event().project == project && r.event().kind == kind;
+    let latest = events.iter().rposition(|r| mine(r, "center_paused"));
+    if let Some(at) = latest.filter(|at| !events[at + 1..].iter().any(|r| mine(r, "center_decision"))) {
+        let id = format!("center-paused-{project}-{}", events[at].event().seq);
+        let resumed = |e: &Event| {
+            e.kind == "inbox_item_answered"
+                && e.data
+                    .as_ref()
+                    .is_some_and(|d| d["item_id"] == id.as_str() && d["choice"] == 0)
+        };
+        return !events[at + 1..].iter().any(|r| resumed(r.event()));
+    }
+    let data = json!({"cases": cases});
+    let pause = Event {
+        kind: "center_paused".into(),
+        project: project.into(),
+        data: Some(data),
+        ..core_started(false)
+    };
+    let seq = match core.record(pause) {
+        Ok(recorded) => recorded.event().seq,
+        Err(e) => {
+            eprintln!("kapel: cannot record the pause of the center of {project}: {e}");
+            return true;
+        }
+    };
+    let title = format!(
+        "Center calls of {project} are paused: too many calls on {}",
+        cases.join(", ")
+    );
+    let subject = cases.first().map_or(project, String::as_str);
+    let item = InboxItem::new(
+        &format!("center-paused-{project}-{seq}"),
+        project,
+        InboxKind::CenterQuestion,
+        &title,
+        subject,
+    );
+    let options = ["resume the calls", "leave them paused"].map(String::from).to_vec();
+    if let Err(e) = item
+        .map(|item| InboxItem { options, ..item })
+        .map_err(|e| format!("{e:?}"))
+        .and_then(|item| record_item(core, &item).map_err(|e| format!("{e:?}")))
+    {
+        eprintln!("kapel: cannot tell the owner about the pause of {project}: {e}");
+    }
+    true
+}
+
 /// The oldest pending view when its request is older than `view_wait_minutes` at `now_ms`.
 fn overdue_view(events: &[Recorded], project: &str, now_ms: u64) -> Option<ViewRequest> {
     let request = viewdesk::oldest(events, project)?;
@@ -828,6 +894,40 @@ mod tests {
     }
 
     #[test]
+    fn four_calls_in_a_short_time_pause_the_project_with_one_owner_item_and_resume_ends_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, parts) = stuck_unit("breaker")?;
+        let mut desk = CenterDesk::new(parts, 80);
+        for _ in 0..4 {
+            let call = Event {
+                kind: "center_called".into(),
+                project: "demo".into(),
+                unit: Some("X-1".into()),
+                ..core_started(false)
+            };
+            core.record(call)?;
+        }
+        for _ in 0..10 {
+            desk.advance(&mut core, UsageReading { percent: 10 });
+        }
+        let items = waiting_from_events(core.events_after(0));
+        assert_eq!((called(&core, "center_paused"), called(&core, "center_called")), (1, 4));
+        assert_eq!((items.len(), items[0].kind.as_str()), (1, "center_question"));
+        assert!(desk.open.is_none());
+        assert!(tripped(core.events_after(0), "other", u64::MAX / 2).is_none());
+        let answer = Event {
+            kind: "inbox_item_answered".into(),
+            data: Some(json!({"item_id": items[0].id, "choice": 0})),
+            ..core_started(false)
+        };
+        core.record(answer)?;
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!((called(&core, "center_called"), desk.open.is_some()), (5, true));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
     fn a_refused_counter_gets_one_center_session_whose_answer_closes_the_case() -> Result<(), Box<dyn std::error::Error>>
     {
         let (dir, mut core, mut parts) = stuck_unit("refused-counter")?;
@@ -967,6 +1067,7 @@ mod tests {
                 let seq = event.cause.ok_or("no cause")?;
                 assert_eq!(item.id, format!("wave-review-gave-up-demo-{seq}"));
             }
+            core.record(event("demo", "center_decision", Role::Center, None, json!({})))?;
             core.record(wave.clone())?;
         }
         // A file in place of the units folder fails the launch.
@@ -987,6 +1088,7 @@ mod tests {
         desk.parts.plan = kapel_plan::parse_plan(&plan).map_err(|e| format!("{e:?}"))?;
         let ended = json!({"wave": 1, "open_items": ["P"]});
         for _ in 0..12 {
+            core.record(event("demo", "center_decision", Role::Center, None, json!({})))?;
             core.record(event("demo", "wave_ended", Role::Program, None, ended.clone()))?;
             desk.advance(&mut core, UsageReading { percent: 10 });
             let number = desk.open.as_ref().map(|call| call.0.clone()).ok_or("no review call")?;
