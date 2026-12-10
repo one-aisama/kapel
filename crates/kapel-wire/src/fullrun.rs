@@ -58,7 +58,7 @@ pub fn fold(core: &Core, project: &str) -> FullRuns {
             out.open_red = Some((*event).clone());
         }
     }
-    let state = State::from_events(core.events_after(0));
+    let state = State::shared(core.events_after(0));
     let merged_now =
         |m: &&Merge| state.status_in(project, &m.0) == Some(UnitStatus::Merged) && !unresolved.contains(&json!(m.0));
     out.awaiting = out.merged.iter().filter(merged_now).cloned().collect();
@@ -262,6 +262,26 @@ mod tests {
 
     fn since(runs: &FullRuns) -> Vec<&str> {
         runs.since_green.iter().map(|(merge, _)| merge.0.as_str()).collect()
+    }
+
+    #[test]
+    fn a_fold_on_a_growing_journal_equals_a_fresh_one() -> R {
+        let dir = TestDir::new("fullrun", "growing")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        merge(&mut core, "U-1", "m0", "m1")?;
+        assert_eq!(units(&fold(&core, "kapel").awaiting), ["U-1"]);
+        merge(&mut core, "U-2", "m1", "m2")?;
+        assert_eq!(units(&fold(&core, "kapel").awaiting), ["U-1", "U-2"]);
+        record(
+            &mut core,
+            STATUS_KIND,
+            Some("U-1"),
+            json!({"status": UnitStatus::Dropped}),
+        )?;
+        let runs = fold(&core, "kapel");
+        assert_eq!(units(&runs.awaiting), ["U-2"]);
+        assert_eq!(units(&runs.merged), ["U-1", "U-2"]);
+        Ok(())
     }
 
     #[test]

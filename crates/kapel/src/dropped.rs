@@ -86,7 +86,7 @@ fn delete_branch(repo: &Path, unit: &str) -> Result<bool, String> {
 
 /// The numbers of the sessions of the dropped units of the project that have not ended.
 fn sessions_of_dropped(events: &[Recorded], project: &str) -> Vec<String> {
-    let state = State::from_events(events);
+    let state = State::shared(events);
     let registry = Registry::from_events(events);
     (events.iter().map(Recorded::event))
         .filter(|e| e.kind == "session_created" && e.project == project)
