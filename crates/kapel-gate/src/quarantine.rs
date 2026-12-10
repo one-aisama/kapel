@@ -156,7 +156,8 @@ mod tests {
     #[test]
     fn carried_pass_then_listed_failure_on_one_input_is_unstable() {
         let mut o = Observed::default();
-        o.observe_run("c1", &[], &names(&["t"]));
+        o.observe_run("c0", &[], &names(&["t"]));
+        o.observe_run("c1", &[], &[]);
         o.observe_run("c1", &names(&["t"]), &[]);
         assert_eq!(o.unstable(), names(&["t"]));
     }
