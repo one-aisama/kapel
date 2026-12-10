@@ -47,8 +47,14 @@ pub(crate) fn commit_files(repo: &Path, files: &[String]) -> Result<String, Stri
     }
     let message = format!("Commit uncommitted files: {names}");
     let paths = files.iter().map(String::as_str);
-    let add = ["add", "--"].into_iter().chain(paths.clone()).collect::<Vec<_>>();
-    git(repo, &add)?;
+    // A path gone from both the work tree and the index (git rm, git mv) is left to `git commit`.
+    let known = |file: &&str| {
+        repo.join(file).symlink_metadata().is_ok() || git(repo, &["ls-files", "--error-unmatch", "--", file]).is_ok()
+    };
+    let to_add = paths.clone().filter(known).collect::<Vec<_>>();
+    if !to_add.is_empty() {
+        git(repo, &["add", "--"].into_iter().chain(to_add).collect::<Vec<_>>())?;
+    }
     let commit = ["commit", "-q", "-m", &message, "--"]
         .into_iter()
         .chain(paths)
@@ -135,11 +141,33 @@ mod tests {
     }
 
     #[test]
-    fn bad_lists_are_refused() {
-        let repo = Path::new("/nonexistent");
-        for list in [names(&[]), names(&["/etc/passwd"]), names(&["a/../b"])] {
-            assert!(commit_files(repo, &list).is_err());
-            assert!(discard_files(repo, &list).is_err());
+    fn staged_deletion_and_rename_are_committed() -> Result<(), Box<dyn Error>> {
+        let temp = Temp::forked("dirty-rename", "unit.rs")?;
+        let repo = temp.0.join("repo");
+        temp.git(&["config", "user.name", "test"])?;
+        temp.git(&["config", "user.email", "test@example.invalid"])?;
+        temp.git(&["rm", "-q", "shared"])?;
+        temp.git(&["mv", "start", "moved"])?;
+        commit_files(&repo, &names(&["shared", "start", "moved"]))?;
+        assert_eq!(temp.git(&["status", "--porcelain"])?, "");
+        assert!(!repo.join("shared").exists() && repo.join("moved").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn bad_lists_are_refused() -> Result<(), Box<dyn Error>> {
+        let temp = Temp::forked("dirty-bad", "unit.rs")?;
+        let repo = temp.0.join("repo");
+        fs::write(repo.join("start"), "changed")?;
+        let state =
+            |t: &Temp| Ok::<_, Box<dyn Error>>((t.git(&["rev-parse", "HEAD"])?, t.git(&["status", "--porcelain"])?));
+        let before = state(&temp)?;
+        for list in [names(&[]), names(&["/etc/passwd"]), names(&["start", "a/../b"])] {
+            assert!(commit_files(&repo, &list).is_err());
+            assert!(discard_files(&repo, &list).is_err());
         }
+        assert_eq!(state(&temp)?, before);
+        assert_eq!(fs::read_to_string(repo.join("start"))?, "changed");
+        Ok(())
     }
 }
