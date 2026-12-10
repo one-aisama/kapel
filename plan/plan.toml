@@ -39733,3 +39733,85 @@ files = ["crates/kapel-wire/src/centercase.rs"]
 size = 60
 check = "cargo test -p kapel-wire centercase"
 what = """When the same unit's session start is rejected a second time with the same reason (the journal records session_start_rejected), the center gets one case that names the unit and the reason, so the loop never repeats in silence: one case per unit and reason, not a new one at every round. Find where session_start_rejected is read for the unit (centercase.rs and the case kinds around it) and add the case there. Test, fails before: two rejections of the same unit with the same reason open one case naming both; one rejection opens none; a different reason does not count as the same."""
+
+# ---------- units added by a sub-center for item P-026: SC-208: start refusals, start_refused case, center breaker (fourth live check, SC-L7b)
+
+[[unit]]
+id = "U-3595"
+item = "P-026"
+title = "Every parent of a plan item has a text at a session start"
+deps = []
+files = ["crates/kapel/src/unitdirs.rs"]
+size = 90
+check = "cargo test -p kapel unitdirs"
+what = """In parent_text/parent_texts of the unit folders module, an id that no source knows (no requirement, own requirement, plan item title, code rule, view or declined version) is no longer dropped: it gets the fixed text 'No text is known for this parent now (<id>); judge the unit against the other parents.', so parent_texts returns exactly one entry per parent id of the item, in the item's order, and a reviewer start is never refused for a missing text (center decision of the fourth live check: a start is never refused for parent texts). Keep the removed-requirement text for R-NNN ids. Update the existing test that expected the unknown id to be left out. Add tests built from the shapes of the two live plans: (a) a cut part whose item has parents R-002 (removed by a new baseline), R-005, R-006 with a current requirements text holding only R-005 and R-006; (b) a rule item whose parent is a code rule id; (c) an old-rule item whose parent is an own requirement 'kapel:R-114'; (d) a plan item whose parent is another plan item id; (e) a parent 'view:view-1' with the journal pair and 'version:2' without any pair. In every case the ids of the result equal the item's parent ids and every text is non-empty."""
+
+[[unit]]
+id = "U-3596"
+item = "P-026"
+title = "A refused start names the exact parent mismatch"
+deps = []
+files = ["crates/kapel-sessions/src/start.rs", "crates/kapel-sessions/src/startreview.rs"]
+size = 70
+check = "cargo test -p kapel-sessions startreview"
+what = """StartError::ParentTexts (start.rs) carries the plan item id, the item's parent ids and the parent ids that came with the start; its message reads 'the parent texts do not match the parents of plan item <item>: expected [ids], got [ids]'. A review task built with no parents at all is a separate variant 'plan item <item> has no parents' (today both give the same text). review_task in startreview.rs fills them in. Keep the start refused in both cases. Update the existing tests (missing, extra and reordered parent texts) to assert the exact message; add a test where the plan item has no parent."""
+
+[[unit]]
+id = "U-3597"
+item = "P-026"
+title = "A start_refused case names the unit and opens only for a current refusal"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 95
+check = "cargo test -p kapel-wire centercase"
+what = """Live finding (fourth live check): at every core start, start_refused cases opened for every unit whose session start had been rejected twice hours before the fix, and the case subject 'start:<unit>:<reason>' was taken for a unit. In centercase.rs: (1) the case's unit field holds the plain unit id (not start:<unit>:<reason>) and its seq is the second rejection of that unit and reason; the reason stays in that journal event, read by the facts of the case; (2) only rejections after the latest core_started event of the journal count, so a refusal repeated within the running core opens the case and old rejections of earlier runs do not; (3) no case once the unit's status is past the list (not in the list, not waiting for a slot, no record); (4) the case joins the per-unit chain of open_cases (after the unit's other cases, at most one case per unit) and is closed by a center_decision or center_gave_up with cause = its seq like any unit case. Update the U-3594 tests to the plain unit. Tests, fail before: two rejections before a core_started event open no case; two after it open one case whose unit is the plain unit id; a running unit gets none; one rejection gets none; a different reason does not count as the same."""
+
+[[unit]]
+id = "U-3598"
+item = "P-026"
+title = "The center's answer to a start_refused case is accepted"
+deps = ["U-3597"]
+files = ["crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/centerreply.rs"]
+size = 80
+check = "cargo test -p kapel-wire centerreply"
+what = """Live finding: every answer to a start_refused case was refused ('cannot be reworked from the status None', 'only a question case accepts answer'). In centerapply.rs and centerreply.rs: for a case of kind StartRefused (its unit is the plain unit id) accept rework with a note for a unit that has not started (no status, in the list or waiting for a slot), the same way a Redirected case does; accept answer with text (recorded like the text answers of the declined-version case); cut, withdraw and wait go the usual way. Tests with the live shape: a unit in the list with an open StartRefused case; a rework decision with a note is recorded as center_decision with cause = the case seq and closes the case; an answer with text closes it; a rework of a running unit is still refused."""
+
+[[unit]]
+id = "U-3599"
+item = "P-026"
+title = "The prompt of a start_refused case names the unit, its item and the options"
+deps = ["U-3597"]
+files = ["crates/kapel-wire/src/centerfacts.rs"]
+size = 70
+check = "cargo test -p kapel-wire centerfacts"
+what = """In centerfacts.rs add the part of the case prompt for CaseKind::StartRefused, like rebaseline_part: it names the unit and its plan item (id and title), the item's parent ids, the refusal reason read from the journal event of the case (session_start_rejected, field reason) and how many times it was refused, then the options about the unit: DECISION: rework with a note (the unit starts again), cut, withdraw, wait, or answer with text. It never mentions a session id as a unit. Test: the part for a unit of a cut plan item names the unit, the item, the reason and the options; the part of other case kinds stays empty."""
+
+[[unit]]
+id = "U-3600"
+item = "P-026"
+title = "Circuit breaker of center calls of a project: the rule as a pure function"
+deps = []
+files = ["crates/kapel-wire/src/centerbreaker.rs", "crates/kapel-wire/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-wire centerbreaker"
+what = """New module centerbreaker.rs in kapel-wire (add it to lib.rs): fn tripped(events, project, now_ms) -> Option<Vec<String>>. It counts the center_called events of the project within the last 5 minutes (by the recorded time of the event) after the latest center_decision of the project; more than 3 trips it and the result lists the distinct case subjects (unit fields) of those calls, in order. A center_decision of the project after the calls clears it. Constants for 3 calls and 5 minutes; no setting. Tests: 3 calls in 5 minutes do not trip; 4 do and name the cases; 4 calls spread over more than 5 minutes do not; a decision after them clears; another project's calls do not count."""
+
+[[unit]]
+id = "U-3601"
+item = "P-026"
+title = "A tripped breaker pauses the project's center calls and raises one owner item"
+deps = ["U-3600"]
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 95
+check = "cargo test -p kapel centerdesk"
+what = """In centerdesk.rs, before a center session of a project is launched, call centerbreaker::tripped with the clock of the desk; when it trips, launch nothing, record one project event center_paused (the case units in data) and one owner item (kind center_question, title naming the cases and that the center calls of the project are paused, subject = the first case unit, options: resume the calls, leave them paused) - once per pause: no second item while the pause event is the latest and no decision came after it. The owner's answer 'resume' or a later center_decision ends the pause. Test with a fake clock: four calls in a short time pause the project, one owner item exists after ten turns, and no center session starts; another project is not paused."""
+
+[[unit]]
+id = "U-3602"
+item = "P-026"
+title = "An owner question of the center must name a unit or plan item of the project"
+deps = []
+files = ["crates/kapel-wire/src/centerask.rs"]
+size = 70
+check = "cargo test -p kapel-wire centerask"
+what = """In centerask.rs apply_ask (and its helper ask_item): the subject of the question (the case's unit field) must be a unit of the plan (with cuts) or a plan item of the plan; otherwise the decision is refused with 'an owner question must name a unit or a plan item of the project, not <subject>' and nothing is recorded. Live finding: a center session asked the owner about its own session id and the subject 'start:...'. Adapt existing tests that ask on a pseudo subject. Tests: ask on a unit, ask on a plan item (uncomposed case) accepted; ask on 'center-7026', on 'start:U-1:why' and on an unknown id refused with nothing recorded."""
