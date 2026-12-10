@@ -1,6 +1,7 @@
 //! The running merges of one project, in queue order: the first one is next to move main (R-074, R-041).
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::num::NonZero;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -35,6 +36,7 @@ use crate::mergejob::{Checked, MergeAsk, Ran, Settled, retries, settle_on, spawn
 use crate::placer::Placer;
 use crate::poolcores::free_cores;
 use crate::queued::next_queued;
+use crate::quiet::Quiet;
 use crate::remoteclone::{RemoteRepo, core_git};
 use crate::remotefollow::{Follow, follow_main};
 use crate::retryfit::place_fit;
@@ -92,7 +94,15 @@ pub(crate) struct MergeStack {
     device_at: Option<Instant>,
     /// Whether the error of asking the held device folder was printed already.
     device_failed: bool,
+    /// When the pick of the next merge last found nothing to start (R-010).
+    quiet: Quiet,
+    /// How often `fill` ran, for the tests.
+    #[cfg(test)]
+    fills: u32,
 }
+
+/// The longest a quiet stack goes without picking, for what the journal does not show (free cores).
+const PICK_CAP: Duration = Duration::from_secs(10);
 
 /// How long a device folder held for edits waits before it is asked again.
 const RECHECK: Duration = Duration::from_secs(30);
@@ -127,7 +137,7 @@ impl MergeStack {
             }
         }
         let Some(first) = finished.then(|| self.running.pop_front()).flatten() else {
-            self.fill(core, parts, held);
+            self.fill_when_due(core, parts, held);
             return Vec::new();
         };
         let ran = first.thread.join().map_err(|_| "the merge thread panicked".to_owned());
@@ -247,9 +257,37 @@ impl MergeStack {
         }
     }
 
+    /// Runs `fill` unless it found nothing to start and neither the journal, the tip of main nor the
+    /// held units moved since (R-010); a running merge keeps it due, its commit is no journal event.
+    fn fill_when_due(&mut self, core: &mut Core, parts: &FeedParts, held: &HashSet<String>) {
+        let tip = core_git(
+            &parts.repo,
+            &["rev-parse", &format!("refs/heads/{}", parts.project.main_branch)],
+        );
+        let mut key = DefaultHasher::new();
+        tip.ok().hash(&mut key);
+        let key = held.iter().fold(key.finish(), |key, unit| {
+            let mut one = DefaultHasher::new();
+            unit.hash(&mut one);
+            key ^ one.finish()
+        });
+        if !self.running.is_empty() || self.quiet.due(core, key, PICK_CAP) {
+            self.fill(core, parts, held);
+            if self.running.is_empty() {
+                self.quiet.done(core, key);
+            } else {
+                self.quiet.reset();
+            }
+        }
+    }
+
     /// Starts queued units while the check window has room, each on top of the prepared commit of
     /// the one before it; none while a red is open (R-074).
     fn fill(&mut self, core: &mut Core, parts: &FeedParts, held: &HashSet<String>) {
+        #[cfg(test)]
+        {
+            self.fills += 1;
+        }
         let name = &parts.project.name;
         if !self.dirty.is_empty() || self.device_dirty.is_some() || fold(core, name).open_red.is_some() {
             return;
@@ -577,6 +615,40 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(matches!(signals[..], [Signal::Merged { .. }]) && held.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_quiet_stack_picks_again_only_after_an_event_a_moved_tip_or_a_changed_held_set() -> Result<(), Box<dyn Error>> {
+        let temp = Temp::forked("stack-quiet", "unit.rs")?;
+        let project = "name = \"demo\"\nplan = \"plan.toml\"\nrequirements = \"requirements.md\"\nmain_branch = \"main\"\n\
+            units_folder = \"units\"\nrequired_systems = [\"linux\"]\nenv_version = \"1\"\n\
+            roles.executor = { model = \"a\", effort = \"medium\" }\nroles.reviewer = { model = \"b\", effort = \"high\" }";
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        };
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let (mut stack, mut held) = (MergeStack::default(), HashSet::new());
+        stack.step(&mut core, &parts, &mut held);
+        stack.step(&mut core, &parts, &mut held);
+        assert_eq!(stack.fills, 1);
+        write(&mut core, program_event(&parts, "note", "U-1", json!({})));
+        stack.step(&mut core, &parts, &mut held);
+        assert_eq!(stack.fills, 2);
+        temp.git(&["commit", "-q", "--allow-empty", "-m", "moved"])?;
+        stack.step(&mut core, &parts, &mut held);
+        stack.step(&mut core, &parts, &mut held);
+        assert_eq!(stack.fills, 3);
+        held.insert("U-9".to_owned());
+        stack.step(&mut core, &parts, &mut held);
+        stack.step(&mut core, &parts, &mut held);
+        assert_eq!(stack.fills, 4);
         Ok(())
     }
 
