@@ -22,7 +22,7 @@ use crate::unitdirs::base_of;
 /// Gives the reviews each unit at the gate whose missing tool item was answered or withdrawn since, once for each.
 /// The unit runs again under a new line, so its gate result settles it as any other.
 pub(crate) fn queue_answered(core: &mut Core, project: &str, plan: &PlanFile, units: &Path, reviews: &mut Reviews) {
-    let state = State::from_events(core.events_after(0));
+    let state = State::shared(core.events_after(0));
     for unit in plan.units.iter().map(|u| u.id.as_str()) {
         let events = core.events_after(0);
         if state.status_in(project, unit) != Some(UnitStatus::AtGate) {

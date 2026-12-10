@@ -44,7 +44,7 @@ pub fn removed_event(project: &str, unit: &str, device: &str, folders: &[String]
 /// The removals still to do for the merged and dropped units of `project` that have no run going and no open session.
 /// A removal recorded after the latest status of a unit settles its device.
 pub fn due(events: &[Recorded], project: &str) -> Vec<Removal> {
-    let state = State::from_events(events);
+    let state = State::shared(events);
     let open: BTreeSet<String> = open_sessions(events).into_iter().map(|s| s.number).collect();
     let mut units: BTreeMap<&str, Trace<'_>> = BTreeMap::new();
     let mut going: BTreeMap<String, &str> = BTreeMap::new();
