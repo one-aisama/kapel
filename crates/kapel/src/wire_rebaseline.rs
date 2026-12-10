@@ -3,12 +3,13 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::basereviewrounds::rebaseline_failed_rounds;
 use crate::projectfiles::load_project_or;
 use crate::reviewevents::review_events;
 use crate::wire_basereview::{
     ask_reviewer, rebaseline_ask, recovered_target, recovered_view_word, requirements_ask, review_record_on,
 };
-use crate::wire_steps::{StepEnv, form_report};
+use crate::wire_steps::{StepEnv, form_report, rebaseline_accepted};
 use kapel_core::core::Core;
 use kapel_gate::mark::Fingerprint;
 use kapel_gate::review::{ReviewerFacts, Verdict};
@@ -218,19 +219,30 @@ pub fn make_rebaseline(
     }
     let role = &files.file.roles.reviewer;
     let reviewer_session = crate::sessionnumbers::next_name("review", events);
-    let reviewer = (role.model.as_str(), role.effort);
-    let record = review_record_on(&files.repo, &reviewer_session, project, reviewer, events).map_err(refused)?;
-    let ask = match entries
-        .last()
-        .and_then(|entry| last_reviewed(&files.repo, &files.file.requirements, entry))
-    {
-        Some(old) => {
-            let refused = refusals(events, project, &files.repo, &files.file.requirements);
-            rebaseline_ask(&old, &files.requirements, &confirmed_views(events, project), &refused)
-        }
-        None => requirements_ask(&files.requirements),
+    let (passed, review, review_events) = if rebaseline_accepted(events, project, &sha) {
+        let failed = rebaseline_failed_rounds(events, project);
+        (
+            true,
+            format!("accepted by the owner after {failed} refused rounds"),
+            Vec::new(),
+        )
+    } else {
+        let reviewer = (role.model.as_str(), role.effort);
+        let record = review_record_on(&files.repo, &reviewer_session, project, reviewer, events).map_err(refused)?;
+        let ask = match entries
+            .last()
+            .and_then(|entry| last_reviewed(&files.repo, &files.file.requirements, entry))
+        {
+            Some(old) => {
+                let refused = refusals(events, project, &files.repo, &files.file.requirements);
+                rebaseline_ask(&old, &files.requirements, &confirmed_views(events, project), &refused)
+            }
+            None => requirements_ask(&files.requirements),
+        };
+        let (passed, review) = ask_reviewer(&env.claude, &record, events, &ask, env.review_timeout).map_err(refused)?;
+        let review_events = review_events(project, &record, passed, &review);
+        (passed, review, review_events)
     };
-    let (passed, review) = ask_reviewer(&env.claude, &record, events, &ask, env.review_timeout).map_err(refused)?;
     let kept: Vec<_> = entries
         .iter()
         .map(|entry| (Fingerprint::of(&entry.sha, "1"), entry.what.clone(), entry.why.clone()))
@@ -245,7 +257,6 @@ pub fn make_rebaseline(
         history_items: 0,
     };
     let commit = Fingerprint::of(&sha, "1");
-    let review_events = review_events(project, &record, passed, &review);
     let verdict =
         Verdict::record(&facts, commit.clone(), passed, &review).map_err(|error| refused(format!("{error:?}")))?;
     History::from_entries(&kept)
@@ -637,6 +648,44 @@ pub(crate) mod tests {
         let path = dir.0.join("requirements.md");
         std::fs::write(&path, format!("{}\n", std::fs::read_to_string(&path)?))?;
         record_rebaseline(&dir.0, &mut core, by_review, "again", "needed", &pass)?;
+        Ok(())
+    }
+    #[test]
+    fn an_accepted_text_after_the_limit_makes_a_baseline_with_no_review() -> Outcome {
+        let dir = Dir::new("rebaseline-accepted")?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let sha = format!(
+            "{:x}",
+            Sha256::digest(std::fs::read_to_string(dir.0.join("requirements.md"))?)
+        );
+        let refused = Event {
+            kind: "rebaseline_refused".into(),
+            data: Some(serde_json::json!({ "review": "vague" })),
+            ..step_event("demo", Step::BaseVersion, who())
+        };
+        for _ in 0..4 {
+            core.record(refused.clone()).map_err(|e| format!("{e:?}"))?;
+        }
+        let subject = Subject {
+            project: "demo".into(),
+            target: format!("rebaseline/{sha}"),
+        };
+        let yes = OwnerWord::new(
+            WordKind::Version,
+            "ok".into(),
+            subject,
+            1,
+            Some(Verdict::Yes),
+            None,
+            None,
+        );
+        core.record(word_event(&yes.map_err(|e| format!("{e:?}"))?))
+            .map_err(|e| format!("{e:?}"))?;
+        let failing = stand_in(&dir.0, "fail")?;
+        let event = record_rebaseline(&dir.0, &mut core, who(), "more", "needed", &failing)?;
+        assert_eq!(event.data.ok_or("data")?["number"].as_u64(), Some(2));
+        assert!(core.events_after(0).iter().all(|r| r.event().kind != "session_created"));
         Ok(())
     }
 }
