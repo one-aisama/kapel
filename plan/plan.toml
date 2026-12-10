@@ -38808,3 +38808,22 @@ files = ["crates/kapel-tui/src/pages/notices.rs", "crates/kapel-tui/src/live/not
 size = 90
 check = "cargo test -p kapel-tui notices"
 what = """Cause found in the live item owner-request/creation-62419/62573 of the fourth live check: a question of the center or of a creation session is listed with no options (the journal item has options []), the window treats it as a digit question with zero options, so key 1 finds no option, says there is none and records nothing. Fix: for a question item with no options (and no parts), a digit key opens the typed-word entry (the same Edit flow as the reason entry), and the typed word is sent as the owner's word: Reply::Choice{index 0, text: word} through answer_with_reason (the core accepts a text for an item with no recorded options). A blank word sends nothing. Keep the behaviour of questions with options and of questions with parts. Test first (fails before): a question item with no options, key 1, a typed word, journals one Answer action carrying that word; key 1 alone records nothing and opens the entry; a question with options still answers at once."""
+
+# Item added by a sub-center for the center: SC-199 priority: a serve turn on a big journal does not end (dead_deps folds the whole journal once per unit)
+[[item]]
+id = "P-113"
+title = "A center case pass folds the journal once, not once per unit"
+parent = ["R-129"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-113: SC-199 priority: a serve turn on a big journal does not end (dead_deps folds the whole journal once per unit)
+
+[[unit]]
+id = "U-3512"
+item = "P-113"
+title = "dead_deps takes the folded state instead of folding the journal itself"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/centerwait.rs"]
+size = 60
+check = "cargo test -p kapel-wire centercase"
+what = """Cause found by sampling the live core on its journal (67.9k events): cases_given_up in centercase.rs calls dead_deps for every unit of the plan, and dead_deps runs State::from_events over the whole journal each time, so one turn costs units x events and does not end on a big journal. Fix: dead_deps takes a &State (already folded by the caller) as a new first parameter and no longer folds; cases_given_up passes the state it already folds once at its top; the callers in centerfacts.rs and centerwait.rs fold once and pass it. Behaviour does not change. Test first (fails before: the signature does not exist): a plan of 400 units with a dead dependency on a journal of a few thousand events, dead_deps called for each unit with one shared state, returns the same dead dependencies as before for a small case, and the existing tests of the three files pass. Also look in cases_given_up for any other per-unit fold of the whole journal (State::from_events, Core::units, a full scan of events inside the per-unit closure that could be done once outside it) and hoist what is a plain hoist without changing behaviour."""
