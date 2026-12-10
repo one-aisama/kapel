@@ -39168,3 +39168,15 @@ files = ["crates/kapel-wire/src/viewchange.rs"]
 size = 45
 check = "cargo test -p kapel-wire viewchange"
 what = """Add pub fn journal_parents(events, project) -> Vec<(String, String)>. Per view_recorded: ("view:<id>", the owner's words, the confirmed retelling, and the requirements it changed, e.g. R-001, ...). Per version_declined: ("version:<v>", "The owner declined version <v>: <reason>"). Tests on both kinds."""
+
+# ---------- units added by a sub-center for item P-026: SC-203: reviewer starts and center cases resolve view and version parents
+
+[[unit]]
+id = "U-3544"
+item = "P-026"
+title = "Reviewer starts and center cases resolve view and version parents"
+deps = ["U-3543"]
+files = ["crates/kapel/src/unitdirs.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/fleetharness.rs", "crates/kapel/src/centerdesk.rs", "crates/kapel/src/centerlaunch.rs"]
+size = 60
+check = "cargo test -p kapel unitdirs"
+what = """parent_text and parent_texts in unitdirs.rs take the journal pairs (from journal_parents) after items and rules. harness.rs, fleetharness.rs, centerdesk.rs and centerlaunch.rs pass them; the harness keeps the pairs in HarnessParts and refreshes them where parts.plan is refreshed. Test, fails before: item with parent view:view-1 and a view_recorded event: parent_texts gives one text holding the owner's words, and the reviewer start builds its task."""
