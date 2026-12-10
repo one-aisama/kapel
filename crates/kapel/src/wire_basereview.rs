@@ -170,6 +170,50 @@ pub fn requirements_ask(requirements: &str) -> String {
     )
 }
 
+/// What the reviewer of a re-baseline is asked: the last reviewed text and the diff to `new` (R-028, R-046).
+pub fn rebaseline_ask(old: &str, new: &str) -> String {
+    let (before, after): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    // The lengths of the longest common tails, so the walk below can pick the shared lines.
+    let mut tail = vec![vec![0usize; after.len() + 1]; before.len() + 1];
+    for i in (0..before.len()).rev() {
+        for j in (0..after.len()).rev() {
+            tail[i][j] = if before[i] == after[j] {
+                tail[i + 1][j + 1] + 1
+            } else {
+                tail[i + 1][j].max(tail[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut j, mut diff) = (0, 0, String::new());
+    while i < before.len() || j < after.len() {
+        if i < before.len() && j < after.len() && before[i] == after[j] {
+            diff += &format!("  {}\n", before[i]);
+            (i, j) = (i + 1, j + 1);
+        } else if j < after.len() && (i == before.len() || tail[i][j + 1] > tail[i + 1][j]) {
+            diff += &format!("+ {}\n", after[j]);
+            j += 1;
+        } else {
+            diff += &format!("- {}\n", before[i]);
+            i += 1;
+        }
+    }
+    let changes = if old == new {
+        "Nothing changed since the last passed review.\n"
+    } else {
+        "Diff to the new text (lines starting with '+ ' are added, '- ' removed, two spaces unchanged):\n"
+    };
+    format!(
+        "Review the change of these project requirements since the last passed review.\n\
+         {}\n\
+         Judge only the changed requirements and the contradictions they make with the rest. \
+         Text that is unchanged since the last passed review is not to be judged. \
+         Never ask for new features, new cases, new limits or more detail than the requirements need.\n\
+         Answer with the first line exactly 'VERDICT: pass' or 'VERDICT: fail', then the reasons (at most five, each naming its requirement id).\n\n\
+         Last reviewed requirements:\n{old}\n\n{changes}{diff}",
+        kapel_reqs::assignment::review_conditions()
+    )
+}
+
 /// What the reviewer of the two structure diagrams is asked.
 pub fn structure_ask(requirements: &str, structure: &str) -> String {
     format!(
@@ -378,6 +422,21 @@ done
         assert_eq!(created.data["connection"], "a");
         assert_eq!(created.data["model"], "chosen");
         Ok(())
+    }
+
+    #[test]
+    fn the_rebaseline_ask_gives_the_diff_and_spares_the_unchanged() {
+        let ask = rebaseline_ask("R-001 a\nR-002 same", "R-001 b\nR-002 same");
+        assert!(
+            ask.contains("Last reviewed requirements:\nR-001 a\nR-002 same"),
+            "{ask}"
+        );
+        assert!(ask.contains("- R-001 a\n+ R-001 b\n  R-002 same\n"), "{ask}");
+        assert!(ask.contains("is not to be judged"), "{ask}");
+        assert!(ask.contains("Is it more complex than needed now?"), "{ask}");
+        let same = rebaseline_ask("R-001 a", "R-001 a");
+        assert!(same.contains("Nothing changed"), "{same}");
+        assert!(!same.contains("+ ") && !same.contains("- R"), "{same}");
     }
 
     #[test]
