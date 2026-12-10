@@ -23,12 +23,17 @@ impl Observed {
         self.last.get(test).copied()
     }
 
-    /// Folds one compact run: listed tests get their listed outcome, every other known test repeats its last one.
-    pub fn observe_run(&mut self, input: &str, failing: &[String], now_passing: &[String]) {
+    /// Sorted names of every test with a recorded outcome.
+    pub fn known(&self) -> Vec<String> {
+        self.last.keys().cloned().collect()
+    }
+
+    /// Folds one compact run: listed tests get their listed outcome, tests that did not run are left out, every other known test repeats its last one.
+    pub fn observe_run(&mut self, input: &str, failing: &[String], now_passing: &[String], not_run: &[String]) {
         let carried: Vec<(String, bool)> = self
             .last
             .iter()
-            .filter(|(name, _)| !failing.contains(name) && !now_passing.contains(name))
+            .filter(|(name, _)| ![failing, now_passing, not_run].iter().any(|l| l.contains(name)))
             .map(|(name, pass)| (name.clone(), *pass))
             .collect();
         for (name, pass) in carried {
@@ -148,25 +153,25 @@ mod tests {
     #[test]
     fn failing_then_now_passing_on_one_input_is_unstable() {
         let mut o = Observed::default();
-        o.observe_run("c1", &names(&["t"]), &[]);
-        o.observe_run("c1", &[], &names(&["t"]));
+        o.observe_run("c1", &names(&["t"]), &[], &[]);
+        o.observe_run("c1", &[], &names(&["t"]), &[]);
         assert_eq!(o.unstable(), names(&["t"]));
     }
 
     #[test]
     fn carried_pass_then_listed_failure_on_one_input_is_unstable() {
         let mut o = Observed::default();
-        o.observe_run("c0", &[], &names(&["t"]));
-        o.observe_run("c1", &[], &[]);
-        o.observe_run("c1", &names(&["t"]), &[]);
+        o.observe_run("c0", &[], &names(&["t"]), &[]);
+        o.observe_run("c1", &[], &[], &[]);
+        o.observe_run("c1", &names(&["t"]), &[], &[]);
         assert_eq!(o.unstable(), names(&["t"]));
     }
 
     #[test]
     fn unlisted_test_on_a_new_input_repeats_its_last_outcome() {
         let mut o = Observed::default();
-        o.observe_run("c1", &[], &names(&["t"]));
-        o.observe_run("c2", &[], &[]);
+        o.observe_run("c1", &[], &names(&["t"]), &[]);
+        o.observe_run("c2", &[], &[], &[]);
         assert!(o.unstable().is_empty());
         assert_eq!(o.last("t"), Some(true));
         assert_eq!(o.last("other"), None);
