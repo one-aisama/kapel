@@ -609,7 +609,7 @@ mod tests {
                 *verdict = reviewed(tip, accepted, &review)?;
             }
             run.send(signal).map_err(|e| format!("{e:?}"))?;
-            for kind in ["edit_proposed", "project_note", "inbox_item_added"] {
+            for kind in ["edit_proposed", "project_note", "findings_noted"] {
                 assert_eq!(data_of(&run, kind).len(), total, "{kind}");
             }
         }
