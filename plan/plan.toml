@@ -38698,3 +38698,35 @@ files = ["crates/kapel/src/centerdesk.rs"]
 size = 45
 check = "cargo test -p kapel centerdesk"
 what = """R-016, R-091. Live defect: in centerdesk.rs the retelling of a confirmed view (viewdesk::oldest, the else branch after cases, wave review and report) waits until no case, wave review or report is open; live a view waited about 19 minutes and on a project with steady cases the wait has no bound. Change: when the oldest pending view request has waited longer than a setting, it takes the next center call before cases (a retell instead of the case; the case stays open for the later turn). The setting is view_wait_minutes, default 10; define it where the other settings with history are defined and read (look at how an existing minutes or percent setting of the project is declared, read and recorded with its history, and follow it exactly). Time: use the journal event times of the view request and the clock the desk already has for its other waits. Tests first, failing before: a pending view older than the setting with an open case gets the retell first; a younger one waits behind the case; a setting change moves the limit."""
+
+# ---------- units added by a sub-center for item P-020: SC-197b: a dirty checkout holds merges without a center case and tells the owner if it lasts (center decision, point 4 of the notes of 2026-12-10)
+
+[[unit]]
+id = "U-3503"
+item = "P-020"
+title = "A merge blocked by a dirty checkout opens no center case again"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 30
+check = "cargo test -p kapel-wire centercase"
+what = """In centercase.rs case_of, status InMergeQueue: restore the rule of U-3170 that U-3494 reversed. A merge_blocked whose data holds a files array (the dirty checkout) opens no case: the center cannot clean a checkout and the merge retries by itself; the latest merge_blocked without a files list still opens the case and the case points at it. Keep the facts of centerfacts.rs that name files and cause for the other blocks. Test first, failing before: replace the test a_merge_held_by_a_dirty_checkout_is_a_case_that_the_latest_block_points_at with one that has a dirty block giving no case, then a block with only a reason giving the case at that seq, then another dirty block after it leaving that same case open."""
+
+[[unit]]
+id = "U-3504"
+item = "P-020"
+title = "A setting holds how long a dirty checkout may hold merges before the owner is told"
+deps = []
+files = ["crates/kapel-metrics/src/settings.rs"]
+size = 15
+check = "cargo test -p kapel-metrics settings"
+what = """In kapel-metrics settings.rs DEFAULTS add dirty_checkout_notice_minutes = 15 with a comment line (Minutes a dirty checkout of the main branch may hold merges before the owner is told), and add it to the defaults list of the existing defaults test. The settings table keeps its history already. Test first: the default reads 15 and a changed value reads back with its history entry (follow the existing tests of this file)."""
+
+[[unit]]
+id = "U-3505"
+item = "P-020"
+title = "The owner is told about a dirty checkout only when it has held a merge longer than the setting, and the notice is withdrawn when the merge goes through"
+deps = ["U-3504"]
+files = ["crates/kapel/src/mergestack.rs"]
+size = 90
+check = "cargo test -p kapel mergestack"
+what = """In mergestack.rs the notice of tell() is raised at once when a merge is blocked by a dirty checkout. Change it: the owner item (same id and withdrawal as now, one item only) is raised only when the checkout has held the merge longer than the setting dirty_checkout_notice_minutes (read it as check_timeout in feed.rs reads gate_check_timeout_secs: project settings from the journal, else the default). The hold starts at the recorded time (at_ms) of the first merge_blocked event with a files list after the latest merge of main or the latest clean state, so a restart does not restart the clock; write the decision as a pure function taking the start, now and the limit in milliseconds so a test needs no waiting. The title names the files and the cause: Merges wait: the main checkout has uncommitted changes in <files>; commit or discard them (files named as now, three at most, then and N more). The notice is withdrawn by itself when the merge goes through, as release() withdraws now. The same text applies to the device-folder notice that shares the id. Test first, failing before: a hold shorter than the limit raises nothing; longer raises exactly one item with the new title; a later call raises no second one; a clean checkout withdraws it. Adapt the existing mergestack test that expects the notice at once (it checks title and one inbox_item_added) to the new rule."""
