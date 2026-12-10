@@ -39638,3 +39638,22 @@ files = ["crates/kapel/src/feed.rs"]
 size = 60
 check = "cargo test -p kapel --lib feed"
 what = """In crates/kapel/src/feed.rs LocalFeed::signals, the `host events` part (the loop over `self.parts.host.drain()`): mark inside it, with kapel_core::turnmark::part, the steps `host events: flush` (every `lines.flush(core)` call), `host events: map lines` (map_incoming and the push), `host events: turn ended` (the call of `turn_ended`), `host events: steps` (the creation step keeper call) and `host events: other` for the remaining branches, as nested parts of the existing part so that the five-largest line names the step. No behaviour change. A test that a drain with one session line leaves `Marker::global().stand()` empty afterwards (use an existing feed test setup)."""
+
+# Item added by a sub-center for the center: Windows red: a ring of parent ids (reused process ids) made the agent check walk 4096 steps per call, so the core stayed busy and the parent test hung; verified on the Windows laptop.
+[[item]]
+id = "P-117"
+title = "Windows peer check survives rings of reused process ids"
+parent = ["R-021", "R-133"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-117: Windows red: a ring of parent ids (reused process ids) made the agent check walk 4096 steps per call, so the core stayed busy and the parent test hung; verified on the Windows laptop.
+
+[[unit]]
+id = "U-3587"
+item = "P-117"
+title = "Agent check ends a ring of parent ids at once"
+deps = []
+files = ["crates/kapel-core/src/peer.rs"]
+size = 35
+check = "cargo test -p kapel-core -- peer"
+what = """In crates/kapel-core/src/peer.rs is_agent: keep a set of visited process ids in the parent walk; when an id comes twice, the walk is a ring that never meets the core, so answer false (no descent from the core) instead of walking MAX_DEPTH steps and answering true. Comment why: Windows reuses process ids and rings of parents occur. Add the test a_ring_of_parents_that_misses_the_core_is_no_agent_and_ends_at_once in the same file: a made-up parent function where 5 has parent 692, 692 has parent 1008, 1008 has parent 692, anything else none; assert is_agent(5, 100, parent, empty env) is false and the parent function was called at most 4 times. Verified on Windows: with this change kapel-core lib and the kapel detach tests pass; without it the Windows peer parent test hangs."""
