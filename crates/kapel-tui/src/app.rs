@@ -110,6 +110,9 @@ impl App {
     }
 
     pub fn open(&mut self, page: Page) {
+        if page == Page::Notices {
+            self.seen_notices.borrow_mut().clear();
+        }
         self.stack.push(Win::new(page));
     }
 

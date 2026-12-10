@@ -657,6 +657,33 @@ mod tests {
     }
 
     #[test]
+    fn a_reopened_window_starts_on_the_new_top_item() {
+        let one = |id: &str| item(id, NotificationKind::Question, None, &["a"]);
+        let list = std::rc::Rc::new(std::cell::RefCell::new(vec![one("a"), one("b")]));
+        let link = Shifting {
+            list: std::rc::Rc::clone(&list),
+            sent: std::rc::Rc::default(),
+        };
+        let mut app = App::new(Box::new(Live::new(Box::new(link))));
+        ctrl(&mut app, 'w');
+        render_text(&mut app, 100, 30);
+        app.back();
+        *list.borrow_mut() = vec![one("c"), one("a"), one("b")];
+        ctrl(&mut app, 'w');
+        render_text(&mut app, 100, 30);
+        assert_eq!(app.win().map(|w| w.sel), Some(0));
+    }
+
+    #[test]
+    fn seen_items_keep_their_relative_order_when_the_core_reorders() {
+        let (source, _) = live(Ok(Page::Notifications(Vec::new())), Ok(Done { seq: None }));
+        give(&source, &["a", "b"]);
+        assert_eq!(ids(&source), ["a", "b"]);
+        give(&source, &["c", "b", "a"]);
+        assert_eq!(ids(&source), ["c", "a", "b"]);
+    }
+
+    #[test]
     fn the_cursor_stays_on_its_item_when_a_new_one_comes_on_top() {
         let one = |id: &str| item(id, NotificationKind::Question, None, &["a"]);
         let list = std::rc::Rc::new(std::cell::RefCell::new(vec![one("a"), one("b")]));
