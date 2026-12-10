@@ -38,6 +38,7 @@ pub fn replay(events: &[Recorded], project: &str) -> (Observed, Quarantine) {
                 text("input").unwrap_or_default(),
                 &names("failing"),
                 &names("now_passing"),
+                &names("not_run"),
             );
             continue;
         }
@@ -56,7 +57,7 @@ pub fn replay(events: &[Recorded], project: &str) -> (Observed, Quarantine) {
     (observed, quarantine)
 }
 
-/// Builds the data of one compact outcomes event: every failing test, and the passing ones whose last outcome differs or is missing.
+/// Builds the data of one compact outcomes event: every failing test, the passing ones whose last outcome differs or is missing, and the known tests the run did not report.
 pub fn outcomes_data(observed: &Observed, input: &str, results: &[(String, bool)]) -> serde_json::Value {
     let failing: Vec<&str> = results
         .iter()
@@ -68,8 +69,13 @@ pub fn outcomes_data(observed: &Observed, input: &str, results: &[(String, bool)
         .filter(|(n, pass)| *pass && observed.last(n) != Some(true))
         .map(|(n, _)| n.as_str())
         .collect();
+    let not_run: Vec<String> = observed
+        .known()
+        .into_iter()
+        .filter(|n| !results.iter().any(|(r, _)| r == n))
+        .collect();
     let passed = results.len() - failing.len();
-    json!({"input": input, "passed": passed, "failed": failing.len(), "failing": failing, "now_passing": now_passing})
+    json!({"input": input, "passed": passed, "failed": failing.len(), "failing": failing, "now_passing": now_passing, "not_run": not_run})
 }
 
 /// Takes a test out of the gate with its plan item; a refused one records nothing.
@@ -135,7 +141,7 @@ mod tests {
         );
         assert_eq!(
             data,
-            json!({"input": "c1", "passed": 3, "failed": 1, "failing": ["d"], "now_passing": ["b", "c"]})
+            json!({"input": "c1", "passed": 3, "failed": 1, "failing": ["d"], "now_passing": ["b", "c"], "not_run": []})
         );
     }
 
@@ -151,6 +157,60 @@ mod tests {
         let second = outcomes_data(&observed, "c1", &run(&[("t1", true), ("t2", true)]));
         compact(&mut core, "p", second)?;
         assert_eq!(replay(core.events_after(0), "p").0.unstable(), ["t1"]);
+        Ok(())
+    }
+
+    fn fold(core: &mut Core, input: &str, items: &[(&str, bool)]) -> Result<Observed, CoreError> {
+        let observed = replay(core.events_after(0), "p").0;
+        compact(core, "p", outcomes_data(&observed, input, &run(items)))?;
+        Ok(replay(core.events_after(0), "p").0)
+    }
+
+    #[test]
+    fn a_test_of_another_branch_that_did_not_run_is_not_unstable() -> R {
+        let dir = TestDir::new("quarantinelog", "other-branch")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        fold(&mut core, "a1", &[("t", false)])?;
+        fold(&mut core, "b", &[("u", true)])?;
+        fold(&mut core, "a2", &[("t", true)])?;
+        let observed = fold(&mut core, "b", &[("u", true)])?;
+        assert!(observed.unstable().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_stopped_run_does_not_make_a_failing_test_unstable() -> R {
+        let dir = TestDir::new("quarantinelog", "stopped")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        fold(&mut core, "c0", &[("t", true), ("u", true)])?;
+        fold(&mut core, "c", &[("u", true)])?;
+        let observed = fold(&mut core, "c", &[("t", false), ("u", true)])?;
+        assert!(observed.unstable().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_real_flake_is_still_unstable() -> R {
+        let dir = TestDir::new("quarantinelog", "flake")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        fold(&mut core, "c", &[("t", false)])?;
+        let observed = fold(&mut core, "c", &[("t", true)])?;
+        assert_eq!(observed.unstable(), ["t"]);
+        Ok(())
+    }
+
+    #[test]
+    fn an_event_without_not_run_carries_the_known_tests() -> R {
+        let dir = TestDir::new("quarantinelog", "old-event")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        fold(&mut core, "c0", &[("t", true)])?;
+        compact(&mut core, "p", json!({"input": "c", "failing": [], "now_passing": []}))?;
+        compact(
+            &mut core,
+            "p",
+            json!({"input": "c", "failing": ["t"], "now_passing": []}),
+        )?;
+        assert_eq!(replay(core.events_after(0), "p").0.unstable(), ["t"]);
         Ok(())
     }
 
