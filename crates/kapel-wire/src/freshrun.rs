@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const STOPS: [&str; 3] = ["session_result", "session_dropped", "session_start_rejected"];
 
 /// The build a `core_started` event names; "" when it names none.
-fn build_of(event: &Event) -> &str {
+pub fn build_of(event: &Event) -> &str {
     let build = event.data.as_ref().and_then(|d| d.get("build"));
     build.and_then(Value::as_str).unwrap_or("")
 }
