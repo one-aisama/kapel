@@ -75,6 +75,8 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("script_after_repeats", 3),
     // Longest estimated length in seconds of one part of a listed suite (R-071).
     ("run_part_secs", 120),
+    // Minutes a pending view request waits behind cases before the center retells it first (R-016, R-091).
+    ("view_wait_minutes", 10),
     // Most edit units one original unit gets from its reviews; the rest of the findings go to the project's notes (R-051, R-058).
     ("edit_units_per_unit", 3),
 ];

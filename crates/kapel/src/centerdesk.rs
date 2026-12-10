@@ -24,6 +24,7 @@ use kapel_wire::inbox::{record_item, waiting_from_events};
 use kapel_wire::reportcase::{self, Report};
 use kapel_wire::reviewcounter::review_counter;
 use kapel_wire::session::{record_created, registry_of};
+use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::subcentercase::case_owner;
 use kapel_wire::subcenterreport::unread_reports;
 use kapel_wire::systemcounters::count_system_counters;
@@ -188,6 +189,12 @@ impl CenterDesk {
             CenterTurn::Start { connection, after } => Some((connection, after)),
             CenterTurn::NoConnection | CenterTurn::Wait { .. } | CenterTurn::Keep(_) => return,
         };
+        // A view that waited longer than its setting is retold before the cases; they stay open (R-016, R-091).
+        if let Some(request) = overdue_view(events, &project, now_ms) {
+            let events = events.to_vec();
+            self.retell(core, &events, request, next);
+            return;
+        }
         let at = (events.last().map_or(0, |r| r.event().seq), self.parts.plan.units.len());
         if self.folded.as_ref().is_none_or(|(kept, _)| *kept != at) {
             let cases = open_cases(events, &project, &self.parts.plan);
@@ -601,6 +608,19 @@ fn tell_owner(core: &mut Core, project: &str, review: &Review, (prefix, title): 
     {
         eprintln!("kapel: cannot tell the owner about wave {}: {e}", review.wave);
     }
+}
+
+/// The oldest pending view when its request is older than `view_wait_minutes` at `now_ms`.
+fn overdue_view(events: &[Recorded], project: &str, now_ms: u64) -> Option<ViewRequest> {
+    let request = viewdesk::oldest(events, project)?;
+    let minutes = settings_from_events(events, project).ok()?.get("view_wait_minutes")?;
+    let asked = events.iter().find(|r| {
+        let e = r.event();
+        e.project == project
+            && e.kind == "view_change_requested"
+            && e.data.as_ref().is_some_and(|d| d["id"] == request.id)
+    })?;
+    (now_ms.saturating_sub(asked.at_ms()) > minutes.saturating_mul(60_000)).then_some(request)
 }
 
 /// The session `number`, if it has started and its connection is out of its limit at `now_secs`.
@@ -1043,6 +1063,59 @@ mod tests {
         assert_eq!(called(&core, "session_created"), 3);
         let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
         assert!(waiting.iter().any(|item| item.id == "view-1-confirm"));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    fn set_view_wait(core: &mut Core, minutes: u64) -> Result<(), Box<dyn std::error::Error>> {
+        let mut settings = settings_from_events(core.events_after(0), "demo").map_err(|e| format!("{e:?}"))?;
+        kapel_wire::settingslog::change_setting(
+            core,
+            &mut settings,
+            "demo",
+            "view_wait_minutes",
+            minutes,
+            "center",
+            "test",
+            1,
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_view_older_than_its_setting_is_retold_before_an_open_case_and_a_younger_one_waits()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, parts) = stuck_unit("viewfirst")?;
+        record_request(&mut core, "demo", "make it blue").map_err(|e| format!("{e:?}"))?;
+        std::thread::sleep(Duration::from_millis(5));
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!((desk.open.is_some(), desk.view.is_some()), (true, false));
+        let case = desk.open.take().map(|call| call.0).ok_or("no case call")?;
+        desk.parts.host.close(&case);
+        set_view_wait(&mut core, 0)?;
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!((desk.open.is_some(), desk.view.is_some()), (false, true));
+        assert_eq!(called(&core, "session_created"), 2);
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_change_of_view_wait_minutes_moves_the_limit() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, _) = view_only("viewlimit")?;
+        std::thread::sleep(Duration::from_millis(5));
+        let now = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+        let due = |core: &Core, at: u64| overdue_view(core.events_after(0), "demo", at).is_some();
+        assert_eq!((due(&core, now), due(&core, now + 11 * 60_000)), (false, true));
+        set_view_wait(&mut core, 30)?;
+        assert_eq!(
+            (due(&core, now + 11 * 60_000), due(&core, now + 31 * 60_000)),
+            (false, true)
+        );
+        set_view_wait(&mut core, 0)?;
+        assert!(due(&core, now));
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
