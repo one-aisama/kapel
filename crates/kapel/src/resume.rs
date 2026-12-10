@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use kapel_core::core::Core;
-use kapel_journal::{Recorded, State};
+use kapel_journal::State;
 use kapel_model::UnitStatus;
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_wire::buildloop::Signal;
@@ -109,6 +109,7 @@ mod tests {
     use crate::reviews::ReviewCtx;
     use kapel_device::card::Os;
     use kapel_gate::steps::Gate;
+    use kapel_journal::Recorded;
     use kapel_journal::state::STATUS_KIND;
     use kapel_runs::local::GateRun;
     use kapel_runs::run::RunId;
@@ -291,7 +292,7 @@ mod tests {
         assert_eq!(give_out(core.events_of("p"), "p", &plan).len(), whole.len());
         let mut resume = Resume::default();
         resume.skip_recovery();
-        assert_eq!(resume.signals(&mut core, "p", &plan), [rework.clone()]);
+        assert_eq!(resume.signals(&mut core, "p", &plan), std::slice::from_ref(&rework));
         // A pass would give the unit out again once its mark is forgotten; the quiet journal makes none.
         resume.tried.clear();
         assert!(resume.signals(&mut core, "p", &plan).is_empty());
