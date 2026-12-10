@@ -40033,3 +40033,35 @@ files = ["crates/kapel/src/centerdesk.rs", "crates/kapel-wire/src/freshrun.rs"]
 size = 60
 check = "cargo test -p kapel --lib centerdesk"
 what = """In paused() (centerdesk.rs), a core_started after the latest center_paused whose data 'build' differs from the build of the core_started before the pause ends the pause: the open pause item and its '-again' item are withdrawn with 'the program changed', and the breaker counts calls after that core_started. Use build_of in kapel-wire freshrun.rs (make it pub). Test first: pause, then core_started with the same build keeps the pause, then core_started with a new build ends it and withdraws the item, then 4 more calls pause again. Decision: planning pass 27 (3), pass 26 (4)."""
+
+# ---------- units added by a sub-center for item P-066: SC-212: the owner's yes to a version must not block the core nor be lost (planning pass 27 G1)
+
+[[unit]]
+id = "U-3623"
+item = "P-066"
+title = "The owner's yes to a version is carried out by the project's feed, not inside the request"
+deps = []
+files = ["crates/kapel/src/releasejob.rs", "crates/kapel/src/wire_versions.rs", "crates/kapel/src/pageslive.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel --lib releasejob"
+what = """The answer of a VersionRelease item records the word and the answer and returns at once (answer.rs, pageslive.rs version_answered). The feed finds an unused yes word of a published version with no release, runs kept_release (wire_versions.rs) in a thread as the merge stack runs its jobs, then applies answer_version with the result. New module releasejob.rs; feed.rs gets one call. Test first: a release check that sleeps 3 s; during it the core answers a page request within 1 s and keeps turning; after it the version is in the stable channel. Decision: planning pass 27 (4), R-081, R-125, stalls of the serve turn."""
+
+[[unit]]
+id = "U-3624"
+item = "P-066"
+title = "A release the limiter answered busy waits and is tried again"
+deps = ["U-3623"]
+files = ["crates/kapel/src/releasejob.rs", "crates/kapel-pages/src/versions.rs"]
+size = 60
+check = "cargo test -p kapel --lib releasejob"
+what = """The yes word stays unused. The release job records release_waits_slot once and tries again on a later turn (at most every 30 s) with no owner action. The version row shows that it waits for a run slot (kapel-pages versions.rs). Test first: a stand-in limiter that exits with the busy code once, then runs: one release_waits_slot event; released on the second try. Decision: units waiting for a slot that nobody asked for (the limiter's busy answer is the wait)."""
+
+[[unit]]
+id = "U-3625"
+item = "P-066"
+title = "A red release check after the owner's yes leaves the version waiting and tells the owner"
+deps = ["U-3624"]
+files = ["crates/kapel/src/releasejob.rs", "crates/kapel/src/wire_versions.rs"]
+size = 90
+check = "cargo test -p kapel --lib releasejob"
+what = """When the release check is red after the yes: the version stays waiting; one owner item 'Release check <id> failed for <version>: <last lines>' with 'Try again' and 'Decline this version' (Try again makes the yes word unused again; Decline records the no); and a fix case for the center with the parent 'version:<v>' (same shape as a declined version). Test first for the item, both answers, and the case. Decision: planning pass 27 (5)."""
