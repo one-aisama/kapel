@@ -24,7 +24,8 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// Said by every prompt of a center session.
-pub const NO_SHELL: &str = "You have no shell: do not call Bash or PowerShell.";
+pub const NO_SHELL: &str = "You have no shell: do not call Bash or PowerShell.\n\
+List files with mcp__kapel__code_map and search with mcp__kapel__code_search; their paths are relative to the project's main checkout.";
 
 const PREAMBLE: &str = "You are the center of this project's build; one unit waits for you. \
 You only read and decide, the program carries the decision out.
@@ -596,6 +597,11 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
         );
         assert!(text.contains(&want), "{text}");
         assert!(text.contains(NO_SHELL), "{text}");
+        assert!(
+            text.contains("List files with mcp__kapel__code_map and search with mcp__kapel__code_search"),
+            "{text}"
+        );
+        assert!(!text.contains("Glob"), "{text}");
         assert_eq!(programs_note(""), "");
         Ok(())
     }
