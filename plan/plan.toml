@@ -39006,3 +39006,15 @@ files = ["crates/kapel-core/src/core.rs"]
 size = 40
 check = "cargo test -p kapel-core core"
 what = """In core.rs call kapel_journal::epoch::bump() in Core::open (every new Core), where a failed batch truncates the events back (the rollback in batch), and in a Drop impl of Core, so a kept fold of State::shared or Registry::shared never outlives the journal it was folded from, and a rewritten tail never reuses a fold. Test first (fails before): Core A is opened, some events recorded, Core::units is read (it uses the shared fold); a batch on A that records an event and then fails leaves units equal to a fresh fold; opening Core B on another journal gives units of B; dropping and reopening gives units of the new journal."""
+
+# ---------- units added by a sub-center for item P-114: SC-199: Core::units walks and sorts every event on each call (largest leaf of the sampled live-like replay with the window polling)
+
+[[unit]]
+id = "U-3529"
+item = "P-114"
+title = "Core keeps the sorted list of unit keys and extends it by the new events only"
+deps = ["U-3528"]
+files = ["crates/kapel-core/src/core.rs"]
+size = 60
+check = "cargo test -p kapel-core core"
+what = """Sampling of a replay of the third live stall with a client polling the window's requests shows Core::units as the largest leaf: each call collects a BTreeSet of every (project, unit) of all events (68k events) and many callers (pick::statuses, handle_state) call it several times per turn and per request. Fix in core.rs: Core keeps a cache (a RefCell) with the set of unit keys and the number of events it covers; units() extends it with the events after that number and builds its list from it; the cache is reset (emptied) wherever the events are truncated or replaced: the rollback in batch and any reopen or recovery path that rewrites events. Behaviour does not change; status and last move still come from State::shared. Test first (fails before): units() after a failed batch that had recorded a unit event no longer lists that unit, and after a second batch recording a different unit lists only the second; units() equals the list rebuilt from scratch (a test-only reference function) after a series of records and rollbacks."""
