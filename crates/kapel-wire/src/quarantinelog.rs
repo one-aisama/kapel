@@ -8,6 +8,7 @@ use kapel_model::Role;
 use serde_json::json;
 
 const OUTCOME: &str = "test_outcome";
+const OUTCOMES: &str = "test_outcomes";
 const QUARANTINED: &str = "test_quarantined";
 
 /// Why a quarantine was not recorded.
@@ -25,6 +26,21 @@ pub fn replay(events: &[Recorded], project: &str) -> (Observed, Quarantine) {
     for event in events.iter().map(Recorded::event).filter(|e| e.project == project) {
         let text = |key: &str| event.data.as_ref()?.get(key)?.as_str();
         let flag = |key: &str| event.data.as_ref()?.get(key)?.as_bool();
+        let names = |key: &str| -> Vec<String> {
+            let list = event.data.as_ref().and_then(|d| d.get(key)?.as_array());
+            list.into_iter()
+                .flatten()
+                .filter_map(|n| n.as_str().map(String::from))
+                .collect()
+        };
+        if event.kind == OUTCOMES {
+            observed.observe_run(
+                text("input").unwrap_or_default(),
+                &names("failing"),
+                &names("now_passing"),
+            );
+            continue;
+        }
         match (event.kind.as_str(), text("test"), flag("pass").or(flag("on"))) {
             (OUTCOME, Some(test), Some(pass)) => {
                 observed.observe(test, text("input").unwrap_or_default(), pass);
@@ -38,6 +54,22 @@ pub fn replay(events: &[Recorded], project: &str) -> (Observed, Quarantine) {
         }
     }
     (observed, quarantine)
+}
+
+/// Builds the data of one compact outcomes event: every failing test, and the passing ones whose last outcome differs or is missing.
+pub fn outcomes_data(observed: &Observed, input: &str, results: &[(String, bool)]) -> serde_json::Value {
+    let failing: Vec<&str> = results
+        .iter()
+        .filter(|(_, pass)| !pass)
+        .map(|(n, _)| n.as_str())
+        .collect();
+    let now_passing: Vec<&str> = results
+        .iter()
+        .filter(|(n, pass)| *pass && observed.last(n) != Some(true))
+        .map(|(n, _)| n.as_str())
+        .collect();
+    let passed = results.len() - failing.len();
+    json!({"input": input, "passed": passed, "failed": failing.len(), "failing": failing, "now_passing": now_passing})
 }
 
 /// Takes a test out of the gate with its plan item; a refused one records nothing.
@@ -79,6 +111,66 @@ mod tests {
         outcome(&mut core, "p", "t2", "c2", false)?;
         let (observed, _) = replay(core.events_after(0), "p");
         assert_eq!(observed.unstable(), ["t1"]);
+        Ok(())
+    }
+
+    fn compact(core: &mut Core, project: &str, data: serde_json::Value) -> Result<(), CoreError> {
+        core.record(draft_in(project, OUTCOMES, Role::Program, None, data))?;
+        Ok(())
+    }
+
+    fn run(items: &[(&str, bool)]) -> Vec<(String, bool)> {
+        items.iter().map(|(n, p)| (n.to_string(), *p)).collect()
+    }
+
+    #[test]
+    fn outcomes_data_lists_failing_and_changed_tests_with_counts() {
+        let mut observed = Observed::default();
+        observed.observe("a", "c0", true);
+        observed.observe("b", "c0", false);
+        let data = outcomes_data(
+            &observed,
+            "c1",
+            &run(&[("a", true), ("b", true), ("c", true), ("d", false)]),
+        );
+        assert_eq!(
+            data,
+            json!({"input": "c1", "passed": 3, "failed": 1, "failing": ["d"], "now_passing": ["b", "c"]})
+        );
+    }
+
+    #[test]
+    fn compact_events_replay_to_the_unstable_test() -> R {
+        let dir = TestDir::new("quarantinelog", "compact")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let mut observed = Observed::default();
+        let first = outcomes_data(&observed, "c1", &run(&[("t1", false), ("t2", true)]));
+        compact(&mut core, "p", first)?;
+        observed = replay(core.events_after(0), "p").0;
+        assert!(observed.unstable().is_empty());
+        let second = outcomes_data(&observed, "c1", &run(&[("t1", true), ("t2", true)]));
+        compact(&mut core, "p", second)?;
+        assert_eq!(replay(core.events_after(0), "p").0.unstable(), ["t1"]);
+        Ok(())
+    }
+
+    #[test]
+    fn old_and_compact_events_replay_together() -> R {
+        let dir = TestDir::new("quarantinelog", "mixed")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        outcome(&mut core, "p", "t1", "c1", true)?;
+        compact(
+            &mut core,
+            "p",
+            json!({"input": "c1", "failing": ["t1"], "now_passing": []}),
+        )?;
+        outcome(&mut core, "p", "t2", "c1", false)?;
+        compact(
+            &mut core,
+            "p",
+            json!({"input": "c1", "failing": [], "now_passing": ["t2"]}),
+        )?;
+        assert_eq!(replay(core.events_after(0), "p").0.unstable(), ["t1", "t2"]);
         Ok(())
     }
 
