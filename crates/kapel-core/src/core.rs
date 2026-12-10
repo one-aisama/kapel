@@ -785,7 +785,9 @@ mod tests {
         let core = Core::open(&path)?;
         let e = core.events_after(0)[0].event();
         assert_eq!((e.seq, e.kind.as_str()), (1, "core_started"));
-        assert_eq!(e.data, Some(json!({"torn_tail": false})));
+        let build = crate::failures::build_stamp(&std::env::current_exe()?);
+        assert_eq!(e.data, Some(json!({"torn_tail": false, "build": build})));
+        assert!(e.data.as_ref().is_some_and(|d| d["build"].is_string()));
         drop(core);
         std::fs::OpenOptions::new()
             .append(true)
@@ -794,7 +796,10 @@ mod tests {
         let core = Core::open(&path)?;
         let e = core.events_after(1)[0].event();
         assert_eq!((e.seq, e.kind.as_str()), (2, "core_started"));
-        assert_eq!(e.data, Some(json!({"torn_tail": true, "previous_ended": false})));
+        assert_eq!(
+            e.data,
+            Some(json!({"torn_tail": true, "build": build, "previous_ended": false}))
+        );
         Ok(())
     }
 
@@ -805,7 +810,11 @@ mod tests {
         drop(Core::open(&path)?);
         let core = Core::open(&path)?;
         let data = core.events_after(1)[0].event().data.clone();
-        assert_eq!(data, Some(json!({"torn_tail": false, "previous_ended": false})));
+        let build = crate::failures::build_stamp(&std::env::current_exe()?);
+        assert_eq!(
+            data,
+            Some(json!({"torn_tail": false, "build": build, "previous_ended": false}))
+        );
         Ok(())
     }
 
@@ -818,7 +827,8 @@ mod tests {
         drop(core);
         let core = Core::open(&path)?;
         let data = core.events_after(2)[0].event().data.clone();
-        assert_eq!(data, Some(json!({"torn_tail": false})));
+        let build = crate::failures::build_stamp(&std::env::current_exe()?);
+        assert_eq!(data, Some(json!({"torn_tail": false, "build": build})));
         Ok(())
     }
 
