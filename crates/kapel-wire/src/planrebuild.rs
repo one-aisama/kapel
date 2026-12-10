@@ -5,6 +5,10 @@ use kapel_metrics::kind::PLAN_CHANGE;
 use kapel_plan::{Item, PlanFile, Unit};
 use serde_json::Value;
 
+/// The events of a project's folds: a slice of the journal or the project's events from the index.
+pub trait Events<'a>: IntoIterator<Item = &'a Recorded> + Clone {}
+impl<'a, T: IntoIterator<Item = &'a Recorded> + Clone> Events<'a> for T {}
+
 const SOURCE: &str = "plan_file";
 const HEADER: &str = "plan_header";
 
@@ -20,7 +24,7 @@ pub fn from_journal(events: &[Recorded], project: &str) -> Option<PlanFile> {
 }
 
 /// The last recorded entry of the item and of each unit last recorded under it, removed ones included.
-pub fn last_entry_of(events: &[Recorded], project: &str, id: &str) -> Option<(Item, Vec<Unit>)> {
+pub fn last_entry_of<'a>(events: impl Events<'a>, project: &str, id: &str) -> Option<(Item, Vec<Unit>)> {
     let (items, mut units) = fold(events, project, false);
     let item = items.into_iter().find(|i| i.id == id)?;
     units.retain(|u| u.item == id);
@@ -28,9 +32,9 @@ pub fn last_entry_of(events: &[Recorded], project: &str, id: &str) -> Option<(It
 }
 
 /// Folds the plan file changes of the project; a removal drops its entry only when `drop_removed`.
-fn fold(events: &[Recorded], project: &str, drop_removed: bool) -> (Vec<Item>, Vec<Unit>) {
+fn fold<'a>(events: impl Events<'a>, project: &str, drop_removed: bool) -> (Vec<Item>, Vec<Unit>) {
     let (mut items, mut units) = (Vec::<Item>::new(), Vec::<Unit>::new());
-    let events = events.iter().map(Recorded::event);
+    let events = events.into_iter().map(Recorded::event);
     for event in events.filter(|e| e.kind == PLAN_CHANGE && e.project == project) {
         let Some((data, id)) = source_data(event) else {
             continue;

@@ -3,6 +3,7 @@
 use crate::centerplan::with_cuts;
 use crate::fullrun::red_steps_of_fix;
 use crate::plan::plan_change_event;
+use crate::planrebuild::Events;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
 use kapel_metrics::kind::PLAN_CHANGE;
@@ -10,16 +11,16 @@ use kapel_model::Role;
 use kapel_plan::{PlanFile, Unit};
 
 /// Each fix the journal of the project calls for, as (rolled-back unit, id of its fix), in journal order.
-fn needed<'a>(events: &'a [Recorded], project: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
-    let ours = events.iter().map(Recorded::event);
+fn needed<'a>(events: impl Events<'a>, project: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
+    let ours = events.into_iter().map(Recorded::event);
     let ours = ours.filter(move |e| e.kind == "fix_unit_needed" && e.project == project);
     ours.filter_map(|e| Some((e.unit.as_deref()?, e.data.as_ref()?["fix"].as_str()?)))
 }
 
 /// The plan with one unit per needed fix after its rolled-back unit; the center's cuts of a fix are applied.
-pub fn with_fixes(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFile {
+pub fn with_fixes<'a>(plan: &PlanFile, events: impl Events<'a>, project: &'a str) -> PlanFile {
     let mut view = plan.clone();
-    for (unit, fix) in needed(events, project) {
+    for (unit, fix) in needed(events.clone(), project) {
         // A fix that was cut is in the plan as its parts.
         let parts = format!("{fix}-");
         let placed = view.units.iter().any(|u| u.id == fix || u.id.starts_with(&parts));
@@ -39,7 +40,7 @@ pub fn with_fixes(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFi
             "{} The change of {unit} was rolled back after a red full run: redo it without breaking that run.",
             old.what
         );
-        let red = red_steps_of_fix(events, project, fix);
+        let red = red_steps_of_fix(events.clone(), project, fix);
         for step in &red {
             what.push_str(&format!("\nRed step {}: {}", step.name, step.run));
         }
@@ -119,6 +120,17 @@ mod tests {
 
     fn needed_for<'a>(project: &'a str, unit: &'a str, fix: &str) -> (&'a str, &'a str, &'a str, Value) {
         (project, "fix_unit_needed", unit, json!({"fix": fix}))
+    }
+
+    #[test]
+    fn the_project_events_of_the_index_give_the_same_plan_as_all_events() -> R {
+        let events = [needed_for("other", "A", "A-fix"), needed_for("kapel", "B", "B-fix")];
+        let (_dir, core) = journal("indexed", &events)?;
+        let of_project = core.events_of("kapel");
+        let view = with_fixes(&plan()?, of_project.iter().copied(), "kapel");
+        assert_eq!(view, with_fixes(&plan()?, core.events_after(0), "kapel"));
+        assert_ne!(view, plan()?);
+        Ok(())
     }
 
     #[test]
