@@ -1,0 +1,131 @@
+//! Why nothing moves, folded from the journal: held merges and what waits (R-124, R-041).
+
+use kapel_journal::event::Recorded;
+use kapel_journal::state::STATUS_KIND;
+use kapel_link::{HeldMerges, Stall};
+use kapel_model::UnitStatus;
+use kapel_wire::inbox::waiting_from_events;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The files of the latest blocked merge of `project` since its latest merge of main or clean checkout.
+fn held_files(events: &[Recorded], project: &str) -> Option<Vec<String>> {
+    let mut failed = Vec::new();
+    for event in events
+        .iter()
+        .rev()
+        .map(Recorded::event)
+        .filter(|e| e.project == project)
+    {
+        let data = event.data.as_ref();
+        let new = data.map(|d| d["new"].clone());
+        match event.kind.as_str() {
+            "main_move_failed" => failed.push(new),
+            "main_move_started" if failed.contains(&new) => {}
+            "main_move_started" | "checkout_clean" => return None,
+            "merge_blocked" => {
+                if let Some(files) = data.and_then(|d| d["files"].as_array()) {
+                    return Some(files.iter().filter_map(Value::as_str).map(str::to_owned).collect());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Why nothing moves; `None` while any unit runs, is at the gate or waits for a slot, or nothing holds.
+pub fn stall(events: &[Recorded]) -> Option<Stall> {
+    let mut status = BTreeMap::new();
+    for event in events.iter().map(Recorded::event).filter(|e| e.kind == STATUS_KIND) {
+        let parsed = event
+            .data
+            .as_ref()
+            .and_then(|d| serde_json::from_value(d["status"].clone()).ok());
+        status.insert(
+            (&event.project, event.unit.as_ref()),
+            parsed.unwrap_or(UnitStatus::InList),
+        );
+    }
+    let busy = [UnitStatus::Running, UnitStatus::AtGate, UnitStatus::WaitsSlot];
+    if status.values().any(|s| busy.contains(s)) {
+        return None;
+    }
+    let stuck = status.values().filter(|s| **s == UnitStatus::Stuck).count() as u32;
+    let waits_owner = waiting_from_events(events)
+        .iter()
+        .filter(|i| i.waits_unit.is_some())
+        .count() as u32;
+    let projects: BTreeSet<_> = events.iter().map(|r| r.event().project.as_str()).collect();
+    let held: Vec<_> = projects
+        .into_iter()
+        .filter_map(|p| {
+            held_files(events, p).map(|files| HeldMerges {
+                project: p.to_owned(),
+                files,
+            })
+        })
+        .filter(|h| !h.files.is_empty())
+        .collect();
+    let nothing = held.is_empty() && waits_owner == 0 && stuck == 0;
+    (!nothing).then_some(Stall {
+        held,
+        waits_owner,
+        stuck,
+        waits_slot: 0,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kapel_core::core::Core;
+    use serde_json::json;
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    fn put(core: &mut Core, kind: &str, unit: Option<&str>, data: Value) -> R {
+        let who = json!({"role": "program"});
+        let event = json!({"seq": 0, "kind": kind, "project": "p", "who": who, "unit": unit, "data": data});
+        core.record(serde_json::from_value(event)?)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_running_unit_gives_none_and_the_rest_is_counted_and_a_clean_checkout_drops_the_files() -> R {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-stall-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        put(&mut core, STATUS_KIND, Some("U-1"), json!({"status": "running"}))?;
+        assert_eq!(stall(core.events_after(0)), None);
+        put(&mut core, STATUS_KIND, Some("U-1"), json!({"status": "stuck"}))?;
+        put(
+            &mut core,
+            "inbox_item_added",
+            Some("U-2"),
+            json!({"id": "i", "project": "p"}),
+        )?;
+        put(&mut core, "merge_blocked", None, json!({"files": ["a.rs", "b.rs"]}))?;
+        for busy in ["running", "at_gate", "waits_slot"] {
+            put(&mut core, STATUS_KIND, Some("U-3"), json!({"status": busy}))?;
+            assert_eq!(stall(core.events_after(0)), None);
+        }
+        put(&mut core, STATUS_KIND, Some("U-3"), json!({"status": "done"}))?;
+        let held = vec![HeldMerges {
+            project: "p".into(),
+            files: vec!["a.rs".into(), "b.rs".into()],
+        }];
+        let want = Stall {
+            held,
+            waits_owner: 1,
+            stuck: 1,
+            waits_slot: 0,
+        };
+        assert_eq!(stall(core.events_after(0)), Some(want));
+        put(&mut core, "checkout_clean", None, json!({}))?;
+        let after = stall(core.events_after(0)).ok_or("no stall")?;
+        assert_eq!((after.held, after.waits_owner, after.stuck), (vec![], 1, 1));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+}

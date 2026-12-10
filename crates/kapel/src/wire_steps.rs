@@ -5,7 +5,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::asvsgaps::{gaps, level_of, links};
-use crate::basereviewrounds::{STRUCTURE_FAILED, at_limit, failed_rounds, structure_failed_rounds};
+use crate::basereviewrounds::{
+    STRUCTURE_FAILED, at_limit, failed_rounds, rebaseline_failed_rounds, structure_failed_rounds,
+};
 use crate::knownredstart::{STEP_RED, excuse_tests};
 use crate::projectfiles::{known_requirements, load_project_or, read_local};
 use crate::skeletonknown::excuse;
@@ -609,6 +611,31 @@ fn retelling_refusal(project: &str, words: &[OwnerWord], target: &str) -> Option
     no.then(|| latest.reason.clone().unwrap_or_else(|| latest.text.clone()))
 }
 
+/// The owner's yes on the re-baseline target of the requirements text with this sha.
+pub fn rebaseline_accepted(events: &[Recorded], project: &str, sha: &str) -> bool {
+    let target = format!("rebaseline/{sha}");
+    words_from_events(events)
+        .iter()
+        .any(|w| w.subject.project == project && w.subject.target == target && w.verdict == Some(Verdict::Yes))
+}
+
+/// The target and title of the item for the owner once re-baseline refusals reach the rounds limit
+/// and the owner has not accepted the text with this sha; the title holds the last refusal text.
+pub fn rebaseline_item(events: &[Recorded], project: &str, sha: &str) -> Option<(String, String)> {
+    let failed = rebaseline_failed_rounds(events, project);
+    if !at_limit(events, project, failed) || rebaseline_accepted(events, project, sha) {
+        return None;
+    }
+    let last = events.iter().map(Recorded::event).rev();
+    let mut last = last.filter(|e| e.project == project && e.kind == "rebaseline_refused");
+    let reasons = last.find_map(|e| e.data.as_ref()?["review"].as_str().map(str::to_string));
+    let title = format!(
+        "The re-baseline review was refused {failed} rounds: accept the text as it is or say what to change? {}",
+        reasons.unwrap_or_default()
+    );
+    Some((format!("rebaseline/{sha}"), title))
+}
+
 /// The target and title of the item to raise when the step is refused now and the owner's yes on that
 /// target alone would let it pass; the yes is only tried, never recorded. For the Base version it is also
 /// given while view records are not answered yet; `raise_item` raises their own items.
@@ -819,6 +846,31 @@ decision = { owner = { option = 0 } }"#,
             "[system_in_environment]\ntext = \"user\"\nbaseline = 1\n[major_parts]\ntext = \"core\"\nbaseline = 1",
         ),
     ];
+
+    #[test]
+    fn the_rebaseline_item_comes_at_the_limit_until_the_owner_says_yes() -> Outcome {
+        let mut dir = Dir::new("rebaseline-item")?;
+        let refused = |text: &str| Event {
+            kind: "rebaseline_refused".into(),
+            data: Some(serde_json::json!({"review": text})),
+            ..step_event("demo", Step::Stack, who())
+        };
+        for round in 1..=4 {
+            let events = dir.events()?;
+            assert_eq!(rebaseline_item(&events, "demo", "abc"), None, "round {round}");
+            dir.1.append(refused(&format!("vague {round}")))?;
+        }
+        let events = dir.events()?;
+        let (target, title) = rebaseline_item(&events, "demo", "abc").ok_or("no item")?;
+        assert_eq!(target, "rebaseline/abc");
+        assert!(title.contains("4 rounds") && title.ends_with("vague 4"), "{title}");
+        say(&mut dir, WordKind::Version, "rebaseline/other".into(), Verdict::Yes)?;
+        assert!(!rebaseline_accepted(&dir.events()?, "demo", "abc"));
+        say(&mut dir, WordKind::Version, "rebaseline/abc".into(), Verdict::Yes)?;
+        assert!(rebaseline_accepted(&dir.events()?, "demo", "abc"));
+        assert_eq!(rebaseline_item(&dir.events()?, "demo", "abc"), None);
+        Ok(())
+    }
 
     #[test]
     fn the_gaps_list_an_optional_rule_only_while_its_setting_is_on() -> Outcome {
