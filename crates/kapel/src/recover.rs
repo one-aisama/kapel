@@ -1,6 +1,9 @@
 //! Restart recovery: drops the old sessions and finds the running units to give out again (R-010, R-099).
 
+use std::collections::HashMap;
+
 use kapel_core::core::{Core, CoreError};
+use kapel_journal::state::STATUS_KIND;
 use kapel_journal::{Event, Recorded, State, Who};
 use kapel_metrics::kind;
 use kapel_model::{Role, RunOutcome, UnitStatus};
@@ -101,16 +104,36 @@ fn orphan_units(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), C
 
 /// In plan order, the running units orphaned in the project with no run queued for them since.
 pub fn to_give_out(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<String> {
-    let state = State::from_events(events);
-    let orphaned = |unit: &str| {
-        let own = (events.iter().rev().map(Recorded::event))
-            .filter(|e| e.project == project && e.unit.as_deref() == Some(unit));
-        let mut marks = own.filter(|e| e.kind == ORPHANED || e.kind == kind::RUN_QUEUED);
-        marks.next().is_some_and(|e| e.kind == ORPHANED)
-    };
-    (plan.units.iter().map(|u| u.id.as_str()))
-        .filter(|unit| state.status_in(project, unit) == Some(UnitStatus::Running) && orphaned(unit))
-        .map(str::to_string)
+    give_out(events.iter(), project, plan)
+        .into_iter()
+        .map(|(unit, _)| unit)
+        .collect()
+}
+
+/// `to_give_out` over the project's events, with the seq of each unit's latest `unit_orphaned` event, in one pass.
+pub fn give_out<'a>(
+    events: impl IntoIterator<Item = &'a Recorded> + Clone,
+    project: &str,
+    plan: &PlanFile,
+) -> Vec<(String, Option<u64>)> {
+    // Per unit: the last status, whether the last of the orphaned and run-queued events is the orphaned one, its seq.
+    let mut last: HashMap<&str, (Option<UnitStatus>, bool, Option<u64>)> = HashMap::new();
+    for e in events.into_iter().map(Recorded::event).filter(|e| e.project == project) {
+        let Some(unit) = e.unit.as_deref() else { continue };
+        let slot = last.entry(unit).or_default();
+        if e.kind == STATUS_KIND {
+            let status = e.data.as_ref().and_then(|d| d.get("status")).cloned();
+            slot.0 = status.and_then(|s| serde_json::from_value(s).ok()).or(slot.0);
+        } else if e.kind == ORPHANED || e.kind == kind::RUN_QUEUED {
+            slot.1 = e.kind == ORPHANED;
+            slot.2 = if slot.1 { Some(e.seq) } else { slot.2 };
+        }
+    }
+    let running = |u: &&(Option<UnitStatus>, bool, Option<u64>)| u.0 == Some(UnitStatus::Running) && u.1;
+    (plan.units.iter())
+        .filter_map(|u| Some((u.id.clone(), last.get(u.id.as_str())?)))
+        .filter(|(_, slot)| running(slot))
+        .map(|(unit, slot)| (unit, slot.2))
         .collect()
 }
 
