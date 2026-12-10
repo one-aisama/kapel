@@ -40011,3 +40011,25 @@ files = ["crates/kapel/src/fullrunner.rs"]
 size = 70
 check = "cargo test -p kapel --lib fullrunner"
 what = """In crates/kapel/src/fullrunner.rs FullRunner::advance: after the going-run check the call `fold(core, project)` (about 0.1 s per project on a 77k-event journal) runs every turn, then the red, awaiting and head checks. Add a crate::quiet::Quiet (extra = 0, cap 10 s) to the runner: when not due and the previous pass returned no signals and started nothing, return an empty vec at once; call `done` after a pass that started nothing; a started snapshot, a red or any signal resets it. Read the function first: what it reads from outside the journal (git refs, limiter, threads) is checked before the fold and stays as it is; if the pass after the fold reads anything but the journal and the plan, include it in `extra` or keep it running. Tests: a second advance on an unchanged journal does not fold again (counter); a recorded event makes it fold."""
+
+# ---------- units added by a sub-center for item P-057: SC-212: owner items that dead-end (planning pass 27)
+
+[[unit]]
+id = "U-3621"
+item = "P-057"
+title = "Stale owner items are withdrawn at each project's first center pass of a core run"
+deps = []
+files = ["crates/kapel/src/centerdesk.rs", "crates/kapel/src/centerask.rs", "crates/kapel/src/findings.rs"]
+size = 60
+check = "cargo test -p kapel --lib centerdesk"
+what = """withdraw_unplanned_questions (centerask.rs) and withdraw_notes_items (findings.rs) run once per project per core run from the center desk's pass (centerdesk.rs pass), with a swept flag like the one in mergestack.rs; the calls in apply_ask and record_findings_for may stay. Test first: a journal with an open edit-notes-p-U-1 item and a center-<seq> question whose subject is 'start:U-1:why', and no ask or review; the first pass withdraws both, a second records nothing. Decision: planning pass 27 (2), pass 26 (3), pass 24 (5)."""
+
+[[unit]]
+id = "U-3622"
+item = "P-057"
+title = "The breaker pause ends at a core start on a newer build"
+deps = ["U-3621"]
+files = ["crates/kapel/src/centerdesk.rs", "crates/kapel-wire/src/freshrun.rs"]
+size = 60
+check = "cargo test -p kapel --lib centerdesk"
+what = """In paused() (centerdesk.rs), a core_started after the latest center_paused whose data 'build' differs from the build of the core_started before the pause ends the pause: the open pause item and its '-again' item are withdrawn with 'the program changed', and the breaker counts calls after that core_started. Use build_of in kapel-wire freshrun.rs (make it pub). Test first: pause, then core_started with the same build keeps the pause, then core_started with a new build ends it and withdraws the item, then 4 more calls pause again. Decision: planning pass 27 (3), pass 26 (4)."""
