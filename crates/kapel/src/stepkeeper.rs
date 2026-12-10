@@ -233,7 +233,8 @@ impl StepKeeper {
         self.views_told.insert(id);
     }
 
-    /// Tells every creation session once per refused re-baseline review; with no session it waits for a later turn.
+    /// Tells every creation session the newest refused re-baseline review once, and only while the requirements
+    /// still have the text it reviewed; with no session it waits for a later turn.
     fn tell_refused(&mut self, events: &[Recorded], project: &str, host: &Host) {
         let of_project = |kind: &str, e: &&Recorded| e.event().kind == kind && e.event().project == project;
         let answered = events
@@ -242,21 +243,27 @@ impl StepKeeper {
             .find(|e| of_project("baseline_made", e))
             .map_or(0, |e| e.event().seq);
         let refused = |e: &&Recorded| of_project("rebaseline_refused", e) && e.event().seq > answered;
-        for recorded in events.iter().filter(refused) {
-            let seq = recorded.event().seq;
-            if self.refused_told.contains(&seq) || !self.take_latest(events, project, host) {
-                continue;
-            }
-            let review = recorded.event().data.as_ref().and_then(|d| d.get("review")?.as_str());
-            let text = format!(
-                "{}\nFix these requirements; the program reviews them again.",
-                review.unwrap_or_default()
-            );
-            for session in self.sessions.values_mut() {
-                session.outbox.push(text.clone());
-            }
-            self.refused_told.insert(seq);
+        let Some(recorded) = events.iter().rfind(refused) else {
+            return;
+        };
+        let seq = recorded.event().seq;
+        let data = recorded.event().data.as_ref();
+        let current = crate::projectfiles::read_local(&self.folder)
+            .and_then(|(repo, file)| std::fs::read(repo.join(file.requirements)).map_err(|e| e.to_string()))
+            .map(|text| format!("{:x}", Sha256::digest(text)));
+        let same = current.is_ok_and(|sha| data.and_then(|d| d.get("requirements_sha256")?.as_str()) == Some(&sha));
+        if !same || self.refused_told.contains(&seq) || !self.take_latest(events, project, host) {
+            return;
         }
+        let review = data.and_then(|d| d.get("review")?.as_str());
+        let text = format!(
+            "{}\nFix these requirements; the program reviews them again.",
+            review.unwrap_or_default()
+        );
+        for session in self.sessions.values_mut() {
+            session.outbox.push(text.clone());
+        }
+        self.refused_told.insert(seq);
     }
 
     /// With no session known takes up the latest creation session; tells whether a session is known now.
@@ -1600,46 +1607,51 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_rebaseline_review_is_told_once_per_refusal() -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core) = crate::viewtell::tests::told_view("keeper-refused", false, false)?;
+    fn only_the_newest_refusal_is_told_while_the_requirements_keep_its_text() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let (dir, mut core) = crate::viewtell::tests::told_view("keeper-refused", false, true)?;
         add_session(&mut core, "p", "creation-1", true)?;
-        let mut keeper = StepKeeper::new(dir.join("none"), "claude".into(), Limiter::default());
-        let host = Host::new()?;
+        std::fs::create_dir_all(dir.join(".kapel"))?;
+        let project = "name = \"p\"\nplan = \"plan.toml\"\nrequirements = \"r.md\"\nmain_branch = \"main\"\nunits_folder = \"u\"\nrequired_systems = [\"linux\"]\nenv_version = \"1\"\nroles.executor = { model = \"a\", effort = \"medium\" }\nroles.reviewer = { model = \"b\", effort = \"high\" }";
+        for (name, text) in [
+            (".kapel/project.toml", project),
+            ("plan.toml", "wave = 1"),
+            ("r.md", "text"),
+        ] {
+            std::fs::write(dir.join(name), text)?;
+        }
+        let sha = format!("{:x}", Sha256::digest("text"));
         let who = core.events_after(0)[0].event().who.clone();
-        let refuse = |core: &mut Core, review: &str| {
+        for review in ["first flaw", "second flaw", "newest flaw"] {
             let event = Event {
                 kind: "rebaseline_refused".into(),
-                data: Some(serde_json::json!({"review": review})),
+                data: Some(serde_json::json!({"requirements_sha256": sha, "review": review})),
                 ..kapel_project::steplog::step_event("p", Step::BaseVersion, who.clone())
             };
-            core.record(event).map(drop)
-        };
-        let told = |keeper: &StepKeeper, review: &str| {
-            let outbox = &keeper.sessions["creation-1"].outbox;
-            outbox.iter().filter(|text| text.contains(review)).count()
-        };
-        refuse(&mut core, "first flaw")?;
-        keeper.tell_refused(core.events_after(0), "p", &host);
-        assert_eq!(told(&keeper, "first flaw"), 1);
-        assert!(
-            keeper.sessions["creation-1"]
-                .outbox
-                .iter()
-                .any(|t| t.contains("reviews them again"))
-        );
-        keeper.tell_refused(core.events_after(0), "p", &host);
-        assert_eq!(told(&keeper, "first flaw"), 1);
-        refuse(&mut core, "second flaw")?;
-        keeper.tell_refused(core.events_after(0), "p", &host);
-        assert_eq!((told(&keeper, "first flaw"), told(&keeper, "second flaw")), (1, 1));
+            core.record(event)?;
+        }
+        let host = Host::new()?;
+        let mut fresh = StepKeeper::new(dir.to_path_buf(), "claude".into(), Limiter::default());
+        for _ in 0..2 {
+            fresh.tell_refused(core.events_after(0), "p", &host);
+        }
+        let outbox = &fresh.sessions["creation-1"].outbox;
+        assert_eq!(outbox.len(), 1);
+        assert!(outbox[0].contains("newest flaw") && outbox[0].contains("reviews them again"));
+        std::fs::write(dir.join("r.md"), "changed")?;
+        let mut changed = StepKeeper::new(dir.to_path_buf(), "claude".into(), Limiter::default());
+        changed.tell_refused(core.events_after(0), "p", &host);
+        assert!(changed.sessions.values().all(|session| session.outbox.is_empty()));
+        std::fs::write(dir.join("r.md"), "text")?;
         let made = Event {
             kind: "baseline_made".into(),
+            data: Some(serde_json::json!({"number": 3, "requirements_sha256": sha})),
             ..kapel_project::steplog::step_event("p", Step::BaseVersion, who)
         };
         core.record(made)?;
-        let mut fresh = StepKeeper::new(dir.join("none"), "claude".into(), Limiter::default());
-        fresh.tell_refused(core.events_after(0), "p", &host);
-        assert!(fresh.sessions.values().all(|session| session.outbox.is_empty()));
+        let mut answered = StepKeeper::new(dir.to_path_buf(), "claude".into(), Limiter::default());
+        answered.tell_refused(core.events_after(0), "p", &host);
+        assert!(answered.sessions.values().all(|session| session.outbox.is_empty()));
         Ok(())
     }
 
