@@ -19,6 +19,7 @@ use crate::wire_health::{HealthWatch, health_tick};
 use kapel_core::core::Core;
 use kapel_core::pages::Pages;
 use kapel_core::server::serve_pages;
+use kapel_core::turnmark;
 use kapel_device::SshDevice;
 use kapel_journal::{Event, State};
 use kapel_metrics::settings::Settings;
@@ -77,14 +78,19 @@ pub fn serve_loop_serving(
     let mut newcomers = Newcomers::new(&core);
     let mut watch = HealthWatch::default();
     let tick = move |core: &mut Core| {
+        let mut part = turnmark::part("health_tick");
         health_tick(core, &mut watch, !drivers.is_empty());
+        part.next("local watch");
         if let Some(local) = &mut local {
             local.tick(core);
         }
+        part.next("serving drain");
         serving.drain(&mut drivers);
+        part.next("newcomers");
         let added = newcomers.tick(core, &drivers);
         drivers.extend(added);
         for driver in &mut drivers {
+            part.next(&format!("driver {}", driver.project));
             report(&driver.turn(core));
         }
     };
@@ -665,27 +671,38 @@ impl Driver {
     /// so that a usage stop is recorded once (R-039). While the desk holds the start back, `Next` is skipped and the
     /// ready units wait for a place.
     pub fn turn(&mut self, core: &mut Core) -> Vec<Result<Vec<StepOutcome>, LoopError>> {
+        let mut part = turnmark::part("hand_on_stops");
         self.hand_on_stops();
+        part.next("journal open");
         if !self.journal.open(core, &self.project) {
             return Vec::new();
         }
+        part.next("reload");
         self.reload_when_built(core);
+        part.next("read_changed_plan");
         self.read_changed_plan(core);
+        part.next("cleaner");
         if let Some(cleaner) = &mut self.cleaner {
             cleaner.tick(core.events_after(0), &self.project, &self.settings, SystemTime::now());
         }
+        part.next("remover");
         if let Some(remover) = &mut self.remover
             && let Err(e) = remover.tick(core, &self.project, &self.settings, (self.clock)())
         {
             eprintln!("kapel serve: a removal of unit folders is not recorded: {e}");
         }
+        part.next("held_by_desk");
         let held = self.held_by_desk(core);
+        part.next("reading");
         let Some(reading) = self.feed.reading(core) else {
             return Vec::new();
         };
+        part.next("settings refresh");
         crate::wire_settings::refresh(core, &self.project, &mut self.settings, &mut self.settings_error);
+        part.next("refresh_plan");
         // The intake is recorded and the accepted plan given first: the center desk must not see a rejected item.
         self.refresh_plan(core);
+        part.next("feed signals");
         let mut signals = self.feed.signals(core);
         // The feed has closed the sessions of an archived project; nothing else is done for it (R-134).
         if !gives_out(&self.project, core.events_after(0)) {
@@ -695,17 +712,22 @@ impl Driver {
             signals.retain(|signal| !matches!(signal, Signal::StartSubcenter(_)));
         }
         // The center's answers of this turn are in the journal now: the rest of the turn runs on the plan with them.
+        part.next("refresh_plan");
         let view = self.refresh_plan(core);
+        part.next("outlinecheck");
         if let Err(e) = kapel_wire::outlinecheck::record(core, &self.project, &view.plan) {
             eprintln!("kapel serve: a plan outline finding is not recorded: {e:?}");
         }
         self.inputs.known_requirements = view.linked;
+        part.next("fixplan");
         if let Err(e) = kapel_wire::fixplan::record_fixes(core, &self.project, &self.plan) {
             eprintln!("kapel serve: a fix unit is not recorded in the plan changes: {e:?}");
         }
+        part.next("wavekeeper");
         crate::wavekeeper::keep(core, &self.project, &self.plan);
         self.inputs.base_tip = self.feed.base_tip();
         let next_due = !held && self.unchanged != Some((last_seq(core), reading, self.inputs.base_tip.clone()));
+        part.next("env pass");
         if let Some(env) = &mut self.env
             && (!signals.is_empty() || next_due || env.withheld)
         {
@@ -715,6 +737,7 @@ impl Driver {
                 self.unchanged = None;
             }
         }
+        part.next("substop running");
         self.running_subcenters = kapel_wire::substop::running(core.events_after(0), &self.project);
         let ctx = LoopContext {
             plan: &self.plan,
@@ -724,15 +747,19 @@ impl Driver {
             running_subcenters: &self.running_subcenters,
             now_ms: (self.clock)().saturating_mul(1000),
         };
+        part.next("versions follow");
         if let Some(versions) = &self.card_versions {
             versions.follow(core.events_after(0), &self.project);
         }
+        part.next("steps");
         let executor = self.executor.as_mut();
         let steps = signals.into_iter().map(|s| step(core, &ctx, executor, reading, s));
         let mut results: Vec<_> = steps.collect();
+        part.next("deadruns");
         if let Err(e) = crate::deadruns::close(core, &self.project) {
             eprintln!("kapel serve: a run that will never start is not closed: {e}");
         }
+        part.next("start_first");
         if let Some(desk) = self.desk.as_mut().filter(|_| !held) {
             let waiting = start_first(desk, self.env.as_mut(), core, &ctx, executor, reading);
             results.push(waiting);
@@ -740,6 +767,7 @@ impl Driver {
         if held {
             mark_held(core, &self.project, &self.plan, &mut self.hold_error);
         }
+        part.next("itemstatus");
         if let Err(e) = kapel_wire::itemstatus::record(core, &self.project, &self.plan) {
             eprintln!("kapel serve: an item status is not recorded: {e}");
         }
@@ -747,6 +775,7 @@ impl Driver {
         let now = (self.clock)();
         if !held && self.unchanged != seen(core) {
             self.idle_checked = now;
+            part.next("next step");
             let next = step(core, &ctx, executor, reading, Signal::Next);
             let started_nothing = next.as_ref().is_ok_and(|outcomes| !outcomes.iter().any(is_start));
             self.unchanged = seen(core).filter(|_| started_nothing);
@@ -754,6 +783,7 @@ impl Driver {
         } else if now.saturating_sub(self.idle_checked) >= 60 {
             // A quiet journal asks for no `Next`, yet its units age (R-119).
             self.idle_checked = now;
+            part.next("stick_idle");
             if let Err(e) = core.batch(|core| stick_idle(core, &self.project, ctx.now_ms)) {
                 results.push(Err(e));
             }
@@ -762,6 +792,7 @@ impl Driver {
             self.refused_at = Some(last_seq(core));
         }
         // After the steps, so that work which ended in this turn no longer holds its sub-center.
+        part.next("substop apply");
         if let Some(host) = &self.host {
             let stop = self.settings.get("usage_stop_percent").unwrap_or(99);
             let stop = u32::try_from(stop).unwrap_or(u32::MAX);
@@ -1698,6 +1729,35 @@ mod tests {
         let units = Core::open(&journal).unwrap().units();
         let unit = units.iter().find(|u| u.id == "U-1").unwrap();
         assert_eq!(serde_json::to_value(unit.status).unwrap(), "running");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_driver_turn_leaves_no_part_standing() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-parts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let mut driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Script([Some(10)].into(), Vec::new())),
+        );
+        driver.turn(&mut core);
+        // Turns of other tests run on their own threads at the same time: wait until they are over.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !turnmark::Marker::global().stand().is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(turnmark::Marker::global().stand().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
