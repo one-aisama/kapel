@@ -24,7 +24,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// Said by every prompt of a center session.
-pub const NO_SHELL: &str = "You have no shell: do not call Bash or PowerShell.\n\
+pub const NO_SHELL: &str = "You have no shell: do not call Bash or PowerShell. \
 List files with mcp__kapel__code_map and search with mcp__kapel__code_search; their paths are relative to the project's main checkout.";
 
 const PREAMBLE: &str = "You are the center of this project's build; one unit waits for you. \
