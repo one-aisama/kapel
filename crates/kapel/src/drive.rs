@@ -12,6 +12,7 @@ use crate::ownerstops::OwnerStops;
 use crate::pagescreation::CreationParts;
 use crate::placer::Placer;
 use crate::planwatch::PlanWatch;
+use crate::quiet::Quiet;
 use crate::remover::Remover;
 use crate::serve::Newcomers;
 use crate::serving::Serving;
@@ -328,6 +329,14 @@ pub struct Driver {
     unrecorded: bool,
     /// The plan file parsed and its waiting notices are still to be withdrawn.
     notices_due: bool,
+    /// The last view of `refresh_plan`, kept while the journal and `generation` stay the same (R-010).
+    kept: Option<kapel_wire::planview::PlanView>,
+    quiet: Quiet,
+    /// Bumped wherever `base` or `requirements` is assigned.
+    generation: u64,
+    /// How many times `refresh_plan` folded the journal.
+    #[cfg(test)]
+    folds: usize,
 }
 
 impl Driver {
@@ -376,6 +385,11 @@ impl Driver {
             watch: None,
             unrecorded: false,
             notices_due: true,
+            kept: None,
+            quiet: Quiet::default(),
+            generation: 0,
+            #[cfg(test)]
+            folds: 0,
         }
     }
 
@@ -531,6 +545,7 @@ impl Driver {
         self.base = fresh.base;
         self.watch = fresh.watch;
         self.requirements = fresh.requirements;
+        self.generation += 1;
         self.inputs.known_requirements = fresh.inputs.known_requirements;
         self.settings = fresh.settings;
         self.executor = fresh.executor;
@@ -566,6 +581,7 @@ impl Driver {
         match self.watch.as_mut().and_then(PlanWatch::poll) {
             Some(Ok(plan)) => {
                 self.base = plan;
+                self.generation += 1;
                 self.unchanged = None;
                 self.unrecorded = true;
                 self.notices_due = true;
@@ -643,6 +659,19 @@ impl Driver {
 
     /// Records the plan intake and gives the plan of the journal to the executor and the feed when it changed.
     fn refresh_plan(&mut self, core: &mut Core) -> kapel_wire::planview::PlanView {
+        if !self.quiet.due(core, self.generation, Duration::from_secs(10))
+            && let Some(kept) = &self.kept
+        {
+            return kapel_wire::planview::PlanView {
+                plan: kept.plan.clone(),
+                rejects: kept.rejects.clone(),
+                linked: kept.linked.clone(),
+            };
+        }
+        #[cfg(test)]
+        {
+            self.folds += 1;
+        }
         let view = kapel_wire::planview::view(&self.base, core.events_after(0), &self.project, &self.requirements);
         if let Err(e) = kapel_wire::planintake::record(core, &self.project, &view.rejects) {
             eprintln!("kapel serve: a rejected plan item is not recorded: {e:?}");
@@ -662,6 +691,12 @@ impl Driver {
             self.plan = cut;
             self.unchanged = None;
         }
+        self.kept = Some(kapel_wire::planview::PlanView {
+            plan: view.plan.clone(),
+            rejects: view.rejects.clone(),
+            linked: view.linked.clone(),
+        });
+        self.quiet.done(core, self.generation);
         view
     }
 
@@ -1075,6 +1110,38 @@ mod tests {
         // U-2 is cut into parts nobody built yet: no wave_ended may be recorded.
         assert!(core.events_after(0).iter().all(|r| r.event().kind != "wave_ended"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn refresh_plan_folds_once_while_the_journal_and_base_stay() {
+        let dir = crate::testdir::TestDir::new("kapel-drive", "refresh").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let mut driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Script(VecDeque::new(), Vec::new())),
+        );
+        let first = driver.refresh_plan(&mut core);
+        let second = driver.refresh_plan(&mut core);
+        assert_eq!(driver.folds, 1);
+        assert!(first.plan == second.plan && first.rejects == second.rejects && first.linked == second.linked);
+        core.record_owner_command("go", &serde_json::json!({})).unwrap();
+        driver.refresh_plan(&mut core);
+        assert_eq!(driver.folds, 2);
+        driver.refresh_plan(&mut core);
+        assert_eq!(driver.folds, 2);
+        driver.generation += 1;
+        driver.refresh_plan(&mut core);
+        assert_eq!(driver.folds, 3);
     }
 
     #[test]
