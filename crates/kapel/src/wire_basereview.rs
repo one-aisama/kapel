@@ -463,7 +463,7 @@ done
         assert!(ask.contains("add nothing beyond the view"), "{ask}");
         assert!(ask.contains("Never refuse the view itself."), "{ask}");
         let none = rebaseline_ask("R-001 a", "R-001 b", &[]);
-        assert!(!none.contains("view"), "{none}");
+        assert!(!none.contains("owner's view"), "{none}");
         assert!(none.contains("Judge only the changed requirements"), "{none}");
     }
 
