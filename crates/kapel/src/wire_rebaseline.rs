@@ -118,11 +118,32 @@ fn git_text(repo: &Path, args: &[&str]) -> Option<String> {
 /// The requirements text the latest baseline passed: the file at its tag, or else at the newest revision with its sha.
 fn last_reviewed(repo: &Path, file: &str, entry: &baselinelog::Entry) -> Option<String> {
     let show = |rev: &str| git_text(repo, &["show", &format!("{rev}:{file}")]);
-    show(&format!("requirements-v{}", entry.number)).or_else(|| {
-        let revs = git_text(repo, &["log", "--format=%H", "--", file])?;
-        revs.lines()
-            .find_map(|rev| show(rev).filter(|text| format!("{:x}", Sha256::digest(text)) == entry.sha))
+    show(&format!("requirements-v{}", entry.number)).or_else(|| text_of_sha(repo, file, &entry.sha))
+}
+
+/// The newest revision of `file` whose text has the sha.
+fn text_of_sha(repo: &Path, file: &str, sha: &str) -> Option<String> {
+    let revs = git_text(repo, &["log", "--format=%H", "--", file])?;
+    revs.lines().find_map(|rev| {
+        git_text(repo, &["show", &format!("{rev}:{file}")]).filter(|text| format!("{:x}", Sha256::digest(text)) == sha)
     })
+}
+
+/// The refusals of the project since its latest baseline, oldest first: the review text and the refused text
+/// (kept in the event, or else read from the repository by the refused sha).
+fn refusals(events: &[Recorded], project: &str, repo: &Path, file: &str) -> Vec<(String, Option<String>)> {
+    let mut found: Vec<(String, Option<String>)> = Vec::new();
+    for event in events.iter().map(Recorded::event).filter(|e| e.project == project) {
+        let Some(data) = event.data.as_ref() else { continue };
+        if event.kind == "baseline_made" {
+            found.clear();
+        } else if event.kind == "rebaseline_refused" {
+            let text = |key: &str| data.get(key).and_then(|v| v.as_str()).map(str::to_string);
+            let old = text("requirements").or_else(|| text_of_sha(repo, file, &text("requirements_sha256")?));
+            found.push((text("review").unwrap_or_default(), old));
+        }
+    }
+    found
 }
 
 /// A made baseline: the baseline_made event and the events of the review session that passed it.
@@ -203,7 +224,10 @@ pub fn make_rebaseline(
         .last()
         .and_then(|entry| last_reviewed(&files.repo, &files.file.requirements, entry))
     {
-        Some(old) => rebaseline_ask(&old, &files.requirements, &confirmed_views(events, project)),
+        Some(old) => {
+            let refused = refusals(events, project, &files.repo, &files.file.requirements);
+            rebaseline_ask(&old, &files.requirements, &confirmed_views(events, project), &refused)
+        }
         None => requirements_ask(&files.requirements),
     };
     let (passed, review) = ask_reviewer(&env.claude, &record, events, &ask, env.review_timeout).map_err(refused)?;

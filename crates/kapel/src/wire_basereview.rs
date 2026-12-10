@@ -170,9 +170,8 @@ pub fn requirements_ask(requirements: &str) -> String {
     )
 }
 
-/// What the reviewer of a re-baseline is asked: the last reviewed text and the diff to `new`, and the owner's
-/// confirmed views as (words, retelling) pairs (R-028, R-046).
-pub fn rebaseline_ask(old: &str, new: &str, views: &[(String, String)]) -> String {
+/// The line diff from `old` to `new`: '+ ' added, '- ' removed, two spaces unchanged.
+fn line_diff(old: &str, new: &str) -> String {
     let (before, after): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
     // The lengths of the longest common tails, so the walk below can pick the shared lines.
     let mut tail = vec![vec![0usize; after.len() + 1]; before.len() + 1];
@@ -198,6 +197,19 @@ pub fn rebaseline_ask(old: &str, new: &str, views: &[(String, String)]) -> Strin
             i += 1;
         }
     }
+    diff
+}
+
+/// What the reviewer of a re-baseline is asked: the last reviewed text and the diff to `new`, the owner's
+/// confirmed views as (words, retelling) pairs, and the earlier refusals since that baseline as (review text,
+/// refused text) pairs, the latest last (R-028, R-046).
+pub fn rebaseline_ask(
+    old: &str,
+    new: &str,
+    views: &[(String, String)],
+    refusals: &[(String, Option<String>)],
+) -> String {
+    let diff = line_diff(old, new);
     let changes = if old == new {
         "Nothing changed since the last passed review.\n"
     } else {
@@ -216,9 +228,22 @@ pub fn rebaseline_ask(old: &str, new: &str, views: &[(String, String)]) -> Strin
              Never refuse the view itself.\n"
         )
     };
+    let earlier = match refusals.last() {
+        None => String::new(),
+        Some((_, text)) => {
+            let told: String = refusals.iter().map(|(review, _)| format!("- {review}\n")).collect();
+            let since = text.as_deref().map_or(String::new(), |last| {
+                format!("Diff since the last refused text:\n{}\n", line_diff(last, new))
+            });
+            format!(
+                "\nThis re-baseline was refused before, with these reviews:\n{told}{since}\
+                 A point on text unchanged since it was raised is not raised again.\n"
+            )
+        }
+    };
     format!(
         "Review the change of these project requirements since the last passed review.\n\
-         {}\n{view}\
+         {}\n{view}{earlier}\
          Judge only the changed requirements and the contradictions they make with the rest. \
          Text that is unchanged since the last passed review is not to be judged. \
          Never ask for new features, new cases, new limits or more detail than the requirements need.\n\
@@ -440,7 +465,7 @@ done
 
     #[test]
     fn the_rebaseline_ask_gives_the_diff_and_spares_the_unchanged() {
-        let ask = rebaseline_ask("R-001 a\nR-002 same", "R-001 b\nR-002 same", &[]);
+        let ask = rebaseline_ask("R-001 a\nR-002 same", "R-001 b\nR-002 same", &[], &[]);
         assert!(
             ask.contains("Last reviewed requirements:\nR-001 a\nR-002 same"),
             "{ask}"
@@ -448,21 +473,39 @@ done
         assert!(ask.contains("- R-001 a\n+ R-001 b\n  R-002 same\n"), "{ask}");
         assert!(ask.contains("is not to be judged"), "{ask}");
         assert!(ask.contains("Is it more complex than needed now?"), "{ask}");
-        let same = rebaseline_ask("R-001 a", "R-001 a", &[]);
+        let same = rebaseline_ask("R-001 a", "R-001 a", &[], &[]);
         assert!(same.contains("Nothing changed"), "{same}");
         assert!(!same.contains("+ ") && !same.contains("- R"), "{same}");
     }
 
     #[test]
+    fn the_rebaseline_ask_carries_the_earlier_refusals_and_the_diff_since_the_last() {
+        let refused = [("R-001 is vague".to_string(), Some("R-001 b".to_string()))];
+        let ask = rebaseline_ask("R-001 a", "R-001 c", &[], &refused);
+        assert!(ask.contains("refused before"), "{ask}");
+        assert!(ask.contains("- R-001 is vague\n"), "{ask}");
+        assert!(
+            ask.contains("Diff since the last refused text:\n- R-001 b\n+ R-001 c\n"),
+            "{ask}"
+        );
+        assert!(ask.contains("is not raised again"), "{ask}");
+        let none = rebaseline_ask("R-001 a", "R-001 c", &[], &[]);
+        assert!(
+            !none.contains("refused before") && !none.contains("not raised again"),
+            "{none}"
+        );
+    }
+
+    #[test]
     fn the_rebaseline_ask_holds_the_view_and_its_rule_only_when_there_is_one() {
         let views = [("make it blue".to_string(), "the page is blue".to_string())];
-        let ask = rebaseline_ask("R-001 a", "R-001 b", &views);
+        let ask = rebaseline_ask("R-001 a", "R-001 b", &views, &[]);
         assert!(ask.contains("Owner's words: make it blue"), "{ask}");
         assert!(ask.contains("Confirmed retelling: the page is blue"), "{ask}");
         assert!(ask.contains("What the view explicitly asks for is given."), "{ask}");
         assert!(ask.contains("add nothing beyond the view"), "{ask}");
         assert!(ask.contains("Never refuse the view itself."), "{ask}");
-        let none = rebaseline_ask("R-001 a", "R-001 b", &[]);
+        let none = rebaseline_ask("R-001 a", "R-001 b", &[], &[]);
         assert!(!none.contains("owner's view"), "{none}");
         assert!(none.contains("Judge only the changed requirements"), "{none}");
     }
