@@ -673,21 +673,41 @@ fn tell_owner(core: &mut Core, project: &str, review: &Review, (prefix, title): 
 }
 
 /// Whether the breaker holds the project's center calls; a new pause is recorded with one owner item. The owner's
-/// answer 'resume' or a later `center_decision` ends a pause.
+/// answer 'resume' or a later `center_decision` ends a pause; calls before that answer no longer count. Any other
+/// answer keeps the pause and raises one fresh resume item. The answer is recorded with an empty project.
 fn paused(core: &mut Core, events: &[Recorded], project: &str, now_ms: u64) -> bool {
     let mine = |r: &Recorded, kind: &str| r.event().project == project && r.event().kind == kind;
     let latest = events.iter().rposition(|r| mine(r, "center_paused"));
+    let mut after_seq = 0;
     if let Some(at) = latest.filter(|at| !events[at + 1..].iter().any(|r| mine(r, "center_decision"))) {
         let id = format!("center-paused-{project}-{}", events[at].event().seq);
-        let resumed = |e: &Event| {
+        let again = format!("{id}-again");
+        let answered = |r: &Recorded, resume: bool| {
+            let e = r.event();
             e.kind == "inbox_item_answered"
-                && e.data
-                    .as_ref()
-                    .is_some_and(|d| d["item_id"] == id.as_str() && d["choice"] == 0)
+                && e.data.as_ref().is_some_and(|d| {
+                    (d["item_id"] == id.as_str() || d["item_id"] == again.as_str()) && (d["choice"] == 0) == resume
+                })
         };
-        return !events[at + 1..].iter().any(|r| resumed(r.event()));
+        let Some(resumed) = events[at + 1..].iter().find(|r| answered(r, true)) else {
+            let raised = events[at + 1..].iter().any(|r| {
+                r.event().kind == "inbox_item_added"
+                    && r.event().data.as_ref().is_some_and(|d| d["id"] == again.as_str())
+            });
+            if !raised && events[at + 1..].iter().any(|r| answered(r, false)) {
+                raise_resume_item(
+                    core,
+                    project,
+                    &again,
+                    &format!("Center calls of {project} are still paused"),
+                    project,
+                );
+            }
+            return true;
+        };
+        after_seq = resumed.event().seq;
     }
-    let Some(cases) = tripped(events, project, now_ms) else {
+    let Some(cases) = tripped(events, project, now_ms, after_seq) else {
         return false;
     };
     let data = json!({"cases": cases});
@@ -709,14 +729,20 @@ fn paused(core: &mut Core, events: &[Recorded], project: &str, now_ms: u64) -> b
         cases.join(", ")
     );
     let subject = cases.first().map_or(project, String::as_str);
-    let item = InboxItem::new(
-        &format!("center-paused-{project}-{seq}"),
+    raise_resume_item(
+        core,
         project,
-        InboxKind::CenterQuestion,
+        &format!("center-paused-{project}-{seq}"),
         &title,
         subject,
     );
-    let options = ["resume the calls", "leave them paused"].map(String::from).to_vec();
+    true
+}
+
+/// Records an owner item that offers only to resume the project's center calls.
+fn raise_resume_item(core: &mut Core, project: &str, id: &str, title: &str, subject: &str) {
+    let item = InboxItem::new(id, project, InboxKind::CenterQuestion, title, subject);
+    let options = vec!["resume the calls".to_string()];
     if let Err(e) = item
         .map(|item| InboxItem { options, ..item })
         .map_err(|e| format!("{e:?}"))
@@ -724,7 +750,6 @@ fn paused(core: &mut Core, events: &[Recorded], project: &str, now_ms: u64) -> b
     {
         eprintln!("kapel: cannot tell the owner about the pause of {project}: {e}");
     }
-    true
 }
 
 /// The oldest pending view when its request is older than `view_wait_minutes` at `now_ms`.
@@ -965,8 +990,8 @@ mod tests {
         assert_eq!((items.len(), items[0].kind.as_str()), (1, "center_question"));
         assert!(desk.open.is_none());
         let real = desk.now_ms();
-        assert!(tripped(core.events_after(0), "demo", real).is_some());
-        assert!(tripped(core.events_after(0), "other", real).is_none());
+        assert!(tripped(core.events_after(0), "demo", real, 0).is_some());
+        assert!(tripped(core.events_after(0), "other", real, 0).is_none());
         desk.clock = Some(real + 10 * 60_000);
         let passes = desk.passes;
         for _ in 0..3 {
@@ -985,6 +1010,82 @@ mod tests {
             ..core_started(false)
         };
         core.record(answer)?;
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!((called(&core, "center_called"), desk.open.is_some()), (5, true));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn four_calls_after_a_resume_pause_again_with_a_second_item() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, parts) = stuck_unit("breaker-again")?;
+        let mut desk = CenterDesk::new(parts, 80);
+        for round in 0..2 {
+            for _ in 0..4 {
+                let call = Event {
+                    kind: "center_called".into(),
+                    project: "demo".into(),
+                    unit: Some("X-1".into()),
+                    ..core_started(false)
+                };
+                core.record(call)?;
+            }
+            desk.advance(&mut core, UsageReading { percent: 10 });
+            let items = waiting_from_events(core.events_after(0));
+            assert_eq!((called(&core, "center_paused"), items.len()), (round + 1, 1));
+            let data = json!({"item_id": items[0].id, "choice": 0});
+            core.record(Event {
+                kind: "inbox_item_answered".into(),
+                data: Some(data),
+                ..core_started(false)
+            })?;
+        }
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn an_answer_that_is_not_a_resume_keeps_the_pause_and_raises_one_resume_item()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, parts) = stuck_unit("breaker-leave")?;
+        let mut desk = CenterDesk::new(parts, 80);
+        for _ in 0..4 {
+            let call = Event {
+                kind: "center_called".into(),
+                project: "demo".into(),
+                unit: Some("X-1".into()),
+                ..core_started(false)
+            };
+            core.record(call)?;
+        }
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        let first = waiting_from_events(core.events_after(0));
+        let added = core
+            .events_after(0)
+            .iter()
+            .rfind(|r| r.event().kind == "inbox_item_added");
+        let options = added
+            .and_then(|r| r.event().data.as_ref())
+            .map(|d| d["options"].clone());
+        assert_eq!(options, Some(json!(["resume the calls"])));
+        let data = json!({"item_id": first[0].id, "choice": 1});
+        core.record(Event {
+            kind: "inbox_item_answered".into(),
+            data: Some(data),
+            ..core_started(false)
+        })?;
+        for _ in 0..3 {
+            desk.advance(&mut core, UsageReading { percent: 10 });
+        }
+        let items = waiting_from_events(core.events_after(0));
+        assert_eq!((items.len(), items[0].id.ends_with("-again")), (1, true));
+        assert_eq!((called(&core, "center_paused"), called(&core, "center_called")), (1, 4));
+        let data = json!({"item_id": items[0].id, "choice": 0});
+        core.record(Event {
+            kind: "inbox_item_answered".into(),
+            data: Some(data),
+            ..core_started(false)
+        })?;
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!((called(&core, "center_called"), desk.open.is_some()), (5, true));
         drop(std::fs::remove_dir_all(&dir));

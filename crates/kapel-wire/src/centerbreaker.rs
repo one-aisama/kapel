@@ -8,14 +8,15 @@ const MAX_CALLS: usize = 3;
 const WINDOW_MS: u64 = 5 * 60 * 1000;
 
 /// The distinct case subjects of the project's calls when it is tripped at `now_ms`; `None` when it is not.
-/// Counts `center_called` events within the window after the latest `center_decision` of the project.
-pub fn tripped(events: &[Recorded], project: &str, now_ms: u64) -> Option<Vec<String>> {
+/// Counts `center_called` events within the window after the latest `center_decision` of the project and
+/// after the event `after_seq`.
+pub fn tripped(events: &[Recorded], project: &str, now_ms: u64, after_seq: u64) -> Option<Vec<String>> {
     let mine: Vec<&Recorded> = events.iter().filter(|r| r.event().project == project).collect();
     let decided = mine.iter().rposition(|r| r.event().kind == "center_decision");
     let calls: Vec<&&Recorded> = mine
         .iter()
         .skip(decided.map_or(0, |at| at + 1))
-        .filter(|r| r.event().kind == "center_called" && r.at_ms() + WINDOW_MS >= now_ms)
+        .filter(|r| r.event().kind == "center_called" && r.event().seq > after_seq && r.at_ms() + WINDOW_MS >= now_ms)
         .collect();
     if calls.len() <= MAX_CALLS {
         return None;
@@ -60,10 +61,10 @@ mod tests {
         let first = note(&mut core, "p", "center_called", "A")?;
         note(&mut core, "p", "center_called", "B")?;
         let third = note(&mut core, "p", "center_called", "A")?;
-        assert_eq!(tripped(core.events_after(0), "p", third), None);
+        assert_eq!(tripped(core.events_after(0), "p", third, 0), None);
         note(&mut core, "p", "center_called", "C")?;
         let want = Some(vec!["A".to_string(), "B".to_string(), "C".to_string()]);
-        assert_eq!(tripped(core.events_after(0), "p", first + WINDOW_MS), want);
+        assert_eq!(tripped(core.events_after(0), "p", first + WINDOW_MS, 0), want);
         Ok(())
     }
 
@@ -74,7 +75,7 @@ mod tests {
         for unit in ["B", "C", "D"] {
             note(&mut core, "p", "center_called", unit)?;
         }
-        assert_eq!(tripped(core.events_after(0), "p", first + WINDOW_MS + 1), None);
+        assert_eq!(tripped(core.events_after(0), "p", first + WINDOW_MS + 1, 0), None);
         Ok(())
     }
 
@@ -85,10 +86,28 @@ mod tests {
         for unit in ["A", "B", "C", "D"] {
             at = note(&mut core, "p", "center_called", unit)?;
         }
-        assert!(tripped(core.events_after(0), "p", at).is_some());
-        assert_eq!(tripped(core.events_after(0), "q", at), None);
+        assert!(tripped(core.events_after(0), "p", at, 0).is_some());
+        assert_eq!(tripped(core.events_after(0), "q", at, 0), None);
         note(&mut core, "p", "center_decision", "D")?;
-        assert_eq!(tripped(core.events_after(0), "p", at), None);
+        assert_eq!(tripped(core.events_after(0), "p", at, 0), None);
+        Ok(())
+    }
+
+    #[test]
+    fn only_calls_after_the_lower_bound_seq_count() -> R {
+        let (_dir, mut core) = open("bound")?;
+        let mut at = 0;
+        for unit in ["A", "B", "C", "D"] {
+            at = note(&mut core, "p", "center_called", unit)?;
+        }
+        let bound = core.events_after(0).last().map_or(0, |r| r.event().seq);
+        assert!(tripped(core.events_after(0), "p", at, 0).is_some());
+        assert_eq!(tripped(core.events_after(0), "p", at, bound), None);
+        for unit in ["E", "F", "G", "H"] {
+            at = note(&mut core, "p", "center_called", unit)?;
+        }
+        let want = Some(vec!["E".to_string(), "F".to_string(), "G".to_string(), "H".to_string()]);
+        assert_eq!(tripped(core.events_after(0), "p", at, bound), want);
         Ok(())
     }
 }
