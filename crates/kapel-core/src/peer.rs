@@ -36,10 +36,18 @@ pub fn is_agent(
         _ => return true,
     }
     let mut current = pid;
+    // Windows reuses process ids, so rings of parents occur; an id that comes twice is a ring that never meets
+    // the core, and the client does not descend from it.
+    let mut visited = std::collections::HashSet::from([pid]);
     for _ in 0..MAX_DEPTH {
         match parent(current) {
             Some(0) => return false,
-            Some(next) if next != own => current = next,
+            Some(next) if next != own => {
+                if !visited.insert(next) {
+                    return false;
+                }
+                current = next;
+            }
             _ => return true,
         }
     }
@@ -114,6 +122,22 @@ mod tests {
             _ => Some(b"A=1\0".to_vec()),
         };
         is_agent(pid, OWN, parent, environ)
+    }
+
+    #[test]
+    fn a_ring_of_parents_that_misses_the_core_is_no_agent_and_ends_at_once() {
+        let calls = std::cell::Cell::new(0);
+        let parent = |id| {
+            calls.set(calls.get() + 1);
+            match id {
+                5 => Some(692),
+                692 => Some(1008),
+                1008 => Some(692),
+                _ => None,
+            }
+        };
+        assert!(!is_agent(5, OWN, parent, |_| Some(Vec::new())));
+        assert!(calls.get() <= 4, "the walk made {} lookups", calls.get());
     }
 
     #[test]
