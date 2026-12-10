@@ -370,9 +370,15 @@ mod tests {
         check(&base);
         check(&base[..2]);
         check(&made("shared-other", &["7", "8"]));
-        check(&made("shared-same-len", &["9", "10"]));
-        check(&made("shared-rolled", &["9", "11", "12"]));
-        check(&made("shared-rewritten", &["9", "13", "14", "15"]));
+        let same_len = made("shared-same-len", &["9", "10"]);
+        check(&same_len);
+        let with_tail = |name: &str, numbers: &[&str]| -> Vec<Recorded> {
+            std::iter::once(same_len[0].clone())
+                .chain(made(name, numbers)[1..].iter().cloned())
+                .collect()
+        };
+        check(&with_tail("shared-rolled", &["9", "11", "12"]));
+        check(&with_tail("shared-rewritten", &["9", "13", "14", "15"]));
         check(&[]);
     }
 
