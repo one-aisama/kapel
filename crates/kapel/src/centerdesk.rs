@@ -12,6 +12,7 @@ use kapel_plan::{PlanFile, UsageReading};
 use kapel_sessions::{SessionRecord, SessionState, created_event};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::centerapply::{ApplyError, give_up};
+use kapel_wire::centerask::withdraw_unplanned_questions;
 use kapel_wire::centerbreaker::tripped;
 use kapel_wire::centercase::{Case, open_cases};
 use kapel_wire::centerfacts::case_prompt;
@@ -34,6 +35,7 @@ use kapel_wire::unitcounter::counter_settings;
 use kapel_wire::viewchange::ViewRequest;
 use kapel_wire::waveanswer;
 use kapel_wire::wavereview::{self, Review};
+use kapel_wire::withdraw_notes_items;
 use kapel_word::{InboxItem, InboxKind};
 use serde_json::{Value, json};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -87,6 +89,8 @@ pub struct CenterDesk {
     passes: usize,
     /// When the journal has not moved since a pass that started and closed nothing, the pass is skipped (R-010).
     quiet: Quiet,
+    /// Whether the stale owner items of the project were withdrawn in this core run.
+    swept: bool,
 }
 
 /// What one fold of the journal found: the open cases, the pending wave review and the pending report.
@@ -112,6 +116,7 @@ impl CenterDesk {
             #[cfg(test)]
             passes: 0,
             quiet: Quiet::default(),
+            swept: false,
         }
     }
 
@@ -191,6 +196,14 @@ impl CenterDesk {
         let project = self.parts.project.name.clone();
         if self.parts.project.roles.center.is_none() {
             return;
+        }
+        if !std::mem::replace(&mut self.swept, true) {
+            if let Err(e) = withdraw_unplanned_questions(core, &project, &self.parts.plan) {
+                eprintln!("kapel: cannot withdraw the unplanned questions of {project}: {e:?}");
+            }
+            if let Err(e) = withdraw_notes_items(core, &project) {
+                eprintln!("kapel: cannot withdraw the notes items of {project}: {e:?}");
+            }
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         // A reached threshold is recorded before the events are read, so it is a case of this look (R-090).
@@ -964,6 +977,32 @@ mod tests {
         assert!(desk.turn_ended(&mut core, "other", false, "x").is_empty() && desk.open.is_some());
         desk.turn_ended(&mut core, &number, false, "DECISION: rework\n{\"note\":\"try again\"}");
         assert_eq!((called(&core, "center_decision"), desk.open.is_none()), (1, true));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn the_first_pass_withdraws_stale_owner_items_and_a_second_records_nothing()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, parts) = stuck_unit("sweep")?;
+        let item = |id: &str, kind: &str, subject: &str| {
+            let data = json!({"id": id, "project": "demo", "kind": kind, "subject": subject});
+            Event {
+                kind: "inbox_item_added".into(),
+                project: "demo".into(),
+                data: Some(data),
+                ..core_started(false)
+            }
+        };
+        core.record(item("edit-notes-demo-U-1", "question", "U-1"))?;
+        core.record(item("center-7", "center_question", "start:U-1:why"))?;
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 80 });
+        assert_eq!(called(&core, "inbox_item_withdrawn"), 2);
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
+        desk.quiet.reset();
+        desk.advance(&mut core, UsageReading { percent: 80 });
+        assert_eq!(called(&core, "inbox_item_withdrawn"), 2);
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }

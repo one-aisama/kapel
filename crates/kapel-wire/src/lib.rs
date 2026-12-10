@@ -53,6 +53,7 @@ pub mod envlife;
 pub mod envsessions;
 pub mod failure;
 mod findings;
+pub use findings::withdraw_notes_items;
 pub mod fixplan;
 pub mod freshrun;
 pub mod freshtree;
