@@ -111,6 +111,12 @@ pub struct Core {
     secrets: Arc<Secrets>,
 }
 
+impl Drop for Core {
+    fn drop(&mut self) {
+        kapel_journal::epoch::bump();
+    }
+}
+
 impl Core {
     /// Creates the journal if missing, reads it whole and opens the writer.
     /// A corrupt line or a broken chain is an error: the core does not start.
@@ -176,6 +182,7 @@ impl Core {
         if outcome.events.last().is_some_and(|r| r.event().seq == u64::MAX) {
             return Err(CoreError::SeqExhausted);
         }
+        kapel_journal::epoch::bump();
         Ok(Self {
             journal: make(path)?,
             journal_fault: None,
@@ -255,6 +262,7 @@ impl Core {
         if result.is_err() {
             self.journal.rollback_batch();
             self.events.truncate(start);
+            kapel_journal::epoch::bump();
         }
         result
     }
@@ -822,6 +830,33 @@ mod tests {
         assert_eq!(after, [("U-1".to_string(), Some(UnitStatus::Running))]);
         core.append(unit_ev(2, "status", "U-1", Some("done"))?)?;
         assert_eq!(core.units()[0].status, Some(UnitStatus::Done));
+        Ok(())
+    }
+
+    #[test]
+    fn units_follow_the_journal_across_cores_and_failed_batches() -> R {
+        let dir = tmp("epoch")?;
+        let (path_a, path_b) = (dir.join("a.jsonl"), dir.join("b.jsonl"));
+        let mut a = Core::open_quiet(&path_a)?;
+        a.append(unit_ev(1, "status", "U-1", Some("running"))?)?;
+        assert_eq!(a.units()[0].status, Some(UnitStatus::Running));
+        let done = unit_ev(2, "status", "U-1", Some("done"))?;
+        let failed = a.batch(|c| -> Result<(), CoreError> {
+            c.append(done)?;
+            assert_eq!(c.units()[0].status, Some(UnitStatus::Done));
+            Err(CoreError::UnknownCommand)
+        });
+        assert!(failed.is_err());
+        assert_eq!(a.units()[0].status, Some(UnitStatus::Running));
+        let mut b = Core::open_quiet(&path_b)?;
+        b.append(unit_ev(1, "status", "U-9", Some("done"))?)?;
+        assert_eq!(b.units()[0].id, "U-9");
+        assert_eq!(a.units()[0].id, "U-1");
+        drop(a);
+        drop(b);
+        let mut again = Core::open_quiet(&path_b)?;
+        again.append(unit_ev(2, "status", "U-9", Some("running"))?)?;
+        assert_eq!(again.units()[0].status, Some(UnitStatus::Running));
         Ok(())
     }
 
