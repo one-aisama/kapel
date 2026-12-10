@@ -6,14 +6,40 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Default, Clone)]
 pub struct Observed {
     seen: BTreeMap<(String, String), BTreeSet<bool>>,
+    last: BTreeMap<String, bool>,
 }
 
 impl Observed {
     /// Records an outcome; true when the test now has both outcomes on this input.
     pub fn observe(&mut self, test: &str, input: &str, pass: bool) -> bool {
+        self.last.insert(test.to_string(), pass);
         let set = self.seen.entry((test.to_string(), input.to_string())).or_default();
         set.insert(pass);
         set.len() == 2
+    }
+
+    /// The latest outcome seen for a test, if any.
+    pub fn last(&self, test: &str) -> Option<bool> {
+        self.last.get(test).copied()
+    }
+
+    /// Folds one compact run: listed tests get their listed outcome, every other known test repeats its last one.
+    pub fn observe_run(&mut self, input: &str, failing: &[String], now_passing: &[String]) {
+        let carried: Vec<(String, bool)> = self
+            .last
+            .iter()
+            .filter(|(name, _)| !failing.contains(name) && !now_passing.contains(name))
+            .map(|(name, pass)| (name.clone(), *pass))
+            .collect();
+        for (name, pass) in carried {
+            self.observe(&name, input, pass);
+        }
+        for name in failing {
+            self.observe(name, input, false);
+        }
+        for name in now_passing {
+            self.observe(name, input, true);
+        }
     }
 
     /// Sorted names of tests with both outcomes on some input.
@@ -113,6 +139,44 @@ mod tests {
         o.observe("t", "c1", true);
         assert!(!o.observe("t", "c2", false));
         assert!(o.unstable().is_empty());
+    }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn failing_then_now_passing_on_one_input_is_unstable() {
+        let mut o = Observed::default();
+        o.observe_run("c1", &names(&["t"]), &[]);
+        o.observe_run("c1", &[], &names(&["t"]));
+        assert_eq!(o.unstable(), names(&["t"]));
+    }
+
+    #[test]
+    fn carried_pass_then_listed_failure_on_one_input_is_unstable() {
+        let mut o = Observed::default();
+        o.observe_run("c1", &[], &names(&["t"]));
+        o.observe_run("c1", &names(&["t"]), &[]);
+        assert_eq!(o.unstable(), names(&["t"]));
+    }
+
+    #[test]
+    fn unlisted_test_on_a_new_input_repeats_its_last_outcome() {
+        let mut o = Observed::default();
+        o.observe_run("c1", &[], &names(&["t"]));
+        o.observe_run("c2", &[], &[]);
+        assert!(o.unstable().is_empty());
+        assert_eq!(o.last("t"), Some(true));
+        assert_eq!(o.last("other"), None);
+    }
+
+    #[test]
+    fn last_follows_the_latest_observation() {
+        let mut o = Observed::default();
+        o.observe("t", "c1", true);
+        o.observe("t", "c2", false);
+        assert_eq!(o.last("t"), Some(false));
     }
 
     #[test]
