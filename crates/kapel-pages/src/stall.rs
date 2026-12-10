@@ -106,6 +106,11 @@ mod tests {
             json!({"id": "i", "project": "p"}),
         )?;
         put(&mut core, "merge_blocked", None, json!({"files": ["a.rs", "b.rs"]}))?;
+        for busy in ["running", "at_gate", "waits_slot"] {
+            put(&mut core, STATUS_KIND, Some("U-3"), json!({"status": busy}))?;
+            assert_eq!(stall(core.events_after(0)), None);
+        }
+        put(&mut core, STATUS_KIND, Some("U-3"), json!({"status": "done"}))?;
         let held = vec![HeldMerges {
             project: "p".into(),
             files: vec!["a.rs".into(), "b.rs".into()],
