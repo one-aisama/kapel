@@ -9,7 +9,7 @@ use crate::reviewevents::review_events;
 use crate::wire_basereview::{
     ask_reviewer, rebaseline_ask, recovered_target, recovered_view_word, requirements_ask, review_record_on,
 };
-use crate::wire_steps::{StepEnv, form_report, rebaseline_accepted};
+use crate::wire_steps::{StepEnv, form_report, rebaseline_accepted, set_baseline_tag};
 use kapel_core::core::Core;
 use kapel_gate::mark::Fingerprint;
 use kapel_gate::review::{ReviewerFacts, Verdict};
@@ -286,6 +286,13 @@ pub fn record_rebaseline(
             for event in made.review {
                 let seq = core.next_seq().map_err(|e| format!("{e:?}"))?;
                 core.append(event.into_event(seq)).map_err(|e| format!("{e:?}"))?;
+            }
+            let number = made.event.data.as_ref().and_then(|d| d["number"].as_u64());
+            let files = load_project_or(project_dir, |name| from_journal(&events, name))?;
+            if let Some(number) = number
+                && let Err(error) = set_baseline_tag(&files.repo, number as usize)
+            {
+                eprintln!("baseline {number} not tagged: {error}");
             }
             Ok(made.event)
         }
@@ -654,6 +661,15 @@ pub(crate) mod tests {
     fn an_accepted_text_after_the_limit_makes_a_baseline_with_no_review() -> Outcome {
         let dir = Dir::new("rebaseline-accepted")?;
         based(&dir, "old")?;
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&dir.0)
+                .output()
+        };
+        git(&["init", "-q"])?;
+        git(&["add", "requirements.md"])?;
+        git(&["commit", "-q", "-m", "text"])?;
         let mut core = core_of(&dir)?;
         let sha = format!(
             "{:x}",
@@ -686,6 +702,7 @@ pub(crate) mod tests {
         let event = record_rebaseline(&dir.0, &mut core, who(), "more", "needed", &failing)?;
         assert_eq!(event.data.ok_or("data")?["number"].as_u64(), Some(2));
         assert!(core.events_after(0).iter().all(|r| r.event().kind != "session_created"));
+        assert!(git(&["rev-parse", "requirements-v2"])?.status.success());
         Ok(())
     }
 }
