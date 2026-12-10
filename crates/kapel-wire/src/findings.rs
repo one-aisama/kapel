@@ -28,6 +28,7 @@ fn parse_line(line: &str) -> Option<Value> {
 /// cut from it; the lines beyond it are `project_note` events and raise one inbox item per original unit. The ids
 /// `<unit>-F<n>` count on over the project's whole journal. For an edit unit that came from a finding (R-051), or a part cut from one, the lines
 /// are `project_note` events with ids `<unit>-<n>` instead, so no edit unit or case comes from them. The caller batches this with the gate step (R-099).
+#[cfg(test)]
 pub(crate) fn record_findings(
     core: &mut Core,
     project: &str,
@@ -163,9 +164,8 @@ mod tests {
         record_findings_for(&mut core, "web", "U-1", "abc", REVIEW, true)?;
         assert_eq!((count(&core, "edit_proposed"), count(&core, "project_note")), (0, 2));
         let events = core.events_after(0).iter().map(|r| r.event());
-        let ids: Vec<_> = events
-            .filter_map(|e| e.data.as_ref().map(|d| d["id"].clone()))
-            .collect();
+        let notes = events.filter(|e| e.kind == "project_note");
+        let ids: Vec<_> = notes.filter_map(|e| e.data.as_ref().map(|d| d["id"].clone())).collect();
         assert_eq!(ids, ["U-1-1", "U-1-2"]);
         Ok(())
     }
