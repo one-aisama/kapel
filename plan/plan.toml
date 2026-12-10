@@ -39476,3 +39476,45 @@ files = ["crates/kapel/src/subdesk.rs"]
 size = 60
 check = "cargo test -p kapel --lib subdesk"
 what = """In crates/kapel/src/subdesk.rs `stop_ended` (it calls subcenterreport::ended, settings_from_events and active_now, a few whole-journal passes per project per turn): add a Quiet (crate::quiet) to the desk and skip the pass when it is not due (extra = 0, cap 10 s); call `done` after a pass that stopped nothing; a stop resets it. Read the function first; if it reads the clock or a session beyond the journal in a way a quiet journal can change, keep that part running every turn. Tests: a second call on an unchanged journal does not run the passes (count); a recorded event does."""
+
+# ---------- units added by a sub-center for item P-114: SC-202: the whole-journal passes of a project compare every event's project name; the core keeps an index per project and per project and kind (center request, SC-L7)
+
+[[unit]]
+id = "U-3572"
+item = "P-114"
+title = "Core::events_of(project) and events_of_kind(project, kind) read an index kept by the core (R-010)"
+deps = []
+files = ["crates/kapel-core/src/core.rs"]
+size = 100
+check = "cargo test -p kapel-core core::"
+what = """In crates/kapel-core/src/core.rs: next to `unit_keys` keep a lazily extended index in a RefCell, built exactly like unit_keys: the number of events covered, a map project -> Vec<u32> of positions in `events`, and a map (project, kind) -> Vec<u32>. `Core::events_of(&self, project: &str) -> Vec<&Recorded>` and `Core::events_of_kind(&self, project: &str, kind: &str) -> Vec<&Recorded>` extend the index over the events not yet covered (the pass is paid once per new event) and return the events in journal order; an unknown project or kind gives an empty vec. The index is dropped (take) at every place that truncates or replaces `events` (the batch rollback sets unit_keys.take(); do the same, and check every other place that changes `events` other than push). Tests: events of two projects are split right; kind index gives only that kind; an event appended after a call shows in the next call; after a rolled-back batch the index holds no event of the batch and later appends are indexed right; a reopened core indexes the file."""
+
+[[unit]]
+id = "U-3573"
+item = "P-114"
+title = "Item status recording reads the item_status events of the project from the index (R-010)"
+deps = ["U-3572"]
+files = ["crates/kapel-wire/src/itemstatus.rs"]
+size = 70
+check = "cargo test -p kapel-wire itemstatus"
+what = """In crates/kapel-wire/src/itemstatus.rs: `record` runs `of` and, per item, `last` over the whole journal (about 0.1 s per project per turn on a 77k-event journal). Make `last` and `of` work on `impl IntoIterator<Item = &Recorded>` (keeping a `&[Recorded]` entry for callers elsewhere, found with grep over the crates) and let `record` pass `core.events_of_kind(project, STATUS_KIND)` to `last` and `core.events_of(project)` to `of` (read `of` first: it must still see every event it uses; if it needs other kinds, pass the project events). No change of results. Tests: the existing ones stay; one that `record` on a journal with events of another project and other kinds gives the same statuses as before."""
+
+[[unit]]
+id = "U-3574"
+item = "P-114"
+title = "The plan view and the cut and fix folds read the project's events from the index (R-010)"
+deps = ["U-3572"]
+files = ["crates/kapel-wire/src/planview.rs", "crates/kapel-wire/src/centerplan.rs", "crates/kapel-wire/src/fixplan.rs", "crates/kapel/src/drive.rs"]
+size = 100
+check = "cargo test -p kapel-wire planview"
+what = """In crates/kapel-wire/src/planview.rs (view), centerplan.rs (with_cuts) and fixplan.rs (with_fixes): each takes `events: &[Recorded]` and filters by project. Add a variant of each taking `&[&Recorded]` (the project's events from Core::events_of) or make the body generic over `impl IntoIterator<Item = &Recorded> + Clone`, whichever leaves less duplicated code; keep the old signatures for the other callers (grep over the crates). Then in crates/kapel/src/drive.rs Driver::refresh_plan pass `core.events_of(project)` once per call to all three instead of `core.events_after(0)` three times. No change of results. Tests: view, with_cuts and with_fixes give equal results through the old and the new entry on a journal with events of two projects."""
+
+[[unit]]
+id = "U-3575"
+item = "P-114"
+title = "The full run fold and the sub-center report read the project's events from the index (R-010)"
+deps = ["U-3572"]
+files = ["crates/kapel-wire/src/fullrun.rs", "crates/kapel-wire/src/subcenterreport.rs", "crates/kapel-wire/src/active.rs"]
+size = 80
+check = "cargo test -p kapel-wire fullrun"
+what = """In crates/kapel-wire/src/fullrun.rs `fold(core, project)` and crates/kapel-wire/src/subcenterreport.rs `ended(core, project, plan)` (with active::active_now it calls): walk the whole journal and compare the project of each event. Make their loops read `core.events_of(project)` (fold: mind that it may need events of other kinds or without project: read the function first and use events_of only where every event it uses has the project). Give active_now an entry that takes the project's events if it needs one. No change of results. Tests: equal results on a journal with events of two projects."""
