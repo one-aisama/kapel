@@ -107,6 +107,7 @@ pub fn handle_answer(
                     CaseKind::CounterRefused
                         | CaseKind::CounterDue
                         | CaseKind::DeclinedVersion
+                        | CaseKind::StartRefused
                         | CaseKind::RebaselineRefused
                         | CaseKind::ViewFinished
                 ) =>
@@ -669,6 +670,53 @@ mod tests {
         let mut new = core.events_after(0).iter().skip(before).map(|r| r.event());
         let want = json!({"session": "7", "answer": NO_ANSWER});
         assert!(new.any(|e| e.kind == "executor_question_answered" && e.data.as_ref() == Some(&want)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_start_refused_case_takes_a_rework_with_a_note_and_an_answer_with_text() -> R {
+        let rework = "DECISION: rework\n{\"note\": \"again\"}";
+        for (row, text) in [rework, "DECISION: answer\n{\"text\": \"retry\"}"]
+            .into_iter()
+            .enumerate()
+        {
+            let (_dir, mut core, plan, _) = stuck(&format!("refused-{row}"), &[InList])?;
+            for _ in 0..2 {
+                let data = json!({"reason": "no folder"});
+                core.record(draft_in(
+                    "web",
+                    "session_start_rejected",
+                    Role::Program,
+                    Some("U-1"),
+                    data,
+                ))?;
+            }
+            let case = open_cases(core.events_after(0), "web", &plan).pop().ok_or("no case")?;
+            assert_eq!(case.kind, CaseKind::StartRefused, "row {row}");
+            let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, text);
+            assert_eq!(got, Reply::Done(Vec::new()), "row {row}");
+            let events = core.events_after(0).iter().map(|r| r.event());
+            let decision = events
+                .filter(|e| e.kind == "center_decision")
+                .last()
+                .ok_or("no decision")?;
+            assert_eq!(decision.cause, Some(case.seq), "row {row}");
+            assert_eq!(open_cases(core.events_after(0), "web", &plan), [], "row {row}");
+        }
+        let merged = [
+            InList,
+            Running,
+            UnitStatus::AtGate,
+            UnitStatus::InMergeQueue,
+            UnitStatus::Merged,
+        ];
+        let (_dir, mut core, plan, mut case) = stuck("refused-merged", &merged)?;
+        case.kind = CaseKind::StartRefused;
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, rework);
+        assert!(
+            matches!(&got, Reply::Retry(m) if m.contains("cannot be reworked")),
+            "{got:?}"
+        );
         Ok(())
     }
 

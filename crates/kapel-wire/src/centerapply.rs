@@ -198,8 +198,10 @@ pub fn apply_rework(
                 (Some(UnitStatus::Running), true)
             }
             Some(UnitStatus::Running) => (None, true),
-            // A redirected unit that has not started has no run to stop: the note reaches it at give-out.
-            None | Some(UnitStatus::InList | UnitStatus::WaitsSlot) if case.kind == CaseKind::Redirected => {
+            // A redirected or start-refused unit that has not started has no run to stop: the note reaches it at give-out.
+            None | Some(UnitStatus::InList | UnitStatus::WaitsSlot)
+                if matches!(case.kind, CaseKind::Redirected | CaseKind::StartRefused) =>
+            {
                 (None, false)
             }
             _ => {
