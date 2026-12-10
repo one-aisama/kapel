@@ -146,7 +146,8 @@ impl CenterDesk {
     /// has to be free, without them the usage has to be low enough. A busy center whose connection is limited is
     /// ended: its case or review goes to a successor, or stays open until a connection is free.
     pub fn advance(&mut self, core: &mut Core, reading: UsageReading) {
-        let extra = self.parts.plan.units.len() as u64;
+        // The plan unit count and the usage percent decide what a pass finds, so a change of either makes it due.
+        let extra = (self.parts.plan.units.len() as u64) << 32 | u64::from(reading.percent);
         // The turn and the limits read the clock, so a quiet journal is looked at again after 5 s.
         if self.open.is_none() && self.view.is_none() && !self.quiet.due(core, extra, QUIET_CAP) {
             return;
@@ -1539,7 +1540,7 @@ mod tests {
         let mut desk = CenterDesk::new(parts, 80);
         desk.advance(&mut core, UsageReading { percent: 10 });
         desk.advance(&mut core, UsageReading { percent: 10 });
-        assert_eq!((desk.folds, desk.passes), (1, 2));
+        assert_eq!((desk.folds, desk.passes), (1, 1));
         let mut plan = desk.parts.plan.clone();
         plan.units = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?.units;
         desk.replan(&plan);
