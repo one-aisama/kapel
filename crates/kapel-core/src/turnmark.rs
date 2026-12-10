@@ -6,7 +6,18 @@ use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 type Sink = Box<dyn Fn(String) + Send + Sync>;
-type Stack = Vec<(String, Instant)>;
+type Stack = Vec<Open>;
+
+/// Most inner parts an open part keeps; the smallest by own time go first.
+const KEEP: usize = 64;
+
+/// An open part: its start, the time of its direct inner parts, and the parts that ended inside it.
+struct Open {
+    name: String,
+    start: Instant,
+    kids: Duration,
+    inner: Vec<(String, Duration)>,
+}
 
 /// Open parts per thread; a part ending after longer than `slow` goes to `sink` as one line.
 pub struct Marker {
@@ -69,8 +80,8 @@ impl Marker {
             let stacks = self.lock();
             let open = stacks.iter().filter(|(t, _)| turns.contains(t));
             open.filter_map(|(_, s)| {
-                let age = now.saturating_duration_since(s.first()?.1);
-                let names: Vec<&str> = s.iter().map(|(n, _)| n.as_str()).collect();
+                let age = now.saturating_duration_since(s.first()?.start);
+                let names: Vec<&str> = s.iter().map(|o| o.name.as_str()).collect();
                 (age > limit).then(|| (names.join(" > "), age))
             })
             .collect()
@@ -104,8 +115,8 @@ impl Marker {
             .values()
             .filter_map(|s| {
                 let first = s.first()?;
-                let names: Vec<&str> = s.iter().map(|(n, _)| n.as_str()).collect();
-                Some((names.join(" > "), now.duration_since(first.1)))
+                let names: Vec<&str> = s.iter().map(|o| o.name.as_str()).collect();
+                Some((names.join(" > "), now.duration_since(first.start)))
             })
             .collect()
     }
@@ -115,32 +126,52 @@ impl Marker {
     }
 
     fn push(&self, thread: ThreadId, name: &str) {
-        self.lock()
-            .entry(thread)
-            .or_default()
-            .push((name.to_string(), Instant::now()));
+        self.lock().entry(thread).or_default().push(Open {
+            name: name.to_string(),
+            start: Instant::now(),
+            kids: Duration::ZERO,
+            inner: Vec::new(),
+        });
     }
 
     fn pop(&self, thread: ThreadId) {
-        let ended = {
+        let (path, took, top) = {
             let mut stacks = self.lock();
             let Some(stack) = stacks.get_mut(&thread) else {
                 return;
             };
-            let Some((name, start)) = stack.pop() else {
+            let Some(mut open) = stack.pop() else {
                 return;
             };
-            let mut names: Vec<&str> = stack.iter().map(|(n, _)| n.as_str()).collect();
-            names.push(&name);
+            let mut names: Vec<&str> = stack.iter().map(|o| o.name.as_str()).collect();
+            names.push(&open.name);
             let path = names.join(" > ");
-            if stack.is_empty() {
+            let took = open.start.elapsed();
+            let own = took.saturating_sub(open.kids);
+            let mut top = Vec::new();
+            if let Some(parent) = stack.last_mut() {
+                parent.kids += took;
+                parent.inner.append(&mut open.inner);
+                parent.inner.push((path.clone(), own));
+                parent.inner.sort_by_key(|(_, d)| std::cmp::Reverse(*d));
+                parent.inner.truncate(KEEP);
+            } else {
                 stacks.remove(&thread);
+                top = open.inner;
             }
-            (path, start.elapsed())
+            (path, took, top)
         };
-        if ended.1 > self.slow {
-            let (path, took) = (ended.0, ended.1.as_secs_f64());
-            (self.sink)(format!("kapel serve: slow part {path} took {took:.1} s"));
+        if took > self.slow {
+            let secs = took.as_secs_f64();
+            (self.sink)(format!("kapel serve: slow part {path} took {secs:.1} s"));
+            if !top.is_empty() {
+                let named: Vec<String> = top
+                    .iter()
+                    .take(5)
+                    .map(|(p, d)| format!("{p} {:.1} s", d.as_secs_f64()))
+                    .collect();
+                (self.sink)(format!("kapel serve: {path} {secs:.1} s: {}", named.join(", ")));
+            }
         }
     }
 }
@@ -269,5 +300,62 @@ mod tests {
         drop(m.turn("fast"));
         thread::sleep(Duration::from_millis(250));
         assert_eq!(lines.lock().unwrap().len(), n);
+    }
+
+    fn sleep_part(m: &Marker, name: &str, ms: u64) {
+        let _p = m.part(name);
+        thread::sleep(Duration::from_millis(ms));
+    }
+
+    #[test]
+    fn slow_outer_part_names_its_largest_inner_parts() {
+        let (m, lines) = collecting(20);
+        {
+            let _outer = m.part("outer");
+            sleep_part(&m, "a", 30);
+            sleep_part(&m, "b", 90);
+            sleep_part(&m, "c", 60);
+        }
+        let got = lines.lock().unwrap().clone();
+        let second = &got[got.len() - 1];
+        assert!(second.starts_with("kapel serve: outer 0."), "{second}");
+        let at = |p: &str| second.find(p).unwrap_or(usize::MAX);
+        assert!(at("outer > b ") < at("outer > c "));
+        assert!(at("outer > c ") < at("outer > a "));
+    }
+
+    #[test]
+    fn inner_parts_are_ranked_by_own_time() {
+        let (m, lines) = collecting(20);
+        {
+            let _outer = m.part("outer");
+            {
+                let _wrap = m.part("wrap");
+                sleep_part(&m, "deep", 120);
+            }
+            sleep_part(&m, "flat", 60);
+        }
+        let got = lines.lock().unwrap().clone();
+        let second = &got[got.len() - 1];
+        let at = |p: &str| second.find(p).unwrap_or(usize::MAX);
+        assert!(at("outer > wrap > deep ") < at("outer > flat "));
+        assert!(at("outer > flat ") < at("outer > wrap 0."));
+    }
+
+    #[test]
+    fn outer_part_without_inner_parts_writes_one_line() {
+        let (m, lines) = collecting(20);
+        sleep_part(&m, "outer", 60);
+        assert_eq!(lines.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn fast_outer_part_with_inner_parts_writes_nothing() {
+        let (m, lines) = collecting(10_000);
+        {
+            let _outer = m.part("outer");
+            sleep_part(&m, "a", 5);
+        }
+        assert!(lines.lock().unwrap().is_empty());
     }
 }
