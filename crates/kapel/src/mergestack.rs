@@ -359,7 +359,12 @@ fn hold_start(events: &[Recorded], name: &str) -> Option<u64> {
             "main_move_started" if failed.contains(&event.data.as_ref().map(|data| data["new"].clone())) => {}
             "main_move_started" | "checkout_clean" => break,
             "merge_blocked" if files => start = Some(recorded.at_ms()),
-            crate::dirtyanswer::HANDLED => left |= event.data.as_ref().is_some_and(|data| data["result"] == "left"),
+            crate::dirtyanswer::HANDLED => {
+                left |= event
+                    .data
+                    .as_ref()
+                    .is_some_and(|data| matches!(data["result"].as_str(), Some("left" | "kept")))
+            }
             _ => {}
         }
     }
@@ -367,8 +372,7 @@ fn hold_start(events: &[Recorded], name: &str) -> Option<u64> {
 }
 
 pub(crate) fn tell_at(core: &mut Core, name: &str, files: &[String], now: u64) {
-    let id = notice_id(name);
-    if is_waiting(core, &id) {
+    if is_waiting(core, &notice_id(name)) || is_waiting(core, &crate::dirtyanswer::confirm_id(name)) {
         return;
     }
     let events = core.events_after(0);
@@ -408,9 +412,11 @@ pub(crate) fn raise(core: &mut Core, name: &str, title: &str) {
 
 /// Takes the notice of [`tell`] back, if it waits.
 pub(crate) fn withdraw_notice(core: &mut Core, name: &str) {
-    if is_waiting(core, &notice_id(name)) {
-        let reason = "the checkout of main stops no merge any more";
-        noted(record_withdrawal(core, name, &notice_id(name), reason));
+    for id in [notice_id(name), crate::dirtyanswer::confirm_id(name)] {
+        if is_waiting(core, &id) {
+            let reason = "the checkout of main stops no merge any more";
+            noted(record_withdrawal(core, name, &id, reason));
+        }
     }
 }
 
@@ -433,7 +439,7 @@ fn finish_left_move(core: &Core, parts: &FeedParts) {
 /// The files of the notice that waits since before a restart: those of the last move it stopped.
 fn left_notice(core: &Core, parts: &FeedParts) -> Option<Vec<String>> {
     let name = &parts.project.name;
-    if !is_waiting(core, &notice_id(name)) {
+    if !is_waiting(core, &notice_id(name)) && !is_waiting(core, &crate::dirtyanswer::confirm_id(name)) {
         return None;
     }
     let events = core.events_after(0).iter().rev().map(Recorded::event);

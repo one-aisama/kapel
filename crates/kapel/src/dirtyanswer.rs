@@ -4,32 +4,60 @@ use kapel_core::core::Core;
 use kapel_journal::Recorded;
 use serde_json::{Value, json};
 
-use crate::dirtyaction::commit_files;
+use crate::dirtyaction::{commit_files, discard_files};
 use crate::feed::{FeedParts, program_event, write};
 use crate::mergestack::{notice_id, raise};
+use kapel_wire::inbox::record_item;
+use kapel_word::{InboxItem, InboxKind};
 
 /// The event that tells an answer of the notice was carried out; `answer` is its number among the
 /// answers of the item and `result` is `committed`, `left` or `failed`.
 pub(crate) const HANDLED: &str = "dirty_answer_handled";
 
+/// The id of the second question that asks again before the files are discarded.
+pub(crate) fn confirm_id(project: &str) -> String {
+    format!("dirty-main-confirm-{project}")
+}
+
+/// Asks the owner once more, before anything is lost.
+fn ask_confirm(core: &mut Core, name: &str) {
+    let title = "Discard the uncommitted files of the main checkout for good?";
+    if let Ok(mut item) = InboxItem::new(&confirm_id(name), name, InboxKind::CenterQuestion, title, name) {
+        item.options = ["Yes, discard them for good - it cannot be undone", "No, keep them"]
+            .map(String::from)
+            .to_vec();
+        if let Err(error) = record_item(core, &item) {
+            eprintln!("kapel: cannot ask to confirm the discard: {error}");
+        }
+    }
+}
+
 /// Carries out the latest answer of the notice that was not handled yet: choice 0 commits the files
-/// of the latest blocked merge, choice 2 leaves them; a failed commit raises the notice again.
+/// of the latest blocked merge, choice 1 asks to confirm a discard, which only its yes carries out; choice 2 leaves them; a failed
+/// commit or discard raises the notice again.
 pub(crate) fn carry_out(core: &mut Core, parts: &FeedParts) {
     let name = &parts.project.name;
     let id = notice_id(name);
     let events = core.events_after(0).iter().map(Recorded::event);
     let of_name = events.clone().filter(|e| e.project == *name);
-    let choices: Vec<_> = (events.clone())
-        .filter(|e| e.kind == "inbox_item_answered")
-        .filter_map(|e| e.data.as_ref().filter(|d| d["item_id"] == id.as_str()))
-        .map(|data| data["choice"].as_u64())
-        .collect();
-    let number = choices.len();
-    let done = of_name.clone().any(|e| {
-        let data = e.data.as_ref();
-        e.kind == HANDLED && data.is_some_and(|d| d["answer"] == number)
-    });
+    let answers = |id: &str| -> Vec<Option<u64>> {
+        (events.clone())
+            .filter(|e| e.kind == "inbox_item_answered")
+            .filter_map(|e| e.data.as_ref().filter(|d| d["item_id"] == id))
+            .map(|data| data["choice"].as_u64())
+            .collect()
+    };
+    let (choices, confirms) = (answers(&id), answers(&confirm_id(name)));
+    let (number, confirmed) = (choices.len(), confirms.len());
+    let handled = |key: &str, n: usize| {
+        of_name.clone().any(|e| {
+            let data = e.data.as_ref();
+            e.kind == HANDLED && data.is_some_and(|d| d[key] == n)
+        })
+    };
+    let done = handled("answer", number);
     let blocked = of_name
+        .clone()
         .filter(|e| e.kind == "merge_blocked")
         .rev()
         .find_map(|e| e.data.as_ref()?["files"].as_array());
@@ -39,7 +67,45 @@ pub(crate) fn carry_out(core: &mut Core, parts: &FeedParts) {
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect();
+    // A clean checkout or a merge of main after the block ends the hold: its files are no longer the owner's.
+    let last = of_name.clone().rev().find(|e| {
+        matches!(
+            e.kind.as_str(),
+            "merge_blocked" | "checkout_clean" | "main_move_started"
+        )
+    });
+    let stale = last.is_some_and(|e| e.kind != "merge_blocked");
+    if let (Some(Some(0)), false) = (confirms.last(), handled("confirm", confirmed)) {
+        let result = match if stale {
+            Ok(())
+        } else {
+            discard_files(&parts.repo, &files)
+        } {
+            Ok(()) if stale => "stale",
+            Ok(()) => "discarded",
+            Err(error) => {
+                write(core, program_event(parts, "note", "", json!({"text": &error})));
+                raise(
+                    core,
+                    name,
+                    &format!("The files of the main checkout could not be discarded: {error}"),
+                );
+                "failed"
+            }
+        };
+        let data = json!({"confirm": confirmed, "result": result});
+        write(core, program_event(parts, HANDLED, "", data));
+    } else if let (Some(Some(1)), false) = (confirms.last(), handled("confirm", confirmed)) {
+        write(
+            core,
+            program_event(parts, HANDLED, "", json!({"confirm": confirmed, "result": "kept"})),
+        );
+    }
     let result = match choices.last() {
+        Some(Some(1)) if !done => {
+            ask_confirm(core, name);
+            "asked"
+        }
         Some(Some(0)) if !done => match commit_files(&parts.repo, &files) {
             Ok(_) => "committed",
             Err(error) => {
@@ -125,6 +191,78 @@ mod tests {
         assert_eq!(temp.git(&["rev-list", "--count", &format!("{head}..HEAD")])?, "1");
         assert!(waiting_from_events(core.events_after(0)).is_empty());
         assert_eq!(temp.git(&["status", "--porcelain"])?, "?? other.txt");
+        Ok(())
+    }
+
+    #[test]
+    fn discard_needs_the_second_yes_and_takes_exactly_the_files() -> Result<(), Box<dyn Error>> {
+        let temp = Temp::forked("confirm-dirty", "unit.rs")?;
+        let project = "name = \"demo\"\nplan = \"p\"\nrequirements = \"r\"\nmain_branch = \"main\"\n\
+            units_folder = \"u\"\nrequired_systems = [\"linux\"]\nenv_version = \"1\"\n\
+            roles.executor = { model = \"a\", effort = \"medium\" }\nroles.reviewer = { model = \"b\", effort = \"high\" }";
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        };
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let mut stack = MergeStack::default();
+        let answer = |core: &mut Core, item: &str, choice: u64| {
+            let data = json!({"item_id": item, "choice": choice});
+            write(core, program_event(&parts, "inbox_item_answered", "", data));
+        };
+        let waiting = |core: &Core| waiting_from_events(core.events_after(0)).len();
+        let files = vec!["shared".to_owned()];
+        let hold = |core: &mut Core| {
+            write(core, program_event(&parts, "checkout_clean", "", json!({})));
+            write(
+                core,
+                program_event(&parts, "merge_blocked", "U-1", json!({"files": &files})),
+            );
+            raise(core, "demo", "t");
+        };
+        std::fs::write(parts.repo.join("other.txt"), "untouched")?;
+        std::fs::write(parts.repo.join("shared"), "owner edit")?;
+        // The discard answer alone only asks again; the yes restores the listed file only.
+        hold(&mut core);
+        answer(&mut core, "dirty-main-demo", 1);
+        stack.step(&mut core, &parts, &mut HashSet::new());
+        assert_eq!(std::fs::read_to_string(parts.repo.join("shared"))?, "owner edit");
+        assert_eq!(waiting(&core), 1);
+        tell_at(&mut core, "demo", &files, crate::silent::now_ms() + 16 * 60_000);
+        assert_eq!(waiting(&core), 1);
+        answer(&mut core, "dirty-main-confirm-demo", 0);
+        stack.step(&mut core, &parts, &mut HashSet::new());
+        assert_eq!(temp.git(&["status", "--porcelain"])?, "?? other.txt");
+        // The no keeps the files and nothing is raised again for the same hold.
+        std::fs::write(parts.repo.join("shared"), "owner edit")?;
+        hold(&mut core);
+        answer(&mut core, "dirty-main-demo", 1);
+        stack.step(&mut core, &parts, &mut HashSet::new());
+        answer(&mut core, "dirty-main-confirm-demo", 1);
+        stack.step(&mut core, &parts, &mut HashSet::new());
+        tell_at(&mut core, "demo", &files, crate::silent::now_ms() + 16 * 60_000);
+        assert_eq!(std::fs::read_to_string(parts.repo.join("shared"))?, "owner edit");
+        assert_eq!(waiting(&core), 0);
+        // A clean checkout takes the confirm item back.
+        hold(&mut core);
+        answer(&mut core, "dirty-main-demo", 1);
+        stack.step(&mut core, &parts, &mut HashSet::new());
+        assert_eq!(waiting(&core), 1);
+        crate::mergestack::withdraw_notice(&mut core, "demo");
+        assert_eq!(waiting(&core), 0);
+        // A stale yes after a clean checkout discards nothing.
+        hold(&mut core);
+        answer(&mut core, "dirty-main-demo", 1);
+        stack.step(&mut core, &parts, &mut HashSet::new());
+        write(&mut core, program_event(&parts, "checkout_clean", "", json!({})));
+        answer(&mut core, "dirty-main-confirm-demo", 0);
+        stack.step(&mut core, &parts, &mut HashSet::new());
+        assert_eq!(std::fs::read_to_string(parts.repo.join("shared"))?, "owner edit");
         Ok(())
     }
 }
