@@ -45,6 +45,8 @@ pub struct Registry {
 struct Cached {
     registry: Arc<Registry>,
     len: usize,
+    addr: usize,
+    epoch: u64,
     samples: Vec<(usize, Recorded)>,
 }
 
@@ -61,7 +63,9 @@ fn sampled(events: &[Recorded]) -> Vec<(usize, Recorded)> {
 }
 
 fn same_prefix(cached: &Cached, events: &[Recorded]) -> bool {
-    cached.samples.iter().all(|(at, rec)| events.get(*at) == Some(rec))
+    cached.addr == events.as_ptr() as usize
+        && cached.epoch == kapel_journal::epoch::epoch()
+        && cached.samples.iter().all(|(at, rec)| events.get(*at) == Some(rec))
 }
 
 static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
@@ -69,11 +73,12 @@ static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
 impl Registry {
     /// Same as `from_events`, but the fold of the last call is kept process-wide: a slice that
     /// goes on from the kept one (every sampled event of the kept fold equals the event of the
-    /// slice at its position) folds only the new events; any other slice is folded whole and replaces the kept fold.
+    /// slice at its position, at the same buffer address and in the same journal epoch) folds only the new events; any other slice is folded whole and replaces the kept fold.
     pub fn shared(events: &[Recorded]) -> Arc<Registry> {
         if events.is_empty() {
             return Arc::new(Self::default());
         }
+        let epoch = kapel_journal::epoch::epoch();
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         let registry = match cache.as_ref() {
             Some(c) if c.len == events.len() && same_prefix(c, events) => return c.registry.clone(),
@@ -89,6 +94,8 @@ impl Registry {
         *cache = Some(Cached {
             registry: registry.clone(),
             len: events.len(),
+            addr: events.as_ptr() as usize,
+            epoch,
             samples: sampled(events),
         });
         registry
@@ -394,6 +401,30 @@ mod tests {
         check(&with_tail("shared-rolled", &["9", "11", "12"]));
         check(&with_tail("shared-rewritten", &["9", "13", "14", "15"]));
         check(&[]);
+    }
+
+    #[test]
+    fn shared_keeps_two_live_journals_apart_and_folds_again_after_a_bump() {
+        let made = |name: &str, middle: &str| {
+            let items = ["1", middle, "3"]
+                .iter()
+                .map(|n| created_event(&rec(n, "dev-a", Role::Executor, RoleVariant::Executor), "p"))
+                .collect();
+            journal_events(name, items)
+        };
+        let one = made("live-one", "2");
+        let two = made("live-two", "4");
+        for events in [&one, &two, &one, &two] {
+            assert_eq!(
+                format!("{:?}", Registry::shared(events)),
+                format!("{:?}", Registry::from_events(events))
+            );
+        }
+        let before = Registry::shared(&one);
+        kapel_journal::epoch::bump();
+        let after = Registry::shared(&one);
+        assert!(!Arc::ptr_eq(&before, &after));
+        assert_eq!(format!("{after:?}"), format!("{:?}", Registry::from_events(&one)));
     }
 
     #[test]
