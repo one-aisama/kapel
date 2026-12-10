@@ -306,6 +306,41 @@ fn rebaseline_part(events: &[Recorded], case: &Case) -> String {
     )
 }
 
+/// The unit and its plan item, why its session start was refused and how often, and what to decide about the unit.
+fn start_refused_part(events: &[Recorded], project: &str, plan: &PlanFile, case: &Case) -> String {
+    if case.kind != CaseKind::StartRefused {
+        return String::new();
+    }
+    let all = || events.iter().map(Recorded::event);
+    let second = all().find(|e| e.seq == case.seq);
+    let reason = second
+        .and_then(|e| e.data.as_ref()?["reason"].as_str())
+        .unwrap_or_default();
+    let began = all()
+        .filter(|e| e.kind == "core_started")
+        .map(|e| e.seq)
+        .max()
+        .unwrap_or(0);
+    let times = all()
+        .filter(|e| e.kind == "session_start_rejected" && e.project == project && e.seq > began && e.seq <= case.seq)
+        .filter(|e| e.data.as_ref().is_some_and(|d| d["reason"] == reason))
+        .filter(|e| e.data.as_ref().and_then(|d| d["unit"].as_str()).or(e.unit.as_deref()) == Some(&case.unit))
+        .count();
+    let view = with_cuts(plan, events, project);
+    let unit = view.units.iter().find(|u| u.id == case.unit);
+    let item = unit.and_then(|u| view.items.iter().find(|i| i.id == u.item));
+    let mut text = format!(
+        "The session start of unit {} was refused {times} times: {reason}\n",
+        case.unit
+    );
+    if let Some(item) = item {
+        text += &format!("Plan item {}: {}\n", item.id, item.title);
+        text += &format!("Parent requirements: {}\n", item.parent.join(", "));
+    }
+    text + "Decide about the unit: DECISION: rework with a note (the unit starts again), cut, withdraw, wait, \
+        or DECISION: answer with {\"text\":\"why\"}.\n"
+}
+
 /// Each file that keeps the checkout of main unclean in a blocked merge, with its likely cause.
 fn blocked_part(events: &[Recorded], case: &Case) -> String {
     if case.kind != CaseKind::MergeBlocked {
@@ -539,6 +574,7 @@ pub fn case_prompt(
     text += &answered_part(events, case);
     text += &repeated_ask_part(events, project, case);
     text += &rebaseline_part(events, case);
+    text += &start_refused_part(events, project, plan, case);
     text += &view_finished_part(events, project, plan, case);
     text += &redirected_part(events, case);
     text += &dependency_part(events, project, plan, case);
@@ -664,6 +700,47 @@ because each part carries its own check";
         ] {
             assert!(text.contains(part), "{part}: {text}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_start_refused_case_names_the_unit_its_item_the_reason_and_the_options()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "start_refused")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        for _ in 0..2 {
+            let data = json!({"reason": "parent texts differ", "unit": "U-1"});
+            core.record(draft_in(
+                "web",
+                "session_start_rejected",
+                Role::Program,
+                Some("U-1"),
+                data,
+            ))?;
+        }
+        let seq = core.events_after(0).last().ok_or("no event")?.event().seq;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::StartRefused,
+            seq,
+        };
+        let text = start_refused_part(core.events_after(0), "web", &plan, &case);
+        for part in [
+            "unit U-1 was refused 2 times: parent texts differ",
+            "Plan item P-1: the item",
+            "Parent requirements:",
+            "DECISION: rework with a note",
+            "cut, withdraw, wait",
+            "DECISION: answer",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        let other = Case {
+            kind: CaseKind::Stuck,
+            ..case
+        };
+        assert!(start_refused_part(core.events_after(0), "web", &plan, &other).is_empty());
         Ok(())
     }
 
