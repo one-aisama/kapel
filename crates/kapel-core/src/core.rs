@@ -837,22 +837,28 @@ mod tests {
     fn units_follow_the_journal_across_cores_and_failed_batches() -> R {
         let dir = tmp("epoch")?;
         let (path_a, path_b) = (dir.join("a.jsonl"), dir.join("b.jsonl"));
+        let e0 = kapel_journal::epoch::epoch();
         let mut a = Core::open_quiet(&path_a)?;
+        assert!(kapel_journal::epoch::epoch() > e0);
         a.append(unit_ev(1, "status", "U-1", Some("running"))?)?;
         assert_eq!(a.units()[0].status, Some(UnitStatus::Running));
         let done = unit_ev(2, "status", "U-1", Some("done"))?;
+        let e1 = kapel_journal::epoch::epoch();
         let failed = a.batch(|c| -> Result<(), CoreError> {
             c.append(done)?;
             assert_eq!(c.units()[0].status, Some(UnitStatus::Done));
             Err(CoreError::UnknownCommand)
         });
         assert!(failed.is_err());
+        assert!(kapel_journal::epoch::epoch() > e1);
         assert_eq!(a.units()[0].status, Some(UnitStatus::Running));
         let mut b = Core::open_quiet(&path_b)?;
         b.append(unit_ev(1, "status", "U-9", Some("done"))?)?;
         assert_eq!(b.units()[0].id, "U-9");
         assert_eq!(a.units()[0].id, "U-1");
+        let e2 = kapel_journal::epoch::epoch();
         drop(a);
+        assert!(kapel_journal::epoch::epoch() > e2);
         drop(b);
         let mut again = Core::open_quiet(&path_b)?;
         again.append(unit_ev(2, "status", "U-9", Some("running"))?)?;
