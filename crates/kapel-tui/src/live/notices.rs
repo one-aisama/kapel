@@ -97,7 +97,7 @@ impl Live {
             return Ok(());
         }
         let reply = Reply::Answers { answers };
-        self.act(&Action::Answer {
+        self.act_saying(&Action::Answer {
             notification: item.id.clone(),
             reply,
         })?;
@@ -161,7 +161,7 @@ impl NoticeSource for Live {
             return self.answer_part(item, option);
         }
         let reply = reply(&item, option).ok_or(Refusal::Invalid)?;
-        self.act(&Action::Answer {
+        self.act_saying(&Action::Answer {
             notification: id.to_owned(),
             reply,
         })
@@ -179,7 +179,7 @@ impl NoticeSource for Live {
         } else {
             Reply::No { reason }
         };
-        self.act(&Action::Answer {
+        self.act_saying(&Action::Answer {
             notification: id.to_owned(),
             reply,
         })
@@ -539,13 +539,22 @@ mod tests {
         let reason = "no".to_owned();
         let refused = Err(LinkError::Refused { reason });
         let (mut source, _) = live(Ok(Page::Notifications(items())), refused);
-        assert_eq!(source.answer_notice("release", 0), Err(Refusal::Invalid));
+        assert_eq!(source.answer_notice("release", 0), Err(Refusal::Said("no".to_owned())));
         let error = LinkError::Transport {
             reason: "down".to_owned(),
         };
         let (mut source, sent) = live(Err(error.clone()), Err(error));
         assert_eq!(source.answer_notice("release", 0), Err(Refusal::Unavailable));
         assert!(sent.borrow().is_empty());
+    }
+
+    #[test]
+    fn the_reason_of_a_refused_notice_answer_reaches_the_toast() {
+        let reason = "the session moved on".to_owned();
+        let (mut source, _) = live(Ok(Page::Notifications(items())), Err(LinkError::Refused { reason }));
+        let refusal = source.answer_notice("release", 0).unwrap_err();
+        let toast = crate::pages::notices::refused_why(&refusal, "notices.refused_why");
+        assert!(toast.contains("the session moved on"));
     }
 
     fn ids(source: &Live) -> Vec<String> {

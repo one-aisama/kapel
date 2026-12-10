@@ -6,7 +6,7 @@ use crate::data::sessions::{Place, SessionInfo, SessionState, known};
 use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, item, keys, matches, text, text_cells};
 use crate::draw::view::{View, hints};
 use crate::draw::widgets::trunc;
-use crate::pages::newproject::why;
+use crate::pages::notices::refused_why;
 use crate::pages::{PageImpl, Win, new_session};
 use crate::text::{fill, t};
 use crate::theme;
@@ -199,7 +199,7 @@ fn answer(app: &mut App, session: &SessionInfo, option: usize) {
 fn say_answer(app: &mut App, name: &str, result: Result<(), Refusal>) {
     match result {
         Ok(()) => app.say(fill("sessions.answered", &[("name", name)])),
-        Err(refusal) => app.say(why(&refusal, "sessions.refused", "sessions.refused_why")),
+        Err(refusal) => app.say(refused_why(&refusal, "sessions.refused_why")),
     }
 }
 
@@ -551,8 +551,9 @@ mod tests {
             app.toast,
             Some(fill("sessions.refused_why", &[("reason", "the session is busy")]))
         );
-        say_answer(&mut app, "a", Err(Refusal::Invalid));
-        assert_eq!(app.toast, Some(t("sessions.refused")));
+        say_answer(&mut app, "a", Err(Refusal::Unavailable));
+        let why = t("notices.why_unavailable");
+        assert_eq!(app.toast, Some(fill("sessions.refused_why", &[("reason", &why)])));
     }
 
     #[test]

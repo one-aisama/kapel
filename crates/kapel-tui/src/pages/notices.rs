@@ -6,7 +6,6 @@ use crate::data::notices::{Notice, NoticeKind, Target};
 use crate::draw::rows::{Row, Table, c, cols, cs, item, keys, text, text_cells};
 use crate::draw::view::{View, hints};
 use crate::draw::widgets::{width, wrap};
-use crate::pages::newproject::why;
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
 use crate::theme;
@@ -223,6 +222,18 @@ fn reason_option(notice: &Notice) -> Option<usize> {
     (notice.kind == NoticeKind::Release).then_some(1)
 }
 
+/// The toast of a refused answer: the reason the core gave, or a word for the other refusals.
+pub(crate) fn refused_why(refusal: &Refusal, key: &str) -> String {
+    let reason = match refusal {
+        Refusal::Said(reason) => reason.clone(),
+        Refusal::Unavailable => t("notices.why_unavailable"),
+        Refusal::NotFound | Refusal::Finished => t("notices.why_gone"),
+        Refusal::Already | Refusal::UsedBy(_) => t("notices.why_already"),
+        Refusal::Invalid => t("notices.why_invalid"),
+    };
+    fill(key, &[("reason", &reason)])
+}
+
 /// Says how the answer went and keeps the selection on an item.
 fn report(app: &mut App, notice: &Notice, word: &str, result: Result<(), Refusal>) {
     let done = match notice.kind {
@@ -233,7 +244,7 @@ fn report(app: &mut App, notice: &Notice, word: &str, result: Result<(), Refusal
     };
     match result {
         Ok(()) => app.say(fill(done, &[("source", &notice.source), ("answer", word)])),
-        Err(refusal) => app.say(why(&refusal, "notices.refused", "notices.refused_why")),
+        Err(refusal) => app.say(refused_why(&refusal, "notices.refused_why")),
     }
     app.seen_notices.borrow_mut().clear();
     let left = app.source.notices().len();
@@ -314,8 +325,9 @@ mod tests {
             app.toast,
             Some(fill("notices.refused_why", &[("reason", "the session is busy")]))
         );
-        report(&mut app, &notice, "yes", Err(Refusal::Already));
-        assert_eq!(app.toast, Some(t("notices.refused")));
+        report(&mut app, &notice, "yes", Err(Refusal::Unavailable));
+        let why = t("notices.why_unavailable");
+        assert_eq!(app.toast, Some(fill("notices.refused_why", &[("reason", &why)])));
     }
 
     #[test]
