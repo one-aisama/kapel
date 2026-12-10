@@ -245,14 +245,15 @@ fn host_center(
         start_center(request, &project.name, unit, prompt).map_err(|refused| refused.error.to_string())?;
     started.record.connection = connection;
     let plan = brief_of(&parts.plan, None);
-    let (launch, notes) = gifted_launch(
+    let code = code_root(&folder, &parts.repo);
+    let (launch, notes) = launch_gifted(
         &started,
         &project.name,
         events,
         local_os(),
         center_rules(),
         plan,
-        Some(&folder),
+        Some((&folder, &code)),
     )?;
     let record = started.record;
     parts.host.launch(Launching {
@@ -284,6 +285,28 @@ pub(crate) fn gifted_launch(
     plan: String,
     folder: Option<&Path>,
 ) -> Result<(Launch, Notes), String> {
+    let both = folder.map(|folder| (folder, folder));
+    launch_gifted(started, project, events, os, rules, plan, both)
+}
+
+/// Where the code tools of a session in `folder` read: the folder of a unit worktree (it has a `.git` entry), else
+/// the main checkout `repo`.
+fn code_root(folder: &Path, repo: &Path) -> PathBuf {
+    let root = if folder.join(".git").exists() { folder } else { repo };
+    root.to_path_buf()
+}
+
+/// [`gifted_launch`] whose code tools read the second of `folders` and whose read guard keeps the first.
+#[allow(clippy::too_many_arguments, reason = "the facts of one launch")]
+fn launch_gifted(
+    started: &Started,
+    project: &str,
+    events: &[Recorded],
+    os: Os,
+    rules: Vec<PermRule>,
+    plan: String,
+    folders: Option<(&Path, &Path)>,
+) -> Result<(Launch, Notes), String> {
     let gift = system_gift(events, project, &started.record.system.name, started.record.role)?;
     let notes = Notes::default();
     let brief = SessionBrief {
@@ -297,8 +320,8 @@ pub(crate) fn gifted_launch(
         notes: notes.clone(),
         read: None,
     };
-    if let Some(folder) = folder {
-        let root = folder.to_path_buf();
+    if let Some((folder, code)) = folders {
+        let root = code.to_path_buf();
         extras.tools.push(Box::new(CodeTools { root }));
         extras.read = Settings::default_of("read_limit_lines").map(|lines| ReadGuard {
             limit_lines: usize::try_from(lines).unwrap_or(usize::MAX),
@@ -549,6 +572,47 @@ roles.reviewer = { model = "model-b", effort = "high" }
         let record = launch_center(&parts, core.events_after(0), &case, None, None)?;
         assert_eq!((record.system.name.as_str(), record.model.as_str()), ("web", "model-w"));
         assert_eq!(record.system.package_version, "7");
+        Ok(())
+    }
+
+    #[test]
+    fn a_center_in_an_own_folder_reads_the_main_checkout_with_the_code_tools() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-centercode-{}", std::process::id())));
+        drop(std::fs::remove_dir_all(&dir.0));
+        let (repo, folder) = (dir.0.join("repo"), dir.0.join("units").join("center-1"));
+        std::fs::create_dir_all(repo.join("src"))?;
+        std::fs::write(repo.join("src").join("a.py"), "print(1)\n")?;
+        std::fs::create_dir_all(&folder)?;
+        assert_eq!(code_root(&folder, &repo), repo);
+        std::fs::write(folder.join(".git"), "gitdir: elsewhere\n")?;
+        assert_eq!(code_root(&folder, &repo), folder);
+        std::fs::remove_file(folder.join(".git"))?;
+        let claude = install(&dir.0, "claude", "drain\n")?;
+        let parts = CenterParts {
+            repo: repo.clone(),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(PROJECT)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
+            requirements: String::new(),
+            claude: claude.to_string_lossy().into_owned(),
+            host: Arc::new(Host::new()?),
+            pin: None,
+        };
+        let request = center_request(&parts, &[], "center-1".into(), &folder)?;
+        let started = start_center(request, "demo", "", String::new()).map_err(|refused| refused.error.to_string())?;
+        let code = code_root(&folder, &repo);
+        let rooted = Some((folder.as_path(), code.as_path()));
+        let (mut launch, _) = launch_gifted(&started, "demo", &[], local_os(), center_rules(), String::new(), rooted)?;
+        let message = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "code_map", "arguments": {}}});
+        let ask = kapel_claude::Incoming::McpMessage {
+            request_id: "q".into(),
+            server_name: kapel_sessions::TOOL_SERVER.into(),
+            message,
+        };
+        let answer = format!("{:?}", (launch.rule)(&ask));
+        assert!(answer.contains("src/a.py"), "{answer}");
         Ok(())
     }
 
