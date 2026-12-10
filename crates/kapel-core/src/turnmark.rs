@@ -85,7 +85,7 @@ impl Marker {
     }
 
     /// Starts one detached thread that calls `watch_once` every `interval`.
-    pub fn spawn_watchdog(self: &'static Self, interval: Duration, limit: Duration) {
+    pub fn spawn_watchdog(&'static self, interval: Duration, limit: Duration) {
         let run = move || {
             let mut last = None;
             loop {
