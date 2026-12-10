@@ -39050,3 +39050,15 @@ files = ["crates/kapel/src/basereviewrounds.rs", "crates/kapel/src/wire_steps.rs
 size = 100
 check = "cargo test -p kapel"
 what = """After base_review_rounds refusals (rebaseline_refused events since the latest baseline, same sha or any text) of one re-baseline the owner gets an inbox item as for the Base version review (crates/kapel/src/basereviewrounds.rs, at_limit; the item in crates/kapel/src/wire_steps.rs near the Step::BaseVersion arm): accept the text as it is or say what to change, with the last refusal text in the title and a target like rebaseline/<sha>. The owner's Yes on that target lets make_rebaseline (crates/kapel/src/wire_rebaseline.rs) skip the review and make the baseline_made event; viewrebase.rs (crates/kapel/src/viewrebase.rs) then tags it as record_made does. Add a failed-rounds counter for re-baseline refusals in basereviewrounds.rs. Test that fails before: after the limit the item exists and an accepted text makes a baseline and its tag without a review run."""
+
+# ---------- units added by a sub-center for item P-112: SC-L7 re-baseline review refuses the owner's view round after round (center decision: Fourth live check, the re-baseline review and the owner's view)
+
+[[unit]]
+id = "U-3533"
+item = "P-112"
+title = "An answer that is not accepted says why"
+deps = []
+files = ["crates/kapel-tui/src/pages/notices.rs", "crates/kapel-tui/src/pages/sessions.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """SC-L7 saw the toast 'answer not accepted' (locales notices.refused and sessions.refused) with no reason on a first key 1 on a View-word question (R-012); the same key a minute later was accepted. In crates/kapel-tui/src/pages/notices.rs (report) and sessions.rs (answer) show the Refusal's reason text with the toast instead of dropping it (Err(_)). Find why the first key was refused (suspect: the list was redrawn between the key and the answer so the selected item no longer matched, or the item was answered or changed in the core meanwhile) and fix the cause if it is a race with a list redraw: the answer must go to the item the owner saw. Tests first: a refused answer shows its reason; an answer after a list redraw reaches the same item."""
