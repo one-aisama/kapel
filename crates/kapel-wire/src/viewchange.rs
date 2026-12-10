@@ -90,6 +90,31 @@ pub fn view_record(events: &[Recorded], project: &str, id: &str) -> Option<ViewR
     ViewRecord::new(Role::Center, id, &told.text, &told.retelling, &told.requirements).ok()
 }
 
+/// The text of each parent a view or a declined version gives a plan item, as (parent, text): the views first, then the declined versions.
+pub fn journal_parents(events: &[Recorded], project: &str) -> Vec<(String, String)> {
+    let views = own(events, project, RECORDED).filter_map(|e| {
+        let told = Told::deserialize(e.data.as_ref()?).ok()?;
+        let id = e.data.as_ref()?["id"].as_str()?;
+        let changed: Vec<String> = told.requirements.iter().map(|n| format!("R-{n:03}")).collect();
+        let text = format!(
+            "The owner's words: {}\nConfirmed retelling: {}\nChanged requirements: {}",
+            told.text,
+            told.retelling,
+            changed.join(", ")
+        );
+        Some((format!("view:{id}"), text))
+    });
+    let declined = own(events, project, "version_declined").filter_map(|e| {
+        let data = e.data.as_ref()?;
+        let (version, reason) = (data["version"].as_str()?, data["reason"].as_str()?);
+        Some((
+            format!("version:{version}"),
+            format!("The owner declined version {version}: {reason}"),
+        ))
+    });
+    views.chain(declined).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +190,29 @@ mod tests {
             assert!(matches!(refused, Err(ApplyError::Refused(_))), "{project} {id}");
         }
         assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[test]
+    fn views_and_declined_versions_give_parents_with_texts() -> R {
+        let dir = TestDir::new("viewchange", "parents")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        record_request(&mut core, "web", "new view").map_err(|e| format!("{e:?}"))?;
+        record_retelling(&mut core, "web", "view-1", "retold", &[46, 20]).map_err(|e| format!("{e:?}"))?;
+        let no = json!({"version": "0.2.0", "reason": "too slow"});
+        core.record(draft_in("web", "version_declined", Role::Program, None, no.clone()))?;
+        core.record(draft_in("other", "version_declined", Role::Program, None, no))?;
+        let got = journal_parents(core.events_after(0), "web");
+        let view = "The owner's words: new view\nConfirmed retelling: retold\nChanged requirements: R-046, R-020";
+        let no = "The owner declined version 0.2.0: too slow";
+        assert_eq!(
+            got,
+            [
+                ("view:view-1".to_string(), view.to_string()),
+                ("version:0.2.0".to_string(), no.to_string())
+            ]
+        );
+        assert!(journal_parents(core.events_after(0), "none").is_empty());
         Ok(())
     }
 }
