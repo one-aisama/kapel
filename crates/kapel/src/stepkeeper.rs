@@ -1348,8 +1348,9 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn a_fresh_keeper_commits_a_dirty_structure_file_on_its_first_advance() -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, _) = structure_keeper("keeper-structure-fresh", "pass")?;
+        let (dir, mut core, old) = structure_keeper("keeper-structure-fresh", "pass")?;
         let mut keeper = StepKeeper::new(dir.to_path_buf(), "claude".into(), Limiter::default());
+        keeper.env = old.env.clone();
         let git = |args: &[&str]| core_git(&dir, &[&AS_KAPEL[..], args].concat());
         git(&["init", "-q", "-b", "main"])?;
         keeper.advance(&mut core, "p", &Host::new()?)?;
