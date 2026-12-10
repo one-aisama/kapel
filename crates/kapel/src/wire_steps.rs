@@ -416,6 +416,16 @@ pub(crate) fn record_step_journaled(
             if !said_no.is_empty() {
                 return Err(refused(said_no.join("; ")));
             }
+            let path = &files.file.requirements;
+            let status = std::process::Command::new("git")
+                .args(["status", "--porcelain", "--"])
+                .arg(path)
+                .current_dir(&files.repo)
+                .output()
+                .map_err(|error| refused(format!("git status: {error}")))?;
+            if !status.stdout.is_empty() {
+                return Err(refused(format!("the requirements file {path} has uncommitted changes")));
+            }
             let role = &files.file.roles.reviewer;
             let requirements = &files.requirements;
             let digest = format!("{:x}", Sha256::digest(requirements));
@@ -449,6 +459,7 @@ pub(crate) fn record_step_journaled(
                 let marker = if review_passed { "" } else { REVIEW_FAILED };
                 format!("{marker}{error}: {review}")
             })?;
+            set_baseline_tag(&files.repo, 1).map_err(refused)?;
             if let Some(data) = event.data.as_mut().and_then(serde_json::Value::as_object_mut) {
                 data.insert("requirements_sha256".into(), digest.into());
                 data.insert("review".into(), review.into());
@@ -720,6 +731,29 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
             Some((target, title))
         }
         _ => None,
+    }
+}
+
+/// Tags HEAD `requirements-v<number>`; a tag already on HEAD is fine, a tag elsewhere is an error (R-028).
+pub(crate) fn set_baseline_tag(repo: &Path, number: usize) -> Result<(), String> {
+    let tag = format!("requirements-v{number}");
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").args(args).current_dir(repo).output();
+        let out = out.map_err(|error| format!("git {}: {error}", args[0]))?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let fail = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        out.status
+            .success()
+            .then_some(text)
+            .ok_or(format!("git {}: {fail}", args[0]))
+    };
+    let head = git(&["rev-parse", "HEAD"])?;
+    if git(&["tag", "--list", &tag])?.is_empty() {
+        return git(&["tag", &tag, &head]).map(drop);
+    }
+    match git(&["rev-parse", &format!("{tag}^{{commit}}")])? == head {
+        true => Ok(()),
+        false => Err(format!("tag {tag} already points at another commit")),
     }
 }
 
@@ -1786,6 +1820,17 @@ decision = { owner = { option = 0 } }"#,
     /// A stand-in claude that marks its start in the project folder and answers `verdict` and the model and effort it got.
     #[cfg(target_os = "linux")]
     fn stand_in(dir: &Dir, verdict: &str) -> Result<StepEnv, Box<dyn std::error::Error>> {
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["add", "."],
+            &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"],
+        ] {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&dir.0)
+                .status()?;
+            assert!(status.success(), "git {args:?}");
+        }
         let script = format!(
             r#"#!/bin/sh
 touch started
@@ -1890,6 +1935,47 @@ done
                 assert_eq!(data["requirements_sha256"], digest);
             }
         }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_base_version_step_tags_the_commit_holding_the_requirements() -> Outcome {
+        let mut dir = Dir::new("base-tag")?;
+        walk(&mut dir, Step::BaseVersion)?;
+        let env = stand_in(&dir, "pass")?;
+        record_step(&dir.0, &dir.events()?, who(), Step::BaseVersion, &env)?;
+        let git = |args: &[&str]| -> Result<String, Box<dyn std::error::Error>> {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&dir.0)
+                .output()?;
+            Ok(String::from_utf8(out.stdout)?.trim().to_string())
+        };
+        assert_eq!(git(&["tag", "--list"])?, "requirements-v1");
+        assert_eq!(
+            git(&["rev-list", "-n1", "requirements-v1"])?,
+            git(&["rev-parse", "HEAD"])?
+        );
+        assert!(git(&["ls-tree", "--name-only", "requirements-v1"])?.contains(FILES[2].0));
+        assert!(set_baseline_tag(&dir.0, 1).is_ok());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_base_version_step_refuses_uncommitted_requirements() -> Outcome {
+        let mut dir = Dir::new("base-tag-dirty")?;
+        walk(&mut dir, Step::BaseVersion)?;
+        let env = stand_in(&dir, "pass")?;
+        std::fs::write(dir.0.join(FILES[2].0), format!("{}\n", FILES[2].1))?;
+        let error = record_step(&dir.0, &dir.events()?, who(), Step::BaseVersion, &env).err();
+        assert!(error.is_some_and(|e| e.to_string().contains("uncommitted changes")));
+        let tags = std::process::Command::new("git")
+            .args(["tag", "--list"])
+            .current_dir(&dir.0)
+            .output()?;
+        assert!(tags.stdout.is_empty());
         Ok(())
     }
 }
