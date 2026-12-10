@@ -15,8 +15,9 @@ const RULES: &str = "## Common rules
 - Everything else goes to the center.
 - You have no shell: do not call Bash or PowerShell. You write no files.
 - You may not call AskUserQuestion: a question goes to the center instead.
-- You may call Read, Glob, Grep, Task and Agent (your helpers), and Kapel's tools mcp__kapel__plan, \
+- You may call Read, Task and Agent (your helpers), and Kapel's tools mcp__kapel__plan, \
 mcp__kapel__code_map, mcp__kapel__file_skeleton, mcp__kapel__code_window and mcp__kapel__code_search.
+- List files with mcp__kapel__code_map and search with mcp__kapel__code_search; their paths are relative to the project's main checkout.
 - WebFetch and WebSearch wait for the owner's word.
 - Your task is this prompt: do not call mcp__kapel__task for any unit.
 - You were given no unit, so mcp__kapel__result is refused.
@@ -100,7 +101,8 @@ mod tests {
         for part in [
             "You have no shell",
             "You may not call AskUserQuestion: a question goes to the center instead",
-            "Read, Glob, Grep, Task and Agent",
+            "Read, Task and Agent",
+            "List files with mcp__kapel__code_map and search with mcp__kapel__code_search; their paths are relative to the project's main checkout.",
             "mcp__kapel__plan, mcp__kapel__code_map",
             "mcp__kapel__file_skeleton, mcp__kapel__code_window and mcp__kapel__code_search",
             "WebFetch and WebSearch wait for the owner's word",
@@ -109,6 +111,7 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part}: {text}");
         }
+        assert!(!text.contains("Glob") && !text.contains("Grep"), "{text}");
         assert!(!text.contains("listed below"), "{text}");
         ask.items.push("P-001".to_string());
         let text = handover(&[], "p", &plan, &ask);
