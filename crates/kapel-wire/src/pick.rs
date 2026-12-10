@@ -333,6 +333,49 @@ mod tests {
     }
 
     #[test]
+    fn two_ready_units_of_one_rule_item_are_given_out_one_after_the_other() {
+        let dir = TestDir::new("pick", "oneitem").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let text = PLAN
+            .replace("deps = [\"U-1\"]", "")
+            .replace("item = \"P-1\"", "item = \"RULE-1\"")
+            .replace("{ id = \"P-1\"", "{ id = \"RULE-1\"");
+        let plan = parse_plan(&text).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+            now_ms: 0,
+        };
+        let reading = UsageReading { percent: 10 };
+        let first = give_out_ready(&mut core, &ctx, reading).unwrap();
+        assert_eq!(first.unit.as_deref(), Some("U-1"));
+        let held = give_out_ready(&mut core, &ctx, reading).unwrap();
+        assert_eq!(held.unit, None);
+        let proof = MoveProof {
+            merged: true,
+            full_run_green: true,
+        };
+        for to in [
+            UnitStatus::AtGate,
+            UnitStatus::InMergeQueue,
+            UnitStatus::Merged,
+            UnitStatus::Done,
+        ] {
+            record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof).unwrap();
+        }
+        let later = give_out_ready(&mut core, &ctx, reading).unwrap();
+        assert_eq!(later.unit.as_deref(), Some("U-2"));
+    }
+
+    #[test]
     fn enlist_and_give_out_events_carry_the_given_project() {
         let dir = TestDir::new("pick", "project").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
