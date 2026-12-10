@@ -1,7 +1,7 @@
 //! The sub-center desk: starts sub-centers from the queue of scopes, sends them their cases and stops the ended ones (R-016, R-039).
 
 use std::collections::{HashMap, HashSet};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kapel_core::core::Core;
 use kapel_plan::{PlanFile, UsageDecision, UsageReading, decide};
@@ -18,6 +18,7 @@ use serde_json::json;
 
 use crate::centerdesk::CenterDesk;
 use crate::host::Host;
+use crate::quiet::Quiet;
 
 /// The cases in work at the sub-centers: each live sub-center gets one at a time (R-016).
 #[derive(Default)]
@@ -26,6 +27,7 @@ pub struct SubDesk {
     /// for a case was first seen (R-091).
     ready: HashMap<String, Option<u64>>,
     open: HashMap<String, Case>,
+    quiet: Quiet,
 }
 
 impl SubDesk {
@@ -58,6 +60,29 @@ impl SubDesk {
         for number in woken {
             record_sent(core, project, &number);
         }
+    }
+
+    /// Runs `stop_ended` only when the journal or the usage reading moved since the last pass that stopped
+    /// nothing, or ten seconds passed; true when the pass ran.
+    pub fn stop_ended(
+        &mut self,
+        core: &mut Core,
+        project: &str,
+        plan: &PlanFile,
+        host: &Host,
+        reading: UsageReading,
+        finished: &mut HashSet<String>,
+    ) -> Result<bool, String> {
+        let key = u64::from(reading.percent);
+        if !self.quiet.due(core, key, Duration::from_secs(10)) {
+            return Ok(false);
+        }
+        let stopped = stop_ended(core, project, plan, host, reading, finished);
+        match stopped {
+            Ok(false) => self.quiet.done(core, key),
+            _ => self.quiet.reset(),
+        }
+        stopped.map(|_| true)
     }
 
     /// Takes the end of a sub-center's turn: the answer to its case, if one is in work, is applied or escalated.
@@ -111,7 +136,7 @@ pub fn stop_ended(
     host: &Host,
     reading: UsageReading,
     finished: &mut HashSet<String>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let events = core.events_of(project);
     let settings = settings_from_iter(events.iter().copied(), project).map_err(|e| e.to_string())?;
     let stop = settings.get("usage_stop_percent");
@@ -127,7 +152,9 @@ pub fn stop_ended(
     let ends = ends.into_iter().filter(|(number, _)| !cached.contains(number));
     let ends = ends.map(|(number, reason)| (number, reason.name()));
     let fresh = cached.iter().map(|number| (number.clone(), crate::subwake::CACHE));
+    let mut stopped = false;
     for (number, reason) in fresh.chain(ends) {
+        stopped = true;
         host.close(&number);
         let registry = registry_of(core);
         let Some(entry) = registry.get(&number) else { continue };
@@ -148,7 +175,7 @@ pub fn stop_ended(
         core.record(end.into_event(0)).map_err(|e| e.to_string())?;
         finished.insert(number);
     }
-    Ok(())
+    Ok(stopped)
 }
 
 #[cfg(test)]
@@ -450,6 +477,22 @@ mod tests {
         let entry = registry.get(&by).ok_or("not registered")?;
         assert!(entry.record.started_by.is_some(), "{by}");
         assert_eq!(entry.state, Some(SessionState::Working));
+        Ok(())
+    }
+
+    #[test]
+    fn a_quiet_journal_skips_the_stop_pass_and_a_record_or_a_stop_brings_it_back() -> R {
+        let (_dir, mut core, _driver) = desk("subdesk-quiet", STARTED)?;
+        let host = crate::host::Host::new()?;
+        let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
+        let mut finished = std::collections::HashSet::new();
+        let mut subs = super::SubDesk::default();
+        let low = kapel_plan::UsageReading { percent: 10 };
+        assert!(subs.stop_ended(&mut core, "demo", &plan, &host, low, &mut finished)?);
+        assert!(!subs.stop_ended(&mut core, "demo", &plan, &host, low, &mut finished)?);
+        core.record_owner_command("go", &json!({}))?;
+        assert!(subs.stop_ended(&mut core, "demo", &plan, &host, low, &mut finished)?);
+        assert!(!subs.stop_ended(&mut core, "demo", &plan, &host, low, &mut finished)?);
         Ok(())
     }
 }
