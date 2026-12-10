@@ -7,14 +7,16 @@ use crate::stepmail::owner_words;
 use crate::steprun::Mirror;
 use crate::viewpending::{pending, view_why};
 use crate::wire_rebaseline::{Made, Stop, make_rebaseline, raise_waiting};
-use crate::wire_steps::{StepEnv, set_baseline_tag};
+use crate::wire_steps::{StepEnv, rebaseline_item, set_baseline_tag};
 use kapel_core::core::Core;
-use kapel_journal::{Event, Who};
+use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_project::baselinelog::entries;
 use kapel_project::steplog::step_event;
 use kapel_project::template::Step;
+use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
 use kapel_wire::planrebuild::from_journal;
+use kapel_word::InboxItem;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -124,6 +126,8 @@ impl ViewRebase {
                         .map_or(("", ""), |key| (key.0.as_str(), key.1.as_str()));
                     if let Err(error) = record_refused(core, project, view, sha, &text) {
                         eprintln!("re-baseline refusal not recorded: {error}");
+                    } else if let Err(error) = raise_limit(core, project, sha) {
+                        eprintln!("re-baseline limit item not raised: {error}");
                     }
                 }
                 Err(_) => eprintln!("re-baseline review stopped unexpectedly"),
@@ -258,6 +262,48 @@ fn refused_since_baseline(events: &[kapel_journal::Recorded], project: &str, sha
     })
 }
 
+/// Raises the question for the owner once the refusals of the text with this sha reach the rounds limit.
+fn raise_limit(core: &mut Core, project: &str, sha: &str) -> Result<(), String> {
+    withdraw_old(core, project, sha)?;
+    let events = core.events_after(0);
+    let Some((target, title)) = rebaseline_item(events, project, sha).filter(|_| !sha.is_empty()) else {
+        return Ok(());
+    };
+    let raised = events.iter().map(Recorded::event).any(|event| {
+        let subject = event.data.as_ref().and_then(|d| d.get("subject")?.as_str());
+        event.kind == "inbox_item_added" && event.project == project && subject == Some(target.as_str())
+    });
+    if raised {
+        return Ok(());
+    }
+    let id = format!("step/{project}/{}", events.last().map_or(0, |r| r.event().seq) + 1);
+    let options = vec!["Yes".into(), "No".into()];
+    let item = InboxItem::question(&id, project, &title, &target, options, 0, None).map_err(|e| format!("{e:?}"))?;
+    record_item(core, &item).map_err(|e| format!("{e:?}"))
+}
+
+/// Withdraws the open re-baseline items that ask about another text than `current`.
+fn withdraw_old(core: &mut Core, project: &str, current: &str) -> Result<(), String> {
+    let events = core.events_after(0);
+    let waiting = waiting_from_events(events);
+    let stale: Vec<String> = events
+        .iter()
+        .map(Recorded::event)
+        .filter(|event| event.kind == "inbox_item_added" && event.project == project)
+        .filter_map(|event| {
+            let data = |key: &str| event.data.as_ref()?.get(key)?.as_str();
+            let (id, subject) = (data("id")?, data("subject")?);
+            let open = waiting.iter().any(|w| w.id == id);
+            (open && subject.starts_with("rebaseline/") && subject != format!("rebaseline/{current}"))
+                .then(|| id.to_string())
+        })
+        .collect();
+    for id in stale {
+        record_withdrawal(core, project, &id, "the text changed").map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(())
+}
+
 /// Journals a refused review with the sha of the text that was reviewed and its view id, which opens a center case.
 fn record_refused(core: &mut Core, project: &str, view: &str, sha: &str, review: &str) -> Result<(), String> {
     let who = Who {
@@ -277,6 +323,11 @@ fn record_refused(core: &mut Core, project: &str, view: &str, sha: &str, review:
 /// Records the review and the baseline, then tags the project repository HEAD `requirements-v<N>` (R-028); a failed tag stays on the core log.
 fn record_made(core: &mut Core, made: Made, repo: &Path) -> Result<(), String> {
     let project = made.event.project.clone();
+    let sha = made
+        .event
+        .data
+        .as_ref()
+        .map_or(String::new(), |d| d["requirements_sha256"].to_string());
     for event in made.review {
         let seq = core.next_seq().map_err(|e| format!("{e:?}"))?;
         core.append(event.into_event(seq)).map_err(|e| format!("{e:?}"))?;
@@ -287,7 +338,7 @@ fn record_made(core: &mut Core, made: Made, repo: &Path) -> Result<(), String> {
     {
         eprintln!("baseline {} not tagged: {error}", entry.number);
     }
-    Ok(())
+    withdraw_old(core, &project, sha.trim_matches('"'))
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -427,6 +478,54 @@ mod tests {
                 .as_str()
                 .is_some_and(|text| text.contains("re-baseline refused"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn at_the_rounds_limit_the_owner_gets_one_item_for_the_text() -> Outcome {
+        let dir = Dir::new("viewrebase-limit")?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let env = Arc::new(stand_in(&dir.0, "fail")?);
+        let mut desk = ViewRebase::default();
+        for _ in 0..3 {
+            record_refused(&mut core, "demo", "", "other", "earlier refusal")?;
+        }
+        impact(&mut core)?;
+        settle(&mut desk, &mut core, &dir, &env);
+        let sha = format!("{:x}", Sha256::digest(std::fs::read(dir.0.join("requirements.md"))?));
+        raise_limit(&mut core, "demo", &sha)?;
+        let waiting = waiting_from_events(core.events_after(0));
+        assert_eq!(
+            waiting.iter().filter(|w| w.title.contains("refused 4 rounds")).count(),
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_changed_text_withdraws_the_open_limit_item_of_the_old_text() -> Outcome {
+        let dir = Dir::new("viewrebase-stale")?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let env = Arc::new(stand_in(&dir.0, "fail")?);
+        let mut desk = ViewRebase::default();
+        for _ in 0..3 {
+            record_refused(&mut core, "demo", "", "other", "earlier refusal")?;
+        }
+        impact(&mut core)?;
+        settle(&mut desk, &mut core, &dir, &env);
+        let limit = |core: &Core| {
+            waiting_from_events(core.events_after(0))
+                .iter()
+                .any(|w| w.title.contains("refused 4 rounds"))
+        };
+        assert!(limit(&core));
+        let path = dir.0.join("requirements.md");
+        std::fs::write(&path, format!("{}\nmore\n", std::fs::read_to_string(&path)?))?;
+        settle(&mut desk, &mut core, &dir, &env);
+        settle(&mut desk, &mut core, &dir, &env);
+        assert!(!limit(&core));
         Ok(())
     }
 
