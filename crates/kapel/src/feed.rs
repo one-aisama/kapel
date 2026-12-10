@@ -405,6 +405,7 @@ impl LocalFeed {
 
 impl Feed for LocalFeed {
     fn reading(&mut self, core: &mut Core) -> Option<UsageReading> {
+        let _part = kapel_core::turnmark::part("feed reading");
         let connections = Connections::from_events(core.events_after(0));
         // The connections whose sessions run under the default login of this device.
         let runs_default = |name: &str| {
@@ -424,18 +425,25 @@ impl Feed for LocalFeed {
     }
 
     fn signals(&mut self, core: &mut Core) -> Vec<Signal> {
+        let mut part = kapel_core::turnmark::part("feed signals");
+        part.next("archivequiet close");
         let parts = &self.parts;
         let (name, host) = (&parts.project.name, &parts.host);
         // The sessions of an archived project: closed, and nothing of theirs is handled (R-134).
         let quiet = crate::archivequiet::close(core.events_after(0), name, host, &mut self.stopped);
         // Not tied to the project: each end is journaled for its own, and the gates of all wait for it.
+        part.next("reap_installs");
         self.stops.reap_installs(core);
         let mut signals = Vec::new();
         if quiet.is_none() {
+            part.next("lostfeed signals");
             signals = lostfeed::signals(core, name, host, &mut self.finished);
+            part.next("resume signals");
             signals.extend(self.resume.signals(core, name, &parts.plan));
+            part.next("resume reopen");
             self.resume.reopen(&parts.units, &mut self.reviews);
             if self.resume.recovered {
+                part.next("queue_answered");
                 crate::toolregate::queue_answered(core, name, &parts.plan, &parts.units, &mut self.reviews);
                 // Recorded before the recovery, the session would be dropped by it.
                 if let Some(creation) = self.creation.take() {
@@ -443,11 +451,15 @@ impl Feed for LocalFeed {
                 }
             }
         }
+        part.next("stops apply");
         self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
         if quiet.is_none() {
+            part.next("dropped close");
             crate::dropped::close(core, &parts.repo, name, host, &mut self.stopped);
+            part.next("silent sweep");
             crate::silent::sweep(core, name, host, crate::silent::now_ms());
         }
+        part.next("host events");
         let mut lines = LineBatch::default();
         for HostEvent { tag, seen } in self.parts.host.drain() {
             // Only further lines may come before the waiting events are written.
@@ -604,10 +616,12 @@ impl Feed for LocalFeed {
                 Seen::Closed(_) => {}
             }
         }
+        part.next("lines flush");
         lines.flush(core);
         if quiet.is_some() {
             return Vec::new();
         }
+        part.next("steps advance");
         if let Some(keeper) = &mut self.steps
             && let Err(error) = keeper.advance(core, &self.parts.project.name, &self.parts.host)
         {
@@ -622,10 +636,14 @@ impl Feed for LocalFeed {
                 Err(why) => eprintln!("kapel: the session {number} is not continued: {why}"),
             }
         }
+        part.next("withdraw_requests");
         crate::sessionnotes::withdraw_requests(core, &self.parts.host, &self.parts.project.name);
+        part.next("remote_ends");
         self.remote_ends(core, &mut signals);
         let (reviews, finished) = (&mut self.reviews, &mut self.finished);
+        part.next("fast advance");
         signals.extend(self.fast.advance(core, &self.parts, reviews, finished, &self.stopped));
+        part.next("mutants");
         let (parts, ctx) = (&self.parts, context(&self.parts));
         let pick = MutantPick::read(
             core.events_after(0),
@@ -661,6 +679,7 @@ impl Feed for LocalFeed {
         };
         let elsewhere =
             |system, unit: &str, checks| steps_for(system, &parts.project, check_of(parts, unit), Ok(checks));
+        part.next("reviews advance");
         signals.extend(self.reviews.advance_reusing(
             core,
             &ctx,
@@ -693,22 +712,31 @@ impl Feed for LocalFeed {
                 )
             },
         ));
+        part.next("findings record");
         self.findings.record(core, &self.parts.project.name);
+        part.next("withdraw_cleared");
         crate::gatenotice::withdraw_cleared(core, &self.parts.project.name);
+        part.next("merges");
         signals.extend(self.merges(core));
+        part.next("apply_not_helped");
         crate::wire_help::apply_not_helped(core, &self.parts.project.name);
+        part.next("full advance");
         signals.extend(self.full.advance(core, &self.parts));
+        part.next("rollbacks step");
         let (parts, steps) = (&self.parts, steps(&self.parts, "", core.events_after(0)));
         self.rollbacks
             .step(core, &parts.repo, &parts.units, &parts.project, &steps, &parts.limiter);
+        part.next("center advance");
         if let (Some(desk), Some(reading)) = (&mut self.center, self.reading) {
             desk.advance(core, reading);
         }
+        part.next("research advance");
         if let (Some(desk), Some(reading)) = (&self.center, self.reading)
             && let Err(e) = self.research.advance(core, desk.parts(), reading)
         {
             eprintln!("kapel: the research desk failed: {e:?}");
         }
+        part.next("subdesk");
         if let Some(reading) = self.reading {
             let (parts, finished) = (&self.parts, &mut self.finished);
             let (name, host) = (&parts.project.name, &parts.host);
@@ -1459,7 +1487,16 @@ mod tests {
             assumed: Some(42),
         });
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let outer = kapel_core::turnmark::part("idle-feed-test");
         assert!(feed.signals(&mut core).is_empty());
+        let stand = kapel_core::turnmark::Marker::global().stand();
+        assert!(
+            stand
+                .iter()
+                .filter(|(name, _)| name.starts_with("idle-feed-test"))
+                .all(|(name, _)| name == "idle-feed-test")
+        );
+        drop(outer);
         assert_eq!(feed.base_tip(), Some(tip));
         assert_eq!(feed.reading(&mut core), Some(UsageReading { percent: 42 }));
         Ok(())
