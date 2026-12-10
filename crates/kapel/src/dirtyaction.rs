@@ -1,5 +1,7 @@
 //! Git actions for a dirty checkout: commit exactly the listed files, or discard them.
 
+#![allow(dead_code, reason = "the dirty checkout card calls these in a later unit")]
+
 use std::path::{Component, Path};
 use std::process::Command;
 
