@@ -588,7 +588,14 @@ roles.reviewer = { model = "model-b", effort = "high" }
         std::fs::write(folder.join(".git"), "gitdir: elsewhere\n")?;
         assert_eq!(code_root(&folder, &repo), folder);
         std::fs::remove_file(folder.join(".git"))?;
-        let claude = install(&dir.0, "claude", "drain\n")?;
+        std::fs::remove_dir_all(&folder)?;
+        let answer_file = dir.0.join("claude.answer");
+        let call = serde_json::json!({"type": "control_request", "request_id": "q", "request": {
+            "subtype": "mcp_message", "server_name": kapel_sessions::TOOL_SERVER,
+            "message": {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "code_map", "arguments": {}}}}});
+        let script = format!("read\nread\nprint\t{call}\nread-note\tsrc\t{}\n", answer_file.display());
+        let claude = install(&dir.0, "claude", &script)?;
         let parts = CenterParts {
             repo: repo.clone(),
             units: dir.0.join("units"),
@@ -599,19 +606,13 @@ roles.reviewer = { model = "model-b", effort = "high" }
             host: Arc::new(Host::new()?),
             pin: None,
         };
-        let request = center_request(&parts, &[], "center-1".into(), &folder)?;
-        let started = start_center(request, "demo", "", String::new()).map_err(|refused| refused.error.to_string())?;
-        let code = code_root(&folder, &repo);
-        let rooted = Some((folder.as_path(), code.as_path()));
-        let (mut launch, _) = launch_gifted(&started, "demo", &[], local_os(), center_rules(), String::new(), rooted)?;
-        let message = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {"name": "code_map", "arguments": {}}});
-        let ask = kapel_claude::Incoming::McpMessage {
-            request_id: "q".into(),
-            server_name: kapel_sessions::TOOL_SERVER.into(),
-            message,
-        };
-        let answer = format!("{:?}", (launch.rule)(&ask));
+        launch_session(&parts, &[], "center-1".into(), "center-1", "", String::new(), None)?;
+        let deadline = Instant::now() + LIMIT;
+        while !std::fs::read_to_string(&answer_file).is_ok_and(|text| text.ends_with('\n')) && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let answer = std::fs::read_to_string(&answer_file)?;
         assert!(answer.contains("src/a.py"), "{answer}");
         Ok(())
     }
