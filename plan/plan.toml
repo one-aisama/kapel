@@ -39180,3 +39180,45 @@ files = ["crates/kapel/src/unitdirs.rs", "crates/kapel/src/harness.rs", "crates/
 size = 60
 check = "cargo test -p kapel unitdirs"
 what = """parent_text and parent_texts in unitdirs.rs take the journal pairs (from journal_parents) after items and rules. harness.rs, fleetharness.rs, centerdesk.rs and centerlaunch.rs pass them; the harness keeps the pairs in HarnessParts and refreshes them where parts.plan is refreshed. Test, fails before: item with parent view:view-1 and a view_recorded event: parent_texts gives one text holding the owner's words, and the reviewer start builds its task."""
+
+# ---------- units added by a sub-center for item P-051: SC-204: rule-to-check work does not crowd out the product, findings notes are not owner items (planning pass 24, points 4 and 5)
+
+[[unit]]
+id = "U-3545"
+item = "P-051"
+title = "Give-out takes a rule-to-check unit only when no product unit of the current wave is ready"
+deps = []
+files = ["crates/kapel-wire/src/ruleunit.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/pick.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Serves R-087 and the center decision of planning pass 24 (4). New module crates/kapel-wire/src/ruleunit.rs (add it to lib.rs): `is_rule_item(id: &str) -> bool` true for item ids starting with RULE-, old-rule- or GUARD- (the items R-087 makes: a rule to a check); `is_rule_unit(plan: &PlanFile, unit: &str) -> bool` (the unit's item is a rule item); `waits_for_product<'a>(plan: &PlanFile, ready: &[&'a str]) -> Vec<&'a str>`: when at least one ready unit is a product unit (not a rule unit) whose item wave is at most plan.wave, returns every ready rule unit, else an empty vec. In pick.rs give_out_ready, right after `let ready = ready_units(...)` and before the skeleton check, drop the ids that waits_for_product returns (no refusal is recorded: the unit simply waits in the list). Tests first: a ready rule unit of RULE-1, old-rule-3 and GUARD-2 items is not given out while a ready product unit of the current wave exists and the product unit is given out; with no ready product unit the rule unit is given out; a product unit of a later wave does not hold the rule unit back; a product unit that is not ready (waits on a dep) does not hold it back. Keep the public API of pick.rs unchanged."""
+
+[[unit]]
+id = "U-3546"
+item = "P-051"
+title = "One rule-to-check unit per item at a time"
+deps = ["U-3545"]
+files = ["crates/kapel-wire/src/ruleunit.rs", "crates/kapel-wire/src/pick.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """Serves R-087 and the center decision of planning pass 24 (4). In crates/kapel-wire/src/ruleunit.rs add `one_per_item<'a>(plan: &PlanFile, ready: &[&'a str], statuses: &HashMap<String, UnitStatus>) -> Vec<&'a str>`: returns the ready rule units that must wait because another unit of the same rule item is already past the list (any status other than InList, WaitsSlot, Done, Dropped), or because an earlier ready unit of the same item stays in the ready list (only the first ready unit of a rule item goes on). Product units are never returned. In pick.rs give_out_ready drop these ids as well, next to the call of waits_for_product. Tests first: a rule unit waits while a sibling of its item runs; it goes on when the sibling is done or dropped; of two ready units of one rule item only the first is given out and the second is given out in a later call after the first is done; units of two different rule items do not hold each other; product units of one item are not limited."""
+
+[[unit]]
+id = "U-3547"
+item = "P-051"
+title = "A guard's own review findings go to the project notes"
+deps = ["U-3545"]
+files = ["crates/kapel-wire/src/findings.rs", "crates/kapel-wire/src/gated.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Serves R-051, R-087 and the center decision of planning pass 24 (4). In crates/kapel-wire/src/findings.rs add `record_findings_for(core, project, unit, commit, review, to_notes: bool)`; `record_findings` keeps its signature and calls it with false. When to_notes is true every finding line of the review becomes a `project_note` event (ids `<unit>-<n>`, as for an edit unit that came from a finding) and none an `edit_proposed`, the same once-per-commit rule applies. In gated.rs the call after the queue step passes `crate::ruleunit::is_rule_unit(ctx.plan, input.unit)`. Tests first (findings.rs): with to_notes true two finding lines give two project_note events and no edit_proposed, a second call for the same commit adds nothing, ids are `<unit>-1`, `<unit>-2`; with false the old behaviour stays (existing tests pass unchanged). One gated test: a unit of a RULE- item whose review has findings records notes and no edit_proposed."""
+
+[[unit]]
+id = "U-3548"
+item = "P-051"
+title = "Findings sent to the notes are a note and a center fact, not an owner item"
+deps = ["U-3547"]
+files = ["crates/kapel-wire/src/findings.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Serves R-018 and the center decision of planning pass 24 (5). In crates/kapel-wire/src/findings.rs (the overflow part, about lines 90-96) replace the inbox item `edit-notes-<project>-<root>` (center_question, 'Review findings of <root> went to the project's notes: the limit of edit units is reached') by one journal event of kind `findings_noted` for the original unit, recorded once per original unit (look for an earlier one with the same data id `edit-notes-<project>-<root>`), data id and a text with the same wording. No inbox item and no owner item is raised in any case. Add the kind `findings_noted` to KINDS in crates/kapel-wire/src/centerfacts.rs (the array length grows by one) so a center reads it as a fact of the unit. Tests first: update the existing findings tests that count inbox_item_added (overflow gives 0 inbox items and one findings_noted per original unit; parts of a cut unit share the one event, named after the original unit; two projects with one unit id have an event each); a test in centerfacts that the kind is read for its unit and project."""
