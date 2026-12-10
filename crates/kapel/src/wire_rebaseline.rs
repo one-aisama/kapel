@@ -287,6 +287,7 @@ pub(crate) mod tests {
     use kapel_project::card::ProjectKind;
     use kapel_project::steplog::step_event;
     use kapel_project::template::Step;
+    use kapel_wire::viewchange::{record_request, record_retelling};
     use kapel_wire::word::word_event;
     use kapel_word::{OwnerWord, Subject, Verdict};
     use std::time::Duration;
@@ -381,6 +382,37 @@ pub(crate) mod tests {
             record_rebaseline(&dir.0, &mut core, who(), "x", "y", &failed)
                 .is_err_and(|e| e.contains("ReviewNotAccepted"))
         );
+        Ok(())
+    }
+
+    /// Journals the view request `text` of `project` with its retelling and, in order, the owner's words on it.
+    fn told(core: &mut Core, project: &str, text: &str, said: &[Verdict]) -> Outcome {
+        let id = record_request(core, project, text).map_err(|e| format!("{e:?}"))?;
+        record_retelling(core, project, &id, &format!("retold {text}"), &[1]).map_err(|e| format!("{e:?}"))?;
+        let record = view_record(core.events_after(0), project, &id).ok_or("record")?;
+        for verdict in said {
+            let subject = Subject {
+                project: project.into(),
+                target: record.target(),
+            };
+            let word = OwnerWord::new(WordKind::View, "w".into(), subject, 1, Some(*verdict), None, None);
+            let event = word_event(&word.map_err(|e| format!("{e:?}"))?);
+            let seq = core.next_seq().map_err(|e| format!("{e:?}"))?;
+            core.append(Event { seq, ..event }).map_err(|e| format!("{e:?}"))?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_views_of_the_project_whose_latest_word_is_yes_are_confirmed() -> Outcome {
+        let dir = Dir::new("rebaseline-confirmed")?;
+        let mut core = Core::open(&dir.0.join("confirmed.jsonl"))?;
+        told(&mut core, "demo", "kept", &[Verdict::Yes])?;
+        told(&mut core, "demo", "withdrawn", &[Verdict::Yes, Verdict::No])?;
+        told(&mut core, "demo", "unanswered", &[])?;
+        told(&mut core, "other", "foreign", &[Verdict::Yes])?;
+        let views = confirmed_views(core.events_after(0), "demo");
+        assert_eq!(views, [("kept".to_string(), "retold kept".to_string())]);
         Ok(())
     }
 
