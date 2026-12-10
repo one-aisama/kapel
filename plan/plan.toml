@@ -39977,3 +39977,15 @@ files = ["crates/kapel/src/subwake.rs", "crates/kapel/src/subdesk.rs"]
 size = 90
 check = "cargo test -p kapel subwake"
 what = """Serves the center decision of planning pass 25 (5). In subwake.rs sweep, before the keep-alive wake: when no unit of the sub-center's scope (its items from the subcenter_scope event) is movable, meaning every unit of those items is Done, Dropped, Stuck or waiting for an answer, the sub-center is ended with its report as for a fresh start (the same report path) with reason idle instead of being sent the keep-alive. The existing restart (next_start/next_scope, which gives a scope again when a unit of it can move) starts it again; check that cached_in/next_start treat the reason idle like cache for closing the session, and name it as a constant next to CACHE. Tests first: a waiting sub-center whose only unit is Stuck gets the report with reason idle at the wake time and no keep-alive; one with a running or listed unit still gets the keep-alive; after the unit moves to the list a start is offered for its scope."""
+
+# ---------- units added by a sub-center for item P-116: Planner request pass 27: the dirty-checkout answer must act on the folder that holds the merges (device folder hold)
+
+[[unit]]
+id = "U-3618"
+item = "P-116"
+title = "The dirty-checkout answer acts on the folder that holds the merges (R-041)"
+deps = []
+files = ["crates/kapel/src/dirtyanswer.rs", "crates/kapel/src/dirtyaction.rs", "crates/kapel/src/mergestack.rs"]
+size = 80
+check = "cargo test -p kapel --lib dirtyanswer"
+what = """In crates/kapel/src/dirtyanswer.rs carry_out takes the files of the latest merge_blocked event of the project and runs commit_files or discard_files on the local repo, even when that hold is the device folder's (mergestack.rs follow_device records merge_blocked with an empty unit and the reason 'the device folder is not clean'). When the latest hold is the device folder's, run the commit or the discard in that folder through the remote that mergestack.rs follow_main uses (add a remote variant in crates/kapel/src/dirtyaction.rs if needed, same path refusals); otherwise run on the local checkout as now. Test with a fake remote and a dirty device folder: 'Commit them' makes one commit there and none locally, and the hold ends (no re-raised notice)."""
