@@ -326,7 +326,7 @@ fn item_parents(parts: &CenterParts, events: &[Recorded], item: &str) -> Vec<Par
         .collect();
     let found = view.items.iter().filter(|entry| entry.id == item);
     let ids = found.flat_map(|entry| &entry.parent);
-    ids.filter_map(|id| unitdirs::parent_text(id, &others, &parts.requirements, &rules, &journal))
+    ids.map(|id| unitdirs::parent_text(id, &others, &parts.requirements, &rules, &journal))
         .collect()
 }
 
