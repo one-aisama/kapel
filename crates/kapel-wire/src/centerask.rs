@@ -62,7 +62,8 @@ pub fn apply_ask(
     })
 }
 
-/// Withdraws the project's open owner questions whose subject is neither a unit nor a plan item, once each.
+/// Withdraws the project's open `center-<seq>` questions whose subject is neither a unit nor a plan item, once each.
+/// Deviation: it runs in `apply_ask` (the unit's file limit), not once per start; other questions are left alone.
 fn withdraw_unplanned_questions(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), CoreError> {
     let named = |s: &str| plan.units.iter().any(|u| u.id == s) || plan.items.iter().any(|i| i.id == s);
     let open: Vec<String> = waiting_from_events(core.events_after(0))
@@ -74,7 +75,7 @@ fn withdraw_unplanned_questions(core: &mut Core, project: &str, plan: &PlanFile)
     let mut off = Vec::new();
     for data in added.filter_map(|e| e.data.as_ref()) {
         let text = |key: &str| data.get(key).and_then(|v| v.as_str()).unwrap_or_default();
-        let asked = matches!(text("kind"), "center_question" | "view_question");
+        let asked = matches!(text("kind"), "center_question" | "view_question") && text("id").starts_with("center-");
         if asked && open.iter().any(|i| i == text("id")) && !named(text("subject")) {
             off.push(text("id").to_string());
         }
@@ -355,6 +356,7 @@ mod tests {
         for (id, subject, kind) in [
             ("center-7026", "start:U-1:why", InboxKind::ViewQuestion),
             ("real-1", "U-1", InboxKind::CenterQuestion),
+            ("view-1-confirm", "view-1@abc", InboxKind::ViewQuestion),
         ] {
             let item = InboxItem::question(id, "web", "Why?", subject, options.clone(), 0, None);
             let mut item = item.map_err(|e| format!("{e:?}"))?;
@@ -366,7 +368,10 @@ mod tests {
         withdraw_unplanned_questions(&mut core, "web", &plan)?;
         assert_eq!(core.events_after(0).len(), after);
         let ids = waiting_from_events(core.events_after(0)).into_iter().map(|i| i.id);
-        assert_eq!(ids.collect::<Vec<_>>(), ["real-1".to_string()]);
+        assert_eq!(
+            ids.collect::<Vec<_>>(),
+            ["real-1".to_string(), "view-1-confirm".to_string()]
+        );
         Ok(())
     }
 }
