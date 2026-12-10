@@ -26,19 +26,15 @@ pub fn waits_for_product<'a>(plan: &PlanFile, ready: &[&'a str]) -> Vec<&'a str>
     ready.iter().copied().filter(|id| is_rule_unit(plan, id)).collect()
 }
 
-/// The ready rule units that must wait for a unit of their own item: a sibling is past the list and not done, dropped or rolled back,
+/// The ready rule units that must wait for a unit of their own item: a sibling is running, at the gate, in the merge queue or merged,
 /// or an earlier ready unit of the item goes on first. Product units are never returned (R-087).
 pub fn one_per_item<'a>(plan: &PlanFile, ready: &[&'a str], statuses: &HashMap<String, UnitStatus>) -> Vec<&'a str> {
     let item_of = |id: &str| plan.units.iter().find(|u| u.id == id).map(|u| u.item.as_str());
-    let past_list = |s: Option<&UnitStatus>| {
+    let active = |s: Option<&UnitStatus>| {
         s.is_some_and(|s| {
-            !matches!(
+            matches!(
                 s,
-                UnitStatus::InList
-                    | UnitStatus::WaitsSlot
-                    | UnitStatus::Done
-                    | UnitStatus::Dropped
-                    | UnitStatus::RolledBack
+                UnitStatus::Running | UnitStatus::AtGate | UnitStatus::InMergeQueue | UnitStatus::Merged
             )
         })
     };
@@ -49,7 +45,7 @@ pub fn one_per_item<'a>(plan: &PlanFile, ready: &[&'a str], statuses: &HashMap<S
         let busy = plan
             .units
             .iter()
-            .any(|u| Some(u.item.as_str()) == item && u.id != id && past_list(statuses.get(&u.id)));
+            .any(|u| Some(u.item.as_str()) == item && u.id != id && active(statuses.get(&u.id)));
         if busy || item.is_some_and(|i| first.contains(&i)) {
             waiting.push(id);
         } else if let Some(i) = item {
@@ -109,20 +105,29 @@ mod tests {
     fn a_rule_unit_waits_while_a_sibling_runs_and_goes_on_when_it_is_done_or_dropped() {
         let status = |s| HashMap::from([("U-1".to_string(), s)]);
         assert_eq!(one_per_item(&plan(), &["U-6"], &status(UnitStatus::Running)), ["U-6"]);
-        assert_eq!(one_per_item(&plan(), &["U-6"], &status(UnitStatus::Stuck)), ["U-6"]);
         assert!(one_per_item(&plan(), &["U-6"], &status(UnitStatus::Done)).is_empty());
         assert!(one_per_item(&plan(), &["U-6"], &status(UnitStatus::Dropped)).is_empty());
     }
 
     #[test]
-    fn a_rolled_back_unit_does_not_hold_its_fix_but_a_stuck_one_does() {
+    fn a_rolled_back_stuck_or_waiting_sibling_does_not_hold_the_rule_unit() {
         let status = |s| HashMap::from([("U-1".to_string(), s)]);
-        assert!(one_per_item(&plan(), &["U-6"], &status(UnitStatus::RolledBack)).is_empty());
-        assert_eq!(one_per_item(&plan(), &["U-6"], &status(UnitStatus::Stuck)), ["U-6"]);
-        assert_eq!(
-            one_per_item(&plan(), &["U-6"], &status(UnitStatus::WaitsAnswer)),
-            ["U-6"]
-        );
+        for s in [UnitStatus::RolledBack, UnitStatus::Stuck, UnitStatus::WaitsAnswer] {
+            assert!(one_per_item(&plan(), &["U-6"], &status(s)).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_running_gated_queued_or_merged_sibling_holds_the_rule_unit() {
+        let status = |s| HashMap::from([("U-1".to_string(), s)]);
+        for s in [
+            UnitStatus::Running,
+            UnitStatus::AtGate,
+            UnitStatus::InMergeQueue,
+            UnitStatus::Merged,
+        ] {
+            assert_eq!(one_per_item(&plan(), &["U-6"], &status(s)), ["U-6"]);
+        }
     }
 
     #[test]
