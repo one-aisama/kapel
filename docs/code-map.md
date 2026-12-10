@@ -212,6 +212,7 @@
 | `crates/kapel-pages/src/remarkaction.rs` | The owner's remark about the product: it is recorded verbatim and becomes a plan item (R-033). |
 | `crates/kapel-pages/src/runpage.rs` | The Run page of one run: its unit, device, state, outcome and tests, from the journal (R-104). |
 | `crates/kapel-pages/src/sessionactions.rs` | The owner's new session, continuation of a closed one and message, interrupt and close of a session, validated for the live host (R-004, R-125). |
+| `crates/kapel-pages/src/stall.rs` | Why nothing moves, folded from the journal: held merges and what waits (R-124, R-041). |
 | `crates/kapel-pages/src/stepword.rs` | The owner's answer to a template step that waits for the word, recorded as an owner word (R-108, R-110, R-124). |
 | `crates/kapel-pages/src/structure.rs` | The Structure tab of a project: its parts, their works and the journal of finished works (R-127). |
 | `crates/kapel-pages/src/systemactions.rs` | The owner's archive of a system (R-136). |
