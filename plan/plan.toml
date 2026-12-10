@@ -39699,3 +39699,15 @@ files = ["crates/kapel-link/src/stall.rs", "crates/kapel-tui/src/pages/home.rs"]
 size = 80
 check = "cargo test -p kapel-link stall"
 what = """R-124, R-137. Render the new Stall.slot_reasons: the one-line `Nothing moves: ...` text (find where Stall is turned into text, kapel-link stall.rs or the page that shows it; grep Stall) adds `N units wait for a slot: <reason> x<count>` for waits_slot, with the reasons worded plainly (busy: all devices busy; no device: no device fits; limiter busy). The unit's own row or card (find where UnitStatus::WaitsSlot is shown to the owner, label 'waits for a slot' in kapel-model status.rs) appends the latest run_waits reason of that unit in parentheses when there is one. Tests first: the text with two reasons, the text without waits_slot is unchanged, and the unit label with and without a reason. If the unit's display is spread over more files than listed, change only the minimum and say which."""
+
+# ---------- units added by a sub-center for item P-026: SC-203 review note of U-3581: a new journal event after a cached refresh reaches the executor
+
+[[unit]]
+id = "U-3592"
+item = "P-026"
+title = "A new view or declined-version event after a cached refresh reaches the executor"
+deps = ["U-3581"]
+files = ["crates/kapel/src/drive.rs"]
+size = 40
+check = "cargo test -p kapel drive"
+what = """Test only (plus a fix if it fails): in the drive tests, run a turn, then add a view_recorded event, and in another case a version_declined event, after a cached plan refresh, run the next turn and check that the executor received the new journal pairs."""
