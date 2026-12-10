@@ -7,6 +7,7 @@ use kapel_journal::{Recorded, Who};
 use kapel_model::{EnvValue, Role};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 /// A session as the registry knows it.
 /// `state` is None until the session's session_init event; later events move it with next().
@@ -40,7 +41,45 @@ pub struct Registry {
     worded: Option<String>,
 }
 
+/// The folded registry with the events it covers: their number and the first and last of them.
+struct Cached {
+    registry: Arc<Registry>,
+    len: usize,
+    first: Recorded,
+    last: Recorded,
+}
+
+static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
+
 impl Registry {
+    /// Same as `from_events`, but the fold of the last call is kept process-wide: a slice that
+    /// goes on from the kept one (same first event, same event at the kept position) folds only
+    /// the new events; any other slice is folded whole and replaces the kept fold.
+    pub fn shared(events: &[Recorded]) -> Arc<Registry> {
+        let (Some(first), Some(last)) = (events.first(), events.last()) else {
+            return Arc::new(Self::default());
+        };
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let registry = match cache.as_ref() {
+            Some(c) if c.len == events.len() && c.first == *first && c.last == *last => return c.registry.clone(),
+            Some(c) if c.len < events.len() && c.first == *first && c.last == events[c.len - 1] => {
+                let mut registry = (*c.registry).clone();
+                for recorded in &events[c.len..] {
+                    registry.apply(recorded);
+                }
+                Arc::new(registry)
+            }
+            _ => Arc::new(Self::from_events(events)),
+        };
+        *cache = Some(Cached {
+            registry: registry.clone(),
+            len: events.len(),
+            first: first.clone(),
+            last: last.clone(),
+        });
+        registry
+    }
+
     /// Fold the journal in order. `session_created` (valid record only, first one wins) creates an entry;
     /// state events move an existing session with next(), and an invalid move becomes an anomaly.
     pub fn from_events(events: &[Recorded]) -> Self {
@@ -308,6 +347,39 @@ mod tests {
         e.kind = kind.into();
         e.data = data;
         e
+    }
+
+    #[test]
+    fn shared_equals_from_events_when_the_journal_changes() {
+        let made = |name: &str, numbers: &[&str]| {
+            let items = numbers
+                .iter()
+                .map(|n| created_event(&rec(n, "dev-a", Role::Executor, RoleVariant::Executor), "p"))
+                .collect();
+            journal_events(name, items)
+        };
+        let check = |events: &[Recorded]| {
+            assert_eq!(
+                format!("{:?}", Registry::shared(events)),
+                format!("{:?}", Registry::from_events(events))
+            );
+        };
+        let base = made("shared-base", &["1", "2", "3", "4", "5", "6"]);
+        check(&base[..3]);
+        check(&base[..4]);
+        check(&base);
+        check(&base[..2]);
+        check(&made("shared-other", &["7", "8"]));
+        let same_len = made("shared-same-len", &["9", "10"]);
+        check(&same_len);
+        let with_tail = |name: &str, numbers: &[&str]| -> Vec<Recorded> {
+            std::iter::once(same_len[0].clone())
+                .chain(made(name, numbers)[1..].iter().cloned())
+                .collect()
+        };
+        check(&with_tail("shared-rolled", &["9", "11", "12"]));
+        check(&with_tail("shared-rewritten", &["9", "13", "14", "15"]));
+        check(&[]);
     }
 
     #[test]
