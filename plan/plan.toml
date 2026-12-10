@@ -38962,3 +38962,15 @@ files = ["crates/kapel/src/wire_rebaseline.rs"]
 size = 40
 check = "cargo test -p kapel wire_rebaseline"
 what = """R-028, R-046; center decision Planning pass 23 point (4). In crates/kapel/src/wire_rebaseline.rs (make_rebaseline, where requirements_ask is used for the review) find the last reviewed text: the content of the requirements file at the tag requirements-v<N> of the latest baseline entry (git show tag:file), or if that tag is absent, at the git revision of the requirements file whose sha256 equals the latest baseline entry's sha (search git log of the file, newest first); with no such text the old full-text ask stays. With it, call rebaseline_ask(old, new) instead of requirements_ask. Failing test (fails before the change): in a temp git repository with a baseline of an old text and a changed committed text, the stand-in reviewer receives a question that holds the diff and not the full unchanged requirements as to-be-judged text."""
+
+# ---------- units added by a sub-center for item P-114: SC-199 urgent: the shared state caches can return another journal's fold (full runs red on an envsessions test)
+
+[[unit]]
+id = "U-3525"
+item = "P-114"
+title = "The shared State and Registry caches check every kept event of the prefix, not only the first and the last"
+deps = []
+files = ["crates/kapel-journal/src/state.rs", "crates/kapel-sessions/src/registry.rs"]
+size = 95
+check = "cargo test -p kapel-sessions registry"
+what = """State::shared and Registry::shared (read both) validate a kept fold by comparing only the first and the last folded event. The events carry no chain hash and a test journal is tiny and written in one millisecond, so a second journal in the same process whose first event and event at the kept position equal the kept ones, but whose middle differs, gets the other journal's fold (the full runs of every merge went red on the envsessions open_sessions test, which only fails when other tests share the process). Fix in both: the cache also keeps clones of sampled events of the folded prefix: all of them when the fold covers at most 4096 events, else the first 64, the last 64 and every 997th; a slice goes on from the kept fold, or equals it, only when every kept sample equals the event of the slice at the same position; otherwise it is folded whole and replaces the entry. Results stay equal to from_events. Test first (fails before), in each crate: build two journals of the same length with equal first and last events and a different middle event (different kind or data); call shared on the first, then on the second: the second result equals from_events of the second; the same for a longer second journal that goes on from a different middle; plus the existing growth tests still pass."""
