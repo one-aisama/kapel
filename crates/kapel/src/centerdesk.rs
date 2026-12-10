@@ -949,6 +949,35 @@ mod tests {
     }
 
     #[test]
+    fn calls_and_a_pause_of_another_project_do_not_pause_this_one() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, parts) = stuck_unit("breaker-other")?;
+        let mut desk = CenterDesk::new(parts, 80);
+        for kind in ["center_called"; 4].into_iter().chain(["center_paused"]) {
+            let other = Event {
+                kind: kind.into(),
+                project: "other".into(),
+                unit: Some("X-1".into()),
+                data: Some(json!({"cases": ["X-1"]})),
+                ..core_started(false)
+            };
+            core.record(other)?;
+        }
+        let before = called(&core, "center_called");
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        let paused_demo = core
+            .events_after(0)
+            .iter()
+            .filter(|r| r.event().kind == "center_paused");
+        assert_eq!(paused_demo.filter(|r| r.event().project == "demo").count(), 0);
+        assert_eq!(
+            (called(&core, "center_called") > before, desk.open.is_some()),
+            (true, true)
+        );
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
     fn a_refused_counter_gets_one_center_session_whose_answer_closes_the_case() -> Result<(), Box<dyn std::error::Error>>
     {
         let (dir, mut core, mut parts) = stuck_unit("refused-counter")?;
