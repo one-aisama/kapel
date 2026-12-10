@@ -617,6 +617,7 @@ dependencies = [
  "kapel-tui",
  "kapel-wire",
  "kapel-word",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

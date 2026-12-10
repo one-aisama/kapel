@@ -798,6 +798,7 @@
 | `crates/kapel/src/localos.rs` | The operating system of this device (R-007, R-061). |
 | `crates/kapel/src/localready.rs` | The check of this device at a start without a project: offers its connection or says what is missing (R-062, R-140). |
 | `crates/kapel/src/logline.rs` | The `eprintln` of the `kapel` program: every line for stderr is scrubbed of secret values (R-102). |
+| `crates/kapel/src/logstamp.rs` | Puts the UTC time at the start of every line the core writes to its log (R-116). |
 | `crates/kapel/src/lostfeed.rs` | What the feed does about a line lost with its device: its sessions are closed, its unit retried (R-063, R-064, R-115). |
 | `crates/kapel/src/lostline.rs` | A line lost with its device: its run is closed with no result and its unit orphaned (R-063, R-064, R-115). |
 | `crates/kapel/src/main.rs` | Entry point of the `kapel` program: parses the command line and resolves the default paths. |

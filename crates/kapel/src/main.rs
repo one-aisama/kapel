@@ -420,6 +420,9 @@ fn main() {
                 let build = (!projects.is_empty())
                     .then(|| -> DriverBuilder { Box::new(move |core| local_drivers(core, projects, device)) });
                 let marked = mark_core().map_err(|e| format!("cannot mark the process: {e}"));
+                if let Err(e) = kapel::logstamp::install() {
+                    eprintln!("kapel serve: the log lines get no time: {e}");
+                }
                 let served =
                     marked.and_then(|()| serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)), build));
                 served.map_or_else(
