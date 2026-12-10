@@ -121,6 +121,7 @@ impl MergeStack {
             self.notice = left_notice(core, parts);
             self.swept = noted(gaterun::end_left_merges(core, &parts.project.name)).is_some();
         }
+        crate::dirtyanswer::carry_out(core, parts);
         self.release(core, parts, held);
         let asked = self.device_at.is_none_or(|at| at.elapsed() >= RECHECK);
         if !self.swept_device || (self.device_dirty.is_some() && asked) {
@@ -321,7 +322,7 @@ impl MergeStack {
     }
 }
 
-fn notice_id(project: &str) -> String {
+pub(crate) fn notice_id(project: &str) -> String {
     format!("dirty-main-{project}")
 }
 
@@ -341,9 +342,10 @@ fn held_longer(start: u64, now: u64, limit: u64) -> bool {
     now.saturating_sub(start) > limit
 }
 
-/// The recorded time of the first blocked merge with files since the latest merge of main or clean state.
+/// The recorded time of the first blocked merge with files since the latest merge of main or clean
+/// state; none once the owner chose to leave the files (the hold goes on, the notice is not raised).
 fn hold_start(events: &[Recorded], name: &str) -> Option<u64> {
-    let mut start = None;
+    let (mut start, mut left) = (None, false);
     let mut failed = Vec::new();
     for recorded in events.iter().rev() {
         let event = recorded.event();
@@ -357,13 +359,14 @@ fn hold_start(events: &[Recorded], name: &str) -> Option<u64> {
             "main_move_started" if failed.contains(&event.data.as_ref().map(|data| data["new"].clone())) => {}
             "main_move_started" | "checkout_clean" => break,
             "merge_blocked" if files => start = Some(recorded.at_ms()),
+            crate::dirtyanswer::HANDLED => left |= event.data.as_ref().is_some_and(|data| data["result"] == "left"),
             _ => {}
         }
     }
-    start
+    start.filter(|_| !left)
 }
 
-fn tell_at(core: &mut Core, name: &str, files: &[String], now: u64) {
+pub(crate) fn tell_at(core: &mut Core, name: &str, files: &[String], now: u64) {
     let id = notice_id(name);
     if is_waiting(core, &id) {
         return;
@@ -383,8 +386,16 @@ fn tell_at(core: &mut Core, name: &str, files: &[String], now: u64) {
     if files.len() > NAMED {
         named += &format!(" and {} more", files.len() - NAMED);
     }
-    let title = format!("Merges wait: the main checkout has uncommitted changes in {named}");
-    match InboxItem::new(&id, name, InboxKind::CenterQuestion, &title, name) {
+    raise(
+        core,
+        name,
+        &format!("Merges wait: the main checkout has uncommitted changes in {named}"),
+    );
+}
+
+/// Puts the owner's notice about the checkout of main into the inbox under `title`.
+pub(crate) fn raise(core: &mut Core, name: &str, title: &str) {
+    match InboxItem::new(&notice_id(name), name, InboxKind::CenterQuestion, title, name) {
         Ok(mut item) => {
             item.options = ["Commit them", "Discard them", "Leave them, I will handle it"]
                 .map(String::from)
