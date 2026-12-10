@@ -236,6 +236,13 @@ mod tests {
         check(&rolled);
         rolled.push(at(3, "U-9", "merged", 33));
         check(&rolled);
+        let rewritten = [
+            rolled[0].clone(),
+            at(2, "U-5", "stuck", 23),
+            at(3, "U-5", "merged", 34),
+            at(4, "U-9", "done", 44),
+        ];
+        check(&rewritten);
         check(&[]);
     }
 }
