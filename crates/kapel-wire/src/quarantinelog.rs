@@ -182,7 +182,7 @@ mod tests {
     fn a_stopped_run_does_not_make_a_failing_test_unstable() -> R {
         let dir = TestDir::new("quarantinelog", "stopped")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
-        fold(&mut core, "c0", &[("t", false), ("u", true)])?;
+        fold(&mut core, "c0", &[("t", true), ("u", true)])?;
         fold(&mut core, "c", &[("u", true)])?;
         let observed = fold(&mut core, "c", &[("t", false), ("u", true)])?;
         assert!(observed.unstable().is_empty());
