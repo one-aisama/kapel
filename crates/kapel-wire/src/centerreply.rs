@@ -698,7 +698,7 @@ mod tests {
             let events = core.events_after(0).iter().map(|r| r.event());
             let decision = events
                 .filter(|e| e.kind == "center_decision")
-                .last()
+                .next_back()
                 .ok_or("no decision")?;
             assert_eq!(decision.cause, Some(case.seq), "row {row}");
             assert_eq!(open_cases(core.events_after(0), "web", &plan), [], "row {row}");
