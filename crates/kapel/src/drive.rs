@@ -1695,6 +1695,10 @@ mod tests {
             let confirmed = device_event("device_confirmed", &id, serde_json::json!({}));
             core.record(confirmed).unwrap();
             record_run_queued(&mut core, "demo", RunId(1), "U-9").unwrap();
+            if busy {
+                record_run_queued(&mut core, "other", RunId(7), "U-7").unwrap();
+                kapel_wire::runevents::record_run_started(&mut core, "other", RunId(7), "U-7", "local").unwrap();
+            }
             let mut desk = DeviceDesk::open(&mut core, "demo", Box::new(LocalAlive)).unwrap();
             if busy {
                 let load = Load {
