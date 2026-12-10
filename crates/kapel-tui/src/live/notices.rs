@@ -107,8 +107,8 @@ impl Live {
 }
 
 impl Live {
-    /// The items of the link in the order this window first saw them; when the query fails, the
-    /// last list that was read.
+    /// The items of the link: those not seen before first, in the core's order, then the seen ones
+    /// in the order this window first saw them; when the query fails, the last list that was read.
     fn current(&self) -> Vec<Notification> {
         let Some(Page::Notifications(mut items)) = self.page(&Query::Notifications) else {
             self.waiting.set(true);
@@ -117,11 +117,12 @@ impl Live {
         self.waiting.set(false);
         let mut seen = self.seen.borrow_mut();
         seen.retain(|id| items.iter().any(|item| item.id == *id));
-        for item in &items {
-            if !seen.contains(&item.id) {
-                seen.push(item.id.clone());
-            }
-        }
+        let fresh: Vec<String> = items
+            .iter()
+            .filter(|i| !seen.contains(&i.id))
+            .map(|i| i.id.clone())
+            .collect();
+        seen.splice(0..0, fresh);
         items.sort_by_key(|item| seen.iter().position(|id| *id == item.id));
         self.kept.replace(items.clone());
         items
@@ -604,23 +605,111 @@ mod tests {
     }
 
     #[test]
-    fn a_new_item_goes_to_the_end_of_the_list() {
+    fn a_new_item_goes_to_the_top_of_the_list() {
         let (source, _) = live(Ok(Page::Notifications(Vec::new())), Ok(Done { seq: None }));
         give(&source, &["a", "b"]);
         assert_eq!(ids(&source), ["a", "b"]);
         give(&source, &["c", "a", "b"]);
-        assert_eq!(ids(&source), ["a", "b", "c"]);
+        assert_eq!(ids(&source), ["c", "a", "b"]);
     }
 
     #[test]
-    fn an_item_that_left_and_came_back_keeps_a_place_after_the_others() {
+    fn an_item_that_left_and_came_back_is_new_again() {
         let (source, _) = live(Ok(Page::Notifications(Vec::new())), Ok(Done { seq: None }));
         give(&source, &["a", "b"]);
         assert_eq!(ids(&source), ["a", "b"]);
         give(&source, &["b"]);
         assert_eq!(ids(&source), ["b"]);
         give(&source, &["a", "b"]);
-        assert_eq!(ids(&source), ["b", "a"]);
+        assert_eq!(ids(&source), ["a", "b"]);
+    }
+
+    #[test]
+    fn fifty_items_are_reachable_with_the_down_key() {
+        let titled = |k: usize| Notification {
+            title: format!("question number {k}"),
+            ..item(&format!("n{k}"), NotificationKind::Question, None, &["a"])
+        };
+        let all = (1..=50).map(titled).collect();
+        let (source, _) = live(Ok(Page::Notifications(all)), Ok(Done { seq: None }));
+        let mut app = App::new(Box::new(source));
+        ctrl(&mut app, 'w');
+        for k in 1..=50 {
+            let shown = render_text(&mut app, 100, 30);
+            assert!(shown.contains(&format!("question number {k}")), "{k}\n{shown}");
+            press(&mut app, &[KeyCode::Down]);
+        }
+    }
+
+    struct Shifting {
+        list: std::rc::Rc<std::cell::RefCell<Vec<Notification>>>,
+        sent: std::rc::Rc<std::cell::RefCell<Vec<Action>>>,
+    }
+
+    impl kapel_link::Link for Shifting {
+        fn page(&mut self, _: &Query) -> Result<Page, LinkError> {
+            Ok(Page::Notifications(self.list.borrow().clone()))
+        }
+
+        fn act(&mut self, action: &Action) -> Result<Done, LinkError> {
+            self.sent.borrow_mut().push(action.clone());
+            Ok(Done { seq: None })
+        }
+    }
+
+    #[test]
+    fn a_reopened_window_starts_on_the_new_top_item() {
+        let one = |id: &str| item(id, NotificationKind::Question, None, &["a"]);
+        let list = std::rc::Rc::new(std::cell::RefCell::new(vec![one("a"), one("b")]));
+        let link = Shifting {
+            list: std::rc::Rc::clone(&list),
+            sent: std::rc::Rc::default(),
+        };
+        let mut app = App::new(Box::new(Live::new(Box::new(link))));
+        ctrl(&mut app, 'w');
+        render_text(&mut app, 100, 30);
+        app.back();
+        *list.borrow_mut() = vec![one("c"), one("a"), one("b")];
+        ctrl(&mut app, 'w');
+        render_text(&mut app, 100, 30);
+        assert_eq!(app.win().map(|w| w.sel), Some(0));
+    }
+
+    #[test]
+    fn seen_items_keep_their_relative_order_when_the_core_reorders() {
+        let (source, _) = live(Ok(Page::Notifications(Vec::new())), Ok(Done { seq: None }));
+        give(&source, &["a", "b"]);
+        assert_eq!(ids(&source), ["a", "b"]);
+        give(&source, &["c", "b", "a"]);
+        assert_eq!(ids(&source), ["c", "a", "b"]);
+    }
+
+    #[test]
+    fn the_cursor_stays_on_its_item_when_a_new_one_comes_on_top() {
+        let one = |id: &str| item(id, NotificationKind::Question, None, &["a"]);
+        let list = std::rc::Rc::new(std::cell::RefCell::new(vec![one("a"), one("b")]));
+        let sent = std::rc::Rc::default();
+        let link = Shifting {
+            list: std::rc::Rc::clone(&list),
+            sent: std::rc::Rc::clone(&sent),
+        };
+        let mut app = App::new(Box::new(Live::new(Box::new(link))));
+        ctrl(&mut app, 'w');
+        render_text(&mut app, 100, 30);
+        press(&mut app, &[KeyCode::Down]);
+        render_text(&mut app, 100, 30);
+        *list.borrow_mut() = vec![one("c"), one("a"), one("b")];
+        render_text(&mut app, 100, 30);
+        typed(&mut app, "1");
+        let reply = Reply::Choice {
+            index: 0,
+            text: "a".to_owned(),
+        };
+        let expected = Action::Answer {
+            notification: "b".to_owned(),
+            reply,
+        };
+        assert_eq!(*sent.borrow(), [expected]);
     }
 
     #[test]
