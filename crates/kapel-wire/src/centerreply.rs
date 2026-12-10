@@ -695,11 +695,8 @@ mod tests {
             assert_eq!(case.kind, CaseKind::StartRefused, "row {row}");
             let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, text);
             assert_eq!(got, Reply::Done(Vec::new()), "row {row}");
-            let events = core.events_after(0).iter().map(|r| r.event());
-            let decision = events
-                .filter(|e| e.kind == "center_decision")
-                .next_back()
-                .ok_or("no decision")?;
+            let mut events = core.events_after(0).iter().map(|r| r.event());
+            let decision = events.rfind(|e| e.kind == "center_decision").ok_or("no decision")?;
             assert_eq!(decision.cause, Some(case.seq), "row {row}");
             assert_eq!(open_cases(core.events_after(0), "web", &plan), [], "row {row}");
         }
