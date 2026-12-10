@@ -34,7 +34,7 @@ pub fn stamp(mut reader: impl BufRead, mut writer: impl Write, clock: impl Fn() 
     Ok(())
 }
 
-/// The stamping of stderr; `finish` gives stderr back and lets the last lines reach the file.
+/// The stamping of stderr; `finish` or the drop gives stderr back and lets the last lines reach the file.
 #[cfg(unix)]
 pub struct Stamped(std::os::fd::OwnedFd, std::thread::JoinHandle<()>);
 
@@ -70,8 +70,15 @@ pub fn install() -> io::Result<Stamped> {
 }
 
 impl Stamped {
-    /// Puts the original stderr back and waits (at most 2 s) until the pipe is read to its end.
+    /// Puts the original stderr back and drains the pipe now; the drop does the same on a panic.
     pub fn finish(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Stamped {
+    /// Puts the original stderr back and waits (at most 2 s) until the pipe is read to its end.
+    fn drop(&mut self) {
         #[cfg(unix)]
         {
             rustix::stdio::dup2_stderr(&self.0).ok();
