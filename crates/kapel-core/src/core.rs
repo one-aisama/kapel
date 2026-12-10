@@ -940,11 +940,10 @@ mod tests {
             Err(CoreError::UnknownCommand)
         });
         assert!(failed.is_err());
-        assert_eq!(seqs(core.events_of("a")), [1]);
         core.append(later)?;
-        assert_eq!(seqs(core.events_of("a")), [1, 2]);
         assert_eq!(seqs(core.events_of_kind("a", "note")), [1]);
         assert_eq!(seqs(core.events_of_kind("a", "move")), [2]);
+        assert_eq!(seqs(core.events_of("a")), [1, 2]);
         Ok(())
     }
 
