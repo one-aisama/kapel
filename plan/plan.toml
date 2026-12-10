@@ -39266,3 +39266,82 @@ files = ["crates/kapel-core/src/turnmark.rs"]
 size = 90
 check = "cargo test -p kapel-core turnmark"
 what = """In crates/kapel-core/src/turnmark.rs: every open part of a thread's stack collects the parts that ended inside it (name path and the part's own time: its duration minus the duration of the parts inside it). When an outermost part (stack depth one: tick, request, turn) ends and lasted longer than the slow limit, the sink gets, after the existing slow-part line, one more line `kapel serve: <name> <seconds> s: <path> <seconds> s, <path> <seconds> s, ...` with the five largest inner parts by own time, largest first, the path being the names from the outermost to the part joined by ` > `, seconds with one decimal; no second line when nothing ended inside. Keep a bounded list (drop the smallest beyond 64 entries). Tests with a small limit and a collecting sink: an outer part with three inner parts of different sleeps names them in order; nested inner parts are ranked by own time, not by total; an outer part without inner parts writes only the first line; a fast outer part writes nothing."""
+
+# Item added by a sub-center for the center: SC-205: the core tells why nothing moves; the window shows it; every open owner item is reachable
+[[item]]
+id = "P-115"
+title = "Why nothing moves: a core fact, a line in the window, a reachable notification list"
+parent = ["R-124", "R-041"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-115: SC-205: the core tells why nothing moves; the window shows it; every open owner item is reachable
+
+[[unit]]
+id = "U-3553"
+item = "P-115"
+title = "Link types of the stall fact: Query::Stall and Page::Stall (R-124)"
+deps = []
+files = ["crates/kapel-link/src/stall.rs", "crates/kapel-link/src/lib.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs"]
+size = 60
+check = "cargo test -p kapel-link"
+what = """In kapel-link add a module stall.rs with serde types (deny_unknown_fields, like Health in health.rs): `Stall { held: Vec<HeldMerges>, waits_owner: u32, stuck: u32, waits_slot: u32 }` and `HeldMerges { project: String, files: Vec<String> }`; export them in lib.rs; add `Query::Stall` and `Page::Stall(Option<Stall>)` (None = something moves or nothing is held). Extend the existing round-trip tests of query.rs and page.rs with the new variants."""
+
+[[unit]]
+id = "U-3554"
+item = "P-115"
+title = "The core folds why nothing moves from the journal (R-124, R-041)"
+deps = ["U-3553"]
+files = ["crates/kapel-pages/src/stall.rs", "crates/kapel-pages/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-pages stall"
+what = """New module crates/kapel-pages/src/stall.rs: `pub fn stall(events: &[Recorded]) -> Option<Stall>` (type from kapel-link). Using the latest status of each unit (kapel_journal::state::STATUS_KIND events, UnitStatus): None when any unit is running, at the gate or waits for a slot (counted over all projects); otherwise Some with: waits_slot 0 here by definition, stuck = units with status stuck, waits_owner = open inbox items (kapel_wire::inbox::waiting_from_events) that have waits_unit, held = per project the files of the latest merge_blocked event that carries a files array, since the project's latest main_move_started or checkout_clean (same rule as hold_start in crates/kapel/src/mergestack.rs; do not import it, it is private to another crate). Return None too when held is empty, waits_owner and stuck are 0. Tests on built events: running unit gives None; held files named; counts; a later checkout_clean drops the held files."""
+
+[[unit]]
+id = "U-3555"
+item = "P-115"
+title = "The pages backend answers Query::Stall (R-124)"
+deps = ["U-3554"]
+files = ["crates/kapel-pages/src/backend.rs"]
+size = 40
+check = "cargo test -p kapel-pages backend"
+what = """In crates/kapel-pages/src/backend.rs answer `Query::Stall` with `Page::Stall(stall::stall(events))` next to the other queries. Test through the backend's page_at: a journal with a merge_blocked event with files and no running unit gives Some(Stall) naming the file; with a running unit gives None."""
+
+[[unit]]
+id = "U-3556"
+item = "P-115"
+title = "The window source reads the stall fact (R-124)"
+deps = ["U-3555"]
+files = ["crates/kapel-tui/src/data/notices.rs", "crates/kapel-tui/src/live/notices.rs", "crates/kapel-tui/src/sample/notices.rs"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """In kapel-tui: add to the NoticeSource trait (crates/kapel-tui/src/data/notices.rs) `fn stall(&self) -> Option<kapel_link::Stall> { None }`; the live source (crates/kapel-tui/src/live/notices.rs) implements it by `self.page(&Query::Stall)` returning the Some of `Page::Stall`, and None when the query fails; the sample source gets a field to set it in tests (crates/kapel-tui/src/sample/notices.rs). Tests: the live source maps a Page::Stall reply; a failed query gives None."""
+
+[[unit]]
+id = "U-3557"
+item = "P-115"
+title = "The line 'Nothing moves: ...' on top of the home and notifications pages (R-124, R-120)"
+deps = ["U-3556"]
+files = ["crates/kapel-tui/src/pages/stallline.rs", "crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/pages/notices.rs", "crates/kapel-tui/src/screen/home.rs", "locales/tui/common.en.toml", "locales/tui/common.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """Add a function `stall_line(&Stall) -> String` (new module crates/kapel-tui/src/pages/stallline.rs, registered in the pages module list) that builds one text from locale keys: 'Nothing moves: merges held by <files> (<n> projects), <n> units wait for you, <n> units stuck', leaving out the parts with zero; Russian and English texts in the locales files of kapel-tui (follow the existing keys of notices.* and shell.*; Russian text in the .ru.toml files). Show it on top of the Notifications page (first row of crates/kapel-tui/src/pages/notices.rs view) and on the home screen (crates/kapel-tui/src/screen/home.rs, a line in the box under the version line, only when the source gives Some). Tests with a shot (crate::shot::render_text): a sample source with a Stall shows the line on both pages in English and Russian; with none no line."""
+
+[[unit]]
+id = "U-3558"
+item = "P-115"
+title = "Every open owner item is listed, the newest blocking one first (R-124)"
+deps = []
+files = ["crates/kapel-pages/src/notices.rs", "crates/kapel-wire/src/inbox.rs"]
+size = 70
+check = "cargo test -p kapel-pages notices"
+what = """Live finding: an owner item raised later (dirty-main-loglens) was not found in 150 rows of the window's list with 42 items pending, because notifications() lists oldest first and the window keeps first-seen order. Change `notifications` in crates/kapel-pages/src/notices.rs so the list is ordered: items that block work first (an inbox item whose waits unit is set, or an id starting 'dirty-main-'), then the others, each group newest first (journal order reversed); keep every item, nothing cut. Test with 50 items: an item added last is first, a blocking item added earlier is above the non-blocking ones, and all 50 are present. Keep the other tests of the file green."""
+
+[[unit]]
+id = "U-3559"
+item = "P-115"
+title = "The Notifications window keeps the core's order and reaches every item (R-124)"
+deps = ["U-3558", "U-3557"]
+files = ["crates/kapel-tui/src/live/notices.rs", "crates/kapel-tui/src/pages/notices.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """In crates/kapel-tui/src/live/notices.rs `current()` sorts the items by the order this window first saw them, which puts a newer item at the end. Use the order of the core's list (newest blocking first) for items not seen before, so a new item shows on top; items already seen keep their relative order so that a key goes to the item the owner saw (existing tests 'a key goes to the item seen' and 'an answer after the list changed' stay green). Then check with a shot test (crate::shot::render_text) a page of 50 sample items on a normal screen: the selected row is always scrolled into view, and moving the selection with the down key to item 50 shows its text; fix any cut of the row list found (the page's rows beyond the screen, the selection leaving the view) in the notifications page or the view code. Tests: new item first; 50 items reachable."""
