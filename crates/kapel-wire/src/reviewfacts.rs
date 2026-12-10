@@ -51,7 +51,7 @@ pub fn unit_verdict(
         e.kind == "result_handed_in" && field(data, "unit") == Some(unit) && field(data, "commit") == Some(commit)
     };
     // The hand-in the reviewer was started for: the latest one recorded before its creation.
-    let hand_in = ours().filter(handed).filter(|e| e.seq < start.seq).last();
+    let hand_in = ours().filter(handed).filter(|e| e.seq < start.seq).next_back();
     let (commit_at, executor) = match hand_in.and_then(|e| Some((e.seq, field(e.data.as_ref(), "session")?))) {
         Some(found) => found,
         None if ours().any(|e| handed(&e)) => return Err(FactsError::NotFresh(NotFresh::StartedBeforeCommit)),
