@@ -881,17 +881,6 @@ decision = { owner = { option = 0 } }"#,
             for (name, text) in FILES {
                 std::fs::write(root.join(name), text)?;
             }
-            for args in [
-                &["init", "-q", "-b", "main"][..],
-                &["add", "."],
-                &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"],
-            ] {
-                let status = std::process::Command::new("git")
-                    .args(args)
-                    .current_dir(&root)
-                    .status()?;
-                assert!(status.success(), "git {args:?}");
-            }
             let mut journal = Journal::open(&root.join("journal.jsonl"))?;
             let (_, event) = register_event(&[], "demo", kind, who())?.ok_or("registered")?;
             journal.append(event)?;
@@ -1821,6 +1810,17 @@ decision = { owner = { option = 0 } }"#,
     /// A stand-in claude that marks its start in the project folder and answers `verdict` and the model and effort it got.
     #[cfg(target_os = "linux")]
     fn stand_in(dir: &Dir, verdict: &str) -> Result<StepEnv, Box<dyn std::error::Error>> {
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["add", "."],
+            &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"],
+        ] {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&dir.0)
+                .status()?;
+            assert!(status.success(), "git {args:?}");
+        }
         let script = format!(
             r#"#!/bin/sh
 touch started
