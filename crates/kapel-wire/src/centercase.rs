@@ -613,8 +613,13 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
         UnitStatus::WaitsAnswer => {
             let before = last_seq(events, |e| e.seq < moved && ours(e, STATUS_KIND))?;
             let unclear = last_seq(events, |e| e.seq > before && ours(e, "executor_unclear"))?;
-            let decided = last_seq(events, |e| e.seq > unclear && ours(e, "center_decision"));
-            case(CaseKind::Unclear, unclear).filter(|_| decided.is_none())
+            // The owner's answer after the unclear report is a new answered case.
+            let answer = last_seq(events, |e| {
+                e.seq > unclear && e.kind == "inbox_item_answered" && says(e, "unit_to_release", unit)
+            });
+            let (kind, seq) = answer.map_or((CaseKind::Unclear, unclear), |a| (CaseKind::Answered, a));
+            let decided = last_seq(events, |e| e.seq > seq && ours(e, "center_decision"));
+            case(kind, seq).filter(|_| decided.is_none())
         }
         _ => None,
     }

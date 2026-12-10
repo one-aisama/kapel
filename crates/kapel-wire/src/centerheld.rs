@@ -132,4 +132,38 @@ mod tests {
         assert_eq!(open.iter().map(|c| c.kind).collect::<Vec<_>>(), [CaseKind::Answered]);
         Ok(())
     }
+
+    #[test]
+    fn an_unclear_case_given_up_three_times_gets_an_item_whose_answer_opens_an_answered_case()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerheld", "unclear")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let text = "wave=1\nunit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,check='cargo test'}]";
+        let plan = kapel_plan::parse_plan(text).map_err(|e| format!("{e:?}"))?;
+        let proof = kapel_plan::MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move_in(&mut core, "p", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let unclear = core.record(draft_in("p", "executor_unclear", Role::Program, Some("U-1"), json!({})))?;
+        let unclear = unclear.event().seq;
+        record_move_in(&mut core, "p", "U-1", UnitStatus::WaitsAnswer, Role::Program, &proof)
+            .map_err(|e| format!("{e:?}"))?;
+        for _ in 0..3 {
+            let mut event = draft_in("p", "center_gave_up", Role::Program, Some("U-1"), json!({}));
+            event.cause = Some(unclear);
+            core.record(event)?;
+        }
+        assert!(open_cases(core.events_after(0), "p", &plan).is_empty());
+        assert_eq!(record_exhausted_items(&mut core, "p", &plan)?, 1);
+        let items = waiting_from_events(core.events_after(0));
+        assert_eq!(items[0].waits_unit.as_deref(), Some("U-1"));
+        let answered = json!({"item_id": items[0].id, "unit_to_release": "U-1"});
+        core.record(draft_in("p", "inbox_item_answered", Role::Owner, None, answered))?;
+        let open = open_cases(core.events_after(0), "p", &plan);
+        assert_eq!(open.iter().map(|c| c.kind).collect::<Vec<_>>(), [CaseKind::Answered]);
+        Ok(())
+    }
 }
