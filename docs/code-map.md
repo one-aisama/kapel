@@ -736,7 +736,7 @@
 | `crates/kapel/src/commandcreation.rs` | A served core starts the creation session of a repository added from the command line (R-111). |
 | `crates/kapel/src/connectionstart.rs` | Gives a new session the model and effort the owner chose for its connection (R-013, R-140). |
 | `crates/kapel/src/coreremove.rs` | Removal of the folders of a unit on the core, review clones included (R-015, R-057, R-077). |
-| `crates/kapel/src/deadruns.rs` | Closes the queued line runs of units that left the status running, since the driver never starts them (R-068). |
+| `crates/kapel/src/deadruns.rs` | Closes the queued runs of units that left the status running, and their started line runs (R-067, R-068). |
 | `crates/kapel/src/defaultcheck.rs` | Test of the default system as a new project gets it: five groups, a mark on every clause (R-155). |
 | `crates/kapel/src/defaultdata.rs` | Default system rules on language models and personal data, with the reviewer question on models, and the personal data topic (R-158). |
 | `crates/kapel/src/defaultlicence.rs` | The licence check of the default system (R-158): one script, run at the gate and at the release. |
