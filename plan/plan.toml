@@ -38827,3 +38827,42 @@ files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfac
 size = 60
 check = "cargo test -p kapel-wire centercase"
 what = """Cause found by sampling the live core on its journal (67.9k events): cases_given_up in centercase.rs calls dead_deps for every unit of the plan, and dead_deps runs State::from_events over the whole journal each time, so one turn costs units x events and does not end on a big journal. Fix: dead_deps takes a &State (already folded by the caller) as a new first parameter and no longer folds; cases_given_up passes the state it already folds once at its top; the callers in centerfacts.rs and centerwait.rs fold once and pass it. Behaviour does not change. Test first (fails before: the signature does not exist): a plan of 400 units with a dead dependency on a journal of a few thousand events, dead_deps called for each unit with one shared state, returns the same dead dependencies as before for a small case, and the existing tests of the three files pass. Also look in cases_given_up for any other per-unit fold of the whole journal (State::from_events, Core::units, a full scan of events inside the per-unit closure that could be done once outside it) and hoist what is a plain hoist without changing behaviour."""
+
+# Item added by a sub-center for the center: SC-199 priority: the serve turn on a big journal must end within a second or two (measured hang journal of the live check)
+[[item]]
+id = "P-114"
+title = "The folds of a serve turn do not grow with sessions times events"
+parent = ["R-129"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-114: SC-199 priority: the serve turn on a big journal must end within a second or two (measured hang journal of the live check)
+
+[[unit]]
+id = "U-3513"
+item = "P-114"
+title = "The session overview reads each session's events in one pass over the journal"
+deps = []
+files = ["crates/kapel-sessions/src/overview.rs"]
+size = 70
+check = "cargo test -p kapel-sessions overview"
+what = """Measured on the live check journal (68k events, release): sessions_by_state takes 1.95 s, and it is most of the 1.7 s of the Notifications query. Cause: row() in overview.rs scans the whole journal for each session (a filter by session number, a find of session_created and an rfind of permission_request), so the cost is sessions x events. Fix: session_rows makes one pass over the events and builds, per session number, the first session_created event (its unit and time) and the tool of the latest permission_request; row() takes that index instead of scanning. ended_turn scans backwards per waiting row only; make it use the same pass if that is a plain change, else leave it. Behaviour does not change. Test first (fails before): a journal of 300 sessions with 200 events each completes session_rows well within a second in release is not a good test; instead write a deterministic test on the new index function: given a journal with several sessions, the index holds for each number the first session_created and the latest permission_request tool, and session_rows equals the output of the old per-session scan kept as a test-only reference function on a mixed journal."""
+
+[[unit]]
+id = "U-3514"
+item = "P-114"
+title = "State of the units is folded once and extended by the new events only"
+deps = ["U-3513"]
+files = ["crates/kapel-journal/src/state.rs"]
+size = 90
+check = "cargo test -p kapel-journal state"
+what = """Measured on the live check journal: Core::units and State::from_events are among the largest passes of a serve turn (many callers fold the whole 68k events each). Add pub fn State::shared(events: &[Recorded]) -> std::sync::Arc<State>: a process-wide cache (a Mutex around one entry) holds the folded state, the number of events it folded and the seq and hash link (prev) of the first and the last folded event; a call whose slice still starts with that first event and holds at the remembered position the same last event folds only the events after it into a new state (clone of the cached one, then apply) and stores that; otherwise it folds the whole slice and replaces the entry (a rolled-back batch, another journal, a shorter slice). The result equals State::from_events on the same slice in every case. Test first (fails before: the function does not exist): shared equals from_events after the journal grows by an event, after a longer journal, after a shorter slice, after a different journal of the same length, and after a rolled-back and rewritten tail."""
+
+[[unit]]
+id = "U-3515"
+item = "P-114"
+title = "The hot per-turn callers use the shared state"
+deps = ["U-3514"]
+files = ["crates/kapel-core/src/core.rs", "crates/kapel-wire/src/centercase.rs", "crates/kapel/src/deadruns.rs", "crates/kapel/src/wavekeeper.rs", "crates/kapel-wire/src/itemstatus.rs"]
+size = 50
+check = "cargo test -p kapel-core core"
+what = """Replace State::from_events(events) by State::shared(events) (an Arc that derefs to State; adapt the uses) in the non-test code of Core::units in core.rs, cases_given_up in centercase.rs, close in deadruns.rs, over in wavekeeper.rs and the fold in itemstatus.rs, the callers that run every serve turn (found by sampling the live core). Behaviour does not change; the existing tests of these files pass. Test first (fails before): Core::units after a recorded event and after a rolled-back batch still lists the right statuses (the cache must not show stale units); add it to the core tests."""
