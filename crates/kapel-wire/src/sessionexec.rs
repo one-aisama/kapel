@@ -98,6 +98,9 @@ pub trait Harness {
     /// The plan was replaced: later requests are about units of this one (R-031).
     fn replan(&mut self, _plan: &PlanFile) {}
 
+    /// The texts of the parents that views and declined versions of the journal give plan items, as (parent, text).
+    fn reparent(&mut self, _pairs: &[(String, String)]) {}
+
     /// Whether no device can take a run of the unit with these needs now (R-067, R-068).
     fn must_wait(&mut self, _unit: &str, _needs: &Requirements) -> bool {
         false
@@ -518,6 +521,10 @@ impl<H: Harness> Executor for SessionExecutor<H> {
     fn replan(&mut self, plan: &PlanFile) {
         self.plan = plan.clone();
         self.harness.replan(plan);
+    }
+
+    fn reparent(&mut self, pairs: &[(String, String)]) {
+        self.harness.reparent(pairs);
     }
 
     fn review(&mut self, unit: &str, events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
@@ -1348,6 +1355,48 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         fn launch(&mut self, started: &Started) -> Result<(), String> {
             self.0.launch(started)
         }
+    }
+
+    /// A stand-in that keeps the journal parents it is given.
+    struct Told(StandIn, Vec<(String, String)>);
+
+    impl Harness for Told {
+        fn reparent(&mut self, pairs: &[(String, String)]) {
+            self.1 = pairs.to_vec();
+        }
+
+        fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String> {
+            self.0.request(role, unit)
+        }
+
+        fn parents(&mut self, unit: &str) -> Vec<ParentText> {
+            self.0.parents(unit)
+        }
+
+        fn base(&mut self, unit: &str) -> Option<String> {
+            self.0.base(unit)
+        }
+
+        fn launch(&mut self, started: &Started) -> Result<(), String> {
+            self.0.launch(started)
+        }
+    }
+
+    #[test]
+    fn the_executor_gives_the_journal_parents_to_the_harness() -> R {
+        let stand = StandIn {
+            folder: "f".into(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+            gifts: Vec::new(),
+        };
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let mut executor = SessionExecutor::new(Told(stand, Vec::new()), "p".into(), plan, rules, None);
+        executor.reparent(&[("view:view-1".into(), "text".into())]);
+        assert_eq!(executor.harness.1, [("view:view-1".to_string(), "text".to_string())]);
+        Ok(())
     }
 
     #[test]

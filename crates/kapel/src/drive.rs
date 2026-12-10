@@ -662,6 +662,8 @@ impl Driver {
             self.plan = cut;
             self.unchanged = None;
         }
+        let parents = kapel_wire::viewchange::journal_parents(core.events_after(0), &self.project);
+        self.executor.reparent(&parents);
         view
     }
 
@@ -916,6 +918,47 @@ mod tests {
                 device: "dev-a".into(),
             })
         }
+    }
+
+    /// Keeps the journal parents the driver gives it.
+    struct Parents(Arc<std::sync::Mutex<Vec<(String, String)>>>);
+
+    impl Executor for Parents {
+        fn start(&mut self, _unit: &str) -> Result<ExecutorStart, String> {
+            Err("not started".into())
+        }
+
+        fn reparent(&mut self, pairs: &[(String, String)]) {
+            *self.0.lock().unwrap() = pairs.to_vec();
+        }
+    }
+
+    #[test]
+    fn a_refresh_gives_the_executor_the_parents_of_the_journal() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-parents-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        kapel_wire::viewchange::record_request(&mut core, "demo", "new view").unwrap();
+        kapel_wire::viewchange::record_retelling(&mut core, "demo", "view-1", "retold", &[46]).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(Parents(seen.clone())),
+            Box::new(Script([Some(10); 1].into(), Vec::new())),
+        );
+        driver.turn(&mut core);
+        let ids: Vec<String> = seen.lock().unwrap().iter().map(|(id, _)| id.clone()).collect();
+        assert_eq!(ids, ["view:view-1"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// One scripted reading per turn; the signals are handed out when first taken.
