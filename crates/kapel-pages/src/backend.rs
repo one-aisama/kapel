@@ -4,8 +4,8 @@ use crate::live::{Job, Live};
 use crate::{
     answer, attemptpage, card, connect, connectionactions, conversationpage, create, declared, deviceactions, envpage,
     helpaction, jobs, journalpage, lifecycle, limits, mergepage, metrics, networked, newdefaults, notices, ownerword,
-    planoutcome, projects, remarkaction, runpage, sessionactions, stepword, structure, systemactions, systempage, tree,
-    tuisettings, untested, usageaction, versions, viewaction, violationaction, withdrawunit,
+    planoutcome, projects, remarkaction, runpage, sessionactions, stall, stepword, structure, systemactions,
+    systempage, tree, tuisettings, untested, usageaction, versions, viewaction, violationaction, withdrawunit,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -328,6 +328,7 @@ impl<L: Live> Backend<L> {
             )?),
             (Query::Settings, _) => Page::Settings(tuisettings::rows(events)),
             (Query::Folders { device, path }, _) => Page::Folders(self.live.folders(device, path)?),
+            (Query::Stall, _) => Page::Stall(stall::stall(events)),
             (Query::Health, _) => Page::Health(Health {
                 journal_fault: core.journal_fault().map(str::to_string),
             }),
@@ -1767,6 +1768,30 @@ mod tests {
         ));
         let none = Backend::new(NoLive).act(&mut core, &admit("d1"));
         assert!(matches!(none, Err(Refusal::Unavailable(_))), "{none:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_stall_page_names_the_blocked_file_and_is_empty_while_a_unit_runs() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-stall-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        put(&mut core, "merge_blocked", None, json!({"files": ["a.rs"]}))?;
+        let page = Backend::new(NoLive).page_at(&core, &Query::Stall, 0);
+        let Ok(Page::Stall(Some(stall))) = page else {
+            return Err(format!("{page:?}").into());
+        };
+        assert_eq!(stall.held.len(), 1);
+        assert_eq!(stall.held[0].files, ["a.rs"]);
+        put(
+            &mut core,
+            kapel_journal::state::STATUS_KIND,
+            None,
+            json!({"status": "running"}),
+        )?;
+        let page = Backend::new(NoLive).page_at(&core, &Query::Stall, 0);
+        assert!(matches!(page, Ok(Page::Stall(None))), "{page:?}");
         Ok(())
     }
 }

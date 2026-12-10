@@ -57,6 +57,11 @@ pub trait NoticeSource {
         false
     }
 
+    /// Why nothing moves, when the core tells it; `None` when it does not or cannot be asked.
+    fn stall(&self) -> Option<kapel_link::Stall> {
+        None
+    }
+
     /// Answers an item; `option` counts from 0. For a yes or no item 0 is yes and 1 is no.
     fn answer_notice(&mut self, _id: &str, _option: usize) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)

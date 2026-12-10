@@ -39594,3 +39594,25 @@ files = ["crates/kapel/src/unitdirs.rs", "crates/kapel/src/harness.rs", "crates/
 size = 70
 check = "cargo test -p kapel unitdirs"
 what = """parent_text and parent_texts in unitdirs.rs take the journal pairs after items and rules. HarnessParts keeps the pairs; harness.rs, fleetharness.rs and remoteharness.rs implement reparent (the fleet and remote harnesses delegate to the local one) and pass the pairs to parent_texts; centerdesk.rs and centerlaunch.rs pass the pairs where they resolve parents (refresh them where parts.plan is refreshed). Test, fails before: item with parent view:view-1 and a view_recorded event: parent_texts gives one text holding the owner's words, and the reviewer start builds its task."""
+
+# ---------- units added by a sub-center for item P-051: SC-204: gaps found by the planner in planning pass 24 points 4 and 5
+
+[[unit]]
+id = "U-3583"
+item = "P-051"
+title = "A rolled-back unit does not hold the other units of its rule item"
+deps = ["U-3546"]
+files = ["crates/kapel-wire/src/ruleunit.rs"]
+size = 40
+check = "cargo test -p kapel-wire -- ruleunit"
+what = """Serves R-087 and R-049 (a rolled-back unit counts as final for a wave). In crates/kapel-wire/src/ruleunit.rs one_per_item counts RolledBack as an active unit of the item, so the fix of a rolled-back rule unit (it inherits the item) is never given out. Add RolledBack to the statuses past_list does not count (with InList, WaitsSlot, Done, Dropped). Stuck and WaitsAnswer stay active. Test first, red before the change: rule item RULE-1 with unit A rolled back and its fix unit A-fix of the same item ready: one_per_item returns nothing and give_out_ready gives out A-fix; a unit of the item that is Stuck still holds the others."""
+
+[[unit]]
+id = "U-3584"
+item = "P-051"
+title = "Open findings-to-notes owner items are withdrawn"
+deps = ["U-3548"]
+files = ["crates/kapel-wire/src/findings.rs"]
+size = 60
+check = "cargo test -p kapel-wire -- findings"
+what = """Serves R-018 and the center decision of planning pass 24 (5). In crates/kapel-wire/src/findings.rs add `withdraw_notes_items(core, project)`: each open inbox item of the project whose id has the form edit-notes-<project>-<root> (added by inbox_item_added, not answered or withdrawn) is withdrawn once with inbox::record_withdrawal (reason: findings are project notes now), and a findings_noted event is recorded for its root unit when none with that id exists. Call it at the start of record_findings_for, so the pass runs with the next findings of the project. Test first, red before the change: a journal with one open edit-notes item: after the pass it is withdrawn and one findings_noted exists; a second pass records nothing; an item of another project or another id form is untouched."""

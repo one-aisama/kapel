@@ -46,7 +46,7 @@ or change a setting; an option that nothing in the program carries out has no ef
 ";
 
 /// The kinds of events about a unit that the center reads.
-const KINDS: [&str; 23] = [
+const KINDS: [&str; 24] = [
     "executor_question",
     "executor_question_answered",
     "gate_result",
@@ -70,6 +70,7 @@ const KINDS: [&str; 23] = [
     "gate_step_output",
     "unit_held",
     "start_failed",
+    "findings_noted",
 ];
 /// The kinds journaled under a fixed project name: the project of such an event is not compared.
 const FIXED_PROJECT: [&str; 4] = [
@@ -596,6 +597,19 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
         assert!(text.contains(&want), "{text}");
         assert!(text.contains(NO_SHELL), "{text}");
         assert_eq!(programs_note(""), "");
+        Ok(())
+    }
+
+    #[test]
+    fn a_findings_noted_fact_is_read_for_its_unit_and_project() -> Result<(), Box<dyn std::error::Error>> {
+        let mut core = Core::open(&TestDir::new("centerfacts", "noted")?.join("j.jsonl"))?;
+        let data = json!({"id": "edit-notes-mine-U-1"});
+        for (project, unit) in [("mine", "U-1"), ("mine", "U-2"), ("other", "U-1")] {
+            let event = draft_in(project, "findings_noted", Role::Program, Some(unit), data.clone());
+            core.record(event)?;
+        }
+        let got = journal_lines(core.events_after(0), "mine", "U-1");
+        assert_eq!(got, "findings_noted {\"id\":\"edit-notes-mine-U-1\"}\n");
         Ok(())
     }
 
