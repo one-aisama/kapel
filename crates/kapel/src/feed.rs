@@ -88,6 +88,8 @@ pub struct LocalFeed {
     diffs: DiffDesk,
     /// Numbers of the sessions nudged, and of those whose end is handled.
     nudged: HashSet<String>,
+    /// Numbers of the sessions sent back once for a plan change: a second refusal ends the round.
+    plan_sent_back: HashSet<String>,
     pub(crate) finished: HashSet<String>,
     /// What the owner stopped, and the numbers of the sessions stopped so (R-134).
     stops: OwnerStops,
@@ -124,6 +126,7 @@ impl LocalFeed {
             fast: FastDesk::default(),
             diffs: DiffDesk::default(),
             nudged: HashSet::new(),
+            plan_sent_back: HashSet::new(),
             finished: HashSet::new(),
             stops: OwnerStops::default(),
             stopped: HashSet::new(),
@@ -275,7 +278,9 @@ impl LocalFeed {
                     {
                         // An open session gets the way out; a failed git check and a closed session end the round.
                         let reason = data["reason"].as_str().unwrap_or_default().to_owned();
-                        let back = kind == "result_refused" && turn.closed.is_none();
+                        let back = kind == "result_refused"
+                            && turn.closed.is_none()
+                            && self.plan_sent_back.insert(number.clone());
                         self.note(core, kind, unit, data);
                         if back {
                             return parts.host.send(number, &reason);
@@ -1853,6 +1858,14 @@ mod tests {
                 }
                 assert!(std::fs::read_to_string(&heard)?.contains("git checkout"));
                 assert!(signals.is_empty() && !feed.finished.contains("7"));
+                // The same session is sent back once: a second plan change ends the round.
+                feed.turn_ended(
+                    &mut core,
+                    &turn,
+                    Some(Ok(kapel_wire::unitclone::HandInRead::Commit(tip.clone()))),
+                    &mut signals,
+                );
+                assert!(matches!(signals.as_slice(), [Signal::NoHandIn { unit }] if unit == "U-001"));
             } else {
                 assert!(matches!(signals.as_slice(), [Signal::NoHandIn { unit }] if unit == "U-001"));
             }
