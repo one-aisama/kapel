@@ -48,16 +48,23 @@ pub fn stall(events: &[Recorded]) -> Option<Stall> {
         );
     }
     let mut reasons = BTreeMap::new();
-    for event in events.iter().map(Recorded::event).filter(|e| e.kind == "run_waits") {
+    for (at, event) in events
+        .iter()
+        .map(Recorded::event)
+        .enumerate()
+        .filter(|(_, e)| e.kind == "run_waits")
+    {
         let reason = event.data.as_ref().and_then(|d| d["reason"].as_str());
-        reasons.insert((&event.project, event.unit.as_ref()), reason.unwrap_or_default());
+        reasons.insert((&event.project, event.unit.as_ref()), (at, reason.unwrap_or_default()));
     }
     let mut counts: BTreeMap<&str, u32> = BTreeMap::new();
     for (key, state) in &status {
-        match (state, reasons.get(key)) {
+        // A unit without its own wait takes the project's (the device desk journals it without a unit).
+        let latest = reasons.get(key).into_iter().chain(reasons.get(&(key.0, None))).max();
+        match (state, latest) {
             (UnitStatus::Running | UnitStatus::AtGate, _) => return None,
-            (UnitStatus::WaitsSlot, None | Some(&"limiter busy")) => return None,
-            (UnitStatus::WaitsSlot, Some(reason)) => *counts.entry(reason).or_default() += 1,
+            (UnitStatus::WaitsSlot, None | Some((_, "limiter busy"))) => return None,
+            (UnitStatus::WaitsSlot, Some((_, reason))) => *counts.entry(reason).or_default() += 1,
             _ => {}
         }
     }
@@ -119,7 +126,7 @@ mod tests {
             json!({"id": "i", "project": "p"}),
         )?;
         put(&mut core, "merge_blocked", None, json!({"files": ["a.rs", "b.rs"]}))?;
-        for busy in ["running", "at_gate"] {
+        for busy in ["running", "at_gate", "waits_slot"] {
             put(&mut core, STATUS_KIND, Some("U-3"), json!({"status": busy}))?;
             assert_eq!(stall(core.events_after(0)), None);
         }
@@ -164,6 +171,29 @@ mod tests {
         assert_eq!(stall(core.events_after(0)), None);
         put(&mut core, "run_waits", Some("U-2"), json!({"reason": "busy"}))?;
         put(&mut core, STATUS_KIND, Some("U-3"), json!({"status": "running"}))?;
+        assert_eq!(stall(core.events_after(0)), None);
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn units_held_by_a_wait_of_the_project_are_named_by_that_reason() -> R {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-stall-line-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for unit in ["U-1", "U-2"] {
+            put(&mut core, STATUS_KIND, Some(unit), json!({"status": "waits_slot"}))?;
+        }
+        put(&mut core, "run_waits", None, json!({"reason": "busy"}))?;
+        let want = Stall {
+            held: vec![],
+            waits_owner: 0,
+            stuck: 0,
+            waits_slot: 2,
+            slot_reasons: vec![("busy".into(), 2)],
+        };
+        assert_eq!(stall(core.events_after(0)), Some(want));
+        put(&mut core, "run_waits", None, json!({"reason": "limiter busy"}))?;
         assert_eq!(stall(core.events_after(0)), None);
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
