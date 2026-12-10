@@ -6,7 +6,7 @@ use kapel_journal::{Event, Journal, JournalError, KAPEL_WIDE, ReadError, Recorde
 use kapel_model::Role;
 use serde_json::{Value, json};
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -98,6 +98,14 @@ impl EventSink for SecretJournal {
     }
 }
 
+/// Positions in `events` by project and by (project, kind), for the first `covered` events.
+#[derive(Debug, Default)]
+struct EventIndex {
+    covered: usize,
+    by_project: HashMap<String, Vec<u32>>,
+    by_kind: HashMap<(String, String), Vec<u32>>,
+}
+
 /// The core: the open journal and everything recorded in it.
 #[derive(Debug)]
 pub struct Core {
@@ -107,6 +115,8 @@ pub struct Core {
     events: Vec<Recorded>,
     /// The (project, unit) keys of the first `.1` events; reset wherever events are truncated or replaced.
     unit_keys: RefCell<(BTreeSet<(String, String)>, usize)>,
+    /// Events covered, positions in `events` by project and by (project, kind); reset like `unit_keys`.
+    event_index: RefCell<EventIndex>,
     torn_tail: bool,
     /// `Some` while a batch is open; true once an inner batch has failed.
     batch: Option<bool>,
@@ -192,6 +202,7 @@ impl Core {
             path: path.to_path_buf(),
             events: outcome.events,
             unit_keys: RefCell::default(),
+            event_index: RefCell::default(),
             torn_tail: outcome.torn_tail,
             batch: None,
             secrets: Arc::default(),
@@ -219,6 +230,43 @@ impl Core {
     pub fn events_after(&self, seq: u64) -> &[Recorded] {
         let start = self.events.partition_point(|r| r.event().seq <= seq);
         self.events.get(start..).unwrap_or_default()
+    }
+
+    /// Events of one project, in journal order, from an index extended over the new events.
+    pub fn events_of(&self, project: &str) -> Vec<&Recorded> {
+        let index = self.indexed();
+        let found = index.by_project.get(project).map(|v| self.at(v));
+        found.unwrap_or_default()
+    }
+
+    /// Events of one project and kind, in journal order, from the same index.
+    pub fn events_of_kind(&self, project: &str, kind: &str) -> Vec<&Recorded> {
+        let index = self.indexed();
+        let found = index
+            .by_kind
+            .get(&(project.to_string(), kind.to_string()))
+            .map(|v| self.at(v));
+        found.unwrap_or_default()
+    }
+
+    fn at(&self, positions: &[u32]) -> Vec<&Recorded> {
+        positions.iter().filter_map(|&i| self.events.get(i as usize)).collect()
+    }
+
+    /// The event index, extended over the events it does not cover yet.
+    fn indexed(&self) -> std::cell::RefMut<'_, EventIndex> {
+        let mut index = self.event_index.borrow_mut();
+        if index.covered > self.events.len() {
+            *index = EventIndex::default();
+        }
+        for (i, r) in self.events.iter().enumerate().skip(index.covered) {
+            let Ok(pos) = u32::try_from(i) else { break };
+            let (project, kind) = (r.event().project.clone(), r.event().kind.clone());
+            index.by_project.entry(project.clone()).or_default().push(pos);
+            index.by_kind.entry((project, kind)).or_default().push(pos);
+            index.covered = i + 1;
+        }
+        index
     }
 
     /// Appends an event to the journal and to the in-memory copy.
@@ -267,6 +315,7 @@ impl Core {
             self.journal.rollback_batch();
             self.events.truncate(start);
             self.unit_keys.take();
+            self.event_index.take();
             kapel_journal::epoch::bump();
         }
         result
@@ -361,6 +410,7 @@ impl Core {
         self.journal.reopen(&self.path)?;
         self.events = read_all(&self.path)?.events;
         self.unit_keys.take();
+        self.event_index.take();
         let event = self.new_event("journal_recovered", Role::Program, None, json!({}))?;
         self.write(event)?;
         self.journal_fault = None;
@@ -843,6 +893,58 @@ mod tests {
         assert_eq!(after, [("U-1".to_string(), Some(UnitStatus::Running))]);
         core.append(unit_ev(2, "status", "U-1", Some("done"))?)?;
         assert_eq!(core.units()[0].status, Some(UnitStatus::Done));
+        Ok(())
+    }
+
+    fn kind_ev(seq: u64, project: &str, kind: &str) -> Result<Event, serde_json::Error> {
+        serde_json::from_value(json!({"seq": seq, "kind": kind, "project": project, "who": {"role": "program"}}))
+    }
+
+    fn seqs(recs: Vec<&Recorded>) -> Vec<u64> {
+        recs.iter().map(|r| r.event().seq).collect()
+    }
+
+    #[test]
+    fn event_index_splits_projects_and_kinds_and_follows_appends() -> R {
+        let dir = tmp("evindex")?;
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open_quiet(&path)?;
+        for (n, (project, kind)) in [("a", "note"), ("b", "note"), ("a", "move"), ("a", "note")]
+            .iter()
+            .enumerate()
+        {
+            core.append(kind_ev(n as u64 + 1, project, kind)?)?;
+        }
+        assert_eq!(seqs(core.events_of("a")), [1, 3, 4]);
+        assert_eq!(seqs(core.events_of("b")), [2]);
+        assert_eq!(seqs(core.events_of_kind("a", "note")), [1, 4]);
+        assert_eq!(seqs(core.events_of_kind("a", "move")), [3]);
+        assert!(core.events_of("zz").is_empty() && core.events_of_kind("a", "zz").is_empty());
+        core.append(kind_ev(5, "b", "move")?)?;
+        assert_eq!(seqs(core.events_of("b")), [2, 5]);
+        assert_eq!(seqs(core.events_of_kind("b", "move")), [5]);
+        let reopened = Core::open_quiet(&path)?;
+        assert_eq!(seqs(reopened.events_of("a")), [1, 3, 4]);
+        Ok(())
+    }
+
+    #[test]
+    fn event_index_drops_rolled_back_batches() -> R {
+        let dir = tmp("evindexrb")?;
+        let mut core = Core::open_quiet(&dir.join("j.jsonl"))?;
+        core.append(kind_ev(1, "a", "note")?)?;
+        let (staged, later) = (kind_ev(2, "a", "note")?, kind_ev(2, "a", "move")?);
+        let failed = core.batch(|c| -> Result<(), CoreError> {
+            c.append(staged)?;
+            assert_eq!(seqs(c.events_of("a")), [1, 2]);
+            Err(CoreError::UnknownCommand)
+        });
+        assert!(failed.is_err());
+        assert_eq!(seqs(core.events_of("a")), [1]);
+        core.append(later)?;
+        assert_eq!(seqs(core.events_of("a")), [1, 2]);
+        assert_eq!(seqs(core.events_of_kind("a", "note")), [1]);
+        assert_eq!(seqs(core.events_of_kind("a", "move")), [2]);
         Ok(())
     }
 
