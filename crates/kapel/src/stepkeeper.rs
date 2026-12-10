@@ -1638,6 +1638,11 @@ mod tests {
         let outbox = &fresh.sessions["creation-1"].outbox;
         assert_eq!(outbox.len(), 1);
         assert!(outbox[0].contains("newest flaw") && outbox[0].contains("reviews them again"));
+        std::fs::write(dir.join("r.md"), "changed")?;
+        let mut changed = StepKeeper::new(dir.to_path_buf(), "claude".into(), Limiter::default());
+        changed.tell_refused(core.events_after(0), "p", &host);
+        assert!(changed.sessions.values().all(|session| session.outbox.is_empty()));
+        std::fs::write(dir.join("r.md"), "text")?;
         let made = Event {
             kind: "baseline_made".into(),
             data: Some(serde_json::json!({"number": 3, "requirements_sha256": sha})),
@@ -1647,10 +1652,6 @@ mod tests {
         let mut answered = StepKeeper::new(dir.to_path_buf(), "claude".into(), Limiter::default());
         answered.tell_refused(core.events_after(0), "p", &host);
         assert!(answered.sessions.values().all(|session| session.outbox.is_empty()));
-        std::fs::write(dir.join("r.md"), "changed")?;
-        let mut later = StepKeeper::new(dir.to_path_buf(), "claude".into(), Limiter::default());
-        later.tell_refused(core.events_after(0), "p", &host);
-        assert!(later.sessions.values().all(|session| session.outbox.is_empty()));
         Ok(())
     }
 
