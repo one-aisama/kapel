@@ -144,7 +144,10 @@ pub fn apply_rework(
         let reason = "only a rework on an answered case may carry accepted breaches";
         return Err(ApplyError::Refused(reason.to_string()));
     }
-    if claims_owner_asked(note) && !owner_item_raised(core.events_after(0), project, case) {
+    if case.kind != CaseKind::Answered
+        && claims_owner_asked(note)
+        && !owner_item_raised(core.events_after(0), project, case)
+    {
         let reason = "the note says the owner is asked, but no owner item was raised; \
                       raise one with DECISION: ask, or leave the owner out of the note";
         return Err(ApplyError::Refused(reason.to_string()));
@@ -683,6 +686,19 @@ mod tests {
         let (_dir, mut core, case) = with_case("plain", &[InList, Running, Stuck])?;
         let applied = apply_rework(&mut core, "web", "s-1", &case, "Fix the test and run again.", &[]);
         assert!(applied.is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn an_answered_case_may_speak_of_the_owner_but_a_run_failed_case_may_not() -> R {
+        let note = "The owner's values are still pending.";
+        let (_dir, mut core, mut case) = with_case("answered-note", &[InList, Running, Stuck])?;
+        case.kind = CaseKind::RunFailed;
+        let refused = apply_rework(&mut core, "web", "s-1", &case, note, &[]);
+        assert!(matches!(refused, Err(ApplyError::Refused(_))), "{refused:?}");
+        case.kind = CaseKind::Answered;
+        let applied = apply_rework(&mut core, "web", "s-1", &case, note, &[]);
+        assert!(applied.is_ok(), "{applied:?}");
         Ok(())
     }
 
