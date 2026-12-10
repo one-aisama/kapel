@@ -38866,3 +38866,15 @@ files = ["crates/kapel-core/src/core.rs", "crates/kapel-wire/src/centercase.rs",
 size = 50
 check = "cargo test -p kapel-core core"
 what = """Replace State::from_events(events) by State::shared(events) (an Arc that derefs to State; adapt the uses) in the non-test code of Core::units in core.rs, cases_given_up in centercase.rs, close in deadruns.rs, over in wavekeeper.rs and the fold in itemstatus.rs, the callers that run every serve turn (found by sampling the live core). Behaviour does not change; the existing tests of these files pass. Test first (fails before): Core::units after a recorded event and after a rolled-back batch still lists the right statuses (the cache must not show stale units); add it to the core tests."""
+
+# ---------- units added by a sub-center for item P-111: SC-199 group 1: the compact outcome fold must not invent outcomes of tests that did not run
+
+[[unit]]
+id = "U-3516"
+item = "P-111"
+title = "A compact outcomes event names the known tests the run did not report; the fold carries only tests that ran"
+deps = []
+files = ["crates/kapel-wire/src/quarantinelog.rs", "crates/kapel-gate/src/quarantine.rs"]
+size = 50
+check = "cargo test -p kapel-wire quarantinelog"
+what = """Gap found in U-3508: observe_run in quarantine.rs records every test Observed knows and the run does not list with its last outcome on this run's input, as if it ran; outcomes_data in quarantinelog.rs names only failing tests and passing tests whose last outcome is not pass, so a test that did not run (it exists only on another unit's branch, lies past the cut of a stopped gate, or fell outside the kept tail of the output) gets a made-up outcome, and two runs of one commit can show a test as unstable that never ran or never passed there. Fix: outcomes_data adds a list not_run: the names Observed knows that are absent from the results of the run (add an accessor in Observed for the known names); replay passes names of not_run to observe_run, which leaves those tests out of the carry; an event without not_run reads as before (old compact events). Test first (fails before): (1) a test that exists only on unit A fails on A's commit, then B's commit runs without it, then A fixes it and B's commit runs again: unstable() is empty; (2) a test that really fails on commit C, run 1 on C stopped before it (not run), run 2 on C full and failing: unstable() is empty; (3) a real flake (fails on C, then passes on C) still gives it as unstable; (4) an old compact event with no not_run reads as before."""
