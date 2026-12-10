@@ -5,6 +5,7 @@ use crate::read::{ReadError, read_all};
 use kapel_model::UnitStatus;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 /// Event kind that carries a status change; the status is `data.status` (snake_case, R-040).
 pub const STATUS_KIND: &str = "status";
@@ -24,6 +25,16 @@ pub struct State {
     /// States keyed by (project of the event, unit id).
     by_project: BTreeMap<(String, String), UnitState>,
 }
+
+/// The folded state with the events it covers: their number and the first and last of them.
+struct Cached {
+    state: Arc<State>,
+    len: usize,
+    first: Recorded,
+    last: Recorded,
+}
+
+static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
 
 fn status_of(rec: &Recorded) -> Option<UnitStatus> {
     let e = rec.event();
@@ -47,10 +58,40 @@ impl State {
     /// Folds events in order: last status wins, last event with the unit sets the move time.
     pub fn from_events(events: &[Recorded]) -> Self {
         let mut state = Self::default();
+        state.extend(events);
+        state
+    }
+
+    fn extend(&mut self, events: &[Recorded]) {
         for rec in events {
             let Some(id) = rec.event().unit.as_ref() else { continue };
-            apply(&mut state.by_project, (rec.event().project.clone(), id.clone()), rec);
+            apply(&mut self.by_project, (rec.event().project.clone(), id.clone()), rec);
         }
+    }
+
+    /// Same as `from_events`, but the fold of the last call is kept process-wide: a slice that
+    /// goes on from the kept one (same first event, same event at the kept position) folds only
+    /// the new events; any other slice is folded whole and replaces the kept fold.
+    pub fn shared(events: &[Recorded]) -> Arc<State> {
+        let (Some(first), Some(last)) = (events.first(), events.last()) else {
+            return Arc::new(Self::default());
+        };
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let state = match cache.as_ref() {
+            Some(c) if c.len == events.len() && c.first == *first && c.last == *last => return c.state.clone(),
+            Some(c) if c.len < events.len() && c.first == *first && c.last == events[c.len - 1] => {
+                let mut state = (*c.state).clone();
+                state.extend(&events[c.len..]);
+                Arc::new(state)
+            }
+            _ => Arc::new(Self::from_events(events)),
+        };
+        *cache = Some(Cached {
+            state: state.clone(),
+            len: events.len(),
+            first: first.clone(),
+            last: last.clone(),
+        });
         state
     }
 
@@ -168,5 +209,40 @@ mod tests {
             ],
         );
         assert_eq!(State::from_file(&p).unwrap(), State::from_file(&p).unwrap());
+    }
+
+    #[test]
+    fn shared_equals_from_events_when_the_journal_changes() {
+        let at =
+            |seq, unit: &str, status, at_ms| Recorded::stamp(ev(seq, STATUS_KIND, Some(unit), Some(status)), at_ms);
+        let base = vec![
+            at(1, "U-1", "running", 10),
+            at(2, "U-2", "stuck", 20),
+            at(3, "U-1", "at_gate", 30),
+        ];
+        let check = |events: &[Recorded]| assert_eq!(*State::shared(events), State::from_events(events));
+        check(&base);
+        let mut grown = base.clone();
+        grown.push(at(4, "U-3", "in_list", 40));
+        check(&grown);
+        grown.push(at(5, "U-1", "merged", 50));
+        grown.push(at(6, "U-2", "done", 60));
+        check(&grown);
+        check(&grown[..2]);
+        let other = vec![at(1, "U-9", "running", 11), at(2, "U-8", "stuck", 21)];
+        check(&other);
+        let mut rolled = other[..1].to_vec();
+        rolled.push(at(2, "U-7", "done", 22));
+        check(&rolled);
+        rolled.push(at(3, "U-9", "merged", 33));
+        check(&rolled);
+        let rewritten = [
+            rolled[0].clone(),
+            at(2, "U-5", "stuck", 23),
+            at(3, "U-5", "merged", 34),
+            at(4, "U-9", "done", 44),
+        ];
+        check(&rewritten);
+        check(&[]);
     }
 }
