@@ -184,10 +184,14 @@ impl MergeStack {
             // A rollback shares the notice and may have taken it back.
             Ok(true) => tell(core, &parts.project.name, &files),
             Ok(false) => {
-                for unit in std::mem::take(&mut self.dirty).into_keys() {
+                // Only a hold on units ends here; a notice left from before a restart may be the device folder's.
+                let units = std::mem::take(&mut self.dirty);
+                if !units.is_empty() {
+                    note(core, parts, "checkout_clean", "", json!({}));
+                }
+                for unit in units.into_keys() {
                     held.remove(&unit);
                 }
-                note(core, parts, "checkout_clean", "", json!({}));
                 self.withdraw(core, parts);
             }
             Err(error) => eprintln!("kapel: the checkout of main cannot be asked: {error}"),
@@ -302,6 +306,7 @@ fn held_longer(start: u64, now: u64, limit: u64) -> bool {
 /// The recorded time of the first blocked merge with files since the latest merge of main or clean state.
 fn hold_start(events: &[Recorded], name: &str) -> Option<u64> {
     let mut start = None;
+    let mut failed = Vec::new();
     for recorded in events.iter().rev() {
         let event = recorded.event();
         if event.project != name {
@@ -309,6 +314,9 @@ fn hold_start(events: &[Recorded], name: &str) -> Option<u64> {
         }
         let files = event.data.as_ref().is_some_and(|data| data["files"].is_array());
         match event.kind.as_str() {
+            "main_move_failed" => failed.push(event.data.as_ref().map(|data| data["new"].clone())),
+            // A move that failed later is no merge of main: the hold goes on.
+            "main_move_started" if failed.contains(&event.data.as_ref().map(|data| data["new"].clone())) => {}
             "main_move_started" | "checkout_clean" => break,
             "merge_blocked" if files => start = Some(recorded.at_ms()),
             _ => {}
@@ -603,6 +611,20 @@ mod tests {
         assert_eq!(waiting[0].title, title);
         withdraw_notice(&mut core, "demo");
         assert!(waiting_from_events(core.events_after(0)).is_empty());
+        // A restart: the refused retry journals a failed move and a newer block; the hold keeps its start.
+        let first = core
+            .events_after(0)
+            .iter()
+            .find(|r| r.event().kind == "merge_blocked")
+            .map(Recorded::at_ms);
+        std::thread::sleep(Duration::from_millis(5));
+        let moved = json!({"units": ["U-1"], "new": "n1"});
+        note(&mut core, &parts, "main_move_started", "U-1", moved);
+        note(&mut core, &parts, "main_move_failed", "U-1", json!({"new": "n1"}));
+        note(&mut core, &parts, "merge_blocked", "U-1", json!({"files": &files}));
+        assert_eq!(hold_start(core.events_after(0), "demo"), first);
+        tell_at(&mut core, "demo", &files, first.unwrap_or_default() + 16 * 60_000);
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
         Ok(())
     }
 
