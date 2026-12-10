@@ -38730,3 +38730,42 @@ files = ["crates/kapel/src/mergestack.rs"]
 size = 90
 check = "cargo test -p kapel mergestack"
 what = """In mergestack.rs the notice of tell() is raised at once when a merge is blocked by a dirty checkout. Change it: the owner item (same id and withdrawal as now, one item only) is raised only when the checkout has held the merge longer than the setting dirty_checkout_notice_minutes (read it as check_timeout in feed.rs reads gate_check_timeout_secs: project settings from the journal, else the default). The hold starts at the recorded time (at_ms) of the first merge_blocked event with a files list after the latest merge of main or the latest clean state, so a restart does not restart the clock; write the decision as a pure function taking the start, now and the limit in milliseconds so a test needs no waiting. The title names the files and the cause: Merges wait: the main checkout has uncommitted changes in <files>; commit or discard them (files named as now, three at most, then and N more). The notice is withdrawn by itself when the merge goes through, as release() withdraws now. The same text applies to the device-folder notice that shares the id. Test first, failing before: a hold shorter than the limit raises nothing; longer raises exactly one item with the new title; a later call raises no second one; a clean checkout withdraws it. Adapt the existing mergestack test that expects the notice at once (it checks title and one inbox_item_added) to the new rule."""
+
+# Item added by a sub-center for the center: SC-199 group 1: a gate run records its test outcomes as one event
+[[item]]
+id = "P-111"
+title = "A gate run records its test outcomes as one event, not one per test"
+parent = ["R-150"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-111: SC-199 group 1: a gate run records its test outcomes as one event
+
+[[unit]]
+id = "U-3506"
+item = "P-111"
+title = "Observed keeps the last outcome per test and folds one run of outcomes"
+deps = []
+files = ["crates/kapel-gate/src/quarantine.rs"]
+size = 70
+check = "cargo test -p kapel-gate quarantine"
+what = """In the Observed type of quarantine.rs add a map of the last outcome seen per test name (updated by observe too, so existing callers keep working) and a method last(test) -> Option<bool>. Add observe_run(input, failing: &[String], now_passing: &[String]) that folds one compact run: each failing name is observed as fail, each now_passing name as pass on that input, and every other test already known (it has a last outcome) is observed with its last outcome on that input (an unchanged test repeats its last result). The unstable rule stays: two outcomes of one test on one input. Test first (fails before: the method does not exist): a test that failed in a run on input c1 and is listed as now passing in a second run on c1 is unstable; a test that passed on c1, was not listed in the next run on c1 where it fails by the failing list, is unstable (the first pass was carried as unlisted-known); a test passing on c1 then unlisted on c2 is not unstable; last() follows the latest observation."""
+
+[[unit]]
+id = "U-3507"
+item = "P-111"
+title = "Replay folds the compact test outcomes event and keeps reading the old one"
+deps = ["U-3506"]
+files = ["crates/kapel-wire/src/quarantinelog.rs"]
+size = 80
+check = "cargo test -p kapel-wire quarantinelog"
+what = """The compact event kind is test_outcomes with data {input, passed: N, failed: N, failing: [names], now_passing: [names]}: failing lists every failing test of the run; now_passing lists the tests that pass now and whose last recorded outcome differs or is missing (a test never seen before that passes is listed). In quarantinelog.rs add pub fn outcomes_data(observed: &Observed, input, results: &[(String,bool)]) -> serde_json::Value that builds that data from the results of one run and the observed state so far (using Observed::last), and make replay fold a test_outcomes event with Observed::observe_run, in journal order with the old test_outcome events (both kinds stay readable; an old journal gives the same unstable tests as before). Test first (fails before): a journal of two compact events on one input where the second lists a test now passing that the first listed as failing gives that test as unstable; outcomes_data lists only failing tests and tests whose outcome changed or is new; counts are right; mixed old and new events replay together."""
+
+[[unit]]
+id = "U-3508"
+item = "P-111"
+title = "A gate run journals its test outcomes as one test_outcomes event"
+deps = ["U-3507"]
+files = ["crates/kapel/src/findingsjournal.rs"]
+size = 90
+check = "cargo test -p kapel findingsjournal"
+what = """In findingsjournal.rs the gate thread sends one Told::Outcome per test and record() writes one test_outcome event per test (27.7k events in the live check journal). Change it: tell_outcomes collects the (test, pass) results of all steps of the gate of the commit and sends ONE message Told::Outcomes with the unit, the commit and the results; record() builds the data with kapel_wire::quarantinelog::outcomes_data, using the observed state replayed from the journal of the project (replay of the events so far, once per message), and writes ONE test_outcomes event (unit and commit as now), then runs quarantine_unstable as now. A gate run with no outcome lines sends nothing. Update the existing test an_outcome_line_journals_a_test_outcome_with_the_commit_as_input: one run journals exactly one test_outcomes event with counts and the commit as input. Test first (fails before): a run of 40 tests journals one event; a second run of the same commit where one test failed in the first and passes now journals one event whose now_passing has that test, and quarantine_unstable then quarantines it when the setting flaky_quarantine is on (extend the quarantineact style test through the real record path or a direct call); an old journal with per-test test_outcome events is still read by quarantine_unstable."""
