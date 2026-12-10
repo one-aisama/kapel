@@ -293,7 +293,7 @@ mod tests {
         let mut resume = Resume::default();
         resume.skip_recovery();
         assert_eq!(resume.signals(&mut core, "p", &plan), std::slice::from_ref(&rework));
-        // A pass would give the unit out again once its mark is forgotten; the quiet journal makes none.
+        // A pass would give the unit out again once its mark is forgotten, but a quiet journal makes none.
         resume.tried.clear();
         assert!(resume.signals(&mut core, "p", &plan).is_empty());
         core.record(crate::recover::program_event("other", "note", None))?;
