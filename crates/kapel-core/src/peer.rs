@@ -202,6 +202,16 @@ mod tests {
         use crate::peer_windows::parent_of;
         let own = std::process::id();
         let parent = parent_of(own);
-        assert!(parent.is_some_and(|parent| !is_agent(parent, own, parent_of, |_| Some(Vec::new()))));
+        let mut chain = Vec::new();
+        let mut next = parent;
+        while let Some(pid) = next.filter(|&pid| pid != 0 && chain.len() < 64) {
+            let verdict = is_agent(pid, own, parent_of, |_| Some(Vec::new()));
+            chain.push((pid, verdict));
+            next = parent_of(pid);
+        }
+        assert!(
+            parent.is_some_and(|parent| !is_agent(parent, own, parent_of, |_| Some(Vec::new()))),
+            "test process {own}, parent {parent:?}, ancestors with is_agent: {chain:?}"
+        );
     }
 }
