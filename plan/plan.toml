@@ -39518,3 +39518,35 @@ files = ["crates/kapel-wire/src/fullrun.rs", "crates/kapel-wire/src/subcenterrep
 size = 80
 check = "cargo test -p kapel-wire fullrun"
 what = """In crates/kapel-wire/src/fullrun.rs `fold(core, project)` and crates/kapel-wire/src/subcenterreport.rs `ended(core, project, plan)` (with active::active_now it calls): walk the whole journal and compare the project of each event. Make their loops read `core.events_of(project)` (fold: mind that it may need events of other kinds or without project: read the function first and use events_of only where every event it uses has the project). Give active_now an entry that takes the project's events if it needs one. No change of results. Tests: equal results on a journal with events of two projects."""
+
+# ---------- units added by a sub-center for item P-114: SC-202: live parts show resume signals, center advance and the sub-center stop pass at 0.5-1.6 s each per project (center request, SC-L7)
+
+[[unit]]
+id = "U-3576"
+item = "P-114"
+title = "Resume signals read the project's events from the index and skip while the journal is quiet (R-010)"
+deps = ["U-3566", "U-3572"]
+files = ["crates/kapel/src/resume.rs", "crates/kapel/src/recover.rs"]
+size = 100
+check = "cargo test -p kapel --lib resume"
+what = """In crates/kapel/src/resume.rs `Resume::signals` (called in feed.rs as `resume signals`, 0.7-1.0 s live) and `recover::to_give_out`: they walk the whole journal several times (core.events_after(0) in resume.rs lines about 58, 70, 71, 121 and recover.rs to_give_out, the reverse orphan search per unit). Make to_give_out take the project's events (`core.events_of(project)` as a Vec of references: give it a body generic over `impl IntoIterator<Item = &Recorded> + Clone`, keep the old signature for other callers found with grep) and read the project's events once per call in `signals`; the per-unit reverse search must not walk the whole journal once per unit (build one map from unit to its last relevant event in the single pass). Add a crate::quiet::Quiet (cap 10 s, extra = plan unit count) so a call on an unchanged journal returns no signals without a pass, only when the existing code shows that a quiet journal cannot make `signals` return something (read it; keep clock- or host-driven parts running). No change of results. Tests: equal signals on a journal of two projects; the second call on an unchanged journal makes no pass (counter) and gives what the first one left open."""
+
+[[unit]]
+id = "U-3577"
+item = "P-114"
+title = "The center desk's folds read the project's events from the index (R-010)"
+deps = ["U-3572"]
+files = ["crates/kapel/src/centerdesk.rs", "crates/kapel-wire/src/centerturn.rs", "crates/kapel-wire/src/centercase.rs"]
+size = 100
+check = "cargo test -p kapel --lib centerdesk"
+what = """In crates/kapel/src/centerdesk.rs `advance` (0.9-1.6 s per project live) and the functions it calls over `core.events_after(0)`: center_turn, limited_session, overdue_view, open_cases, wavereview::pending, reportcase::pending, count_system_counters, record_exhausted_items (find each with grep; files in crates/kapel-wire and crates/kapel). Read the project's events once per call with `core.events_of(project)` and pass that to the folds; give each fold a body generic over `impl IntoIterator<Item = &Recorded> + Clone` and keep the old signatures for other callers. Do the folds with the largest cost first if the size does not fit: first center_turn, open_cases, limited_session and overdue_view. No change of results. Tests: equal results of the old and the new entry of each converted fold on a journal of two projects."""
+
+[[unit]]
+id = "U-3578"
+item = "P-114"
+title = "The sub-center stop pass reads the project's events from the index (R-010)"
+deps = ["U-3572", "U-3575"]
+files = ["crates/kapel/src/subdesk.rs", "crates/kapel-wire/src/settingslog.rs"]
+size = 90
+check = "cargo test -p kapel --lib subdesk"
+what = """In crates/kapel/src/subdesk.rs `stop_ended`: settings_from_events, live_subcenters, subcenterreport::ended and active_now, record_reports and subwake::cached each walk the whole journal (0.5-1.6 s per project live). Pass them `core.events_of(project)` where they filter by project (bodies generic over `impl IntoIterator<Item = &Recorded> + Clone`, old signatures kept for other callers) and read the project's events once per call. No change of results. Tests: equal results on a journal of two projects."""
