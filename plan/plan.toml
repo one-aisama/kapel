@@ -38910,3 +38910,55 @@ files = ["crates/kapel/src/dropped.rs", "crates/kapel-wire/src/silence.rs", "cra
 size = 30
 check = "cargo test -p kapel-wire substop"
 what = """Sampling shows Registry::from_events as a whole fold in silence::silent, centerturn::center_turn, substop::running, envsessions::open_sessions and dropped::sessions_of_dropped on every turn. In the non-test code of those files replace Registry::from_events(events) by Registry::shared(events) (an Arc that derefs to Registry; adapt the uses; clone only where an owned registry is needed). Behaviour does not change; existing tests pass. Test first (fails before): in substop tests, running() called twice on a journal that grew by a session_created event between the calls lists the new session the second time."""
+
+# ---------- units added by a sub-center for item P-076: SC-200: path 3 of the fourth live check, no new baseline is ever made (planning pass 23, points 2, 3, 4)
+
+[[unit]]
+id = "U-3520"
+item = "P-076"
+title = "A refused re-baseline is not reviewed again after a restart while its text and pending view stand"
+deps = []
+files = ["crates/kapel/src/viewrebase.rs"]
+size = 40
+check = "cargo test -p kapel viewrebase"
+what = """R-028, R-046; decisions: Planning pass 18 and Planning pass 23 point (2). In crates/kapel/src/viewrebase.rs the tried key lives only in memory, and a new ViewRebase is made at each core start, so each start reviews the same refused text again (live: five refusals with one requirements sha, one per core run). record_refused also writes the key's view id as "view" in the rebaseline_refused event data (empty for a committed edit). The tried check in advance also counts a rebaseline_refused event of the project that follows the project's latest baseline entry and has the same requirements sha and the same view (an event without "view" matches any view); the rule that owner words count only after a review that waited for the owner stays. In that case the trace says "this review was already tried" (for a non-empty view id, as now). Failing test (fails before the change): a refused review (stand-in reviewer answering a refusal), then a new ViewRebase::default() on the same core and folder gives no second refusal event and no review; then changing requirements.md and committing makes a review run."""
+
+[[unit]]
+id = "U-3521"
+item = "P-076"
+title = "The base version step sets the tag requirements-v1 on the commit holding the reviewed requirements"
+deps = []
+files = ["crates/kapel/src/wire_steps.rs"]
+size = 40
+check = "cargo test -p kapel wire_steps"
+what = """R-028, D22: the base version is the git tag requirements-vN, set by the program (live: the project has no tag at all). In crates/kapel/src/wire_steps.rs, Evidence::BaseVersion (the Base version step, after the review passed and the baseline entry is recorded), run git tag requirements-v1 in the project repository on the commit that holds the reviewed requirements file (HEAD when the file is committed and unchanged; if the file has an uncommitted change, commit it as the step already does elsewhere or leave the step red with the reason, whichever the existing code path of this step does; do not invent a new commit flow). A tag that already exists on the same commit is fine; a failure of git tag turns the step red with the reason. Add one small pub(crate) helper `set_baseline_tag(repo: &Path, number: usize) -> Result<(), String>` (git tag requirements-v<number> on HEAD, ok when the tag already points at HEAD, error when it points elsewhere) so the next unit can reuse it. Failing test (fails before the change): in a temp git repository the answered Base version step makes `git tag --list` show requirements-v1 at the commit holding the requirements."""
+
+[[unit]]
+id = "U-3522"
+item = "P-076"
+title = "A new baseline sets requirements-vN"
+deps = ["U-3520", "U-3521"]
+files = ["crates/kapel/src/viewrebase.rs"]
+size = 30
+check = "cargo test -p kapel viewrebase"
+what = """R-028, D22. In crates/kapel/src/viewrebase.rs record_made: after the baseline_made event is recorded, set the tag requirements-v<N> (N = the new baseline's number) on the commit holding the reviewed requirements with the helper set_baseline_tag of the previous unit; a failed tag is told on the core log (eprintln), the baseline stays recorded. The re-baseline folder commit is made before the review, so HEAD of the project repository holds the reviewed text. Failing test (fails before the change): in a temp git repository a view impact with changed committed requirements makes baseline two and `git tag --list` shows requirements-v2."""
+
+[[unit]]
+id = "U-3523"
+item = "P-076"
+title = "The re-baseline review asks about what changed"
+deps = []
+files = ["crates/kapel/src/wire_basereview.rs"]
+size = 40
+check = "cargo test -p kapel wire_basereview"
+what = """R-028, R-046; center decision Planning pass 23 point (4). In crates/kapel/src/wire_basereview.rs add pub fn rebaseline_ask(old: &str, new: &str) -> String (the review question of a re-baseline): it gives the last reviewed requirements text and the diff to the new text (a unified diff built in the function, no git call), and tells the reviewer to judge only the changed requirements and the contradictions they make with the rest, and not to judge text that is unchanged since the last passed review; the fixed review conditions (review_conditions) stay. Unit test (fails before the change, the function does not exist): the ask holds the old text, a changed line and an unchanged requirement marked as not to be judged, and when old equals new it says nothing changed. requirements_ask stays for the first review."""
+
+[[unit]]
+id = "U-3524"
+item = "P-076"
+title = "The re-baseline passes the last reviewed text"
+deps = ["U-3523"]
+files = ["crates/kapel/src/wire_rebaseline.rs"]
+size = 40
+check = "cargo test -p kapel wire_rebaseline"
+what = """R-028, R-046; center decision Planning pass 23 point (4). In crates/kapel/src/wire_rebaseline.rs (make_rebaseline, where requirements_ask is used for the review) find the last reviewed text: the content of the requirements file at the tag requirements-v<N> of the latest baseline entry (git show tag:file), or if that tag is absent, at the git revision of the requirements file whose sha256 equals the latest baseline entry's sha (search git log of the file, newest first); with no such text the old full-text ask stays. With it, call rebaseline_ask(old, new) instead of requirements_ask. Failing test (fails before the change): in a temp git repository with a baseline of an old text and a changed committed text, the stand-in reviewer receives a question that holds the diff and not the full unchanged requirements as to-be-judged text."""
