@@ -490,6 +490,7 @@
 | `crates/kapel-tui/src/pages/run.rs` | The page of one run below a job: unit, attempt, device, state and the tests (R-104). |
 | `crates/kapel-tui/src/pages/sessions.rs` | The sessions page: live sessions by project, system and outside ones, the journal, a peek (R-124, R-126). |
 | `crates/kapel-tui/src/pages/settings.rs` | The settings page: the look section, then the settings of the source (R-120, R-121, R-125). |
+| `crates/kapel-tui/src/pages/stallline.rs` | The line that tells why nothing moves, for the home screen and the Notifications page (R-124). |
 | `crates/kapel-tui/src/pages/switch.rs` | The session picker: live sessions by project tree, then system and outside ones (R-123). |
 | `crates/kapel-tui/src/pages/system.rs` | The system page: parts, history and sessions of a system; its change, copy and archive (R-120, R-122). |
 | `crates/kapel-tui/src/pages/system_picker.rs` | The system picker of a project: the systems with their descriptions, the chosen one marked (R-127). |

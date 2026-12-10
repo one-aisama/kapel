@@ -60,13 +60,17 @@ fn finish_unit_folder(units: &Path, unit: &str, folder: &Path, base: String) -> 
     std::fs::write(&file, base).map_err(|error| format!("cannot write {}: {error}", file.display()))
 }
 
-/// The text of one parent id: a project requirement `R-NNN`, the program's `kapel:R-NNN`, the title of another plan
-/// item, or the text of a project code rule; None for an unknown id.
+/// The text of a parent `R-NNN` that the current requirements no longer hold.
+const REMOVED_REQUIREMENT: &str = "This requirement no longer exists in the current requirements: a new baseline replaced it. Judge the unit against the other parents.";
+
+/// The text of one parent id: a project requirement `R-NNN` (a removed one gets a fixed text), the program's
+/// `kapel:R-NNN`, the title of another plan item, or the text of a project code rule; None for another unknown id.
 pub fn parent_text(
     id: &str,
     items: &[(String, String)],
     requirements: &str,
     rules: &[(String, String)],
+    journal: &[(String, String)],
 ) -> Option<ParentText> {
     let found = |text: String| {
         Some(ParentText {
@@ -83,16 +87,27 @@ pub fn parent_text(
     if let Some(block) = block {
         return found(block.text);
     }
-    let pairs = items.iter().chain(rules);
-    pairs
-        .into_iter()
-        .find(|(key, _)| key == id)
-        .and_then(|(_, text)| found(text.clone()))
+    let pairs = items.iter().chain(rules).chain(journal);
+    let known = pairs.into_iter().find(|(key, _)| key == id);
+    if let Some((_, text)) = known {
+        return found(text.clone());
+    }
+    let digits = id.strip_prefix("R-").unwrap_or("");
+    if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+        return found(REMOVED_REQUIREMENT.to_string());
+    }
+    None
 }
 
 /// The texts of the parents of the unit's plan item, in the item's order.
-/// An id without a text is left out: the reviewer start then refuses.
-pub fn parent_texts(plan: &PlanFile, requirements: &str, rules: &[(String, String)], unit: &str) -> Vec<ParentText> {
+/// An id of another kind without a text is left out: the reviewer start then refuses.
+pub fn parent_texts(
+    plan: &PlanFile,
+    requirements: &str,
+    rules: &[(String, String)],
+    journal: &[(String, String)],
+    unit: &str,
+) -> Vec<ParentText> {
     let item = plan
         .units
         .iter()
@@ -109,7 +124,7 @@ pub fn parent_texts(plan: &PlanFile, requirements: &str, rules: &[(String, Strin
         .collect();
     item.parent
         .iter()
-        .filter_map(|id| parent_text(id, &others, requirements, rules))
+        .filter_map(|id| parent_text(id, &others, requirements, rules, journal))
         .collect()
 }
 
@@ -130,12 +145,12 @@ mod tests {
     fn parents_come_in_the_item_order_without_the_unknown_one() -> Result<(), String> {
         let plan = r#"
 wave = 1
-item = [{ id = "P-001", title = "Item", parent = ["R-002", "R-009", "R-001"], wave = 1 }]
+item = [{ id = "P-001", title = "Item", parent = ["R-002", "no-such-id", "R-001"], wave = 1 }]
 unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what = "do one" }]
 "#;
         let plan = kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?;
         let requirements = "### R-001 First\n- What: one\n### R-002 Second\n- What: two\n";
-        let found = parent_texts(&plan, requirements, &[], "U-1");
+        let found = parent_texts(&plan, requirements, &[], &[], "U-1");
         let expected = [
             ("R-002", "### R-002 Second\n- What: two\n"),
             ("R-001", "### R-001 First\n- What: one\n"),
@@ -145,6 +160,31 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
             text: text.into(),
         });
         assert_eq!(found, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn a_removed_requirement_parent_keeps_its_place_with_a_fixed_text() -> Result<(), String> {
+        let plan = r#"
+wave = 1
+item = [{ id = "P-026", title = "Item", parent = ["R-002", "R-005", "R-006"], wave = 1 }]
+unit = [{ id = "U-1", item = "P-026", title = "One", files = [], size = 10, what = "w" }]
+"#;
+        let plan = kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?;
+        let requirements = "### R-005 Five\n- What: five\n### R-006 Six\n- What: six\n";
+        let found = parent_texts(&plan, requirements, &[], &[], "U-1");
+        let ids: Vec<&str> = found.iter().map(|parent| parent.id.as_str()).collect();
+        assert_eq!(ids, ["R-002", "R-005", "R-006"]);
+        let first = found.first().map(|parent| parent.text.as_str());
+        assert_eq!(first, Some(REMOVED_REQUIREMENT));
+        assert!(found.get(1).is_some_and(|parent| parent.text.starts_with("### R-005 ")));
+        // A later baseline that holds the id again gives its real text.
+        let again = parent_texts(&plan, "### R-002 Two\n- What: two\n", &[], &[], "U-1");
+        assert!(
+            again
+                .first()
+                .is_some_and(|parent| parent.text.starts_with("### R-002 "))
+        );
         Ok(())
     }
 
@@ -169,7 +209,7 @@ unit = [
             "Start each file with a header.".to_string(),
         )];
         let text_of = |unit: &str, rules: &[(String, String)]| {
-            parent_texts(&plan, "", rules, unit)
+            parent_texts(&plan, "", rules, &[], unit)
                 .into_iter()
                 .map(|p| p.text)
                 .collect::<Vec<_>>()
@@ -179,6 +219,25 @@ unit = [
         let own = text_of("U-2", &[]);
         assert!(own.first().is_some_and(|text| text.starts_with("### R-114 ")));
         assert_eq!(text_of("U-3", &[]), ["Old rule five"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_view_parent_resolves_from_the_journal_pairs() -> Result<(), String> {
+        let plan = r#"
+wave = 1
+item = [{ id = "P-001", title = "Item", parent = ["view:view-1"], wave = 1 }]
+unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what = "w" }]
+"#;
+        let plan = kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?;
+        let journal = [("view:view-1".to_string(), "The owner's words: faster".to_string())];
+        assert!(parent_texts(&plan, "", &[], &[], "U-1").is_empty());
+        let found = parent_texts(&plan, "", &[], &journal, "U-1");
+        let expected = ParentText {
+            id: "view:view-1".into(),
+            text: "The owner's words: faster".into(),
+        };
+        assert_eq!(found, [expected]);
         Ok(())
     }
 

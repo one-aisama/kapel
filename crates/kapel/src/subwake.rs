@@ -6,7 +6,7 @@ use kapel_core::core::Core;
 use kapel_journal::{Event, Recorded};
 use kapel_metrics::kind::{CONTEXT_USE, TOKENS_USED};
 use kapel_sessions::WaitDecision;
-use kapel_wire::scopequeue::live_subcenters;
+use kapel_wire::scopequeue::{live_subcenters, live_subcenters_in};
 use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::waker::decide_for_session;
 use serde_json::{Value, json};
@@ -78,14 +78,23 @@ fn report(core: &mut Core, project: &str, number: &str) -> Result<(), String> {
 
 /// The live sub-centers with a report of reason cache: they are still to be closed.
 pub(crate) fn cached(core: &Core, project: &str) -> Vec<String> {
-    let reports = core.events_after(0).iter().map(Recorded::event);
+    cached_in(core, core.events_after(0), project)
+}
+
+/// The same for events given one by one, such as the project's events from the index.
+pub(crate) fn cached_in<'a>(
+    core: &Core,
+    events: impl IntoIterator<Item = &'a Recorded> + Clone,
+    project: &str,
+) -> Vec<String> {
+    let reports = events.clone().into_iter().map(Recorded::event);
     let reports = reports.filter(|e| e.kind == REPORT && e.project == project);
     let data = reports.filter_map(|e| e.data.as_ref());
     let named: HashSet<&str> = data
         .filter(|d| d["reason"] == CACHE)
         .filter_map(|d| d["session"].as_str())
         .collect();
-    let mut live = live_subcenters(core, project);
+    let mut live = live_subcenters_in(core, events, project);
     live.retain(|number| named.contains(number.as_str()));
     live
 }

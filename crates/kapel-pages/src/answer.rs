@@ -910,7 +910,8 @@ mod tests {
             let item = InboxItem::new(&id, "p", InboxKind::DeviceNeeded, "t", tool);
             kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
         }
-        let listed = crate::notices::notifications(core.events_after(0), 0);
+        let mut listed = crate::notices::notifications(core.events_after(0), 0);
+        listed.reverse();
         assert_eq!(listed[0].kind, kapel_link::NotificationKind::Question);
         assert_eq!(listed[0].options, ["I installed zip myself, check again"]);
         assert_eq!(
@@ -995,7 +996,8 @@ mod tests {
             kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
         }
         let again = ["Try the install again", "I installed it myself"];
-        let listed = crate::notices::notifications(core.events_after(0), 0);
+        let mut listed = crate::notices::notifications(core.events_after(0), 0);
+        listed.reverse();
         assert_eq!(listed[0].options, [again[0], again[1], "Switch the check off"]);
         assert_eq!(listed[3].options, again);
         answer(&mut core, &mut host, "inbox/tool/p/c8", &choice(0, again[0]), 8).map_err(|e| format!("{e:?}"))?;
@@ -1067,7 +1069,8 @@ mod tests {
             kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
             projects.push(project);
         }
-        let listed = crate::notices::notifications(core.events_after(0), 0);
+        let mut listed = crate::notices::notifications(core.events_after(0), 0);
+        listed.sort_by(|a, b| a.id.cmp(&b.id));
         assert_eq!(listed.iter().map(|n| n.project.as_str()).collect::<Vec<_>>(), projects);
         assert_eq!(listed.len(), 10);
         let mut host = Host::default();

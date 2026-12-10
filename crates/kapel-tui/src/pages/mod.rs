@@ -20,6 +20,7 @@ pub mod quit;
 pub mod run;
 pub mod sessions;
 pub mod settings;
+pub mod stallline;
 pub mod switch;
 pub mod system;
 pub mod system_picker;

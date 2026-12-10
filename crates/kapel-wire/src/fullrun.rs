@@ -30,8 +30,7 @@ pub struct FullRuns {
 
 /// Folds the project's events of the journal into its merges and the state of its full runs.
 pub fn fold(core: &Core, project: &str) -> FullRuns {
-    let all = core.events_after(0).iter().map(|r| r.event());
-    let events: Vec<&Event> = all.filter(|e| e.project == project).collect();
+    let events: Vec<&Event> = core.events_of(project).into_iter().map(Recorded::event).collect();
     let after = |at: usize, kind: &str, key: &str, want: &Value| {
         let named = |e: &&Event| e.kind == kind && e.data.as_ref().is_some_and(|d| &d[key] == want);
         events[at + 1..].iter().any(named)
@@ -288,6 +287,22 @@ mod tests {
         let runs = fold(&core, "kapel");
         assert_eq!(units(&runs.awaiting), ["U-2"]);
         assert_eq!(units(&runs.merged), ["U-1", "U-2"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_fold_ignores_the_events_of_another_project() -> R {
+        let dir = TestDir::new("fullrun", "two")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        merge(&mut core, "U-1", "m0", "m1")?;
+        let alone = fold(&core, "kapel");
+        let other = json!({"units": ["U-9"], "old": "x", "new": "y"});
+        core.record(draft_in("other", "main_move_started", Role::Program, None, other))?;
+        core.record(draft_in("other", "snapshot_green", Role::Program, None, json!({})))?;
+        let mixed = fold(&core, "kapel");
+        assert_eq!((&mixed.merged, &mixed.newest_move), (&alone.merged, &alone.newest_move));
+        assert_eq!(mixed.last_green_head, alone.last_green_head);
+        assert_eq!(units(&fold(&core, "other").merged), ["U-9"]);
         Ok(())
     }
 

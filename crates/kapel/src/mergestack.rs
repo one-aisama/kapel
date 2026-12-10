@@ -345,9 +345,14 @@ fn tell_at(core: &mut Core, name: &str, files: &[String], now: u64) {
     if files.len() > NAMED {
         named += &format!(" and {} more", files.len() - NAMED);
     }
-    let title = format!("Merges wait: the main checkout has uncommitted changes in {named}; commit or discard them");
+    let title = format!("Merges wait: the main checkout has uncommitted changes in {named}");
     match InboxItem::new(&id, name, InboxKind::CenterQuestion, &title, name) {
-        Ok(item) => drop(noted(record_item(core, &item))),
+        Ok(mut item) => {
+            item.options = ["Commit them", "Discard them", "Leave them, I will handle it"]
+                .map(String::from)
+                .to_vec();
+            let _ = noted(record_item(core, &item));
+        }
         Err(error) => eprintln!("kapel: cannot tell the owner about the checkout of main: {error}"),
     }
 }
@@ -564,7 +569,7 @@ mod tests {
         tell_at(&mut core, "demo", &["shared".to_owned()], late);
         let waiting = waiting_from_events(core.events_after(0));
         assert_eq!(waiting[0].id, "dirty-main-demo");
-        let title = "Merges wait: the main checkout has uncommitted changes in shared; commit or discard them";
+        let title = "Merges wait: the main checkout has uncommitted changes in shared";
         assert_eq!(waiting[0].title, title);
         // Another restart: the notice left by the earlier process goes once the checkout is clean.
         (stack, held) = (MergeStack::default(), HashSet::new());
@@ -605,10 +610,25 @@ mod tests {
         tell_at(&mut core, "demo", &files, now + 16 * 60_000);
         tell_at(&mut core, "demo", &files, now + 17 * 60_000);
         let waiting = waiting_from_events(core.events_after(0));
-        let title =
-            "Merges wait: the main checkout has uncommitted changes in a, b, c and 1 more; commit or discard them";
+        let title = "Merges wait: the main checkout has uncommitted changes in a, b, c and 1 more";
         assert_eq!(waiting.len(), 1);
         assert_eq!(waiting[0].title, title);
+        let added = core
+            .events_after(0)
+            .iter()
+            .map(Recorded::event)
+            .find(|e| e.kind == "inbox_item_added");
+        let options = json!(["Commit them", "Discard them", "Leave them, I will handle it"]);
+        assert_eq!(
+            added.and_then(|e| e.data.as_ref()).map(|d| d["options"].clone()),
+            Some(options)
+        );
+        let listed = kapel_pages::notices::notifications(core.events_after(0), now);
+        assert_eq!(listed[0].kind, kapel_link::NotificationKind::Question);
+        assert_eq!(
+            listed[0].options,
+            ["Commit them", "Discard them", "Leave them, I will handle it"]
+        );
         withdraw_notice(&mut core, "demo");
         assert!(waiting_from_events(core.events_after(0)).is_empty());
         // A restart: the refused retry journals a failed move and a newer block; the hold keeps its start.

@@ -80,6 +80,11 @@ pub fn record_active_ended(core: &mut Core, project: &str, kind: ActiveKind, id:
 
 /// The items started and not yet ended, in start order.
 pub fn active_now(events: &[Recorded]) -> Vec<Active> {
+    active_in(events)
+}
+
+/// The same for events given one by one, such as the project's events from the index.
+pub fn active_in<'a>(events: impl IntoIterator<Item = &'a Recorded>) -> Vec<Active> {
     let mut list: Vec<Active> = Vec::new();
     for rec in events {
         let event = rec.event();
