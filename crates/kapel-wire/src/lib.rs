@@ -54,6 +54,7 @@ pub mod envsessions;
 pub mod failure;
 mod findings;
 pub mod fixplan;
+pub mod freshrun;
 pub mod freshtree;
 pub mod fullrun;
 mod gated;
