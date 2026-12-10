@@ -10,6 +10,8 @@ use crate::data::work::WorkSource;
 pub struct State {
     /// The open yes or no items; questions are read from the sessions.
     pub(crate) pending: Vec<Notice>,
+    /// Whether the core is slow, so that the items shown are the last ones received.
+    pub(crate) waiting: bool,
 }
 
 impl Default for State {
@@ -23,6 +25,7 @@ impl Default for State {
                 yes_no("release-shop-bot", NoticeKind::Release, release, project),
                 yes_no("security-standard-build", NoticeKind::Security, security, system),
             ],
+            waiting: false,
         }
     }
 }
@@ -54,6 +57,10 @@ impl NoticeSource for Sample {
             })
         });
         questions.chain(self.notices.pending.clone()).collect()
+    }
+
+    fn waiting(&self) -> bool {
+        self.notices.waiting
     }
 
     fn answer_notice(&mut self, id: &str, option: usize) -> Result<(), Refusal> {

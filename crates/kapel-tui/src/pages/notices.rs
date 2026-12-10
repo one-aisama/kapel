@@ -31,6 +31,9 @@ impl PageImpl for Notices {
         let list = app.source.notices();
         *app.seen_notices.borrow_mut() = list.iter().map(|n| n.id.clone()).collect();
         let by_digit = list.get(win.sel).map(|n| n.kind.by_digit());
+        if app.source.waiting() {
+            rows.push(text(t("notices.waiting")));
+        }
         if list.is_empty() {
             rows.push(text(t("notices.empty")));
         }
@@ -165,7 +168,12 @@ fn picked(app: &mut App, win: &Win) -> Option<Notice> {
     };
     let found = live.into_iter().find(|n| n.id == id);
     if found.is_none() {
-        app.say(t("notices.gone"));
+        // While the core is slow the list is the last one received, so nothing is known of the item.
+        app.say(t(if app.source.waiting() {
+            "notices.waiting"
+        } else {
+            "notices.gone"
+        }));
     }
     found
 }
@@ -517,5 +525,36 @@ mod tests {
         typed(&mut app, "y");
         assert_eq!(app.toast, Some(t("notices.gone")));
         assert_eq!(app.source.notices().len(), 2);
+    }
+
+    #[test]
+    fn the_window_says_it_waits_for_the_core_and_keeps_the_list() {
+        let mut app = sample_app();
+        ctrl(&mut app, 'w');
+        let line = t("notices.waiting");
+        assert!(!render_text(&mut app, 160, 48).contains(&line));
+        let mut sample = Sample::default();
+        sample.notices.waiting = true;
+        let mut app = App::new(Box::new(sample));
+        ctrl(&mut app, 'w');
+        let shown = render_text(&mut app, 160, 48);
+        assert!(shown.contains(&line), "{shown}");
+        assert!(
+            shown.contains("release-shop-bot") || shown.contains("shop-bot"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn a_missing_item_while_waiting_is_not_called_gone() {
+        let mut sample = Sample::default();
+        sample.notices.waiting = true;
+        let mut app = App::new(Box::new(sample));
+        ctrl(&mut app, 'w');
+        press(&mut app, &[KeyCode::Down]);
+        render_text(&mut app, 160, 48);
+        assert!(app.source.answer_notice("release-shop-bot", 0).is_ok());
+        typed(&mut app, "y");
+        assert_eq!(app.toast, Some(t("notices.waiting")));
     }
 }
