@@ -291,7 +291,7 @@ pub(crate) fn gifted_launch(
 
 /// Where the code tools of a session in `folder` read: the folder of a unit worktree (it has a `.git` entry), else
 /// the main checkout `repo`.
-fn code_root(folder: &Path, repo: &Path) -> PathBuf {
+pub(crate) fn code_root(folder: &Path, repo: &Path) -> PathBuf {
     let root = if folder.join(".git").exists() { folder } else { repo };
     root.to_path_buf()
 }
