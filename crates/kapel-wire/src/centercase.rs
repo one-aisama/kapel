@@ -114,12 +114,14 @@ const REOPENED: usize = 3;
 /// they are no longer open, the owner is told (R-014).
 pub fn exhausted_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
     let all = cases_given_up(events, project, plan, usize::MAX);
-    let all = all.into_iter().filter(|case| reopens(events, project, case));
+    let state = State::shared(events);
+    let all = all.into_iter().filter(|case| reopens(events, &state, project, case));
     all.filter(|case| gave_up(events, project, case) >= REOPENED).collect()
 }
 
-/// Whether the center's give-ups reopen the case: a safety-net or refused give-out case, or a stuck unit held after it.
-fn reopens(events: &[Recorded], project: &str, case: &Case) -> bool {
+/// Whether the center's give-ups reopen the case: a safety-net or refused give-out case, a stuck unit held after it,
+/// or an answered or unclear case of a unit that still waits for an answer.
+fn reopens(events: &[Recorded], state: &State, project: &str, case: &Case) -> bool {
     let held_after = || {
         let held = events.iter().map(Recorded::event);
         let mut held = held.filter(|e| e.kind == "unit_held" && e.project == project);
@@ -128,6 +130,7 @@ fn reopens(events: &[Recorded], project: &str, case: &Case) -> bool {
     match case.kind {
         CaseKind::SafetyNet | CaseKind::GiveOutRefused => true,
         CaseKind::Stuck => held_after(),
+        CaseKind::Answered | CaseKind::Unclear => state.status_in(project, &case.unit) == Some(UnitStatus::WaitsAnswer),
         _ => false,
     }
 }
@@ -164,7 +167,7 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
                     && e.cause == Some(case.seq)
             })
         };
-        if reopens(events, project, case) {
+        if reopens(events, &state, project, case) {
             answered(&["center_decision"]) || gave_up(events, project, case) >= limit
         } else {
             answered(&["center_decision", "center_gave_up"])
@@ -634,7 +637,7 @@ mod tests {
     use crate::runevents::{record_run_finished, record_run_queued, record_run_started};
     use crate::status::{record_move_in, status_event_in};
     use crate::testdir::TestDir;
-    use UnitStatus::{AtGate, InList, InMergeQueue, Merged, RolledBack, Running, Stuck};
+    use UnitStatus::{AtGate, InList, InMergeQueue, Merged, RolledBack, Running, Stuck, WaitsAnswer};
     use kapel_core::core::Core;
     use kapel_model::{Role, RunOutcome};
     use kapel_plan::{MoveProof, parse_plan};
@@ -1288,6 +1291,29 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
             core.record(event)?;
             assert!(spent(&core).is_empty(), "{kind:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn an_answered_case_of_a_unit_that_waits_for_an_answer_is_open_again_until_the_third_give_up() -> R {
+        let (_dir, mut core) = journal("waits-answer")?;
+        moves(&mut core, "U-1", &[InList, Running, WaitsAnswer])?;
+        note(&mut core, "center_decision", "kapel", "U-1", json!({"outcome": "ask"}))?;
+        let answer = note(
+            &mut core,
+            "inbox_item_answered",
+            "kapel",
+            "",
+            json!({"unit_to_release": "U-1"}),
+        )?;
+        let open = [format!("U-1 answered {answer}")];
+        for given_up in 0..3 {
+            assert_eq!(cases(&core, "kapel")?, open, "{given_up}");
+            let mut event = draft_in("kapel", "center_gave_up", Role::Program, Some("U-1"), json!({}));
+            event.cause = Some(answer);
+            core.record(event)?;
+        }
+        assert!(cases(&core, "kapel")?.is_empty());
         Ok(())
     }
 
