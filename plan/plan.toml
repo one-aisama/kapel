@@ -39572,3 +39572,25 @@ files = ["crates/kapel/tests/detach.rs"]
 size = 40
 check = "cargo test -p kapel --test detach"
 what = """In crates/kapel/tests/detach.rs the tests start_leaves_a_core_of_its_own and start_through_pipes_returns_while_the_core_runs failed on the Windows check of main with the core answering 'busy' (no answer within 30 s), and the failure text did not hold the core's own log. Add to Guard a method that finds every file named core.log under its folder and returns the last 40 lines of each, and put its result into the message of the failing asserts (the status loop and the stop result) so a red names what the core was doing. Do not change timings or product code."""
+
+# ---------- cut of U-3544 by the center: needs a trait hook in kapel-wire: the harness gets no journal events, only the plan. U-3544 dropped; its draft is on unit/U-3544.
+
+[[unit]]
+id = "U-3581"
+item = "P-026"
+title = "The executor and harness traits carry the journal parents"
+deps = ["U-3543"]
+files = ["crates/kapel-wire/src/sessionexec.rs", "crates/kapel-wire/src/drive.rs"]
+size = 50
+check = "cargo test -p kapel-wire sessionexec"
+what = """In sessionexec.rs add a default method reparent(&mut self, pairs: &[(String, String)]) with an empty body to the Executor trait and to the harness trait, and make SessionExecutor::reparent delegate to the harness. In drive.rs, where Driver::refresh_plan refreshes the plan, also call reparent with journal_parents(core.events_after(0), project). Test: a test harness records the pairs it receives after a refresh, with a view_recorded event in the journal."""
+
+[[unit]]
+id = "U-3582"
+item = "P-026"
+title = "Reviewer starts and center cases resolve view and version parents"
+deps = ["U-3581"]
+files = ["crates/kapel/src/unitdirs.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/fleetharness.rs", "crates/kapel/src/remoteharness.rs", "crates/kapel/src/centerdesk.rs", "crates/kapel/src/centerlaunch.rs"]
+size = 70
+check = "cargo test -p kapel unitdirs"
+what = """parent_text and parent_texts in unitdirs.rs take the journal pairs after items and rules. HarnessParts keeps the pairs; harness.rs, fleetharness.rs and remoteharness.rs implement reparent (the fleet and remote harnesses delegate to the local one) and pass the pairs to parent_texts; centerdesk.rs and centerlaunch.rs pass the pairs where they resolve parents (refresh them where parts.plan is refreshed). Test, fails before: item with parent view:view-1 and a view_recorded event: parent_texts gives one text holding the owner's words, and the reviewer start builds its task."""
