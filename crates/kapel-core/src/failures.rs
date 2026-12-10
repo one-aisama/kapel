@@ -6,6 +6,8 @@
 use kapel_journal::{Event, KAPEL_WIDE, Who};
 use kapel_model::Role;
 use serde_json::{Value, json};
+use std::path::Path;
+use std::time::UNIX_EPOCH;
 
 /// The event literal shared by all builders; unit, cause and the optional fields stay empty.
 fn base(kind: &str, role: Role, data: Value) -> Event {
@@ -36,9 +38,18 @@ pub fn core_started(torn_tail: bool) -> Event {
     base("core_started", Role::Program, json!({"torn_tail": torn_tail}))
 }
 
+/// The build of the program at `exe`: its modification time in seconds, or "" when it cannot be read.
+pub fn build_stamp(exe: &Path) -> String {
+    let modified = std::fs::metadata(exe).and_then(|m| m.modified());
+    let secs = modified.ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+    secs.map_or_else(String::new, |d| d.as_secs().to_string())
+}
+
 /// R-116: like [`core_started`]; `unclean` marks that the previous start never recorded a stop.
+/// `build` names the running program build (see [`build_stamp`]).
 pub fn core_started_after(torn_tail: bool, unclean: bool) -> Event {
-    let mut data = json!({"torn_tail": torn_tail});
+    let exe = std::env::current_exe().unwrap_or_default();
+    let mut data = json!({"torn_tail": torn_tail, "build": build_stamp(&exe)});
     if unclean {
         data["previous_ended"] = json!(false);
     }
@@ -80,11 +91,28 @@ mod tests {
 
     #[test]
     fn started_after_adds_previous_ended_only_when_unclean() {
+        let build = build_stamp(&std::env::current_exe().unwrap_or_default());
         assert_eq!(
             core_started_after(true, true).data,
-            Some(json!({"torn_tail": true, "previous_ended": false}))
+            Some(json!({"torn_tail": true, "build": build, "previous_ended": false}))
         );
-        assert_eq!(core_started_after(false, false).data, core_started(false).data);
+        let plain = json!({"torn_tail": false, "build": build});
+        assert_eq!(core_started_after(false, false).data, Some(plain));
+    }
+
+    #[test]
+    fn build_stamp_follows_the_file_and_is_empty_when_unreadable() -> R {
+        let path = std::env::temp_dir().join(format!("kapel-build-{}", std::process::id()));
+        std::fs::write(&path, b"a")?;
+        let first = build_stamp(&path);
+        assert_eq!(first, build_stamp(&path));
+        let later = std::fs::File::options().write(true).open(&path)?;
+        later.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(first.parse::<u64>()? + 100))?;
+        let second = build_stamp(&path);
+        std::fs::remove_file(&path)?;
+        assert!(second.parse::<u64>()? > first.parse::<u64>()?);
+        assert_eq!(build_stamp(&path), "");
+        Ok(())
     }
 
     #[test]
