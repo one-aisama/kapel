@@ -38878,3 +38878,35 @@ files = ["crates/kapel-wire/src/quarantinelog.rs", "crates/kapel-gate/src/quaran
 size = 50
 check = "cargo test -p kapel-wire quarantinelog"
 what = """Gap found in U-3508: observe_run in quarantine.rs records every test Observed knows and the run does not list with its last outcome on this run's input, as if it ran; outcomes_data in quarantinelog.rs names only failing tests and passing tests whose last outcome is not pass, so a test that did not run (it exists only on another unit's branch, lies past the cut of a stopped gate, or fell outside the kept tail of the output) gets a made-up outcome, and two runs of one commit can show a test as unstable that never ran or never passed there. Fix: outcomes_data adds a list not_run: the names Observed knows that are absent from the results of the run (add an accessor in Observed for the known names); replay passes names of not_run to observe_run, which leaves those tests out of the carry; an event without not_run reads as before (old compact events). Test first (fails before): (1) a test that exists only on unit A fails on A's commit, then B's commit runs without it, then A fixes it and B's commit runs again: unstable() is empty; (2) a test that really fails on commit C, run 1 on C stopped before it (not run), run 2 on C full and failing: unstable() is empty; (3) a real flake (fails on C, then passes on C) still gives it as unstable; (4) an old compact event with no not_run reads as before."""
+
+# ---------- units added by a sub-center for item P-114: SC-199 priority: the remaining whole-journal folds of a serve turn found by sampling the hang journal
+
+[[unit]]
+id = "U-3517"
+item = "P-114"
+title = "The per-turn State folds of dropped, unitgone, toolregate and fullrun use the shared state"
+deps = []
+files = ["crates/kapel/src/dropped.rs", "crates/kapel/src/unitgone.rs", "crates/kapel/src/toolregate.rs", "crates/kapel-wire/src/fullrun.rs"]
+size = 30
+check = "cargo test -p kapel-wire fullrun"
+what = """Sampling of the live core on its 68k-event journal (release, after U-3512 to U-3515) still shows State::from_events in dropped::sessions_of_dropped, unitgone::due, toolregate::queue_answered and fullrun::fold, each a whole fold per turn. In the non-test code of those four files replace State::from_events(events) by State::shared(events) (it derefs to State; adapt the uses). Behaviour does not change; existing tests pass. Test first (fails before): add to the fullrun tests a case that calls the fold twice on a growing journal and gets the same result as a fresh fold each time."""
+
+[[unit]]
+id = "U-3518"
+item = "P-114"
+title = "Registry has a shared, incrementally extended fold like State"
+deps = []
+files = ["crates/kapel-sessions/src/registry.rs"]
+size = 90
+check = "cargo test -p kapel-sessions registry"
+what = """Add pub fn Registry::shared(events: &[Recorded]) -> std::sync::Arc<Registry> with the same rules as State::shared in kapel-journal (read it first): one process-wide cache entry behind a Mutex holding the folded registry, the number of events folded and the first and last folded event; a longer slice that starts with the same first event and holds the same event at the remembered position folds only the new events (clone the cached registry, then apply each new event with Registry::apply) and stores the result; any other slice folds in full and replaces the entry; an empty slice returns the default registry. The result equals Registry::from_events on the same slice. Test first (fails before: the function does not exist): shared equals from_events after growth, after a longer journal, after a shorter slice, after a different journal of the same length, and after a rolled-back and rewritten tail."""
+
+[[unit]]
+id = "U-3519"
+item = "P-114"
+title = "The per-turn Registry folds of dropped, silence, centerturn, substop and envsessions use the shared registry"
+deps = ["U-3518"]
+files = ["crates/kapel/src/dropped.rs", "crates/kapel-wire/src/silence.rs", "crates/kapel-wire/src/centerturn.rs", "crates/kapel-wire/src/substop.rs", "crates/kapel-wire/src/envsessions.rs"]
+size = 30
+check = "cargo test -p kapel-wire substop"
+what = """Sampling shows Registry::from_events as a whole fold in silence::silent, centerturn::center_turn, substop::running, envsessions::open_sessions and dropped::sessions_of_dropped on every turn. In the non-test code of those files replace Registry::from_events(events) by Registry::shared(events) (an Arc that derefs to Registry; adapt the uses; clone only where an owned registry is needed). Behaviour does not change; existing tests pass. Test first (fails before): in substop tests, running() called twice on a journal that grew by a session_created event between the calls lists the new session the second time."""
