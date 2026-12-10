@@ -39657,3 +39657,45 @@ files = ["crates/kapel-core/src/peer.rs"]
 size = 35
 check = "cargo test -p kapel-core -- peer"
 what = """In crates/kapel-core/src/peer.rs is_agent: keep a set of visited process ids in the parent walk; when an id comes twice, the walk is a ring that never meets the core, so answer false (no descent from the core) instead of walking MAX_DEPTH steps and answering true. Comment why: Windows reuses process ids and rings of parents occur. Add the test a_ring_of_parents_that_misses_the_core_is_no_agent_and_ends_at_once in the same file: a made-up parent function where 5 has parent 692, 692 has parent 1008, 1008 has parent 692, anything else none; assert is_agent(5, 100, parent, empty env) is false and the parent function was called at most 4 times. Verified on Windows: with this change kapel-core lib and the kapel detach tests pass; without it the Windows peer parent test hangs."""
+
+# ---------- units added by a sub-center for item P-047: SC-207: units wait for a slot nobody asked for (fourth live check)
+
+[[unit]]
+id = "U-3588"
+item = "P-047"
+title = "A device with a run limiter lets the limiter decide"
+deps = []
+files = ["crates/kapel/src/devdesk.rs", "crates/kapel/src/serve.rs"]
+size = 90
+check = "cargo test -p kapel devdesk"
+what = """R-067. Cause (read in the code): DevicePool::views (devpool.rs) turns the measured load average into free_cpu_percent (busy cores are the rounded load capped at the cores), and DeviceDesk::offered / decide / startable / publish / unplaceable then treat a device with less than MIN_FREE_CPU (10) percent free as Fit::Busy; on a 12-core machine with load 18 from other programs the share is 0, so every run and every new line waits for a slot although the run limiter has free slots. Change: DeviceDesk gets `with_limiter(self, on: bool)` (stored as a private field, default off); when on, `offered` (the one place that builds the views for decide, startable and publish) sets every view's free_cpu_percent to 100 before the memory-floor step, so only memory floor, places and admission still hold a run, and the limiter's busy answer at the start of the run is the wait. Wire it in serve.rs with_device_desk: on when the parsed limiter of the local config has a non-empty prefix (kapel_runs::local::parse_limiter(config_text)). Tests first in devdesk.rs: a device of 12 cores with load of 18 busy cores and a desk with limiter on lets a waiting run start (startable returns it, decide gives Free, placer can_take is true); the same desk without limiter keeps the run waiting (existing behaviour); a device below the memory floor still waits with the limiter on."""
+
+[[unit]]
+id = "U-3589"
+item = "P-047"
+title = "The free-core fit never waits forever on other programs' load"
+deps = ["U-3588"]
+files = ["crates/kapel/src/devdesk.rs"]
+size = 80
+check = "cargo test -p kapel devdesk"
+what = """R-067. For a device without a limiter, load that other programs make must not hold a run forever: in `offered` (give it the `core: &Core` argument; callers startable, decide and publish have it), a device on which no run of any project runs now (kapel_wire::deviceroom::running_runs of the device is 0 over the journal events) gets free_cpu_percent 100 before the memory-floor step, so a run that needs more free cores than the device can ever show starts when no Kapel run is on it; with Kapel runs on it the load average still counts. Tests first in devdesk.rs: a 4-core device with load 8 and no run on it starts a waiting run (decide Free, startable returns it); with one running run of any project on that device the same run still waits (Busy); a device below the memory floor still waits."""
+
+[[unit]]
+id = "U-3590"
+item = "P-047"
+title = "Nothing moves names units that wait for a slot and why"
+deps = []
+files = ["crates/kapel-pages/src/stall.rs", "crates/kapel-link/src/stall.rs"]
+size = 90
+check = "cargo test -p kapel-pages stall"
+what = """R-124, R-137. Today `stall()` in kapel-pages returns None while any unit is in waits_slot, and Stall.waits_slot is always 0. Change: a unit in waits_slot counts as moving only when its latest run_waits event (journaled once per change by linewait.rs, data.reason: busy, no device, limiter busy, or a free-memory reason) is `limiter busy` or the unit has no run_waits yet; units in waits_slot whose latest wait reason is another one are counted in Stall.waits_slot and their reasons (distinct, with counts) are carried in a new field `slot_reasons: Vec<(String, u32)>` of kapel_link::Stall, and stall() returns Some when nothing runs, is at the gate or waits on the limiter and such units exist. Tests first in kapel-pages stall.rs: only units waiting with reason `busy` and nothing running give a Stall with waits_slot 2 and slot_reasons [(busy,2)]; one unit running gives None; units waiting with `limiter busy` give None. Update the other constructors of Stall that the compiler names."""
+
+[[unit]]
+id = "U-3591"
+item = "P-047"
+title = "Show the wait reason in the Nothing moves line and on the unit"
+deps = ["U-3590"]
+files = ["crates/kapel-link/src/stall.rs", "crates/kapel-tui/src/pages/home.rs"]
+size = 80
+check = "cargo test -p kapel-link stall"
+what = """R-124, R-137. Render the new Stall.slot_reasons: the one-line `Nothing moves: ...` text (find where Stall is turned into text, kapel-link stall.rs or the page that shows it; grep Stall) adds `N units wait for a slot: <reason> x<count>` for waits_slot, with the reasons worded plainly (busy: all devices busy; no device: no device fits; limiter busy). The unit's own row or card (find where UnitStatus::WaitsSlot is shown to the owner, label 'waits for a slot' in kapel-model status.rs) appends the latest run_waits reason of that unit in parentheses when there is one. Tests first: the text with two reasons, the text without waits_slot is unchanged, and the unit label with and without a reason. If the unit's display is spread over more files than listed, change only the minimum and say which."""
