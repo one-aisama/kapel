@@ -741,6 +741,15 @@ impl Driver {
         self.reload_when_built(core);
         part.next("read_changed_plan");
         self.read_changed_plan(core);
+        part.next("fresh runs");
+        match kapel_wire::freshrun::apply_fresh_runs(core, &self.project) {
+            Ok(units) => {
+                for unit in units {
+                    eprintln!("kapel serve: the program changed; {unit} was given a fresh run");
+                }
+            }
+            Err(e) => eprintln!("kapel serve: fresh runs of stuck units are not recorded: {e}"),
+        }
         part.next("cleaner");
         if let Some(cleaner) = &mut self.cleaner {
             cleaner.tick(core.events_after(0), &self.project, &self.settings, SystemTime::now());
@@ -1337,6 +1346,74 @@ mod tests {
         later.store(61 * 60, Ordering::SeqCst);
         driver.turn(&mut core);
         assert_eq!(status(&core), Some(UnitStatus::Stuck));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_turn_gives_a_fresh_run_to_a_unit_stopped_by_a_refusal_and_withdraws_its_ask() {
+        use kapel_model::Role;
+        let dir = std::env::temp_dir().join(format!("kapel-drive-fresh-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let proof = kapel_plan::MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running, UnitStatus::Stuck] {
+            kapel_wire::status::record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof).unwrap();
+        }
+        let put = |core: &mut Core, project: &str, kind: &str, unit: Option<&str>, data: Value| {
+            let who = kapel_journal::Who {
+                role: Role::Program,
+                session: None,
+                env: None,
+                model: None,
+            };
+            let event = Event {
+                seq: 0,
+                kind: kind.to_string(),
+                project: project.to_string(),
+                who,
+                unit: unit.map(str::to_string),
+                attempt: None,
+                run: None,
+                device: None,
+                commit: None,
+                package_version: None,
+                outcome: None,
+                cause: None,
+                data: Some(data),
+            };
+            core.record(event).unwrap();
+        };
+        let started =
+            |core: &mut Core, build: &str| put(core, "", "core_started", None, serde_json::json!({"build": build}));
+        started(&mut core, "1");
+        let refusal = serde_json::json!({"reason": "r", "unit": "U-1"});
+        put(&mut core, "demo", "session_start_rejected", Some("U-1"), refusal);
+        let decision = serde_json::json!({"outcome": "ask", "item_id": "center-1"});
+        put(&mut core, "demo", "center_decision", Some("U-1"), decision);
+        let item = serde_json::json!({"id": "center-1", "project": "demo", "kind": "center_question", "title": "t"});
+        put(&mut core, "demo", "inbox_item_added", Some("U-1"), item);
+        started(&mut core, "2");
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let mut driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Script(VecDeque::new(), Vec::new())),
+        );
+        driver.turn(&mut core);
+        let status = State::from_events(core.events_after(0)).status_in("demo", "U-1");
+        assert_eq!(status, Some(UnitStatus::InList));
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
