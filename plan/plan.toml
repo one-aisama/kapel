@@ -39550,3 +39550,25 @@ files = ["crates/kapel/src/subdesk.rs", "crates/kapel-wire/src/settingslog.rs"]
 size = 90
 check = "cargo test -p kapel --lib subdesk"
 what = """In crates/kapel/src/subdesk.rs `stop_ended`: settings_from_events, live_subcenters, subcenterreport::ended and active_now, record_reports and subwake::cached each walk the whole journal (0.5-1.6 s per project live). Pass them `core.events_of(project)` where they filter by project (bodies generic over `impl IntoIterator<Item = &Recorded> + Clone`, old signatures kept for other callers) and read the project's events once per call. No change of results. Tests: equal results on a journal of two projects."""
+
+# ---------- units added by a sub-center for item P-015: Windows check of main is red on two tests with no cause in the failure text; make the next red name its cause
+
+[[unit]]
+id = "U-3579"
+item = "P-015"
+title = "Windows: the parent-of-the-test-process check names the chain it walked"
+deps = []
+files = ["crates/kapel-core/src/peer.rs"]
+size = 30
+check = "cargo test -p kapel-core"
+what = """The test the_parent_of_the_test_process_is_not_an_agent_of_it in crates/kapel-core/src/peer.rs failed on the Windows check of main with no message, so the cause is unknown. Keep the assertion, but make a failure readable: walk the ancestors of the test process with the same parent function (stop at 0, at None, or after 64 steps) and put the list of process ids and the result of is_agent in the assertion message. Do not change is_agent or any non-test code."""
+
+[[unit]]
+id = "U-3580"
+item = "P-015"
+title = "The detach tests show the core log when the core does not answer"
+deps = []
+files = ["crates/kapel/tests/detach.rs"]
+size = 40
+check = "cargo test -p kapel --test detach"
+what = """In crates/kapel/tests/detach.rs the tests start_leaves_a_core_of_its_own and start_through_pipes_returns_while_the_core_runs failed on the Windows check of main with the core answering 'busy' (no answer within 30 s), and the failure text did not hold the core's own log. Add to Guard a method that finds every file named core.log under its folder and returns the last 40 lines of each, and put its result into the message of the failing asserts (the status loop and the stop result) so a red names what the core was doing. Do not change timings or product code."""
