@@ -367,7 +367,9 @@ fn with_device_desk(
             config: config_text.to_owned(),
         })
     };
+    let limiter = kapel_runs::local::parse_limiter(config_text).map_err(named("the limiter of the local config"))?;
     let mut desk = desk.with_recheck(check()).with_pool_check(check());
+    desk = desk.with_limiter(!limiter.prefix.is_empty());
     desk = desk.with_meter(Box::new(Meters { devices }));
     if let Some(device) = sessions {
         desk = desk.sessions_on(device);
@@ -523,6 +525,7 @@ fn build_hosted(
         claude,
         host: host.clone(),
         pin,
+        journal: Vec::new(),
     };
     let loaded = crate::wire_rules::load_rules(&repo, &file)?;
     crate::wire_rules::check_rules(core, &file, &loaded, &mut settings)?;

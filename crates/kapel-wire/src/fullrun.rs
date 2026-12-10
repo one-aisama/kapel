@@ -1,6 +1,7 @@
 //! Snapshots of the main branch and the results of full runs in the journal (R-078, R-049, R-079, R-099).
 
 use crate::base::draft_in;
+use crate::planrebuild::Events;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, Recorded, State};
 use kapel_merge::snapshot::{Snapshot, SnapshotState, Tracker};
@@ -29,8 +30,7 @@ pub struct FullRuns {
 
 /// Folds the project's events of the journal into its merges and the state of its full runs.
 pub fn fold(core: &Core, project: &str) -> FullRuns {
-    let all = core.events_after(0).iter().map(|r| r.event());
-    let events: Vec<&Event> = all.filter(|e| e.project == project).collect();
+    let events: Vec<&Event> = core.events_of(project).into_iter().map(Recorded::event).collect();
     let after = |at: usize, kind: &str, key: &str, want: &Value| {
         let named = |e: &&Event| e.kind == kind && e.data.as_ref().is_some_and(|d| &d[key] == want);
         events[at + 1..].iter().any(named)
@@ -164,8 +164,8 @@ pub fn snapshot_red_steps(
 }
 
 /// The red steps of the snapshot_red event of this number; empty when the field is missing (old journals).
-pub fn red_steps(events: &[Recorded], project: &str, number: u64) -> Vec<RedStep> {
-    let red = events.iter().map(|r| r.event()).find(|e| {
+pub fn red_steps<'a>(events: impl Events<'a>, project: &str, number: u64) -> Vec<RedStep> {
+    let red = events.into_iter().map(Recorded::event).find(|e| {
         let of_number = e.data.as_ref().is_some_and(|d| d["number"].as_u64() == Some(number));
         e.kind == "snapshot_red" && e.project == project && of_number
     });
@@ -175,8 +175,14 @@ pub fn red_steps(events: &[Recorded], project: &str, number: u64) -> Vec<RedStep
 
 /// The red steps a fix unit must keep green: from the fix_unit_needed of `fix` (or of the whole fix when `fix` is a
 /// cut part "<fix>-..."), the newest rollback of its unit before it, and the snapshot that rollback names (R-079).
-pub fn red_steps_of_fix(events: &[Recorded], project: &str, fix: &str) -> Vec<RedStep> {
-    let of_project = || events.iter().map(|r| r.event()).filter(|e| e.project == project);
+pub fn red_steps_of_fix<'a>(events: impl Events<'a>, project: &str, fix: &str) -> Vec<RedStep> {
+    let of_project = || {
+        events
+            .clone()
+            .into_iter()
+            .map(Recorded::event)
+            .filter(|e| e.project == project)
+    };
     let is_fix = |e: &Event| {
         let named = e.data.as_ref().and_then(|d| d["fix"].as_str());
         e.kind == "fix_unit_needed"
@@ -281,6 +287,22 @@ mod tests {
         let runs = fold(&core, "kapel");
         assert_eq!(units(&runs.awaiting), ["U-2"]);
         assert_eq!(units(&runs.merged), ["U-1", "U-2"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_fold_ignores_the_events_of_another_project() -> R {
+        let dir = TestDir::new("fullrun", "two")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        merge(&mut core, "U-1", "m0", "m1")?;
+        let alone = fold(&core, "kapel");
+        let other = json!({"units": ["U-9"], "old": "x", "new": "y"});
+        core.record(draft_in("other", "main_move_started", Role::Program, None, other))?;
+        core.record(draft_in("other", "snapshot_green", Role::Program, None, json!({})))?;
+        let mixed = fold(&core, "kapel");
+        assert_eq!((&mixed.merged, &mixed.newest_move), (&alone.merged, &alone.newest_move));
+        assert_eq!(mixed.last_green_head, alone.last_green_head);
+        assert_eq!(units(&fold(&core, "other").merged), ["U-9"]);
         Ok(())
     }
 

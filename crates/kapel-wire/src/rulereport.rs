@@ -2,6 +2,7 @@
 
 use crate::base::draft_in;
 use crate::planjournal::record_item_added;
+use crate::planrebuild::Events;
 use crate::violation::record_violation;
 use kapel_core::core::{Core, CoreError};
 use kapel_env::rulefollowup::{Checkability, FollowUp, FollowUpError, follow_up};
@@ -42,8 +43,8 @@ fn text<'a>(data: &'a Value, name: &str) -> Option<&'a str> {
 }
 
 /// The conversion items recorded by rule_item_added events of the project.
-pub fn rule_items(events: &[Recorded], project: &str) -> Vec<Item> {
-    let ours = events.iter().map(Recorded::event);
+pub fn rule_items<'a>(events: impl Events<'a>, project: &str) -> Vec<Item> {
+    let ours = events.into_iter().map(Recorded::event);
     let added = ours.filter(|e| e.project == project && e.kind == "rule_item_added");
     added
         .filter_map(|e| {

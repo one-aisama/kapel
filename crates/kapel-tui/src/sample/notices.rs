@@ -12,6 +12,8 @@ pub struct State {
     pub(crate) pending: Vec<Notice>,
     /// Whether the core is slow, so that the items shown are the last ones received.
     pub(crate) waiting: bool,
+    /// The stall fact the core tells; set in tests.
+    pub(crate) stall: Option<kapel_link::Stall>,
 }
 
 impl Default for State {
@@ -26,6 +28,7 @@ impl Default for State {
                 yes_no("security-standard-build", NoticeKind::Security, security, system),
             ],
             waiting: false,
+            stall: None,
         }
     }
 }
@@ -63,6 +66,10 @@ impl NoticeSource for Sample {
         self.notices.waiting
     }
 
+    fn stall(&self) -> Option<kapel_link::Stall> {
+        self.notices.stall.clone()
+    }
+
     fn answer_notice(&mut self, id: &str, option: usize) -> Result<(), Refusal> {
         let found = self.notices().into_iter().find(|n| n.id == id);
         let notice = found.ok_or(Refusal::NotFound)?;
@@ -92,6 +99,21 @@ mod tests {
         assert!(matches!(notices[2].target, Target::System(_)));
         let options: Vec<usize> = notices.iter().map(|n| n.options.len()).collect();
         assert_eq!(options, [3, 0, 0]);
+    }
+
+    #[test]
+    fn the_stall_fact_is_the_one_set() {
+        let mut sample = Sample::default();
+        assert_eq!(sample.stall(), None);
+        let fact = kapel_link::Stall {
+            held: Vec::new(),
+            waits_owner: 1,
+            stuck: 0,
+            waits_slot: 0,
+            slot_reasons: Vec::new(),
+        };
+        sample.notices.stall = Some(fact.clone());
+        assert_eq!(sample.stall(), Some(fact));
     }
 
     #[test]

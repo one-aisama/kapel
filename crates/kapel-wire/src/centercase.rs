@@ -61,6 +61,8 @@ pub enum CaseKind {
     RebaselineRefused,
     /// Finished code that a changed view affects: the case's unit field holds `view:<id>` (R-046).
     ViewFinished,
+    /// A unit whose session start was refused twice for one reason: the case's unit field holds the unit, its seq is the second rejection.
+    StartRefused,
 }
 
 impl CaseKind {
@@ -85,6 +87,7 @@ impl CaseKind {
             Self::GiveOutRefused => "give_out_refused",
             Self::RebaselineRefused => "rebaseline_refused",
             Self::ViewFinished => "view_finished",
+            Self::StartRefused => "start_refused",
         }
     }
 }
@@ -114,12 +117,14 @@ const REOPENED: usize = 3;
 /// they are no longer open, the owner is told (R-014).
 pub fn exhausted_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
     let all = cases_given_up(events, project, plan, usize::MAX);
-    let all = all.into_iter().filter(|case| reopens(events, project, case));
+    let state = State::shared(events);
+    let all = all.into_iter().filter(|case| reopens(events, &state, project, case));
     all.filter(|case| gave_up(events, project, case) >= REOPENED).collect()
 }
 
-/// Whether the center's give-ups reopen the case: a safety-net or refused give-out case, or a stuck unit held after it.
-fn reopens(events: &[Recorded], project: &str, case: &Case) -> bool {
+/// Whether the center's give-ups reopen the case: a safety-net or refused give-out case, a stuck unit held after it,
+/// or an answered or unclear case of a unit that still waits for an answer.
+fn reopens(events: &[Recorded], state: &State, project: &str, case: &Case) -> bool {
     let held_after = || {
         let held = events.iter().map(Recorded::event);
         let mut held = held.filter(|e| e.kind == "unit_held" && e.project == project);
@@ -128,6 +133,7 @@ fn reopens(events: &[Recorded], project: &str, case: &Case) -> bool {
     match case.kind {
         CaseKind::SafetyNet | CaseKind::GiveOutRefused => true,
         CaseKind::Stuck => held_after(),
+        CaseKind::Answered | CaseKind::Unclear => state.status_in(project, &case.unit) == Some(UnitStatus::WaitsAnswer),
         _ => false,
     }
 }
@@ -164,7 +170,7 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
                     && e.cause == Some(case.seq)
             })
         };
-        if reopens(events, project, case) {
+        if reopens(events, &state, project, case) {
             answered(&["center_decision"]) || gave_up(events, project, case) >= limit
         } else {
             answered(&["center_decision", "center_gave_up"])
@@ -197,7 +203,17 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
             let case = listed.then(|| refused_case(events, project, &view, &u.id)).flatten();
             case.filter(|case| !handled(case))
         };
-        first.or_else(behind).or_else(refused).or_else(|| {
+        let started = || {
+            let status = state.status_in(project, &u.id);
+            let listed = matches!(status, None | Some(UnitStatus::InList | UnitStatus::WaitsSlot));
+            let cases = if listed {
+                start_refusals(events, project, &u.id)
+            } else {
+                Vec::new()
+            };
+            cases.into_iter().find(|case| !handled(case))
+        };
+        first.or_else(behind).or_else(refused).or_else(started).or_else(|| {
             let mut own = no_rules.iter().filter(|case| case.unit == u.id);
             own.find(|case| !handled(case)).cloned()
         })
@@ -306,6 +322,31 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
                 .filter(|case| !handled(case)),
         )
         .collect()
+}
+
+/// The cases of a unit whose session start was rejected twice for one reason since the latest `core_started`:
+/// one per reason, the seq is the second rejection.
+fn start_refusals(events: &[Recorded], project: &str, unit: &str) -> Vec<Case> {
+    let began = last_seq(events, |e| e.kind == "core_started").unwrap_or(0);
+    let mut counts = BTreeMap::new();
+    let rejected = events.iter().map(Recorded::event);
+    let rejected = rejected.filter(|e| e.kind == "session_start_rejected" && e.project == project && e.seq > began);
+    let twice = rejected.filter_map(|e| {
+        let data = e.data.as_ref()?;
+        let reason = data.get("reason")?.as_str()?;
+        let named = data.get("unit").and_then(Value::as_str).or(e.unit.as_deref())?;
+        if named != unit {
+            return None;
+        }
+        let count = counts.entry(reason).or_insert(0);
+        *count += 1;
+        (*count == 2).then(|| Case {
+            unit: unit.to_string(),
+            kind: CaseKind::StartRefused,
+            seq: e.seq,
+        })
+    });
+    twice.collect()
 }
 
 /// The dependencies that keep a unit in the list for ever, each with the seq of the event that made it so and
@@ -610,8 +651,13 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
         UnitStatus::WaitsAnswer => {
             let before = last_seq(events, |e| e.seq < moved && ours(e, STATUS_KIND))?;
             let unclear = last_seq(events, |e| e.seq > before && ours(e, "executor_unclear"))?;
-            let decided = last_seq(events, |e| e.seq > unclear && ours(e, "center_decision"));
-            case(CaseKind::Unclear, unclear).filter(|_| decided.is_none())
+            // The owner's answer after the unclear report is a new answered case.
+            let answer = last_seq(events, |e| {
+                e.seq > unclear && e.kind == "inbox_item_answered" && says(e, "unit_to_release", unit)
+            });
+            let (kind, seq) = answer.map_or((CaseKind::Unclear, unclear), |a| (CaseKind::Answered, a));
+            let decided = last_seq(events, |e| e.seq > seq && ours(e, "center_decision"));
+            case(kind, seq).filter(|_| decided.is_none())
         }
         _ => None,
     }
@@ -634,7 +680,7 @@ mod tests {
     use crate::runevents::{record_run_finished, record_run_queued, record_run_started};
     use crate::status::{record_move_in, status_event_in};
     use crate::testdir::TestDir;
-    use UnitStatus::{AtGate, InList, InMergeQueue, Merged, RolledBack, Running, Stuck};
+    use UnitStatus::{AtGate, InList, InMergeQueue, Merged, RolledBack, Running, Stuck, WaitsAnswer};
     use kapel_core::core::Core;
     use kapel_model::{Role, RunOutcome};
     use kapel_plan::{MoveProof, parse_plan};
@@ -679,6 +725,60 @@ mod tests {
         Ok(found
             .map(|c| format!("{} {} {}", c.unit, c.kind.name(), c.seq))
             .collect())
+    }
+
+    /// A `session_start_rejected` event as the product writes it: the unit in `data`, no top-level unit.
+    fn rejected(core: &mut Core, unit: &str, reason: &str) -> R<u64> {
+        let data = json!({"reason": reason, "unit": unit});
+        let event = draft_in("kapel", "session_start_rejected", Role::Program, None, data);
+        Ok(core.record(event)?.event().seq)
+    }
+
+    #[test]
+    fn a_start_refused_twice_for_one_reason_opens_one_case_naming_both() -> R {
+        let (_dir, mut core) = journal("start-twice")?;
+        rejected(&mut core, "U-1", "version_mismatch")?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        rejected(&mut core, "U-1", "missing_capabilities")?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        let second = rejected(&mut core, "U-1", "version_mismatch")?;
+        let want = [format!("U-1 start_refused {second}")];
+        assert_eq!(cases(&core, "kapel")?, want);
+        rejected(&mut core, "U-1", "version_mismatch")?;
+        assert_eq!(cases(&core, "kapel")?, want);
+        Ok(())
+    }
+
+    #[test]
+    fn rejections_before_the_latest_core_start_open_no_case() -> R {
+        let (_dir, mut core) = journal("start-old")?;
+        rejected(&mut core, "U-1", "version_mismatch")?;
+        rejected(&mut core, "U-1", "version_mismatch")?;
+        core.record(kapel_core::failures::core_started(false))?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        rejected(&mut core, "U-1", "version_mismatch")?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        let second = rejected(&mut core, "U-1", "version_mismatch")?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 start_refused {second}")]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_running_unit_has_no_start_case_and_a_decision_closes_it() -> R {
+        let (_dir, mut core) = journal("start-running")?;
+        rejected(&mut core, "U-1", "version_mismatch")?;
+        let second = rejected(&mut core, "U-1", "version_mismatch")?;
+        let running = moves(&mut core, "U-1", &[InList, Running])?;
+        assert!(cases(&core, "kapel")?.is_empty(), "after {running}");
+        moves(&mut core, "U-1", &[Stuck, InList])?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 start_refused {second}")]);
+        note(&mut core, "center_decision", "kapel", "U-1", json!({}))?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 start_refused {second}")]);
+        let mut event = draft_in("kapel", "center_decision", Role::Program, Some("U-1"), json!({}));
+        event.cause = Some(second);
+        core.record(event)?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
     }
 
     #[test]
@@ -1288,6 +1388,29 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
             core.record(event)?;
             assert!(spent(&core).is_empty(), "{kind:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn an_answered_case_of_a_unit_that_waits_for_an_answer_is_open_again_until_the_third_give_up() -> R {
+        let (_dir, mut core) = journal("waits-answer")?;
+        moves(&mut core, "U-1", &[InList, Running, WaitsAnswer])?;
+        note(&mut core, "center_decision", "kapel", "U-1", json!({"outcome": "ask"}))?;
+        let answer = note(
+            &mut core,
+            "inbox_item_answered",
+            "kapel",
+            "",
+            json!({"unit_to_release": "U-1"}),
+        )?;
+        let open = [format!("U-1 answered {answer}")];
+        for given_up in 0..3 {
+            assert_eq!(cases(&core, "kapel")?, open, "{given_up}");
+            let mut event = draft_in("kapel", "center_gave_up", Role::Program, Some("U-1"), json!({}));
+            event.cause = Some(answer);
+            core.record(event)?;
+        }
+        assert!(cases(&core, "kapel")?.is_empty());
         Ok(())
     }
 

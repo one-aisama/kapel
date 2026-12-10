@@ -73,6 +73,9 @@ pub trait Executor {
     /// Replaces the plan that later starts are made from; by default this executor keeps none (R-031).
     fn replan(&mut self, _plan: &kapel_plan::PlanFile) {}
 
+    /// Gives the texts of the parents that views and declined versions of the journal give plan items, as (parent, text).
+    fn reparent(&mut self, _pairs: &[(String, String)]) {}
+
     /// Starts a reviewer of a unit whose result was accepted; `None`: this executor starts no reviewers.
     fn review(&mut self, _unit: &str, _events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
         None

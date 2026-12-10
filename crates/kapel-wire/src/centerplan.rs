@@ -2,6 +2,7 @@
 
 use crate::centeranswer::Part;
 use crate::owneritems::with_items;
+use crate::planrebuild::Events;
 use kapel_journal::{Event, Recorded};
 use kapel_plan::{ChangeKind, CutKind, Item, PlanFile, Unit};
 use serde::de::DeserializeOwned;
@@ -9,15 +10,20 @@ use serde_json::Value;
 
 /// The plan as it stands after the project's recorded cuts, composes, waits, added items and edit units, applied in
 /// journal order, with the owner items of the plan changes appended.
-pub fn with_cuts(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFile {
+pub fn with_cuts<'a>(plan: &PlanFile, events: impl Events<'a>, project: &'a str) -> PlanFile {
     let mut view = plan.clone();
     // The wave that ran when an item was added; the plan's own wave before any wave started.
     let mut running = plan.wave;
-    for event in events.iter().map(Recorded::event).filter(|e| e.project == project) {
+    for event in events
+        .clone()
+        .into_iter()
+        .map(Recorded::event)
+        .filter(|e| e.project == project)
+    {
         match event.kind.as_str() {
             "wave_started" => running = event.data.as_ref().and_then(|d| field(d, "wave")).unwrap_or(running),
             "center_decision" if event.data.as_ref().is_some_and(|d| d["outcome"] == "wait") => {
-                add_wait(&mut view.units, events, event);
+                add_wait(&mut view.units, events.clone(), event);
             }
             "center_decision" if event.data.as_ref().is_some_and(|d| d["outcome"] == "undepend") => {
                 remove_deps(&mut view.units, event);
@@ -142,11 +148,11 @@ fn apply(units: &mut Vec<Unit>, event: &Event) {
 
 /// Adds to the waiting unit the dependencies of its wait that are in the plan (R-031). A rolled-back unit
 /// whose fix is already placed is followed to it, as the fixes redirect the other dependencies (R-079).
-fn add_wait(units: &mut [Unit], events: &[Recorded], event: &Event) {
+fn add_wait<'a>(units: &mut [Unit], events: impl Events<'a>, event: &Event) {
     let after: Option<Vec<String>> = event.data.as_ref().and_then(|d| field(d, "after"));
     let mut deps = Vec::new();
     for mut dep in after.unwrap_or_default() {
-        while let Some(fix) = placed_fix(units, events, &event.project, &dep) {
+        while let Some(fix) = placed_fix(units, events.clone(), &event.project, &dep) {
             dep = fix;
         }
         if units.iter().any(|u| u.id == dep) {
@@ -172,8 +178,8 @@ fn remove_deps(units: &mut [Unit], event: &Event) {
 }
 
 /// The unit that stands for the fix of `unit` in the plan: the fix, or the last of its parts when it was cut.
-fn placed_fix(units: &[Unit], events: &[Recorded], project: &str, unit: &str) -> Option<String> {
-    let mut ours = events.iter().map(Recorded::event).filter(|e| e.project == project);
+fn placed_fix<'a>(units: &[Unit], events: impl Events<'a>, project: &str, unit: &str) -> Option<String> {
+    let mut ours = events.into_iter().map(Recorded::event).filter(|e| e.project == project);
     let needed = ours.find(|e| e.kind == "fix_unit_needed" && e.unit.as_deref() == Some(unit))?;
     let fix: String = field(needed.data.as_ref()?, "fix")?;
     let parts = format!("{fix}-");
@@ -275,6 +281,22 @@ mod tests {
             .iter()
             .map(|u| format!("{}:{}", u.id, u.deps.join(",")))
             .collect()
+    }
+
+    #[test]
+    fn the_project_events_of_the_index_give_the_same_plan_as_all_events() -> R {
+        let dir = TestDir::new("centerplan", "indexed")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for (project, ids) in [("other", ["O1", "O2"]), ("kapel", ["B1", "B2"])] {
+            let part = |id: &&str| json!({"title": id, "what": "do", "files": ["a.rs"], "size": 5, "check": "c"});
+            let data = json!({"outcome": "cut", "ids": ids, "parts": ids.iter().map(part).collect::<Vec<_>>()});
+            core.record(draft_in(project, "center_decision", Role::Center, Some("B"), data))?;
+        }
+        let of_project = core.events_of("kapel");
+        let view = with_cuts(&plan()?, of_project.iter().copied(), "kapel");
+        assert_eq!(view, with_cuts(&plan()?, core.events_after(0), "kapel"));
+        assert_eq!(shape(&view), ["A:", "B1:A", "B2:B1", "C:B2,A"]);
+        Ok(())
     }
 
     #[test]

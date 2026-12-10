@@ -1,6 +1,7 @@
 //! Plan items the program adds from the owner's input, recorded as plan changes and read back (R-033, R-081, R-031).
 
 use crate::plan::plan_change_event;
+use crate::planrebuild::Events;
 use crate::versions::{VersionsError, channels_from_journal};
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
@@ -51,8 +52,8 @@ impl From<CoreError> for OwnerItemError {
     }
 }
 
-fn changes<'a>(events: &'a [Recorded], project: &'a str) -> impl Iterator<Item = &'a Value> {
-    let all = events.iter().map(Recorded::event);
+fn changes<'a>(events: impl Events<'a>, project: &'a str) -> impl Iterator<Item = &'a Value> {
+    let all = events.into_iter().map(Recorded::event);
     let ours = all.filter(move |e| e.kind == PLAN_CHANGE && e.project == project);
     ours.filter_map(|e| e.data.as_ref())
 }
@@ -124,7 +125,7 @@ fn read_item(id: &str, data: &Value) -> Option<Item> {
 }
 
 /// The plan with the project's recorded owner items that were not removed later appended.
-pub fn with_items(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFile {
+pub fn with_items<'a>(plan: &PlanFile, events: impl Events<'a>, project: &'a str) -> PlanFile {
     let mut added: Vec<Item> = Vec::new();
     for data in changes(events, project) {
         let Some(id) = data["item"].as_str() else {
