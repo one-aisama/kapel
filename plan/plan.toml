@@ -40065,3 +40065,45 @@ files = ["crates/kapel/src/releasejob.rs", "crates/kapel/src/wire_versions.rs"]
 size = 90
 check = "cargo test -p kapel --lib releasejob"
 what = """When the release check is red after the yes: the version stays waiting; one owner item 'Release check <id> failed for <version>: <last lines>' with 'Try again' and 'Decline this version' (Try again makes the yes word unused again; Decline records the no); and a fix case for the center with the parent 'version:<v>' (same shape as a declined version). Test first for the item, both answers, and the case. Decision: planning pass 27 (5)."""
+
+# ---------- units added by a sub-center for item P-047: SC-213: a run that stays open holds a device busy and its units wait for a slot (fourth live check, silent stalls)
+
+[[unit]]
+id = "U-3626"
+item = "P-047"
+title = "A started line run of a unit that left the running status is finished"
+deps = []
+files = ["crates/kapel/src/deadruns.rs"]
+size = 90
+check = "cargo test -p kapel deadruns"
+what = """R-067, R-068. Cause, shown on a copy of the live journal: oldcalc unit RULE-6-1 had its line run 279 queued and started (kind holds_other_work, device local), then a center decision moved the unit to waits_answer while the line was still open; the run never got a run_finished event and the line never got active_ended. kapel_wire::deviceroom::running_runs (run_spans, unfinished spans) counted it for hours, so the device was never idle, U-3589's rule 'an idle device shows all its processor free' never applied, the measured load average (12 cores, load 13 or more from other programs) gave free_cpu 0, DeviceDesk::decide/unplaceable answered Busy, the desk held every start of every project (held_by_desk in drive.rs, mark_held moved the ready units to waits_slot) and the limiter was never asked. Recovery (recover.rs orphan_units) closes open runs only of units whose status is running at a core start; deadruns.rs close closes only queued runs that never started. Change: in deadruns.rs close, also finish with RunOutcome::NoResult every STARTED and unfinished run of kind holds_other_work (the kind field in the run_queued data; short and long runs are gate or test runs and stay untouched) of a unit whose status is known and not running, passing the device of its run_started event to record_run_finished, and end its active line (record_active_ended with ActiveKind::Line and the run id) when active_now lists it. Idempotent: a second call records nothing. Tests first, failing before: (1) the live shape: a unit with run_queued, run_started on device local, status running then waits_answer, no run_finished: after close the run is finished with no result on device local, the line is ended, running_runs of the device is 0; (2) a running unit's started line run is left alone; (3) a started short or long run of an at_gate unit is left alone; (4) a second close records nothing. Decision: a line run belongs to a unit while it runs; a unit that left running holds no place."""
+
+[[unit]]
+id = "U-3627"
+item = "P-047"
+title = "The turn marker sums the own time of every part"
+deps = []
+files = ["crates/kapel-core/src/turnmark.rs"]
+size = 80
+check = "cargo test -p kapel-core turnmark"
+what = """R-010, R-116. A busy core with a quiet journal must name where its time goes, and a part under the 5 s slow limit is not reported today. In Marker (turnmark.rs) keep a map from the part path to the summed own time (own = took minus kids, as pop already computes) of every part that ended, whatever its length; add `pub fn take_sums(&self, top: usize) -> Vec<(String, Duration)>` that returns the largest `top` entries by summed time, largest first, and clears the map. Adding is one map update at the end of pop; keep the map small (paths are the fixed part names). Add `pub fn sums_line(sums: &[(String, Duration)], span: Duration) -> Option<String>` returning None for an empty list, else `kapel serve: busy with a quiet journal, the largest parts over the last <secs> s: <path> <seconds> s, ...` with one decimal of seconds. Tests first: two parts of 30 ms and 10 ms each run three times are summed under their paths; take_sums(1) returns the larger and an empty list after; a part under the slow limit still writes no slow line; sums_line gives the exact text for a known list and None for an empty one."""
+
+[[unit]]
+id = "U-3628"
+item = "P-047"
+title = "Process processor time is read on Linux"
+deps = []
+files = ["crates/kapel-core/src/cpuuse.rs", "crates/kapel-core/src/lib.rs"]
+size = 50
+check = "cargo test -p kapel-core cpuuse"
+what = """R-010. New module cpuuse.rs with a module header line like the other modules. `pub fn process_cpu() -> Option<Duration>`: on Linux the user plus system time of the whole process read from /proc/self/stat (fields 14 and 15 of the stat line counted after the closing parenthesis of the command name, in clock ticks of 100 per second), None on any other system or when the file cannot be read. Pure helper `fn parse_stat(text: &str) -> Option<Duration>` that the test calls with a made-up stat line whose command name holds spaces and a parenthesis, and with a short line (None). Add `pub mod cpuuse;` to lib.rs. Tests first: the parse of a known line gives the known duration; a short line gives None; on Linux process_cpu is Some and does not go down between two calls after a busy loop of a few milliseconds."""
+
+[[unit]]
+id = "U-3629"
+item = "P-047"
+title = "A quiet journal with a busy core gets one line naming the largest parts"
+deps = ["U-3627", "U-3628"]
+files = ["crates/kapel-core/src/turnmark.rs", "crates/kapel-core/src/server.rs"]
+size = 95
+check = "cargo test -p kapel-core turnmark"
+what = """R-010, R-116. Live (fourth live check): after each burst the journal stayed quiet for 10 minutes or more while the core used about 70 percent of a core, and core.log stayed silent because no single part was over 5 s. Add to Marker `pub fn note_journal(&self, seq: u64, now: Instant)` that remembers the last seq seen and the time it last changed, and `pub fn minute_check(&self, now: Instant, cpu: Option<Duration>, state: &mut MinuteState)` where MinuteState holds the start of the current minute and the process cpu at that start. Once per 60 s of `now`: if the journal has not changed for at least 60 s and the process cpu grew by more than 30 s over the minute (more than half a core), write one line from sums_line(take_sums(5), the minute) to the sink; in every case clear the sums and start the next minute. A cpu of None never writes the line. Call note_journal from run_ticks in server.rs after each tick with the last event seq of the core (core.events_after(0).last()), and call minute_check from the watchdog loop (spawn_watchdog) with cpuuse::process_cpu(). Tests first (a made-up clock and cpu, no real waiting): quiet 60 s and cpu 40 s gives one line naming the five largest summed parts; quiet but cpu 10 s gives none; busy cpu but the seq changed within the minute gives none; the sums are cleared after each minute; cpu None gives none. Decision: the line is written at most once per minute and never on a system whose processor time cannot be read."""
