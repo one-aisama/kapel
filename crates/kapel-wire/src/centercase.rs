@@ -61,7 +61,7 @@ pub enum CaseKind {
     RebaselineRefused,
     /// Finished code that a changed view affects: the case's unit field holds `view:<id>` (R-046).
     ViewFinished,
-    /// A unit whose session start was refused twice for one reason: the case's unit field holds `start:<unit>:<reason>`.
+    /// A unit whose session start was refused twice for one reason: the case's unit field holds the unit, its seq is the second rejection.
     StartRefused,
 }
 
@@ -203,7 +203,17 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
             let case = listed.then(|| refused_case(events, project, &view, &u.id)).flatten();
             case.filter(|case| !handled(case))
         };
-        first.or_else(behind).or_else(refused).or_else(|| {
+        let started = || {
+            let status = state.status_in(project, &u.id);
+            let listed = matches!(status, None | Some(UnitStatus::InList | UnitStatus::WaitsSlot));
+            let cases = if listed {
+                start_refusals(events, project, &u.id)
+            } else {
+                Vec::new()
+            };
+            cases.into_iter().find(|case| !handled(case))
+        };
+        first.or_else(behind).or_else(refused).or_else(started).or_else(|| {
             let mut own = no_rules.iter().filter(|case| case.unit == u.id);
             own.find(|case| !handled(case)).cloned()
         })
@@ -300,21 +310,6 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
             seq: e.seq,
         })
     });
-    let mut refused_starts = BTreeMap::new();
-    let rejected = events.iter().map(Recorded::event);
-    let rejected = rejected.filter(|e| e.kind == "session_start_rejected" && e.project == project);
-    let twice = rejected.filter_map(|e| {
-        let data = e.data.as_ref()?;
-        let reason = data.get("reason")?.as_str()?;
-        let unit = data.get("unit").and_then(Value::as_str).or(e.unit.as_deref())?;
-        let count = refused_starts.entry((unit, reason)).or_insert(0);
-        *count += 1;
-        (*count == 2).then(|| Case {
-            unit: format!("start:{unit}:{reason}"),
-            kind: CaseKind::StartRefused,
-            seq: e.seq,
-        })
-    });
     cases
         .chain(
             uncomposed
@@ -324,10 +319,34 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
                 .chain(declined)
                 .chain(rebaselines)
                 .chain(finished)
-                .chain(twice)
                 .filter(|case| !handled(case)),
         )
         .collect()
+}
+
+/// The cases of a unit whose session start was rejected twice for one reason since the latest `core_started`:
+/// one per reason, the seq is the second rejection.
+fn start_refusals(events: &[Recorded], project: &str, unit: &str) -> Vec<Case> {
+    let began = last_seq(events, |e| e.kind == "core_started").unwrap_or(0);
+    let mut counts = BTreeMap::new();
+    let rejected = events.iter().map(Recorded::event);
+    let rejected = rejected.filter(|e| e.kind == "session_start_rejected" && e.project == project && e.seq > began);
+    let twice = rejected.filter_map(|e| {
+        let data = e.data.as_ref()?;
+        let reason = data.get("reason")?.as_str()?;
+        let named = data.get("unit").and_then(Value::as_str).or(e.unit.as_deref())?;
+        if named != unit {
+            return None;
+        }
+        let count = counts.entry(reason).or_insert(0);
+        *count += 1;
+        (*count == 2).then(|| Case {
+            unit: unit.to_string(),
+            kind: CaseKind::StartRefused,
+            seq: e.seq,
+        })
+    });
+    twice.collect()
 }
 
 /// The dependencies that keep a unit in the list for ever, each with the seq of the event that made it so and
@@ -723,10 +742,42 @@ mod tests {
         rejected(&mut core, "U-1", "missing_capabilities")?;
         assert!(cases(&core, "kapel")?.is_empty());
         let second = rejected(&mut core, "U-1", "version_mismatch")?;
-        let want = [format!("start:U-1:version_mismatch start_refused {second}")];
+        let want = [format!("U-1 start_refused {second}")];
         assert_eq!(cases(&core, "kapel")?, want);
         rejected(&mut core, "U-1", "version_mismatch")?;
         assert_eq!(cases(&core, "kapel")?, want);
+        Ok(())
+    }
+
+    #[test]
+    fn rejections_before_the_latest_core_start_open_no_case() -> R {
+        let (_dir, mut core) = journal("start-old")?;
+        rejected(&mut core, "U-1", "version_mismatch")?;
+        rejected(&mut core, "U-1", "version_mismatch")?;
+        core.record(kapel_core::failures::core_started(false))?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        rejected(&mut core, "U-1", "version_mismatch")?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        let second = rejected(&mut core, "U-1", "version_mismatch")?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 start_refused {second}")]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_running_unit_has_no_start_case_and_a_decision_closes_it() -> R {
+        let (_dir, mut core) = journal("start-running")?;
+        rejected(&mut core, "U-1", "version_mismatch")?;
+        let second = rejected(&mut core, "U-1", "version_mismatch")?;
+        let running = moves(&mut core, "U-1", &[InList, Running])?;
+        assert!(cases(&core, "kapel")?.is_empty(), "after {running}");
+        moves(&mut core, "U-1", &[Stuck, InList])?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 start_refused {second}")]);
+        note(&mut core, "center_decision", "kapel", "U-1", json!({}))?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 start_refused {second}")]);
+        let mut event = draft_in("kapel", "center_decision", Role::Program, Some("U-1"), json!({}));
+        event.cause = Some(second);
+        core.record(event)?;
+        assert!(cases(&core, "kapel")?.is_empty());
         Ok(())
     }
 
