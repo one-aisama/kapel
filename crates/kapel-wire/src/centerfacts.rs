@@ -708,28 +708,27 @@ because each part carries its own check";
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("centerfacts", "start_refused")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
-        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let text = PLAN.replace("title='the item'", "title='the item',parent=['R-1','R-2']");
+        let plan = kapel_plan::parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        let part = |id: &str| json!({"title": id, "what": "do", "files": ["a.rs"], "size": 5, "check": "c"});
+        let cut = json!({"outcome": "cut", "ids": ["U-1-1", "U-1-2"], "parts": [part("one"), part("two")]});
+        core.record(draft_in("web", "center_decision", Role::Center, Some("U-1"), cut))?;
         for _ in 0..2 {
-            let data = json!({"reason": "parent texts differ", "unit": "U-1"});
-            core.record(draft_in(
-                "web",
-                "session_start_rejected",
-                Role::Program,
-                Some("U-1"),
-                data,
-            ))?;
+            let data = json!({"reason": "parent texts differ", "unit": "U-1-1"});
+            let rejected = draft_in("web", "session_start_rejected", Role::Program, Some("U-1-1"), data);
+            core.record(rejected)?;
         }
         let seq = core.events_after(0).last().ok_or("no event")?.event().seq;
         let case = Case {
-            unit: "U-1".to_string(),
+            unit: "U-1-1".to_string(),
             kind: CaseKind::StartRefused,
             seq,
         };
         let text = start_refused_part(core.events_after(0), "web", &plan, &case);
         for part in [
-            "unit U-1 was refused 2 times: parent texts differ",
+            "unit U-1-1 was refused 2 times: parent texts differ",
             "Plan item P-1: the item",
-            "Parent requirements:",
+            "Parent requirements: R-1, R-2",
             "DECISION: rework with a note",
             "cut, withdraw, wait",
             "DECISION: answer",
