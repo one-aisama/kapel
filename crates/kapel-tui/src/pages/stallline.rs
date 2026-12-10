@@ -46,6 +46,7 @@ mod tests {
             waits_owner: 3,
             stuck: 0,
             waits_slot: 0,
+            slot_reasons: Vec::new(),
         }
     }
 
