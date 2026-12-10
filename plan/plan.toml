@@ -39345,3 +39345,72 @@ files = ["crates/kapel-tui/src/live/notices.rs", "crates/kapel-tui/src/pages/not
 size = 90
 check = "cargo test -p kapel-tui"
 what = """In crates/kapel-tui/src/live/notices.rs `current()` sorts the items by the order this window first saw them, which puts a newer item at the end. Use the order of the core's list (newest blocking first) for items not seen before, so a new item shows on top; items already seen keep their relative order so that a key goes to the item the owner saw (existing tests 'a key goes to the item seen' and 'an answer after the list changed' stay green). Then check with a shot test (crate::shot::render_text) a page of 50 sample items on a normal screen: the selected row is always scrolled into view, and moving the selection with the down key to item 50 shows its text; fix any cut of the row list found (the page's rows beyond the screen, the selection leaving the view) in the notifications page or the view code. Tests: new item first; 50 items reachable."""
+
+# Item added by a sub-center for the center: SC-205: the dirty-checkout notice offers actions the core carries out; core.log lines carry their time
+[[item]]
+id = "P-116"
+title = "Dirty checkout actions by the core; timed core.log with a start line"
+parent = ["R-041", "R-116"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-116: SC-205: the dirty-checkout notice offers actions the core carries out; core.log lines carry their time
+
+[[unit]]
+id = "U-3560"
+item = "P-116"
+title = "Git actions for a dirty checkout: commit exactly the listed files, discard them (R-041)"
+deps = []
+files = ["crates/kapel/src/dirtyaction.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel dirtyaction"
+what = """New module crates/kapel/src/dirtyaction.rs: `pub(crate) fn commit_files(repo: &Path, files: &[String]) -> Result<String, String>` makes one commit that holds exactly those paths (git add -- <paths> then git commit with a path limit so nothing else staged goes in), message 'Commit uncommitted files: <names>' (names joined, at most 5 then 'and N more'), returns the new commit id; `pub(crate) fn discard_files(repo, files)` restores tracked files (git checkout -- / restore) and removes untracked listed files; both refuse an empty list and any path that is absolute or has a '..' part. Tests on a temp git repository (follow the helpers of mergestack.rs tests): commit takes only the listed files, another dirty file stays dirty; discard returns the files to their committed text and deletes an untracked one."""
+
+[[unit]]
+id = "U-3561"
+item = "P-116"
+title = "The dirty-checkout notice carries the three answers (R-041)"
+deps = []
+files = ["crates/kapel/src/mergestack.rs"]
+size = 50
+check = "cargo test -p kapel mergestack"
+what = """In crates/kapel/src/mergestack.rs `tell_at` builds the notice with options ['Commit them', 'Discard them', 'Leave them, I will handle it'] instead of none (use the InboxItem constructor that takes options; keep id dirty-main-<project>, kind and title; drop 'commit or discard them' from the title: 'Merges wait: the main checkout has uncommitted changes in <files>'). Update the tests of the file that name the old title. Test that the recorded inbox_item_added event holds the three options and that the notification list (kapel_pages notices) shows them as a question with these options."""
+
+[[unit]]
+id = "U-3562"
+item = "P-116"
+title = "The core carries out 'Commit them' and 'Leave them' of the dirty-checkout notice (R-041)"
+deps = ["U-3560", "U-3561"]
+files = ["crates/kapel/src/dirtyanswer.rs", "crates/kapel/src/mergestack.rs", "crates/kapel/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel dirtyanswer"
+what = """New module crates/kapel/src/dirtyanswer.rs, called from the merge stack step in crates/kapel/src/mergestack.rs: find an answered item dirty-main-<project> (inbox_item_answered with its item_id) not handled yet. 'Commit them' -> dirtyaction::commit_files on the files of the latest merge_blocked event of the project; 'Leave them, I will handle it' -> nothing, and the notice is not raised again until a new hold starts. A failed git action is journaled as a note and the notice is raised again with the error in its title. Remember what was handled by an event kind the program records (decide the name; say it in the summary). Tests with a real temp repo: the commit answer commits exactly the files and the notice is withdrawn when the checkout is clean; leave does nothing and the notice is not raised again."""
+
+[[unit]]
+id = "U-3563"
+item = "P-116"
+title = "The core carries out 'Discard them' after a second confirmation (R-041)"
+deps = ["U-3562"]
+files = ["crates/kapel/src/dirtyanswer.rs", "crates/kapel/src/mergestack.rs", "crates/kapel/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel dirtyanswer"
+what = """In crates/kapel/src/dirtyanswer.rs: the answer 'Discard them' to dirty-main-<project> raises a second item dirty-main-confirm-<project> (center_question kind, options 'Yes, discard them for good - it cannot be undone' and 'No, keep them'); only its yes calls dirtyaction::discard_files on the files of the latest merge_blocked event; its no leaves the files and nothing is raised again until a new hold starts. The withdraw of the checkout-clean case in crates/kapel/src/mergestack.rs also withdraws the confirm item. Tests with a real temp repo: discard answer alone discards nothing; confirm yes discards exactly the listed files; confirm no keeps them; a clean checkout withdraws the confirm item."""
+
+[[unit]]
+id = "U-3564"
+item = "P-116"
+title = "Every core.log line starts with its time (R-116)"
+deps = []
+files = ["crates/kapel/src/logstamp.rs", "crates/kapel/src/main.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel logstamp"
+what = """The core writes to core.log through its stderr (eprintln! all over the code). In the serve command of crates/kapel/src/main.rs (the core process) replace stderr by a pipe whose reader thread writes every line to the original log file prefixed with the local-independent UTC time 'YYYY-MM-DDTHH:MM:SSZ ' (use the time source the program already uses, no new dependency if one exists; time is set by the program). New module crates/kapel/src/logstamp.rs with a pure `stamp(reader, writer, clock)` function for the tests and a `install()` that does the dup of fd 2 on unix (guard non-unix: no change). Tests: lines read from a cursor come out each with the clock's time; an unfinished last line is flushed; the serve test that reads core.log still finds its text."""
+
+[[unit]]
+id = "U-3565"
+item = "P-116"
+title = "Each core run writes a start line with its version to core.log (R-116)"
+deps = ["U-3564"]
+files = ["crates/kapel/src/main.rs", "crates/kapel/tests/core_log_start.rs"]
+size = 60
+check = "cargo test -p kapel --test core_log_start"
+what = """At the start of the serve command (after logstamp is installed, crates/kapel/src/main.rs) write one line 'kapel core <CARGO_PKG_VERSION> started, pid <pid>' to stderr, so each run begins its log part with a stamped start line. Add a build id if the repository already has a build.rs or env for it; otherwise the package version only. Test: a serve run on a temp journal (follow tests that start serve, e.g. crates/kapel/tests/owner_withdraw.rs) leaves a core.log whose first line starts with a time and holds 'started' and the version; a second run appends another start line."""
