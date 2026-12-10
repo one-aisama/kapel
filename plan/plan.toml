@@ -39254,3 +39254,15 @@ files = ["crates/kapel/src/wire_rebaseline.rs"]
 size = 60
 check = "cargo test -p kapel"
 what = """In crates/kapel/src/wire_rebaseline.rs make_rebaseline skips the reviewer when rebaseline_accepted holds for the sha of the text and builds the baseline_made event as for a passed review, with the review text saying the owner accepted it after the refused rounds; the tag is set as record_made does. Test: after the limit an accepted text makes a baseline and its tag with no review run. Draft: the dropped unit's code is on branch unit/U-3532 (`git show unit/U-3532:crates/kapel/src/wire_rebaseline.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-114: SC-202: the line of a slow tick or request names its largest inner parts (center request, SC-L7)
+
+[[unit]]
+id = "U-3552"
+item = "P-114"
+title = "A slow outermost part names its five largest inner parts (R-010)"
+deps = []
+files = ["crates/kapel-core/src/turnmark.rs"]
+size = 90
+check = "cargo test -p kapel-core turnmark"
+what = """In crates/kapel-core/src/turnmark.rs: every open part of a thread's stack collects the parts that ended inside it (name path and the part's own time: its duration minus the duration of the parts inside it). When an outermost part (stack depth one: tick, request, turn) ends and lasted longer than the slow limit, the sink gets, after the existing slow-part line, one more line `kapel serve: <name> <seconds> s: <path> <seconds> s, <path> <seconds> s, ...` with the five largest inner parts by own time, largest first, the path being the names from the outermost to the part joined by ` > `, seconds with one decimal; no second line when nothing ended inside. Keep a bounded list (drop the smallest beyond 64 entries). Tests with a small limit and a collecting sink: an outer part with three inner parts of different sleeps names them in order; nested inner parts are ranked by own time, not by total; an outer part without inner parts writes only the first line; a fast outer part writes nothing."""
