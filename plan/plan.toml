@@ -39222,3 +39222,35 @@ files = ["crates/kapel-wire/src/findings.rs", "crates/kapel-wire/src/centerfacts
 size = 90
 check = "cargo test -p kapel-wire"
 what = """Serves R-018 and the center decision of planning pass 24 (5). In crates/kapel-wire/src/findings.rs (the overflow part, about lines 90-96) replace the inbox item `edit-notes-<project>-<root>` (center_question, 'Review findings of <root> went to the project's notes: the limit of edit units is reached') by one journal event of kind `findings_noted` for the original unit, recorded once per original unit (look for an earlier one with the same data id `edit-notes-<project>-<root>`), data id and a text with the same wording. No inbox item and no owner item is raised in any case. Add the kind `findings_noted` to KINDS in crates/kapel-wire/src/centerfacts.rs (the array length grows by one) so a center reads it as a fact of the unit. Tests first: update the existing findings tests that count inbox_item_added (overflow gives 0 inbox items and one findings_noted per original unit; parts of a cut unit share the one event, named after the original unit; two projects with one unit id have an event each); a test in centerfacts that the kind is read for its unit and project."""
+
+# ---------- cut of U-3532 by the center: gate red on size: 175 lines against the limit 170. U-3532 dropped; its draft is on unit/U-3532.
+
+[[unit]]
+id = "U-3549"
+item = "P-076"
+title = "The re-baseline refusals are counted and the limit item is described"
+deps = ["U-3531"]
+files = ["crates/kapel/src/basereviewrounds.rs", "crates/kapel/src/wire_steps.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """Add rebaseline_failed_rounds (the rebaseline_refused events of a project after its latest baseline_made) in crates/kapel/src/basereviewrounds.rs, and in crates/kapel/src/wire_steps.rs rebaseline_accepted (the owner's Yes on target rebaseline/<sha>) and rebaseline_item (target and title once the count reaches the base_review_rounds limit and the text is not accepted; the title holds the last refusal text). Tests first. Draft: the dropped unit's code is on branch unit/U-3532 (`git show unit/U-3532:<path>`); take only this part."""
+
+[[unit]]
+id = "U-3550"
+item = "P-076"
+title = "The re-baseline desk raises the limit item and withdraws an old one"
+deps = ["U-3549"]
+files = ["crates/kapel/src/viewrebase.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/viewrebase.rs the desk raises the owner's item of rebaseline_item (raise_limit) once the limit is reached and no item is open for that sha; a new baseline or a changed text withdraws open rebaseline/<sha> items of other shas (withdraw_old, reason: the text changed). Tests first, including the withdraw test. Draft: the dropped unit's code is on branch unit/U-3532 (`git show unit/U-3532:crates/kapel/src/viewrebase.rs`); take only this part."""
+
+[[unit]]
+id = "U-3551"
+item = "P-076"
+title = "An accepted re-baseline text makes the baseline without a review"
+deps = ["U-3550"]
+files = ["crates/kapel/src/wire_rebaseline.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/wire_rebaseline.rs make_rebaseline skips the reviewer when rebaseline_accepted holds for the sha of the text and builds the baseline_made event as for a passed review, with the review text saying the owner accepted it after the refused rounds; the tag is set as record_made does. Test: after the limit an accepted text makes a baseline and its tag with no review run. Draft: the dropped unit's code is on branch unit/U-3532 (`git show unit/U-3532:crates/kapel/src/wire_rebaseline.rs`); take only this part."""
