@@ -61,6 +61,8 @@ pub enum CaseKind {
     RebaselineRefused,
     /// Finished code that a changed view affects: the case's unit field holds `view:<id>` (R-046).
     ViewFinished,
+    /// A unit whose session start was refused twice for one reason: the case's unit field holds `start:<unit>:<reason>`.
+    StartRefused,
 }
 
 impl CaseKind {
@@ -85,6 +87,7 @@ impl CaseKind {
             Self::GiveOutRefused => "give_out_refused",
             Self::RebaselineRefused => "rebaseline_refused",
             Self::ViewFinished => "view_finished",
+            Self::StartRefused => "start_refused",
         }
     }
 }
@@ -297,6 +300,20 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
             seq: e.seq,
         })
     });
+    let mut refused_starts = BTreeMap::new();
+    let rejected = events.iter().map(Recorded::event);
+    let rejected = rejected.filter(|e| e.kind == "session_start_rejected" && e.project == project);
+    let twice = rejected.filter_map(|e| {
+        let reason = e.data.as_ref()?.get("reason")?.as_str()?;
+        let unit = e.unit.as_deref()?;
+        let count = refused_starts.entry((unit, reason)).or_insert(0);
+        *count += 1;
+        (*count == 2).then(|| Case {
+            unit: format!("start:{unit}:{reason}"),
+            kind: CaseKind::StartRefused,
+            seq: e.seq,
+        })
+    });
     cases
         .chain(
             uncomposed
@@ -306,6 +323,7 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
                 .chain(declined)
                 .chain(rebaselines)
                 .chain(finished)
+                .chain(twice)
                 .filter(|case| !handled(case)),
         )
         .collect()
@@ -687,6 +705,23 @@ mod tests {
         Ok(found
             .map(|c| format!("{} {} {}", c.unit, c.kind.name(), c.seq))
             .collect())
+    }
+
+    #[test]
+    fn a_start_refused_twice_for_one_reason_opens_one_case_naming_both() -> R {
+        let (_dir, mut core) = journal("start-twice")?;
+        let why = json!({"reason": "version_mismatch"});
+        note(&mut core, "session_start_rejected", "kapel", "U-1", why.clone())?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        let other = json!({"reason": "missing_capabilities"});
+        note(&mut core, "session_start_rejected", "kapel", "U-1", other)?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        let second = note(&mut core, "session_start_rejected", "kapel", "U-1", why.clone())?;
+        let want = [format!("start:U-1:version_mismatch start_refused {second}")];
+        assert_eq!(cases(&core, "kapel")?, want);
+        note(&mut core, "session_start_rejected", "kapel", "U-1", why)?;
+        assert_eq!(cases(&core, "kapel")?, want);
+        Ok(())
     }
 
     #[test]
