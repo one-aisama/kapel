@@ -355,7 +355,7 @@ impl Core {
 
     /// All (project, unit) pairs named by events, sorted by project then id, rebuilt from the recorded events.
     pub fn units(&self) -> Vec<UnitView> {
-        let state = State::from_events(&self.events);
+        let state = State::shared(&self.events);
         let keys: BTreeSet<(&String, &String)> = self
             .events
             .iter()
@@ -799,6 +799,29 @@ mod tests {
             .map(|(p, s)| (p.to_string(), "U-1".to_string(), s))
             .collect();
         assert_eq!(got, want);
+        Ok(())
+    }
+
+    #[test]
+    fn units_follow_recorded_events_and_rolled_back_batches() -> R {
+        let dir = tmp("unitscache")?;
+        let mut core = Core::open_quiet(&dir.join("j.jsonl"))?;
+        core.append(unit_ev(1, "status", "U-1", Some("running"))?)?;
+        assert_eq!(core.units()[0].status, Some(UnitStatus::Running));
+        let (done, other) = (
+            unit_ev(2, "status", "U-1", Some("done"))?,
+            unit_ev(3, "status", "U-2", Some("running"))?,
+        );
+        let rolled = core.batch(|c| -> Result<(), CoreError> {
+            c.append(done)?;
+            c.append(other)?;
+            Err(CoreError::UnknownCommand)
+        });
+        assert!(rolled.is_err());
+        let after: Vec<_> = core.units().into_iter().map(|u| (u.id, u.status)).collect();
+        assert_eq!(after, [("U-1".to_string(), Some(UnitStatus::Running))]);
+        core.append(unit_ev(2, "status", "U-1", Some("done"))?)?;
+        assert_eq!(core.units()[0].status, Some(UnitStatus::Done));
         Ok(())
     }
 

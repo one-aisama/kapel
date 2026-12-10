@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// without a status is left alone, and so is a run that belongs to no unit.
 pub fn close(core: &mut Core, project: &str) -> Result<(), CoreError> {
     let events = core.events_after(0);
-    let state = State::from_events(events);
+    let state = State::shared(events);
     let left = |unit: &&str| {
         let status = state.status_in(project, unit);
         status.is_some_and(|status| status != UnitStatus::Running)

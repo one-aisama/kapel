@@ -53,7 +53,7 @@ fn over(events: &[Recorded], project: &str, plan: &PlanFile, wave: u32) -> bool 
             && e.who.role == Role::Center
             && e.data.as_ref().is_some_and(|d| d["wave"] == wave)
     });
-    let state = State::from_events(events);
+    let state = State::shared(events);
     let status = |id: &str| state.status_in(project, id).unwrap_or(UnitStatus::InList);
     let units: Vec<_> = units_of(plan, wave)
         .into_iter()
@@ -64,7 +64,7 @@ fn over(events: &[Recorded], project: &str, plan: &PlanFile, wave: u32) -> bool 
 
 /// The items of the wave with a unit that is not done; a dropped unit that was cut into parts does not count.
 fn open_items<'a>(events: &[Recorded], project: &str, plan: &'a PlanFile, wave: u32) -> BTreeSet<&'a str> {
-    let state = State::from_events(events);
+    let state = State::shared(events);
     let cut = |id: &str| {
         events.iter().map(Recorded::event).any(|e| {
             e.kind == "center_decision"

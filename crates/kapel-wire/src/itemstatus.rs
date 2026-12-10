@@ -15,7 +15,7 @@ const STATUS_KIND: &str = "item_status";
 pub fn of(plan: &PlanFile, events: &[Recorded], project: &str) -> Vec<(String, ItemStatus)> {
     // In the view a cut unit is replaced by its parts, so its drop does not count for the item.
     let view = with_cuts(plan, events, project);
-    let state = State::from_events(events);
+    let state = State::shared(events);
     let status = |item: &str| {
         if let Some(set) = set_by_outcome(events, project, item) {
             return set;
