@@ -41,6 +41,7 @@
 | `crates/kapel-core/src/peer_windows.rs` | Windows peer lookup: the process of a socket client and the parent of a process (R-021, R-133). |
 | `crates/kapel-core/src/protocol.rs` | Client protocol of the core: request and response messages. |
 | `crates/kapel-core/src/server.rs` | Local socket server of the core and a sync client helper, on Linux and Windows. |
+| `crates/kapel-core/src/turnmark.rs` | Part marker: a part of a turn longer than the slow limit is reported with its path and duration (R-010). |
 | `crates/kapel-device/src/card.rs` | Device card (R-061) and `parse_devices` for the text of devices.toml. |
 | `crates/kapel-device/src/confirm.rs` | Confirming a device card against what the device itself reported, with the Claude version pin (R-062). |
 | `crates/kapel-device/src/fit.rs` | Fit of a run to the devices of the pool: admission, OS, programs, free memory and cores (R-060, R-061, R-067). |
