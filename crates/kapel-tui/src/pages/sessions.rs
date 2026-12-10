@@ -1,10 +1,12 @@
 //! The sessions page: live sessions by project, system and outside ones, the journal, a peek (R-124, R-126).
 
 use crate::app::App;
+use crate::data::Refusal;
 use crate::data::sessions::{Place, SessionInfo, SessionState, known};
 use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, item, keys, matches, text, text_cells};
 use crate::draw::view::{View, hints};
 use crate::draw::widgets::trunc;
+use crate::pages::newproject::why;
 use crate::pages::{PageImpl, Win, new_session};
 use crate::text::{fill, t};
 use crate::theme;
@@ -189,9 +191,15 @@ fn answer(app: &mut App, session: &SessionInfo, option: usize) {
     if question.is_none_or(|q| option >= q.options.len()) {
         return app.say(t("sessions.no_option"));
     }
-    match app.source.answer(&session.id, option) {
-        Ok(()) => app.say(fill("sessions.answered", &[("name", &session.name)])),
-        Err(_) => app.say(t("sessions.refused")),
+    let result = app.source.answer(&session.id, option);
+    say_answer(app, &session.name, result);
+}
+
+/// Says how the answer went: the reason of a refusal comes with the toast.
+fn say_answer(app: &mut App, name: &str, result: Result<(), Refusal>) {
+    match result {
+        Ok(()) => app.say(fill("sessions.answered", &[("name", name)])),
+        Err(refusal) => app.say(why(&refusal, "sessions.refused", "sessions.refused_why")),
     }
 }
 
@@ -533,6 +541,18 @@ mod tests {
         assert_eq!(app.toast, Some(t("work.new_no_project")));
         assert_eq!(app.stack.len(), 1);
         assert_eq!(app.win().map(|w| &w.page), Some(&Page::Sessions));
+    }
+
+    #[test]
+    fn a_refused_answer_says_why() {
+        let mut app = sample_app();
+        say_answer(&mut app, "a", Err(Refusal::Said("the session is busy".to_owned())));
+        assert_eq!(
+            app.toast,
+            Some(fill("sessions.refused_why", &[("reason", "the session is busy")]))
+        );
+        say_answer(&mut app, "a", Err(Refusal::Invalid));
+        assert_eq!(app.toast, Some(t("sessions.refused")));
     }
 
     #[test]
