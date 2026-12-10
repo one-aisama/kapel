@@ -3,7 +3,7 @@
 use crate::giveout::{GiveOutError, GiveOutInputs, give_out_next};
 use crate::outcomeview::held;
 use crate::refusals::record_refusal;
-use crate::ruleunit::waits_for_product;
+use crate::ruleunit::{one_per_item, waits_for_product};
 use crate::safetyheld::{SAFETY_NET_HELD, covered_spots};
 use crate::safetynet::{SAFETY_NET, spots_without_net};
 use crate::skeletongate::awaits_skeleton;
@@ -161,9 +161,11 @@ pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading)
     if !gives_out(ctx.project, core.events_after(0)) {
         return Ok(picked);
     }
-    let mut ready = ready_units(&open, &statuses(core, ctx.project));
+    let current = statuses(core, ctx.project);
+    let mut ready = ready_units(&open, &current);
     let waiting = waits_for_product(&open, &ready);
-    ready.retain(|id| !waiting.contains(id));
+    let one_at_a_time = one_per_item(&open, &ready, &current);
+    ready.retain(|id| !waiting.contains(id) && !one_at_a_time.contains(id));
     if !ready.is_empty() && awaits_skeleton(ctx.project, core.events_after(0)) {
         picked.awaiting_skeleton = true;
         return Ok(picked);
