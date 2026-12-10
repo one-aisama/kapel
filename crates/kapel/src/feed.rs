@@ -740,7 +740,10 @@ impl Feed for LocalFeed {
         if let Some(reading) = self.reading {
             let (parts, finished) = (&self.parts, &mut self.finished);
             let (name, host) = (&parts.project.name, &parts.host);
-            if let Err(e) = crate::subdesk::stop_ended(core, name, &parts.plan, host, reading, finished) {
+            if let Err(e) = self
+                .subcenters
+                .stop_ended(core, name, &parts.plan, host, reading, finished)
+            {
                 eprintln!("kapel: the ended sub-centers are not stopped: {e}");
             }
             if let Some(desk) = &self.center {
