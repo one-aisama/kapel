@@ -1,6 +1,6 @@
 //! The live Notifications window: the items of the link as items of the window (R-124).
 
-use kapel_link::{Action, Notification, NotificationKind, Page, Query, Reply};
+use kapel_link::{Action, Notification, NotificationKind, Page, Query, Reply, Stall};
 
 use super::Live;
 use super::work::{Answers, unanswered};
@@ -155,6 +155,13 @@ impl NoticeSource for Live {
         self.waiting.get()
     }
 
+    fn stall(&self) -> Option<Stall> {
+        match self.page(&Query::Stall) {
+            Some(Page::Stall(stall)) => stall,
+            _ => None,
+        }
+    }
+
     fn answer_notice(&mut self, id: &str, option: usize) -> Result<(), Refusal> {
         let item = self.find(id)?;
         if !item.questions.is_empty() {
@@ -241,6 +248,31 @@ mod tests {
         assert_eq!(got[0].target, Target::Project("p".to_owned()));
         assert_eq!(got[1].target, Target::Session("2".to_owned()));
         assert_eq!((got[0].source.as_str(), got[0].text.as_str()), ("p", "title"));
+    }
+
+    #[test]
+    fn the_stall_fact_is_read_from_the_link() {
+        let fact = Stall {
+            held: Vec::new(),
+            waits_owner: 2,
+            stuck: 1,
+            waits_slot: 3,
+        };
+        let (source, _) = live(Ok(Page::Stall(Some(fact.clone()))), Ok(Done { seq: None }));
+        assert_eq!(source.stall(), Some(fact));
+        let (source, _) = live(Ok(Page::Stall(None)), Ok(Done { seq: None }));
+        assert_eq!(source.stall(), None);
+    }
+
+    #[test]
+    fn a_failed_stall_query_gives_none() {
+        let (source, _) = live(
+            Err(LinkError::Transport {
+                reason: "down".to_owned(),
+            }),
+            Ok(Done { seq: None }),
+        );
+        assert_eq!(source.stall(), None);
     }
 
     #[test]
