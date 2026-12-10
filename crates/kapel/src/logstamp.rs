@@ -46,8 +46,8 @@ pub struct Stamped;
 #[cfg(unix)]
 pub fn install() -> io::Result<Stamped> {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let original = rustix::io::dup(io::stderr())?;
-    let log = std::fs::File::from(rustix::io::dup(&original)?);
+    let original = rustix::io::fcntl_dupfd_cloexec(io::stderr(), 0)?;
+    let log = std::fs::File::from(rustix::io::fcntl_dupfd_cloexec(&original, 0)?);
     let (reader, writer) = io::pipe()?;
     rustix::stdio::dup2_stderr(&writer)?;
     let thread = std::thread::spawn(move || {
