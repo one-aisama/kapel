@@ -43,6 +43,25 @@ impl Guard {
         self.cores.extend(pid.and_then(|p| p.parse::<u32>().ok()));
     }
 
+    /// The last 40 lines of every `core.log` under the folder, to name what a silent core was doing.
+    fn logs(&self) -> String {
+        let (mut found, mut todo) = (String::new(), vec![self.dir.clone()]);
+        while let Some(dir) = todo.pop() {
+            let entries = std::fs::read_dir(&dir).into_iter().flatten().flatten();
+            for path in entries.map(|e| e.path()) {
+                if path.is_dir() {
+                    todo.push(path);
+                } else if path.file_name().is_some_and(|n| n == "core.log") {
+                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    let lines: Vec<&str> = text.lines().collect();
+                    let tail = lines[lines.len().saturating_sub(40)..].join("\n");
+                    found.push_str(&format!("\n--- {} ---\n{tail}", path.display()));
+                }
+            }
+        }
+        found
+    }
+
     /// Runs `kapel` with its output in a file (a pipe could be held open by the core); notes a started core.
     fn run(&mut self, args: &[&str], paths: &[(&str, &Path)]) -> std::io::Result<(Option<i32>, String)> {
         let file = self.dir.join("out.txt");
@@ -69,7 +88,7 @@ fn start_leaves_a_core_of_its_own() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!((code, guard.cores.len()), (Some(0), 1), "{text}");
     for _ in 0..2 {
         let (code, text) = guard.run(&["status"], &paths[1..])?;
-        assert_eq!(code, Some(0), "{text}");
+        assert_eq!(code, Some(0), "{text}{}", guard.logs());
     }
     let second = guard.run(&["start"], &paths)?;
     assert_eq!(second, (Some(0), "kapel core is already running\n".to_string()));
@@ -93,7 +112,12 @@ fn start_leaves_a_core_of_its_own() -> Result<(), Box<dyn std::error::Error>> {
     assert!(text.contains("core.log"), "{text}");
 
     let stopped = guard.run(&["stop"], &paths[1..])?;
-    assert_eq!(stopped, (Some(0), "kapel core stopped\n".to_string()));
+    assert_eq!(
+        stopped,
+        (Some(0), "kapel core stopped\n".to_string()),
+        "{}",
+        guard.logs()
+    );
     // The process is gone or going: its pid may be reused, so the guard must not kill it any more.
     guard.cores.clear();
     let gone = (Some(3), "kapel core is not running\n".to_string());
@@ -136,7 +160,12 @@ fn start_through_pipes_returns_while_the_core_runs() -> Result<(), Box<dyn std::
         "{text}{errors}"
     );
     let stopped = guard.run(&["stop"], &paths)?;
-    assert_eq!(stopped, (Some(0), "kapel core stopped\n".to_string()));
+    assert_eq!(
+        stopped,
+        (Some(0), "kapel core stopped\n".to_string()),
+        "{}",
+        guard.logs()
+    );
     guard.cores.clear();
     Ok(())
 }
