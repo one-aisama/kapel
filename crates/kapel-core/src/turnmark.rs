@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn threads_keep_their_own_stacks() {
-        let (m, lines) = collecting(10_000);
+        let (m, _) = collecting(10_000);
         let _a = m.part("main");
         thread::scope(|s| {
             s.spawn(|| {
