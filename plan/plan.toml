@@ -39711,3 +39711,25 @@ files = ["crates/kapel/src/drive.rs"]
 size = 40
 check = "cargo test -p kapel drive"
 what = """Test only (plus a fix if it fails): in the drive tests, run a turn, then add a view_recorded event, and in another case a version_declined event, after a cached plan refresh, run the next turn and check that the executor received the new journal pairs."""
+
+# ---------- units added by a sub-center for item P-026: SC-203: stale parent texts after a new baseline (center order, fourth live check)
+
+[[unit]]
+id = "U-3593"
+item = "P-026"
+title = "A parent requirement that a new baseline removed still has a text at a session start"
+deps = ["U-3582"]
+files = ["crates/kapel/src/unitdirs.rs"]
+size = 40
+check = "cargo test -p kapel unitdirs"
+what = """In unitdirs.rs, parent_text/parent_texts: a parent id of the form R-NNN that is no longer among the current requirements gets a text instead of being left out: 'This requirement no longer exists in the current requirements: a new baseline replaced it. Judge the unit against the other parents.' The parents are always taken from the current requirements text at every start; a text captured earlier is never compared. Ids of other kinds (items, rules, own requirements, view and version parents) keep their present behaviour. Live shape, test fails before: plan item with parent R-002, R-005, R-006 where the current requirements hold only R-005 and R-006: parent_texts gives three texts in the item's order and the reviewer start builds its task instead of refusing."""
+
+[[unit]]
+id = "U-3594"
+item = "P-026"
+title = "A session start refused twice for the same reason opens a case that names it"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 60
+check = "cargo test -p kapel-wire centercase"
+what = """When the same unit's session start is rejected a second time with the same reason (the journal records session_start_rejected), the center gets one case that names the unit and the reason, so the loop never repeats in silence: one case per unit and reason, not a new one at every round. Find where session_start_rejected is read for the unit (centercase.rs and the case kinds around it) and add the case there. Test, fails before: two rejections of the same unit with the same reason open one case naming both; one rejection opens none; a different reason does not count as the same."""
