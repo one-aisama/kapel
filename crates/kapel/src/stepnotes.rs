@@ -44,7 +44,11 @@ to confirm each such record; everything else is `Origin: derived`.";
 /// How the evidence of the View confirmation step is written.
 const RETELLING_EVIDENCE: &str = "
 Write its evidence to the file .kapel/template/retelling.toml with the fields number (a new one for each new version) \
-and text (your retelling of the view to the owner).";
+and text (your retelling of the view to the owner). \
+After the owner answered a retelling, first write every answer into docs/requirements.md (a record the owner told \
+gets `Origin: owner's view`); do not ask the owner about them one by one: the yes on the next retelling confirms them. \
+Then write the new retelling version that shows the changed texts. A point still to settle is given in retelling.toml \
+as one `[[open]]` table with `question` and exactly two `options`, one point per version.";
 
 const BASE_VERSION_EVIDENCE: &str = "
 It has no file: a reviewer session reads the requirements. If it refuses them, fix the requirements.";
@@ -246,6 +250,21 @@ mod tests {
             assert_eq!(unit.change_group, Some(kapel_plan::ChangeGroup::Added));
         }
         Ok(())
+    }
+
+    #[test]
+    fn the_retelling_note_says_to_write_the_answers_before_the_next_retelling() {
+        let note = evidence(Step::ViewConfirmation);
+        for word in [
+            "every answer",
+            "owner's view",
+            "[[open]]",
+            "question",
+            "exactly two `options`",
+            "one point per version",
+        ] {
+            assert!(note.contains(word), "{word}");
+        }
     }
 
     #[test]
