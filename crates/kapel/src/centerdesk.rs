@@ -1059,13 +1059,6 @@ mod tests {
         let (_dir, mut core, mut parts) = stuck_unit("stale")?;
         let unit = "[[unit]]\nid='U-8'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
         parts.plan = kapel_plan::parse_plan(&format!("{PLAN}{unit}")).map_err(|e| format!("{e:?}"))?;
-        let proof = MoveProof {
-            merged: true,
-            full_run_green: true,
-        };
-        for to in [InList, Running, AtGate, InMergeQueue, Merged] {
-            record_move_in(&mut core, "demo", "U-8", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
-        }
         let data = json!({"id": "center-1", "project": "demo", "kind": "plan_item_change",
             "title": "Wait for unit U-8, still open", "subject": "U-1"});
         core.record(Event {
@@ -1074,6 +1067,13 @@ mod tests {
             data: Some(data),
             ..core_started(false)
         })?;
+        let proof = MoveProof {
+            merged: true,
+            full_run_green: true,
+        };
+        for to in [InList, Running, AtGate, InMergeQueue, Merged] {
+            record_move_in(&mut core, "demo", "U-8", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
         let mut desk = CenterDesk::new(parts, 80);
         desk.advance(&mut core, UsageReading { percent: 80 });
         assert_eq!(called(&core, "inbox_item_withdrawn"), 1);
