@@ -77,7 +77,8 @@ mod tests {
     #[test]
     fn rounds_count_failed_reviews_of_the_project_since_the_last_base_version() -> Result<(), Box<dyn std::error::Error>>
     {
-        let path = std::env::temp_dir().join(format!("kapel-rounds-{}.jsonl", std::process::id()));
+        let dir = kapel_model::testdir::TestDir::new("rounds")?;
+        let path = dir.join("journal.jsonl");
         let mut journal = Journal::open(&path)?;
         let failed = |project| Event {
             kind: "base_review_failed".into(),
@@ -94,7 +95,6 @@ mod tests {
             journal.append(event)?;
         }
         let events = read_all(&path)?.events;
-        std::fs::remove_file(&path)?;
         assert_eq!(failed_rounds(&events, "demo"), 2);
         assert_eq!(failed_rounds(&events, "other"), 1);
         assert_eq!(failed_rounds(&events[..2], "demo"), 1);
@@ -104,7 +104,8 @@ mod tests {
     #[test]
     fn rebaseline_rounds_count_refusals_of_the_project_since_the_latest_baseline()
     -> Result<(), Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-rebase-rounds-{}.jsonl", std::process::id()));
+        let dir = kapel_model::testdir::TestDir::new("rebase-rounds")?;
+        let path = dir.join("journal.jsonl");
         let mut journal = Journal::open(&path)?;
         let made = |kind: &str, project| Event {
             kind: kind.into(),
@@ -120,7 +121,6 @@ mod tests {
             journal.append(made(kind, project))?;
         }
         let events = read_all(&path)?.events;
-        std::fs::remove_file(&path)?;
         assert_eq!(rebaseline_failed_rounds(&events, "demo"), 2);
         assert_eq!(rebaseline_failed_rounds(&events, "other"), 1);
         assert_eq!(rebaseline_failed_rounds(&events[..2], "demo"), 0);
