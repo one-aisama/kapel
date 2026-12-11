@@ -100,8 +100,6 @@ mod tests {
     use super::*;
     use crate::structurestale::tests::{baseline, setup};
     use crate::viewpending::view_why;
-    use crate::wire_steps::structure_target;
-    use sha2::{Digest, Sha256};
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -194,8 +192,10 @@ mod tests {
     fn the_owner_yes_on_the_hash_of_the_file_gives_the_event_without_a_review() -> R {
         use crate::basereviewrounds::STRUCTURE_FAILED;
         use crate::wire_rebaseline::tests::stand_in;
+        use crate::wire_steps::structure_target;
         use kapel_wire::word::word_event;
         use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
+        use sha2::{Digest, Sha256};
         let (dir, mut core) = setup("accepted")?;
         baseline(&mut core, 2, &view_why("view-1"))?;
         write(&dir, 2)?;
