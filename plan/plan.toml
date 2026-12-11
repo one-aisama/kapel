@@ -40977,3 +40977,15 @@ files = ["crates/kapel/src/releasejob.rs"]
 size = 40
 check = "cargo test -p kapel --lib releasejob"
 what = """In releasejob.rs the wait is recorded as over only when the retried thread ends, so the version row says it waits for a run slot while its check runs. A busy limiter answers quickly: when the retried job of a waiting word is still running after 5 s (a threshold the test can lower), record the wait as over once; if it still ends busy, the wait is recorded again. Test first: a stand-in limiter that is busy once and then runs a slow check: the wait is over while the job runs; a limiter busy twice records no extra events. Decision: planning pass 27 (4), the version row tells the truth."""
+
+# ---------- units added by a sub-center for item P-052: SC-220: a timing test blocks merges (silent center test reads the owner item before it is recorded)
+
+[[unit]]
+id = "U-3712"
+item = "P-052"
+title = "The dropped-center test waits for the owner item before it checks it"
+deps = []
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 25
+check = "cargo test -p kapel -- a_dropped_center the_centers_answer without_a_center_role"
+what = """R-006. Test only. In crates/kapel centerdesk.rs the test helper `asked` stops waiting once the executor's answer is journaled and kept, but the owner item of the silent give-up is recorded by a later feed pass, so under load the item count is 0. Make the loop also wait until the expected owner item is there (only with a center role), with a generous ceiling of 60 s and no other time bound; after the loop run a few more feed passes and then assert the exact item count, so a second item is still caught. Keep every existing assertion."""
