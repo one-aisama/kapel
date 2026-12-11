@@ -292,7 +292,10 @@ mod tests {
 
     #[test]
     fn a_raised_gate_item_has_two_options_and_a_choice_answers_it() -> R {
-        use kapel_word::{Origin, WordRecorder};
+        use kapel_link::Reply;
+        use kapel_pages::{answer::answer, live::Live};
+        struct NoLive;
+        impl Live for NoLive {}
         let dir = TestDir::new("kapel-gatenotice", "options")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         tell(&mut core, "demo", "skeleton", "Skeleton", Some(1), "boom");
@@ -315,20 +318,21 @@ mod tests {
             data.iter()
                 .all(|d| d["options"].as_array().is_some_and(|o| o.len() == 2) && d["recommended"] == 0)
         );
-        let mut inbox = kapel_word::Inbox::default();
-        let item =
-            InboxItem::new("g", "demo", InboxKind::CenterQuestion, "t", "skeleton").map_err(|e| format!("{e:?}"))?;
-        let options = vec!["a".to_owned(), "b".to_owned()];
-        inbox
-            .add(InboxItem {
-                options,
-                recommended: Some(0),
-                ..item
-            })
-            .map_err(|e| format!("{e:?}"))?;
-        let panel = Origin::OwnerPanel { panel: "main".into() };
-        let answer = inbox.answer("g", panel, Some(0), "a".into(), 1, None, None, &mut WordRecorder::new());
-        assert!(answer.is_ok());
+        let words = |core: &Core| crate::stepmail::owner_words("demo", core.events_after(0));
+        let id = waiting_from_events(core.events_after(0)).remove(0).id;
+        let before = words(&core);
+        let reply = Reply::Choice {
+            index: 0,
+            text: "Run the step again".to_owned(),
+        };
+        answer(&mut core, &mut NoLive, &format!("inbox/{id}"), &reply, 1).map_err(|e| format!("{e:?}"))?;
+        assert!(
+            core.events_after(0)
+                .iter()
+                .any(|r| r.event().kind == "inbox_item_answered")
+        );
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
+        assert_eq!(words(&core), before + 1);
         Ok(())
     }
 
