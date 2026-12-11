@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::draw::hit::Hit;
 use crate::pages::{Page, Win, implementation};
 use crate::screen::{home, slash};
-use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 
 impl App {
@@ -37,6 +37,9 @@ impl App {
             };
             return;
         };
+        if self.scroll_line(if up { KeyCode::Up } else { KeyCode::Down }, win.line) {
+            return;
+        }
         let view = implementation(&win.page).view(self, &win);
         if view.rows.is_empty() {
             return;
@@ -45,6 +48,7 @@ impl App {
         let step = if up { rows - 1 } else { 1 };
         if let Some(w) = self.win_mut() {
             w.sel = (w.sel.min(rows - 1) + step) % rows;
+            w.line = 0;
         }
     }
 
@@ -60,6 +64,7 @@ impl App {
                 if let Some(w) = self.win_mut() {
                     w.tab = tab;
                     w.sel = 0;
+                    w.line = 0;
                 }
             }
             Hit::Row(row) => {
@@ -86,6 +91,9 @@ impl App {
     /// Selects a row of the top window and gives a copy of that window.
     fn select_row(&mut self, row: usize) -> Option<Win> {
         let w = self.win_mut()?;
+        if w.sel != row {
+            w.line = 0;
+        }
         w.sel = row;
         Some(w.clone())
     }
