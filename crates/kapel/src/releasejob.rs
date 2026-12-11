@@ -88,6 +88,16 @@ impl ReleaseJobs {
             .filter(|v| !channels.stable.contains(v))
             .find_map(|v| {
                 let key = format!("{v}/{}", word(v)?.at_ms);
+                // A red outcome of this word is in the journal: the word is spent, also after a restart.
+                let item = format!("release/{}/{key}", project.name);
+                let red = events.iter().any(|r| {
+                    let e = r.event();
+                    e.kind == "inbox_item_added"
+                        && e.data.as_ref().and_then(|d| d.get("id")).and_then(|x| x.as_str()) == Some(&item)
+                });
+                if red {
+                    return None;
+                }
                 let again = self.retry_at.get(&key).is_some_and(|at| *at <= Instant::now());
                 (self.used.insert(key.clone()) || again).then_some((*v, key))
             });
@@ -105,9 +115,10 @@ mod tests {
     use crate::testdir::TestDir;
     use crate::wire_versions::{answer_version, tests::with_system};
     use kapel_wire::centercase::open_cases;
-    use kapel_wire::inbox::waiting_from_events;
+    use kapel_wire::inbox::{record_item, waiting_from_events};
     use kapel_wire::versions::publish_version_noted;
     use kapel_wire::word::record_word;
+    use kapel_word::{InboxItem, InboxKind};
     use kapel_word::{OwnerWord, Subject, WordKind};
     use std::time::{Duration, Instant};
 
@@ -309,6 +320,71 @@ echo boom; exit 1",
             std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!((items(&core).len(), declines(&core)), before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_red_release_outcome_survives_a_core_restart() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("releasejob", "restart")?;
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        let git = "git init -q -b main && git -c user.name=t -c user.email=t@localhost \
+            -c commit.gpgsign=false commit -qm work --allow-empty && git rev-parse HEAD";
+        let made = std::process::Command::new("sh")
+            .current_dir(&repo)
+            .args(["-c", git])
+            .output()?;
+        let commit = String::from_utf8(made.stdout)?.trim().to_owned();
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open(&path)?;
+        with_system(&mut core, "p", "stable", "#kapel step: release\necho boom; exit 1")?;
+        let version = publish_version_noted(&mut core, "p", &commit, &[], &[])?;
+        let subject = Subject {
+            project: "p".into(),
+            target: version.to_string(),
+        };
+        let word = OwnerWord::new(
+            WordKind::Version,
+            "w".into(),
+            subject,
+            1,
+            Some(Verdict::Yes),
+            None,
+            None,
+        );
+        record_word(&mut core, &word.map_err(|e| format!("{e:?}"))?)?;
+        let file = "name = 'p'\nmain_branch = 'main'\nplan = 'plan.toml'\nrequirements = 'r.md'\n\
+            env_version = '1'\nunits_folder = 'u'\nrequired_systems = ['linux']\n[roles.executor]\nmodel = 'm'\neffort = 'low'\n\
+            [roles.reviewer]\nmodel = 'm'\neffort = 'low'\n";
+        let project = kapel_project::localproject::parse_project(file)?;
+        let limiter = Limiter::default();
+        let items = |core: &Core| {
+            let waiting = waiting_from_events(core.events_after(0));
+            waiting.iter().filter(|w| w.id.starts_with("release/p/")).count()
+        };
+        // The red item is in the journal, but its decline record never got written.
+        let red = InboxItem::new(
+            &format!("release/p/{version}/1"),
+            "p",
+            InboxKind::VersionRelease,
+            "red",
+            &version.to_string(),
+        );
+        record_item(&mut core, &red.map_err(|e| format!("{e:?}"))?)?;
+        drop(core);
+        let mut core = Core::open(&path)?;
+        let mut restarted = ReleaseJobs::default();
+        for _ in 0..20 {
+            restarted.step(&mut core, &project, &repo, &limiter);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(items(&core), 1);
+        // A run would have ended red and recorded a decline.
+        assert!(
+            core.events_after(0)
+                .iter()
+                .all(|r| r.event().kind != "version_declined")
+        );
         Ok(())
     }
 }
