@@ -491,11 +491,11 @@ fn size_part(events: &[Recorded], project: &str, case: &Case) -> String {
     let Some(excess) = own().rfind(|e| e.kind == "size_excess") else {
         return String::new();
     };
-    let green = |e: &&Event| {
+    let green = |e: &Event| {
         let data = e.data.as_ref().unwrap_or(&Value::Null);
         e.kind == "code_check" && data["step"] == SIZE_STEP && data["exit"] == 0 && e.seq > excess.seq
     };
-    if own().any(|e| green(&&e)) {
+    if own().any(|e| green(&e)) {
         return String::new();
     }
     let cuts = counter_settings(events, project).map_or(2, |s| s.cuts_before_stuck);
