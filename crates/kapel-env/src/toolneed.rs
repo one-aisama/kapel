@@ -62,7 +62,7 @@ pub fn install_command(tool: &str) -> Option<&'static [&'static str]> {
         "cargo-mutants" => Some(&["cargo", "install", "cargo-mutants", "--locked"]),
         "cargo-llvm-cov" => Some(&["cargo", "install", "cargo-llvm-cov", "--locked"]),
         "cargo-clippy" => Some(&["rustup", "component", "add", "clippy"]),
-        "pytest" | "mypy" | "nose2" => Some(&[]),
+        "pytest" | "mypy" | "nose2" | "ruff" => Some(&[]),
         _ => None,
     }
 }
@@ -170,7 +170,7 @@ mod tests {
 
     #[test]
     fn python_runners_install_through_the_gate_environment() {
-        for tool in ["pytest", "mypy", "nose2"] {
+        for tool in ["pytest", "mypy", "nose2", "ruff"] {
             assert_eq!(install_command(tool), Some(&[][..]), "{tool}");
         }
     }
