@@ -2,7 +2,8 @@
 
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
-use kapel_reqs::{doc, view};
+use kapel_reqs::doc::{self, Heading};
+use kapel_reqs::view;
 use kapel_wire::word::words_from_events;
 use kapel_word::{OwnerWord, Verdict, WordKind};
 use serde_json::json;
@@ -11,7 +12,6 @@ use sha2::{Digest, Sha256};
 const SHOWN: &str = "retelling_shown";
 
 /// A retelling shown to the owner, read back from the journal.
-#[allow(dead_code, reason = "read by the parts that follow this one")]
 struct Shown {
     target: String,
     sha: String,
@@ -23,7 +23,6 @@ fn sha(text: &str) -> String {
 }
 
 /// The event of a retelling shown to the owner: its target, the sha of the requirements and their view targets.
-#[allow(dead_code, reason = "called by the parts that follow this one")]
 pub fn shown_event(project: &str, target: &str, requirements: &str) -> Event {
     let views: Vec<String> = doc::parse(requirements).iter().filter_map(view::target).collect();
     let who = Who {
@@ -49,7 +48,6 @@ pub fn shown_event(project: &str, target: &str, requirements: &str) -> Event {
     }
 }
 
-#[allow(dead_code, reason = "read by the parts that follow this one")]
 fn shown(events: &[Recorded], project: &str) -> Vec<Shown> {
     let mine = events.iter().map(Recorded::event);
     let mine = mine.filter(|e| e.project == project && e.kind == SHOWN);
@@ -67,14 +65,12 @@ fn shown(events: &[Recorded], project: &str) -> Vec<Shown> {
 }
 
 /// The latest View word of the project on a target that `matches`.
-#[allow(dead_code, reason = "read by the parts that follow this one")]
 fn latest<'a>(words: &'a [OwnerWord], project: &str, matches: impl Fn(&str) -> bool) -> Option<&'a OwnerWord> {
     let view = |w: &&OwnerWord| w.kind == WordKind::View && w.subject.project == project;
     words.iter().rev().filter(view).find(|w| matches(&w.subject.target))
 }
 
 /// The message that refuses the next retelling while the requirements are as they were when the owner said No.
-#[allow(dead_code, reason = "called by the parts that follow this one")]
 pub fn unchanged_since_no(events: &[Recorded], project: &str, requirements: &str) -> Option<String> {
     let words = words_from_events(events);
     let all = shown(events, project);
@@ -93,6 +89,37 @@ pub fn unchanged_since_no(events: &[Recorded], project: &str, requirements: &str
     Some(format!(
         "write the owner's answers into the requirements file before the next retelling: {reason}"
     ))
+}
+
+/// The `waiting` numbers without those the owner already answered: a yes on a retelling shown with the current
+/// text of the view, or, after the latest baseline, a reasoned no on an earlier text of that number.
+pub fn unanswered(events: &[Recorded], project: &str, requirements: &str, waiting: Vec<u16>) -> Vec<u16> {
+    let words = words_from_events(events);
+    let all = shown(events, project);
+    let based = events
+        .iter()
+        .filter(|r| r.event().project == project && r.event().kind == "baseline_made");
+    let based = based.map(Recorded::at_ms).max();
+    let blocks = doc::parse(requirements);
+    let current = |n: u16| {
+        let block = blocks
+            .iter()
+            .find(|b| matches!(b.heading, Heading::Requirement { number, .. } if number == n));
+        block.and_then(view::target)
+    };
+    let answered = |n: u16| {
+        let Some(now) = current(n) else { return false };
+        let yes =
+            |s: &Shown| latest(&words, project, |t| t == s.target).is_some_and(|w| w.verdict == Some(Verdict::Yes));
+        let prefix = format!("R-{n:03}@");
+        let no = latest(&words, project, |t| t.starts_with(&prefix)).is_some_and(|w| {
+            let reason = w.reason.as_deref().unwrap_or_default().trim();
+            let given = !reason.is_empty() && !reason.eq_ignore_ascii_case("no");
+            w.verdict == Some(Verdict::No) && given && w.subject.target != now && based.is_none_or(|b| w.at_ms > b)
+        });
+        no || all.iter().any(|s| s.views.contains(&now) && yes(s))
+    };
+    waiting.into_iter().filter(|n| !answered(*n)).collect()
 }
 
 #[cfg(test)]
@@ -151,6 +178,59 @@ mod tests {
         let waiting = events(&[("v1", Some(Verdict::No)), ("v2", None)])?;
         assert!(unchanged_since_no(&waiting, "p", TEXT).is_some());
         assert_eq!(unchanged_since_no(&events(&[("v1", None)])?, "p", TEXT), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_yes_covers_the_texts_shown_with_it_and_a_reasoned_no_covers_a_rewrite() -> R {
+        let later = "### R-001 A\n- What: b\n- Check: c\n- Origin: owner's view\n";
+        let yes = events(&[("v1", Some(Verdict::Yes))])?;
+        assert_eq!(unanswered(&yes, "p", TEXT, vec![1]), Vec::<u16>::new());
+        assert_eq!(unanswered(&yes, "p", later, vec![1]), vec![1]);
+        let now = doc::parse(TEXT).iter().find_map(view::target).ok_or("target")?;
+        let same = events(&[(now.as_str(), Some(Verdict::No))])?;
+        assert_eq!(unanswered(&same, "p", TEXT, vec![1]), vec![1]);
+        let old = events(&[("R-001@old", Some(Verdict::No))])?;
+        assert_eq!(unanswered(&old, "p", later, vec![1]), Vec::<u16>::new());
+        Ok(())
+    }
+
+    #[test]
+    fn a_no_without_a_reason_or_before_the_baseline_keeps_the_number_waiting() -> R {
+        let later = "### R-001 A\n- What: b\n- Check: c\n- Origin: owner's view\n";
+        let dir = TestDir::new("retellshown", "reasons")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let say = |core: &mut Core, target: &str, reason: Option<&str>| -> R {
+            let subject = Subject {
+                project: "p".to_string(),
+                target: target.to_string(),
+            };
+            let reason = reason.map(str::to_string);
+            let word = OwnerWord::new(
+                WordKind::View,
+                "view".into(),
+                subject,
+                1,
+                Some(Verdict::No),
+                reason,
+                None,
+            )
+            .map_err(|e| format!("{e:?}"))?;
+            core.record(word_event(&word))?;
+            Ok(())
+        };
+        for reason in [Some("NO"), Some(" "), None] {
+            say(&mut core, "R-001@old", reason)?;
+            assert_eq!(unanswered(core.events_after(0), "p", later, vec![1]), vec![1]);
+        }
+        say(&mut core, "R-001@old", Some("too wide"))?;
+        assert_eq!(unanswered(core.events_after(0), "p", later, vec![1]), Vec::<u16>::new());
+        let based = Event {
+            kind: "baseline_made".into(),
+            ..shown_event("p", "v1", TEXT)
+        };
+        core.record(based)?;
+        assert_eq!(unanswered(core.events_after(0), "p", later, vec![1]), vec![1]);
         Ok(())
     }
 }

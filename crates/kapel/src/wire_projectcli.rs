@@ -7,6 +7,7 @@ use crate::adoptfolder::check_adoptable;
 use crate::knownredstart::{record_step_event, tell_start};
 use crate::localconfig::local_config_text;
 use crate::projectfiles::load_project_or;
+use crate::retellshown;
 use crate::rulesortstart::{sort_after_step, tell_sorting};
 use crate::skeletonknown::event_of;
 use crate::structureheld;
@@ -21,6 +22,7 @@ use kapel_core::failures::core_stopped_cleanly;
 use kapel_journal::Who;
 use kapel_model::Role;
 use kapel_project::card::ProjectKind;
+use kapel_project::retelling::Retelling;
 use kapel_project::stack::StackRecord;
 use kapel_project::steplog::progress;
 use kapel_project::template::Step;
@@ -233,11 +235,21 @@ pub(crate) fn raise_item(core: &mut Core, project_dir: &Path, step: Step) -> Res
             ..item
         })
     } else {
-        let options = vec!["Yes".into(), "No".into()];
+        let options = match step {
+            Step::ViewConfirmation => {
+                evidence_file(&files.repo, "retelling.toml", toml::from_str::<Retelling>)?.item_options()
+            }
+            _ => vec!["Yes".into(), "No".into()],
+        };
         InboxItem::question(&id, &project, &title, &target, options, 0, None)
     };
     let item = item.map_err(|e| format!("{e:?}"))?;
-    record_item(core, &item).map_err(|e| format!("{e:?}"))
+    record_item(core, &item).map_err(|e| format!("{e:?}"))?;
+    if step == Step::ViewConfirmation {
+        let shown = retellshown::shown_event(&project, &target, &files.requirements);
+        core.record(shown).map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(())
 }
 
 /// Builds the step environment from the local config: claude, the limiter and a review limit of 10 minutes.
@@ -287,7 +299,6 @@ mod tests {
     use kapel_core::channel::{UnixListener, admit, owner_only};
     use kapel_journal::{Event, read_all};
     use kapel_plan::parse_plan;
-    use kapel_project::retelling::Retelling;
     use kapel_runs::local::Limiter;
     use kapel_wire::planjournal::record_plan_file;
     use std::io::{BufRead, Write};

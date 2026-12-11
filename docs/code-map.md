@@ -207,6 +207,8 @@
 | `crates/kapel-pages/src/newdefaults.rs` | The defaults of a new session of a project, folded from the journal (R-004). |
 | `crates/kapel-pages/src/norms.rs` | The norms of a project's Norms page: what holds each clause, why one is off, and the counts by group (R-143). |
 | `crates/kapel-pages/src/notices.rs` | The notifications window: items that wait for the owner, folded from the journal (R-124, R-139). |
+| `crates/kapel-pages/src/openpoint.rs` | The owner's reply to a retelling item that carries an open point is recorded as a No verdict (R-111). |
+| `crates/kapel-pages/src/openpoint/tests.rs` | Tests of the replies to a retelling item with an open point. |
 | `crates/kapel-pages/src/ownerword.rs` | The owner's word given on its own: device admission, security elements and project weight (R-020). |
 | `crates/kapel-pages/src/planoutcome.rs` | The owner's postponing or override of the plan item of a unit by the owner's word (R-045, R-021, R-020). |
 | `crates/kapel-pages/src/projects.rs` | The rows of the projects page, folded from the journal (R-127, R-134, R-135). |
@@ -879,6 +881,8 @@
 | `crates/kapel/src/reportcheck.rs` | Records a commit named in an executor's final text that differs from the one the program read (R-058). |
 | `crates/kapel/src/researchdesk.rs` | The research desk: keeps the open researches and records their reports (R-016). |
 | `crates/kapel/src/resume.rs` | The restart state of one feed: orphaned units are given out again (R-010, R-015, R-099). |
+| `crates/kapel/src/retellask.rs` | The refusal that keeps a retelling from being asked: a faulty open point, or a no on requirements that have not changed. |
+| `crates/kapel/src/retellask/tests.rs` | Tests of the retelling items as the product raises and answers them (R-111, R-026). |
 | `crates/kapel/src/retellshown.rs` | Journals the retellings shown to the owner with the views of their requirements (R-111, R-023). |
 | `crates/kapel/src/retryfit.rs` | The device of a further try, skipping devices of the pool that are busy now (R-067, R-064). |
 | `crates/kapel/src/retryplace.rs` | Where a further try of a run goes, and its gate on another device of the same system (R-064, R-063, R-133). |

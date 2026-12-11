@@ -10,6 +10,7 @@ use crate::basereviewrounds::{
 };
 use crate::knownredstart::{STEP_RED, excuse_tests};
 use crate::projectfiles::{known_requirements, load_project_or, read_local};
+use crate::retellask;
 use crate::skeletonknown::excuse;
 use crate::structureheld;
 use crate::wire_basereview::{requirements_ask, review_journaled, structure_ask};
@@ -374,7 +375,11 @@ pub(crate) fn record_step_journaled(
         Step::ViewConfirmation => {
             let retelling = evidence_file(&files.repo, "retelling.toml", toml::from_str::<Retelling>)?;
             let words = words_from_events(events);
-            if let Some(reason) = retelling_refusal(project, &words, &retelling.target()) {
+            if let Some(message) = retellask::refusal(events, project, &files.requirements, &retelling) {
+                return Err(format!("step {} refused: {message}", step.label()));
+            }
+            let target = retelling.target();
+            if let Some(reason) = retelling_refusal(project, &words, &target) {
                 let label = step.label();
                 return Err(format!(
                     "step {label} refused: the owner said no to this retelling: {reason}. Ask the owner what is wrong, then write a changed .kapel/template/retelling.toml"
@@ -664,6 +669,9 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
             let target = retelling.target();
             // The owner has already said no to this retelling: it is not asked again.
             retelling_refusal(project, &said, &target).is_none().then_some(())?;
+            retellask::refusal(events, project, &files.requirements, &retelling)
+                .is_none()
+                .then_some(())?;
             let would = with_yes(WordKind::View, &target)?;
             let evidence = |words| Evidence::ViewConfirmation {
                 project,
@@ -671,7 +679,7 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
                 words,
             };
             let waits = !passes(evidence(&said)) && passes(evidence(&would));
-            waits.then(|| (target, retelling.text.clone()))
+            waits.then(|| (target, retelling.item_title()))
         }
         Step::Stack => {
             let stack = stack_record(&files.repo, events, project).ok()?;
@@ -918,7 +926,7 @@ decision = { owner = { option = 0 } }"#,
         Ok(())
     }
 
-    fn who() -> Who {
+    pub(crate) fn who() -> Who {
         Who {
             role: kapel_model::Role::Program,
             session: None,
@@ -953,14 +961,14 @@ decision = { owner = { option = 0 } }"#,
             Ok(Self(root.to_path_buf(), journal, root))
         }
 
-        fn events(&self) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
+        pub(crate) fn events(&self) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
             Ok(read_all(&self.0.join("journal.jsonl"))?.events)
         }
     }
 
     /// Journals the steps before `upto`: the first three from their files, the others by `step_event`;
     /// the base version keeps the baseline 1.
-    fn walk(dir: &mut Dir, upto: Step) -> Outcome {
+    pub(crate) fn walk(dir: &mut Dir, upto: Step) -> Outcome {
         for step in Step::all().into_iter().take_while(|step| *step != upto) {
             let event = match step {
                 Step::Description | Step::Principles | Step::Requirements => {
