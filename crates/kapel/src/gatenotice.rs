@@ -327,16 +327,7 @@ mod tests {
             })
             .map_err(|e| format!("{e:?}"))?;
         let panel = Origin::OwnerPanel { panel: "main".into() };
-        let answer = inbox.answer(
-            "g",
-            panel,
-            Some(0),
-            String::new(),
-            1,
-            None,
-            None,
-            &mut WordRecorder::new(),
-        );
+        let answer = inbox.answer("g", panel, Some(0), "a".into(), 1, None, None, &mut WordRecorder::new());
         assert!(answer.is_ok());
         Ok(())
     }
