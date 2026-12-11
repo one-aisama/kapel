@@ -41111,3 +41111,134 @@ files = ["crates/kapel-wire/src/centerheld.rs"]
 size = 20
 check = "cargo test -p kapel-wire centerheld"
 what = """R-125, R-051. In crates/kapel-wire/src/centerheld.rs the test bulk_events_after_a_case_change_neither_the_open_nor_the_exhausted_cases appends bulk events of a unit unrelated to the two cases, so it guards weakly. Append bulk events (test_outcome, tool_call, code_check) carrying the unit of the open case and of the exhausted case; keep the assertions. Test only."""
+
+# ---------- units added by a sub-center for item P-095: SC-220: the dropped-center test is still red under load (two owner items for one unit; broken pipe in the stand-in)
+
+[[unit]]
+id = "U-3724"
+item = "P-095"
+title = "A second silent give-up adds no second owner item while one waits"
+deps = []
+files = ["crates/kapel-wire/src/centerheld.rs", "crates/kapel/src/centerdesk.rs"]
+size = 55
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-018. Two changes, found by running the test many times under load. (1) Product: in crates/kapel-wire centerheld.rs record_silent_items records a second gave-up item for a unit when the center first gives up its question case and then its stuck case (the stuck kind is listed even though an owner item already waits). Skip a give-up while a waiting inbox item whose id starts with gave-up-<project>- waits for the same unit. Add a deterministic test in kapel-wire for that order (record items between the two give-ups) that expects exactly one item. (2) Test only: in crates/kapel centerdesk.rs the test a_dropped_center_leaves_no_executor_waiting uses the stand-in script read-one-line-and-exit, which breaks the pipe during the launch under load. Use the script line until<TAB>"type":"user" so the center ends only after it got its prompt. Keep every assertion; no wall-clock bound."""
+
+# ---------- units added by a sub-center for item P-114: main red on Windows: a one-shot client's state request waits for the whole tick part after a yield
+
+[[unit]]
+id = "U-3725"
+item = "P-114"
+title = "A yield lets a whole one-shot request in: one write by the client, a short quiet window before the tick relocks (R-125)"
+deps = []
+files = ["crates/kapel-core/src/server.rs"]
+size = 35
+check = "cargo test -p kapel-core server"
+what = """R-125. The test server::tests::a_request_is_answered_between_the_parts_of_a_tick fails at times on Windows: 'answered only after the tick ended'. Cause (read from the code): the function request writes the hello line and the request line with writeln!, which sends several separate writes; each line takes the core lock on its own; Held::yield_to_requests relocks as soon as the waiting counter is zero for one 1 ms poll, so after the hello line got the lock the tick can take the core back before the request line asks for it, and the request waits the whole next tick part. Two changes in crates/kapel-core/src/server.rs. (1) request: build the whole text (hello line, newline, request line, newline) first and send it with a single write_all. (2) yield_to_requests: if no request is waiting when it is called (after dropping the guard), take the lock again at once as now; if one was waiting, take it again only after the counter has stayed zero for a short quiet window (a named constant, 10 ms) without a break, so that the next line of the same client gets in; keep the cap of 2 s on the whole wait and the 1 ms poll. Update the doc comment of yield_to_requests. Tests (write first): a deterministic test for the quiet window that does not rely on a sleep being shorter than the window under load, for example a Held-level test where it is reliable, otherwise rely on the existing tests of the yields and noyield cases and say so. Do not weaken or switch off the existing assertions and do not add platform cfg."""
+
+# Item added by a sub-center for the center: live check path B: tall notification items and the add-existing key
+[[item]]
+id = "P-120"
+title = "Notifications and Projects page reachable keys"
+parent = ["R-111", "R-124"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-120: live check path B: tall notification items and the add-existing key
+
+[[unit]]
+id = "U-3726"
+item = "P-120"
+title = "A tall selected item is drawn from a line offset"
+deps = []
+files = ["crates/kapel-tui/src/draw/body.rs", "crates/kapel-tui/src/draw/modal.rs", "crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/screen/mod.rs", "crates/kapel-tui/src/pages/card/journal.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """In crates/kapel-tui/src/draw/body.rs a selected item that is taller than the list (the item row plus all its text and answer-key rows up to the next item) is drawn from a line offset inside the item: offset 0 shows its top, the largest offset (item height minus list height) shows its last answer keys; the offset is clamped to that range. Today off = min(last+1-list_h, sel_row) cuts the item at its top. The offset comes from the window (a new field `line` of Win in pages/mod.rs, 0 in new) and the draw records in Marks how many lines the selected item overflows (0 when it fits). Answer hits keep pointing to the selected item when its first row is scrolled out. Items that fit behave as now. Tests in body.rs: a tall item at offset 0, at the largest offset (keys visible, hit on the selected item), and an offset past the end."""
+
+[[unit]]
+id = "U-3727"
+item = "P-120"
+title = "Keys and wheel scroll a tall selected item by lines"
+deps = ["U-3726"]
+files = ["crates/kapel-tui/src/keys.rs", "crates/kapel-tui/src/mouse.rs", "crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/draw/modal.rs", "crates/kapel-tui/src/pages/notices.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """While the selected item overflows the list (Marks of the last draw, see the previous unit), Down and the wheel down step the window's `line` by one and move to the next item only at the largest offset; Up and wheel up step back and move to the previous item only at offset 0; PageDown and PageUp move a list page of lines inside the item, then behave as before. Every change of the selected item or tab (keys, mouse row, search) resets `line` to 0. Test with a rendered screen of 160 by 45: a Notifications item whose text holds 7 numbered questions and a confirm line, with Yes and No keys; at first draw the keys are out of view, pressing Down reaches every question, the confirm line and the Yes/No keys, and y answers that item."""
+
+[[unit]]
+id = "U-3728"
+item = "P-120"
+title = "The Projects footer shows the key of adding an existing project"
+deps = []
+files = ["crates/kapel-tui/src/pages/projects.rs", "locales/tui/projects.en.toml", "locales/tui/projects.ru.toml"]
+size = 20
+check = "cargo test -p kapel-tui"
+what = """The Projects page (crates/kapel-tui/src/pages/projects.rs) lists the key o for adding an existing project in its window hints beside the keys it has now, so it is visible without opening help (today only the + New project row and the help list it). Add the hint word to locales/tui/projects.en.toml and projects.ru.toml. Test: the rendered Projects page at 160 by 45 shows the key o with its word in the hints line."""
+
+# Item added by a sub-center for the center: live check path B: no work before the confirm, hot spots follow renames
+[[item]]
+id = "P-121"
+title = "Existing project: work waits for the confirmed view"
+parent = ["R-111", "R-114"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-121: live check path B: no work before the confirm, hot spots follow renames
+
+[[unit]]
+id = "U-3729"
+item = "P-121"
+title = "An added existing project gets no unit and no compose before the confirm"
+deps = []
+files = ["crates/kapel-wire/src/confirmgate.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/pick.rs", "crates/kapel-wire/src/centercase.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """New module crates/kapel-wire/src/confirmgate.rs: awaits_confirm(project, events) is true for a registered project of kind Existing that has a project_created event (added by the program, so the template runs for it) and whose template progress has not passed the View confirmation step (see skeletongate.rs for the pattern). Projects without project_created have no confirm step and are not gated. While it is true, give_out_ready in pick.rs gives out nothing (units are still enlisted) and centercase.rs opens no Uncomposed case, so the center composes nothing. Test on a registered added existing project with plan items and a unit: nothing is given out and no Uncomposed case is open before the View confirmation step event; after it the unit is given out and the empty item has its case."""
+
+[[unit]]
+id = "U-3730"
+item = "P-121"
+title = "Old rules are sorted at the confirm, not at the Requirements step"
+deps = ["U-3729"]
+files = ["crates/kapel/src/rulesortstart.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/rulesortstart.rs sort_after_step sorts the old rules (rules core places, check and guard plan items) when the View confirmation step passes, not Requirements. tell_sorting and record_rules record nothing and say that the sorting waits for the owner's confirm while kapel_wire::confirmgate::awaits_confirm is true; the registration of a project without project_created sorts as now. Tests: after the Requirements step of an added existing project no rule_sorted and no old-rule item exist; after the View confirmation step they do, once."""
+
+[[unit]]
+id = "U-3731"
+item = "P-121"
+title = "Units made before the confirm are rechecked against the confirmed view"
+deps = ["U-3730"]
+files = ["crates/kapel-wire/src/confirmgate.rs", "crates/kapel-wire/src/viewimpact.rs", "crates/kapel/src/rulesortstart.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Add to crates/kapel-wire/src/confirmgate.rs a function that, once for a project, records view_redirected (data id "confirm" and the confirmed retelling text) for every unit of the project that has a status and is not Done, Merged or Dropped; a running one is parked as apply_view in viewimpact.rs parks it (share that code). The center then decides each (Redirected case) and give-out holds them until then. crates/kapel/src/rulesortstart.rs sort_after_step calls it at the View confirmation step of an added existing project, before sorting; the retelling text is read from .kapel/template/retelling.toml. Tests: a unit enlisted before the confirm is held and has a Redirected case after it; a done unit has none; a second call records nothing."""
+
+# Item added by a sub-center for the center: live check path B: hot spots follow renames
+[[item]]
+id = "P-122"
+title = "Hot spots follow renames and name only present files"
+parent = ["R-111"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-122: live check path B: hot spots follow renames
+
+[[unit]]
+id = "U-3732"
+item = "P-122"
+title = "Hot spot counting follows renames and drops absent files"
+deps = []
+files = ["crates/kapel-code/src/hotspots.rs"]
+size = 100
+check = "cargo test -p kapel-code"
+what = """crates/kapel-code/src/hotspots.rs reads the history with git log --name-status -M (newest first) instead of --name-only: a rename line adds the changes of the old path (also older ones, through chains of renames) to the new path. Add from_log_at(log, top, extensions, tree): like from_log_of, but only paths listed in tree (the output of git ls-tree -r --name-only of the analysed commit) are ranked, filtered before the top cut. from_log and from_log_of keep their signatures and read the new log form. Tests: a temp repository where a file is renamed (also twice) has one spot under the new name with the sum; a deleted file is not in from_log_at."""
+
+[[unit]]
+id = "U-3733"
+item = "P-122"
+title = "The hot spot job gives only files present at the analysed commit"
+deps = ["U-3732"]
+files = ["crates/kapel/src/hotspotsstart.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/hotspotsstart.rs the History read also holds git ls-tree -r --name-only (with core.quotePath=false, as the log command) of the same commit, here and on a remote device, and record uses from_log_at with it. Test: a project whose history renamed and deleted files records hot spots with the new name and without the deleted one."""
