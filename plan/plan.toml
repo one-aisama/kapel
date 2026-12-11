@@ -40989,3 +40989,15 @@ files = ["crates/kapel/src/centerdesk.rs"]
 size = 25
 check = "cargo test -p kapel -- a_dropped_center the_centers_answer without_a_center_role"
 what = """R-006. Test only. In crates/kapel centerdesk.rs the test helper `asked` stops waiting once the executor's answer is journaled and kept, but the owner item of the silent give-up is recorded by a later feed pass, so under load the item count is 0. Make the loop also wait until the expected owner item is there (only with a center role), with a generous ceiling of 60 s and no other time bound; after the loop run a few more feed passes and then assert the exact item count, so a second item is still caught. Keep every existing assertion."""
+
+# ---------- units added by a sub-center for item P-114: SC-220: a timing test blocks merges (request waits once, proved by a 500 ms wall-clock bound)
+
+[[unit]]
+id = "U-3713"
+item = "P-114"
+title = "The wait-once request test counts core locks instead of elapsed time"
+deps = []
+files = ["crates/kapel-core/src/server.rs"]
+size = 60
+check = "cargo test -p kapel-core -- a_request_waits_for_a_long_tick_once"
+what = """R-125. In crates/kapel-core server.rs the test `a_request_waits_for_a_long_tick_once` asserts an answer within 500 ms while a tick sleeps 400 ms, and goes red under load. What it must prove: a request line takes the core lock exactly once, for its answer and its events. Add a test-only thread-local counter of lock_core calls (nothing in the product build). Rewrite the test, same name, to prove this without threads or time: bind a listener in a TmpDir, connect a client with the channel helpers, write the hello and state lines and shut down the write side, accept, call serve_client on the test's own thread with a fresh core that holds a unit, then assert two answer lines and exactly two lock_core calls (one per request line; a second lock for the events would give four). Do not delete or ignore the test; no wall-clock assertion. Another unit edits request_during_tick in the same file: leave it alone."""
