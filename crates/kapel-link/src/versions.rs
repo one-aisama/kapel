@@ -20,6 +20,9 @@ pub struct VersionRow {
     /// The list of changes this version was published with (R-151).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changelog: Option<String>,
+    /// The release of this version waits for a run slot: the limiter said it was busy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits_slot: bool,
 }
 
 /// The files, hashes and build record a released version keeps (R-152).
@@ -79,6 +82,7 @@ mod tests {
                 folder: Some("out".into()),
             }),
             changelog: Some("## 0.1.0".into()),
+            waits_slot: false,
         };
         let page = VersionsPage {
             current_stable: Some("0.1.0".into()),

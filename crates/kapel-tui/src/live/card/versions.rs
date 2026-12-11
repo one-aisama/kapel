@@ -79,6 +79,7 @@ mod tests {
             declined: false,
             kept: None,
             changelog: None,
+            waits_slot: false,
         }
     }
 

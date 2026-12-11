@@ -30,6 +30,8 @@ use crate::gatenotice::{fingerprint, raise};
 use crate::recover::program_event;
 use crate::stepoutput::run_step;
 
+/// What the answer of a release starts with when the limiter said it was busy.
+pub(crate) const LIMITER_BUSY: &str = "The limiter is busy";
 const DEFERRED: &str = "release_files_deferred";
 const FAILED: &str = "release_files_failed";
 
@@ -343,7 +345,7 @@ pub fn stable_kept(
     limiter: &Limiter,
 ) -> Result<Option<Kept>, String> {
     kept_from(events, beside, project, repo, version, "stable", limiter).map_err(|not| match not {
-        NotKept::Busy => format!("The limiter is busy, so version {version} is not released yet; answer again later."),
+        NotKept::Busy => format!("{LIMITER_BUSY}, so version {version} is not released yet; answer again later."),
         NotKept::Red(why) | NotKept::Passing(why) | NotKept::Why(why) => why,
     })
 }
