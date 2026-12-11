@@ -1405,6 +1405,21 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
     }
 
     #[test]
+    fn only_a_release_of_the_same_project_and_version_closes_a_declined_case() -> R {
+        let (_dir, mut core) = journal("declined-same-release")?;
+        let data = json!({"version": "1.3.0"});
+        let declined = note(&mut core, "version_declined", "kapel", "", data.clone())?;
+        let open = [format!("version:1.3.0 declined_version {declined}")];
+        note(&mut core, "version_released", "other", "", data.clone())?;
+        assert_eq!(cases(&core, "kapel")?, open);
+        note(&mut core, "version_released", "kapel", "", json!({"version": "1.4.0"}))?;
+        assert_eq!(cases(&core, "kapel")?, open);
+        note(&mut core, "version_released", "kapel", "", data)?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn finished_code_of_a_view_impact_is_a_case_until_the_center_decides() -> R {
         let (_dir, mut core) = journal("view_finished")?;
         let none = json!({"id": "view-1", "finished_code": []});

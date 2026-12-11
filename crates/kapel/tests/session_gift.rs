@@ -8,6 +8,7 @@ mod served;
 use kapel_claude::outgoing::allow_tool;
 use kapel_journal::{Event, read_all};
 use kapel_link::{Action, Link, NotificationKind, Page, Query, Reply};
+use kapel_model::testdir::TestDir;
 use serde_json::{Value, json};
 use served::{serve, wait_for};
 use std::path::Path;
@@ -101,8 +102,8 @@ fn answers(got: &Path, count: usize) -> R<Vec<Value>> {
 
 #[test]
 fn a_served_executor_gets_only_what_the_rules_give() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-session-gift-{}", std::process::id()));
-    let (served, mut link) = serve(dir)?;
+    let dir = TestDir::new("session-gift")?;
+    let (served, mut link) = serve(dir.to_path_buf())?;
     let (journal, got) = (served.dir.join("j.jsonl"), served.dir.join("claude.got"));
 
     let refused = journalled(&journal, "task_refused")?;

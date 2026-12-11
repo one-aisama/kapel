@@ -41001,3 +41001,113 @@ files = ["crates/kapel-core/src/server.rs"]
 size = 60
 check = "cargo test -p kapel-core -- a_request_waits_for_a_long_tick_once"
 what = """R-125. In crates/kapel-core server.rs the test `a_request_waits_for_a_long_tick_once` asserts an answer within 500 ms while a tick sleeps 400 ms, and goes red under load. What it must prove: a request line takes the core lock exactly once, for its answer and its events. Add a test-only thread-local counter of lock_core calls (nothing in the product build). Rewrite the test, same name, to prove this without threads or time: bind a listener in a TmpDir, connect a client with the channel helpers, write the hello and state lines and shut down the write side, accept, call serve_client on the test's own thread with a fresh core that holds a unit, then assert two answer lines and exactly two lock_core calls (one per request line; a second lock for the events would give four). Do not delete or ignore the test; no wall-clock assertion. Another unit edits request_during_tick in the same file: leave it alone."""
+
+# ---------- units added by a sub-center for item P-066: SC-212: review test notes of U-3698 (R-051)
+
+[[unit]]
+id = "U-3714"
+item = "P-066"
+title = "A test pins that only a release of the same project and version closes a declined case"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 30
+check = "cargo test -p kapel-wire --lib centercase"
+what = """In the tests of centercase.rs: a declined 1.3.0 stays an open case when 1.3.0 is released in another project and when another version is released in the same project; it closes only on a release of the same project and version. Dropping either condition in cases_given_up must turn the test red. Test only, no product change. Decision: planning pass 27 (5)."""
+
+# ---------- units added by a sub-center for item P-095: SC-219: a stale question is judged from the time it was written; a withdrawn question gives its unit back to the center (planner gap scan)
+
+[[unit]]
+id = "U-3715"
+item = "P-095"
+title = "A question is stale only when a unit or item it names finished after it was written"
+deps = []
+files = ["crates/kapel-wire/src/centerstale.rs"]
+size = 60
+check = "cargo test -p kapel-wire centerstale"
+what = """In crates/kapel-wire/src/centerstale.rs, withdraw_stale_items judges finished from the unit's status now, so a question that names already finished work as background is withdrawn at the first pass. A named unit counts only when its move to merged, done or dropped (the status event of that unit and project) has a seq greater than the seq of the item's inbox_item_added event; a named plan item counts when all its units are finished and the last of those moves is after the item was added. A unit dropped because it was cut does not count (with_cuts knows the cut parents). Tests in the same file: the live shape (a unit merged after the item was added) is withdrawn; an item naming a unit merged before it was written is kept; an item naming its cut parent is kept. Keep the existing tests passing, adjusting the order of their events where needed."""
+
+[[unit]]
+id = "U-3716"
+item = "P-095"
+title = "A withdrawn question gives its unit back to the center"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 70
+check = "cargo test -p kapel-wire centercase"
+what = """In crates/kapel-wire/src/centercase.rs, case_of, the asked branch returns no case at all when no answer follows the ask, even if the item of the ask was withdrawn, so the unit is left in silence. When the latest ask's item (item_id in that center_decision data) has an inbox_item_withdrawn event after the ask, and no answer came, and no center_decision follows the withdrawal, and the unit is not closed: the unit has an open case with seq of the withdrawal, of the status kind (Stuck for a stuck unit; otherwise fall through to the status rules in a way that yields a case with that seq, using the kind of the case that asked, read from the center_called event that caused the ask). A center_decision after the withdrawal closes it. Test: stuck unit, ask with an item, item withdrawn: open_cases lists the unit at the withdrawal seq; after a later center decision it does not list it for that seq."""
+
+# ---------- units added by a sub-center for item P-095: SC-219: the withdraw choice on a held unit's item allows the withdrawal (planner gap scan)
+
+[[unit]]
+id = "U-3717"
+item = "P-095"
+title = "The owner's withdraw choice on a silent give-up item allows the center to withdraw"
+deps = ["U-3707"]
+files = ["crates/kapel-wire/src/centerwithdraw.rs", "crates/kapel-wire/src/centerheld.rs"]
+size = 70
+check = "cargo test -p kapel-wire centerwithdraw"
+what = """In crates/kapel-wire/src/centerwithdraw.rs, apply_center_withdraw refuses an item with the owner's view unless owner_allows finds a PlanItem Withdraw word, so after the owner picks 'withdraw the item' on a silent give-up item (record_silent_items in centerheld.rs, a CenterQuestion whose subject is the unit and whose id starts with gave-up-) the center's withdraw is refused and the owner is asked again, in a loop. Make the check also allow the withdrawal of unit U when the journal holds the owner's answer (inbox_item_answered recorded for the owner, read the event data the answer path writes to find the item id and the chosen option or its text) to a gave-up- item of this project whose subject is U and whose chosen option is exactly 'withdraw the item'. Any other choice, another unit's item, or an item that is not a gave-up- item allows nothing. Put the option text in one constant shared with centerheld.rs. Tests in centerwithdraw.rs with a view item, going through the real item (record_item) and the real answer path used by the other tests of this crate: choice 0 withdraws with no refusal; choice 1 is refused as before."""
+
+# ---------- units added by a sub-center for item P-095: SC-219: twin owner questions are settled by one answer; questions without options are one only with the same title (planner gap scan)
+
+[[unit]]
+id = "U-3718"
+item = "P-095"
+title = "Questions without options are one only when their titles are equal"
+deps = []
+files = ["crates/kapel-pages/src/notices.rs"]
+size = 40
+check = "cargo test -p kapel-pages notices"
+what = """In crates/kapel-pages/src/notices.rs, same_ask: two open questions with no options (options null or empty) and different titles are now shown as one, so a different question is hidden. Make the key hold the item's title when the options are null or empty, so only equal titles are one; items with options stay as now. Also require an equal plan_change in the key. Make same_ask usable from the crate's answer module (pub(crate)). Test: two open view_question items of one subject without options and different titles give two rows; with equal titles one row."""
+
+[[unit]]
+id = "U-3719"
+item = "P-095"
+title = "An answer to a question shown as one answers its open twins"
+deps = ["U-3718"]
+files = ["crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/notices.rs"]
+size = 90
+check = "cargo test -p kapel-pages answer"
+what = """In crates/kapel-pages/src/answer.rs: after the owner's answer on an inbox item is recorded, every other open inbox item that is one with it by notices::same_ask (same project, kind, subject, options, plan_change, and title when without options) gets the same answer: same choice, text, verdict and reason, recorded as its own word and inbox_item_answered with its own unit_to_release, in the same core batch. Only for the kinds same_ask groups; items that are not twins stay open. Test: two twins waiting on different units with the same options and different titles; answering the shown one leaves no open item of them and both units carry the answer; an item with other options stays open."""
+
+# ---------- units added by a sub-center for item P-114: SC-217: non-blocking review notes of the folded-events units (R-051)
+
+[[unit]]
+id = "U-3720"
+item = "P-114"
+title = "The shared state fold keeps one cache entry per journal slice (R-125)"
+deps = []
+files = ["crates/kapel-journal/src/state.rs"]
+size = 60
+check = "cargo test -p kapel-journal state"
+what = """R-125, R-051. State::shared in crates/kapel-journal/src/state.rs keeps one process-wide fold keyed by buffer address. Since the center case folds pass Core::folded_events and other callers pass the full event list, the two slices alternate and the state is folded whole on every switch. Keep a small list of cached folds (at most 4, least recently used dropped), each matched as the one entry is now (same address, epoch and sampled events; extend when the slice went on). No change to what the fold gives. Test first: alternate calls on two live slices and show each keeps its fold (a repeated call returns the same Arc, Arc::ptr_eq); the existing tests stay green."""
+
+[[unit]]
+id = "U-3721"
+item = "P-114"
+title = "The desk pass does not rerun the exhausted records after bulk-only growth (R-125)"
+deps = []
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 40
+check = "cargo test -p kapel centerdesk"
+what = """R-125, R-051. In crates/kapel/src/centerdesk.rs pass, the `seen` key that guards the block with record_exhausted_items and the stale-item withdrawal uses the last seq of all events, so the block runs again after every tool_call or test_outcome. Everything it reads is in Core::folded_events or in unit statuses (status events are not of a bulk kind): take the last seq from folded_events there. Do not change other keys or readers. Test first: after a pass, a journal that grew only by a bulk event leaves the block's key unchanged, and a status event changes it."""
+
+[[unit]]
+id = "U-3722"
+item = "P-114"
+title = "The folded events stay in step through a journal reopen and a failed batch (R-125)"
+deps = []
+files = ["crates/kapel-core/src/core.rs"]
+size = 60
+check = "cargo test -p kapel-core core"
+what = """R-125, R-051. In crates/kapel-core/src/core.rs: (1) add a test that drives Core::retry_journal after a journal fault and checks that folded_events equals events_after(0) without BULK_KINDS (use the fault setup of the existing journal fault tests); (2) when a batch fails, cut folded back to its length at the start of the batch instead of copying every remaining event, with the same result; the existing test of a failed batch stays."""
+
+[[unit]]
+id = "U-3723"
+item = "P-114"
+title = "The folded-events case test uses bulk events of the cases' own units (R-125)"
+deps = []
+files = ["crates/kapel-wire/src/centerheld.rs"]
+size = 20
+check = "cargo test -p kapel-wire centerheld"
+what = """R-125, R-051. In crates/kapel-wire/src/centerheld.rs the test bulk_events_after_a_case_change_neither_the_open_nor_the_exhausted_cases appends bulk events of a unit unrelated to the two cases, so it guards weakly. Append bulk events (test_outcome, tool_call, code_check) carrying the unit of the open case and of the exhausted case; keep the assertions. Test only."""

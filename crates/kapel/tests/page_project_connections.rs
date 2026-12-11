@@ -7,12 +7,12 @@ use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_link::{Action, Link, Page, Query};
 use kapel_model::Role;
+use kapel_model::testdir::TestDir;
 use kapel_project::connections::{CONNECTIONS_SET, project_connections};
 use kapel_system::connection::Connection;
 use kapel_system::envlink::{LinkKind, link_event};
 use kapel_wire::connectionlife::add_connection;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -51,15 +51,6 @@ while read -r line; do
 done
 "#;
 
-/// A temp folder that is removed on drop, also after a failed assert.
-struct TestDir(PathBuf);
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) -> R {
     let started = Instant::now();
     while !done() {
@@ -73,8 +64,7 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) -> R {
 
 #[test]
 fn four_connections_are_offered_and_the_owner_changes_the_listing_of_a_project() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-page-listing-{}", std::process::id()));
-    let _removed = TestDir(dir.clone());
+    let dir = TestDir::new("page-listing")?;
     let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [

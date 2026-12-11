@@ -5,8 +5,8 @@ use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
 use kapel_journal::Event;
 use kapel_model::UnitStatus;
+use kapel_model::testdir::TestDir;
 use kapel_pages::tree::project_sessions;
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -47,20 +47,11 @@ while read -r line; do
 done
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 #[test]
 fn two_subcenters_lead_their_lines_and_the_third_scope_starts_when_one_ends() -> R {
     // Declared first: it is removed after the driver has killed its sessions.
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-subcenters-{}", std::process::id())));
-    let repo = dir.0.join("repo");
+    let dir = TestDir::new("subcenters")?;
+    let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     let mut plan = String::from("wave = 1\n");
     for n in 1..=3 {
@@ -92,14 +83,14 @@ fn two_subcenters_lead_their_lines_and_the_third_scope_starts_when_one_ends() ->
     ] {
         assert!(git(args)?.status.success(), "{args:?}");
     }
-    let claude = dir.0.join("claude");
+    let claude = dir.join("claude");
     // A child writes the script: no handle of this process can keep it busy when it is run.
     let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
     let mut sh = Command::new("sh");
     sh.args(["-c", write, "sh", CLAUDE]).arg(&claude);
     assert!(sh.status()?.success());
 
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let options = ServeOptions {
         project: repo.clone(),
         config_text: "usage_assumed_percent = 10".into(),
