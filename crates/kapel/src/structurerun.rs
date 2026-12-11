@@ -2,18 +2,16 @@
 
 use crate::basereviewrounds::structure_failed_rounds;
 use crate::projectfiles::load_project_or;
+use crate::structureheld;
 use crate::structurestale::{Stale, stale};
 use crate::wire_basereview::{review_journaled, structure_ask};
-use crate::wire_steps::{REVIEW_FAILED, StepEnv, evidence_file, structure_target};
+use crate::wire_steps::{REVIEW_FAILED, StepEnv, evidence_file};
 use kapel_journal::{Event, Recorded, Who};
 use kapel_project::steplog::step_event;
 use kapel_project::structure::Structure;
 use kapel_project::template::Step;
 use kapel_sessions::NewEvent;
 use kapel_wire::planrebuild::from_journal;
-use kapel_wire::word::words_from_events;
-use kapel_word::Verdict;
-use sha2::{Digest, Sha256};
 use std::path::Path;
 
 /// The kind of the event that says the structure follows a baseline.
@@ -53,11 +51,7 @@ pub fn rerun_reviewed(
     let files = load_project_or(project_dir, |name| from_journal(events, name))?;
     let project = files.file.name.as_str();
     let text = std::fs::read_to_string(files.repo.join(".kapel/template/structure.toml")).map_err(|e| e.to_string())?;
-    let target = structure_target(&format!("{:x}", Sha256::digest(&text)));
-    let accepted = words_from_events(events)
-        .iter()
-        .any(|w| w.subject.project == project && w.subject.target == target && w.verdict == Some(Verdict::Yes));
-    let (passed, review) = if accepted {
+    let (passed, review) = if structureheld::accepted(events, project) {
         let failed = structure_failed_rounds(events, project);
         (true, format!("accepted by the owner after {failed} failed rounds"))
     } else {
@@ -106,6 +100,8 @@ mod tests {
     use super::*;
     use crate::structurestale::tests::{baseline, setup};
     use crate::viewpending::view_why;
+    use crate::wire_steps::structure_target;
+    use sha2::{Digest, Sha256};
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -199,17 +195,18 @@ mod tests {
         use crate::basereviewrounds::STRUCTURE_FAILED;
         use crate::wire_rebaseline::tests::stand_in;
         use kapel_wire::word::word_event;
-        use kapel_word::{OwnerWord, Subject, WordKind};
+        use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
         let (dir, mut core) = setup("accepted")?;
         baseline(&mut core, 2, &view_why("view-1"))?;
         write(&dir, 2)?;
+        let text = std::fs::read_to_string(dir.join(".kapel/template/structure.toml"))?;
         core.record(Event {
             kind: STRUCTURE_FAILED.into(),
+            data: Some(serde_json::json!({ "structure_sha256": format!("{:x}", Sha256::digest(&text)) })),
             ..step_event("p", Step::Structure, who())
         })?;
-        let text = std::fs::read_to_string(dir.join(".kapel/template/structure.toml"))?;
         let yes = |digest: String| OwnerWord {
-            kind: WordKind::Version,
+            kind: WordKind::View,
             text: "yes".into(),
             subject: Subject {
                 project: "p".into(),
