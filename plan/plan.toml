@@ -41047,3 +41047,25 @@ files = ["crates/kapel-wire/src/centerwithdraw.rs", "crates/kapel-wire/src/cente
 size = 70
 check = "cargo test -p kapel-wire centerwithdraw"
 what = """In crates/kapel-wire/src/centerwithdraw.rs, apply_center_withdraw refuses an item with the owner's view unless owner_allows finds a PlanItem Withdraw word, so after the owner picks 'withdraw the item' on a silent give-up item (record_silent_items in centerheld.rs, a CenterQuestion whose subject is the unit and whose id starts with gave-up-) the center's withdraw is refused and the owner is asked again, in a loop. Make the check also allow the withdrawal of unit U when the journal holds the owner's answer (inbox_item_answered recorded for the owner, read the event data the answer path writes to find the item id and the chosen option or its text) to a gave-up- item of this project whose subject is U and whose chosen option is exactly 'withdraw the item'. Any other choice, another unit's item, or an item that is not a gave-up- item allows nothing. Put the option text in one constant shared with centerheld.rs. Tests in centerwithdraw.rs with a view item, going through the real item (record_item) and the real answer path used by the other tests of this crate: choice 0 withdraws with no refusal; choice 1 is refused as before."""
+
+# ---------- units added by a sub-center for item P-095: SC-219: twin owner questions are settled by one answer; questions without options are one only with the same title (planner gap scan)
+
+[[unit]]
+id = "U-3718"
+item = "P-095"
+title = "Questions without options are one only when their titles are equal"
+deps = []
+files = ["crates/kapel-pages/src/notices.rs"]
+size = 40
+check = "cargo test -p kapel-pages notices"
+what = """In crates/kapel-pages/src/notices.rs, same_ask: two open questions with no options (options null or empty) and different titles are now shown as one, so a different question is hidden. Make the key hold the item's title when the options are null or empty, so only equal titles are one; items with options stay as now. Also require an equal plan_change in the key. Make same_ask usable from the crate's answer module (pub(crate)). Test: two open view_question items of one subject without options and different titles give two rows; with equal titles one row."""
+
+[[unit]]
+id = "U-3719"
+item = "P-095"
+title = "An answer to a question shown as one answers its open twins"
+deps = ["U-3718"]
+files = ["crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/notices.rs"]
+size = 90
+check = "cargo test -p kapel-pages answer"
+what = """In crates/kapel-pages/src/answer.rs: after the owner's answer on an inbox item is recorded, every other open inbox item that is one with it by notices::same_ask (same project, kind, subject, options, plan_change, and title when without options) gets the same answer: same choice, text, verdict and reason, recorded as its own word and inbox_item_answered with its own unit_to_release, in the same core batch. Only for the kinds same_ask groups; items that are not twins stay open. Test: two twins waiting on different units with the same options and different titles; answering the shown one leaves no open item of them and both units carry the answer; an item with other options stays open."""
