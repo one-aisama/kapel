@@ -27,7 +27,15 @@ pub fn fingerprint(folder: &Path) -> Result<Option<String>, DepsError> {
     for entry in fs::read_dir(folder).map_err(unlisted)? {
         let name = entry.map_err(unlisted)?.file_name().to_string_lossy().into_owned();
         let requirements = name.starts_with("requirements") && name.ends_with(".txt");
-        if requirements || name == "pyproject.toml" || name == "uv.lock" {
+        let files = [
+            "pyproject.toml",
+            "uv.lock",
+            "tox.ini",
+            "setup.cfg",
+            "setup.py",
+            "Pipfile",
+        ];
+        if requirements || files.contains(&name.as_str()) {
             names.push(name);
         }
     }
@@ -54,13 +62,14 @@ pub fn fingerprint(folder: &Path) -> Result<Option<String>, DepsError> {
             let text = String::from_utf8(bytes).map_err(|e| refused(&name, e.to_string()))?;
             let document = text.parse::<Table>().map_err(|e| refused(&name, e.to_string()))?;
             declared |= pyproject_declares(&document);
-        } else if name != "uv.lock" {
+        } else if name.starts_with("requirements") {
             declared |= String::from_utf8_lossy(&bytes)
                 .lines()
                 .map(str::trim)
                 .any(|line| !line.is_empty() && !line.starts_with('#'));
         }
     }
+    declared |= !crate::pytestdeps::test_requirements(folder).is_empty();
     Ok(declared.then(|| format!("{:x}", hash.finalize())))
 }
 
@@ -130,6 +139,15 @@ mod tests {
         assert!(one.chars().all(|c| c.is_ascii_hexdigit()));
         assert_eq!(read("other", &[base, ("notes.txt", "b")]), Ok(Some(one.clone())));
         assert_ne!(read("lock", &[base, ("uv.lock", "b")]), Ok(Some(one)));
+    }
+
+    #[test]
+    fn test_deps_alone_give_a_fingerprint_that_follows_the_file() {
+        let tox = |text| read("tox", &[("tox.ini", text)]);
+        let one = tox("[testenv]\ndeps = pytest\n");
+        assert!(matches!(one, Ok(Some(_))));
+        assert_ne!(one, tox("[testenv]\ndeps = pytest\n    mock\n"));
+        assert_eq!(tox("[testenv]\ncommands = x\n"), Ok(None));
     }
 
     #[test]

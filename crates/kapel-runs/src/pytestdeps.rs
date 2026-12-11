@@ -1,19 +1,24 @@
-//! The test dependencies a Python project declares in tox.ini and setup.cfg, read as data.
+//! The test dependencies a Python project declares in tox.ini, setup.cfg, Pipfile and setup.py, read as data.
 
 use std::fs;
 use std::io::Read;
 use std::path::Path;
 
+use toml::{Table, Value};
+
 const MAX_BYTES: u64 = 4 << 20;
+
+/// The `extras_require` keys that name test dependencies.
+const GROUPS: [&str; 4] = ["test", "tests", "testing", "dev"];
 
 /// The requirement specs of the declared test dependencies, the first of each package.
 pub fn test_requirements(folder: &Path) -> Vec<String> {
     let tox = read(&folder.join("tox.ini"));
     let cfg = read(&folder.join("setup.cfg"));
-    let extra = |section: &str, key: &str| {
-        section == "options.extras_require" && ["test", "tests", "testing", "dev"].contains(&key)
-    };
+    let extra = |section: &str, key: &str| section == "options.extras_require" && GROUPS.contains(&key);
     let found = [
+        pipfile(&read(&folder.join("Pipfile"))),
+        setup_py(&read(&folder.join("setup.py"))),
         values(&tox, &|section, key| section == "testenv" && key == "deps"),
         values(&tox, &|section, key| section.starts_with("testenv:") && key == "deps"),
         values(&cfg, &|section, key| section == "options" && key == "tests_require"),
@@ -35,6 +40,72 @@ pub fn test_requirements(folder: &Path) -> Vec<String> {
         }
     }
     specs
+}
+
+/// The `[dev-packages]` of a Pipfile: a name alone, or with a version that starts with an operator.
+fn pipfile(text: &str) -> Vec<String> {
+    let table = text.parse::<Table>().ok();
+    let packages = table.as_ref().and_then(|table| table.get("dev-packages")?.as_table());
+    let found = packages.into_iter().flatten().filter_map(|(name, value)| {
+        let version = match value {
+            Value::String(version) => version,
+            Value::Table(table) => table.get("version")?.as_str()?,
+            _ => return None,
+        };
+        match version.trim() {
+            "*" => Some(name.clone()),
+            version if version.starts_with(['<', '>', '=', '!', '~']) => Some(format!("{name}{version}")),
+            _ => None,
+        }
+    });
+    found.collect()
+}
+
+/// The literal lists of `tests_require` and of the test groups of `extras_require` in setup.py.
+fn setup_py(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (key, open) in [("tests_require", '['), ("extras_require", '{')] {
+        for (at, _) in text.match_indices(key) {
+            let tail = text[at + key.len()..].trim_start().strip_prefix('=');
+            let Some(body) = tail.and_then(|tail| tail.trim_start().strip_prefix(open)) else {
+                continue;
+            };
+            let mut test_group = false;
+            for (item, depth, inner) in literals(body) {
+                if open == '[' && depth == 0 {
+                    found.push(item);
+                } else if open == '{' && depth == 0 {
+                    test_group = GROUPS.contains(&item.as_str());
+                } else if open == '{' && depth == 1 && inner == Some('[') && test_group {
+                    found.push(item);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The string literals of `body` up to its closing bracket, with their depth and innermost bracket.
+fn literals(body: &str) -> Vec<(String, usize, Option<char>)> {
+    let (mut found, mut open) = (Vec::new(), Vec::new());
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' | '\'' => {
+                let mut item = String::new();
+                while let Some(next) = chars.next().filter(|next| *next != c) {
+                    let next = if next == '\\' { chars.next().unwrap_or(c) } else { next };
+                    item.push(next);
+                }
+                found.push((item, open.len(), open.last().copied()));
+            }
+            '#' => chars.by_ref().take_while(|next| *next != '\n').for_each(drop),
+            '[' | '(' | '{' => open.push(c),
+            ']' | ')' | '}' if open.pop().is_none() => break,
+            _ => {}
+        }
+    }
+    found
 }
 
 /// The text of a regular file within the size limit, empty otherwise.
@@ -114,6 +185,23 @@ mod tests {
     fn setup_cfg_groups_are_read() {
         let cfg = "[options]\ntests_require =\n    nose\n[options.extras_require]\ndocs =\n    sphinx\ntesting =\n    pytest\n    nose\ndev = black\n";
         assert_eq!(declared("cfg", &[("setup.cfg", cfg)]), ["nose", "pytest", "black"]);
+    }
+
+    #[test]
+    fn pipfile_and_setup_py_are_read_and_computed_values_give_nothing() {
+        let pipfile = "[packages]\nreq = \"*\"\n[dev-packages]\npytest = \"*\"\nmock = \">=2\"\nblack = {version = \"==23\"}\n\
+                       lib = {git = \"https://x.org/l.git\"}\nold = \"2.0\"\n";
+        assert_eq!(
+            declared("pipfile", &[("Pipfile", pipfile)]),
+            ["black==23", "mock>=2", "pytest"]
+        );
+        let setup = "setup(\n tests_require=['nose', \"mock>=1\"],\n extras_require={'docs': ['sphinx'], 'test': ['pytest'], 'dev': ['black']},\n)\n";
+        assert_eq!(
+            declared("setup", &[("setup.py", setup)]),
+            ["nose", "mock>=1", "pytest", "black"]
+        );
+        let computed = "setup(tests_require=TESTS, extras_require=extras())\nextras_require={'test': load()}\n";
+        assert!(declared("computed", &[("setup.py", computed)]).is_empty());
     }
 
     #[cfg(unix)]
