@@ -1403,7 +1403,7 @@ unclear = []
             Ok(build_driver(core, options)?.with_folder(project))
         };
         let mut drivers = Vec::new();
-        let tick = move |core: &mut Core| {
+        let tick = move |core: &mut kapel_core::server::Held| {
             drivers.extend(newcomers.tick(core, &drivers));
             *seen.lock().unwrap_or_else(|e| e.into_inner()) =
                 drivers.iter().filter_map(|d| Some(d.served()?.1)).collect();

@@ -19,7 +19,7 @@ use crate::serving::Serving;
 use crate::wire_health::{HealthWatch, health_tick};
 use kapel_core::core::Core;
 use kapel_core::pages::Pages;
-use kapel_core::server::serve_pages;
+use kapel_core::server::{Held, serve_pages};
 use kapel_core::turnmark;
 use kapel_device::SshDevice;
 use kapel_journal::{Event, State};
@@ -78,19 +78,23 @@ pub fn serve_loop_serving(
     let mut drivers: Vec<Driver> = drivers.into_iter().collect();
     let mut newcomers = Newcomers::new(&core);
     let mut watch = HealthWatch::default();
-    let tick = move |core: &mut Core| {
+    let tick = move |core: &mut Held| {
         let mut part = turnmark::part("health_tick");
         health_tick(core, &mut watch, !drivers.is_empty());
+        core.yield_to_requests();
         part.next("local watch");
         if let Some(local) = &mut local {
             local.tick(core);
         }
+        core.yield_to_requests();
         part.next("serving drain");
         serving.drain(&mut drivers);
+        core.yield_to_requests();
         part.next("newcomers");
         let added = newcomers.tick(core, &drivers);
         drivers.extend(added);
         for driver in &mut drivers {
+            core.yield_to_requests();
             part.next(&format!("driver {}", driver.project));
             report(&driver.turn(core));
         }
