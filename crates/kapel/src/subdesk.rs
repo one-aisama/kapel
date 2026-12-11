@@ -28,13 +28,25 @@ pub struct SubDesk {
     ready: HashMap<String, Option<u64>>,
     open: HashMap<String, Case>,
     quiet: Quiet,
+    /// The same for `advance`, keyed by the number of ready sub-centers.
+    advance_quiet: Quiet,
 }
 
 impl SubDesk {
     /// Sends every waiting sub-center the task text of the first open case that is its own; wakes or ends those
     /// that have none before their cache expires.
     pub fn advance(&mut self, core: &mut Core, desk: &CenterDesk, host: &Host) {
+        self.advance_within(core, desk, host, Duration::from_secs(30));
+    }
+
+    /// `advance` that runs again at the latest after `cap` on a quiet journal.
+    fn advance_within(&mut self, core: &mut Core, desk: &CenterDesk, host: &Host, cap: Duration) {
+        let key = self.ready.len() as u64;
+        if !self.advance_quiet.due(core, key, cap) {
+            return;
+        }
         let (project, plan) = desk.scope();
+        let mut sent = false;
         for number in live_subcenters(core, project) {
             if !self.ready.contains_key(&number) {
                 continue;
@@ -45,6 +57,7 @@ impl SubDesk {
             let Some(case) = cases.find(own) else { continue };
             host.send(&number, &desk.case_text(events, &case));
             record_sent(core, project, &number);
+            sent = true;
             self.ready.remove(&number);
             self.open.insert(number, case);
         }
@@ -56,6 +69,11 @@ impl SubDesk {
         };
         if let Err(e) = crate::subwake::sweep(core, project, plan, &mut self.ready, now, send) {
             eprintln!("kapel: the waiting sub-centers are not woken: {e}");
+        }
+        if sent || !woken.is_empty() {
+            self.advance_quiet.reset();
+        } else {
+            self.advance_quiet.done(core, self.ready.len() as u64);
         }
         for number in woken {
             record_sent(core, project, &number);
@@ -95,6 +113,7 @@ impl SubDesk {
         text: &str,
     ) -> Vec<Signal> {
         self.ready.insert(number.into(), None);
+        self.advance_quiet.reset();
         let Some(case) = self.open.remove(number) else {
             return Vec::new();
         };
@@ -495,6 +514,59 @@ mod tests {
         core.record_owner_command("go", &json!({}))?;
         assert!(subs.stop_ended(&mut core, "demo", &plan, &host, low, &mut finished)?);
         assert!(!subs.stop_ended(&mut core, "demo", &plan, &host, low, &mut finished)?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_quiet_journal_skips_the_advance_and_a_record_a_turn_end_or_a_new_ready_one_brings_it_back() -> R {
+        let dir = crate::testdir::TestDir::new("kapel-subdesk", "advance-quiet")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let project = "name='demo'\nplan='p'\nrequirements='r'\nmain_branch='main'\nunits_folder='units'\n\
+            required_systems=['linux']\nenv_version='3'\nroles.executor={model='a',effort='low'}\n\
+            roles.reviewer={model='b',effort='low'}\nroles.center={model='c',effort='low'}\n";
+        let parts = crate::centerlaunch::CenterParts {
+            repo: dir.join("repo"),
+            units: dir.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?,
+            requirements: String::new(),
+            claude: "claude".into(),
+            host: std::sync::Arc::new(crate::host::Host::new()?),
+            pin: None,
+        };
+        let host = crate::host::Host::new()?;
+        let desk = crate::centerdesk::CenterDesk::new(parts, 80);
+        let mut scope = crate::recover::program_event("demo", "subcenter_scope", None);
+        scope.data = Some(json!({"owner": "S-9", "items": [], "areas": []}));
+        core.record(scope)?;
+        let mut subs = super::SubDesk::default();
+        subs.ready.insert("S-9".into(), None);
+        // A run notes the first sight of the wait; the test takes the note back to see whether the next one runs.
+        let ran = |subs: &mut super::SubDesk| {
+            let noted = subs.ready.get("S-9").is_some_and(Option::is_some);
+            subs.ready.insert("S-9".into(), None);
+            noted
+        };
+        subs.advance(&mut core, &desk, &host);
+        assert!(ran(&mut subs));
+        subs.advance(&mut core, &desk, &host);
+        assert!(!ran(&mut subs));
+        core.record_owner_command("go", &json!({}))?;
+        subs.advance(&mut core, &desk, &host);
+        assert!(ran(&mut subs));
+        subs.advance(&mut core, &desk, &host);
+        assert!(!ran(&mut subs));
+        subs.turn_ended(&mut core, &desk, "S-9", false, "ready");
+        subs.advance(&mut core, &desk, &host);
+        assert!(ran(&mut subs));
+        subs.ready.insert("S-8".into(), None);
+        subs.advance(&mut core, &desk, &host);
+        assert!(ran(&mut subs));
+        subs.advance(&mut core, &desk, &host);
+        assert!(!ran(&mut subs));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        subs.advance_within(&mut core, &desk, &host, std::time::Duration::from_millis(1));
+        assert!(ran(&mut subs));
         Ok(())
     }
 }
