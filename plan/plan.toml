@@ -40879,3 +40879,15 @@ files = ["crates/kapel-wire/src/centerreply.rs"]
 size = 3
 check = "cargo test -p kapel-wire centerreply"
 what = """In the test a_give_up_of_the_live_shape_reaches_the_owner in centerreply.rs the cut parts carry the check `true`; the answer handler refuses it on Windows because `true` is not a program there (the programs there are python3, python, node, npm, cargo, pip, pip3). Change the check string of the part in that test to `cargo test`, which is a program on every device. Nothing else changes."""
+
+# ---------- units added by a sub-center for item P-114: main red on Windows: a_request_is_answered_between_the_parts_of_a_tick took the whole tick (801 ms)
+
+[[unit]]
+id = "U-3703"
+item = "P-114"
+title = "The tick-yield test waits until the request is waiting before the tick yields"
+deps = []
+files = ["crates/kapel-core/src/server.rs"]
+size = 25
+check = "cargo test -p kapel-core server"
+what = """In crates/kapel-core/src/server.rs the test helper request_during_tick sleeps a fixed 400 ms and then yields. On Windows the client connect and admit take longer than that, so the request is not yet counted as waiting when the tick yields, the yield lets nobody in and the request waits the whole tick (801 ms measured), so the assertion under 500 ms fails. Change only the test helper: when `yields` is true, the tick, instead of the first fixed sleep, polls the waiting counter of its Held (poll of 1 ms, at most the WAIT constant) until it is above zero, then calls yield_to_requests, then sleeps its second part. The yields=false path keeps both fixed sleeps. Keep the assertions of both tests. No change to production code."""
