@@ -41611,3 +41611,25 @@ files = ["crates/kapel-runs/src/pytestdeps.rs"]
 size = 5
 check = "cargo test -p kapel-runs -- pytestdeps"
 what = """The test a_link_gives_nothing in crates/kapel-runs/src/pytestdeps.rs calls std::os::unix::fs::symlink, which does not compile on Windows and turns the Windows check of main red. Mark that one test #[cfg(unix)], the way the other symlink tests of the code base do (releasekeep tests). The behaviour (a linked file gives nothing) is Unix-tested; creating links on Windows needs privileges, so no Windows variant. No other change."""
+
+# ---------- units added by a sub-center for item P-121: added existing project: units run with the project's own gate steps (planning pass 31)
+
+[[unit]]
+id = "U-3764"
+item = "P-121"
+title = "An added existing project gets no unit before its Skeleton step"
+deps = ["U-3729"]
+files = ["crates/kapel-wire/src/skeletongate.rs"]
+size = 50
+check = "cargo test -p kapel-wire skeletongate"
+what = """In crates/kapel-wire/src/skeletongate.rs awaits_skeleton is also true for a registered project of kind Existing that has a project_created event (added by the program, so the template runs for it) and whose template progress has not passed the Skeleton step; keep the pattern of confirmgate.rs. Existing projects without project_created stay ungated. Tests: an added existing project that passed the View confirmation but not Skeleton is given no unit; after the Skeleton step event it is; a project without project_created is not gated."""
+
+[[unit]]
+id = "U-3765"
+item = "P-121"
+title = "The driver takes the skeleton gate when the Skeleton step passes"
+deps = ["U-3764"]
+files = ["crates/kapel/src/drive.rs"]
+size = 60
+check = "cargo test -p kapel drive"
+what = """In crates/kapel/src/drive.rs the driver reloads the project's files once when the Skeleton step passes (the place that reloads when the build is ready, reload_when_built or the function that does it), so units are gated with the derived build, linter and test steps. Test: a driver whose project passed the Skeleton step gates a unit with those derived steps."""
