@@ -3,6 +3,7 @@
 
 use kapel::wire_register::register_event;
 use kapel_journal::{Event, Journal, Who, read_all};
+use kapel_model::testdir::TestDir;
 use kapel_project::baselinelog::entries;
 use kapel_project::card::ProjectKind;
 use kapel_project::steplog::step_event;
@@ -27,7 +28,7 @@ fn baseline(dir: &std::path::Path, what: &str) -> Result<Output, Box<dyn std::er
 
 #[test]
 fn baseline_two_is_made_from_a_changed_requirement_and_a_repeat_is_refused() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-rebaseline-{}", std::process::id()));
+    let dir = TestDir::new("rebaseline")?;
     std::fs::create_dir_all(dir.join("bin"))?;
     std::fs::create_dir_all(dir.join("proj/.kapel"))?;
     std::fs::write(dir.join("bin/claude"), CLAUDE)?;
@@ -75,6 +76,5 @@ fn baseline_two_is_made_from_a_changed_requirement_and_a_repeat_is_refused() -> 
     );
     let again = baseline(&dir, "again")?;
     assert!(!again.status.success() && String::from_utf8_lossy(&again.stderr).contains("unchanged"));
-    drop(std::fs::remove_dir_all(&dir));
     Ok(())
 }

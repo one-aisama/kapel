@@ -9,6 +9,7 @@ use kapel_env::declared::Value;
 use kapel_env::package::{Package, Version};
 use kapel_journal::Who;
 use kapel_model::Role;
+use kapel_model::testdir::TestDir;
 use kapel_project::card::{ProjectKind, register};
 use kapel_project::localproject::parse_project;
 use kapel_project::registry::registration_event;
@@ -59,7 +60,7 @@ fn element(id: &str, kind: ElementKind, text: &str) -> Element {
 #[test]
 fn a_release_keeps_the_files_of_its_checks_unless_the_setting_is_off() -> R {
     for off in [false, true] {
-        let dir = std::env::temp_dir().join(format!("kapel-release-files-{}-{off}", std::process::id()));
+        let dir = TestDir::new(&format!("release-files-{off}"))?;
         let repo = dir.join("repo");
         std::fs::create_dir_all(&repo)?;
         std::fs::write(repo.join("a.txt"), "a")?;
@@ -152,7 +153,6 @@ fn a_release_keeps_the_files_of_its_checks_unless_the_setting_is_off() -> R {
             assert_eq!(data["kept"]["files"], serde_json::json!([["dist/app.tar", hash]]));
             assert_eq!(data["kept"]["build"]["commit"], commit);
         }
-        std::fs::remove_dir_all(&dir)?;
     }
     Ok(())
 }
