@@ -325,6 +325,11 @@ pub fn answer_version(
         .map_err(|e| format!("{version:?} is not a version number: {e}"))?;
     let said_yes = latest_version_word(core.events_after(0), &project.name, version)
         .is_some_and(|w| w.verdict == Some(Verdict::Yes));
+    if !said_yes && declined_since_yes(core.events_after(0), &project.name, version) {
+        return Ok(format!(
+            "Version {version} is kept; your no is recorded and the center decides on a correction."
+        ));
+    }
     let kept = if said_yes {
         let beside = core.path().parent().unwrap_or(Path::new(""));
         stable_kept(core.events_after(0), beside, &project.name, repo, version, limiter)?
@@ -332,6 +337,29 @@ pub fn answer_version(
         None
     };
     answer_kept(core, project, version, kept)
+}
+
+/// Whether a decline of `version` already follows the latest yes of the owner (a red release check records it).
+fn declined_since_yes(events: &[Recorded], project: &str, version: Version) -> bool {
+    let target = version.to_string();
+    let yes = events.iter().rposition(|r| {
+        let word = r
+            .event()
+            .data
+            .clone()
+            .and_then(|d| serde_json::from_value::<kapel_word::OwnerWord>(d).ok());
+        r.event().kind == "owner_word"
+            && word.is_some_and(|w| {
+                w.subject.project == project && w.subject.target == target && w.verdict == Some(Verdict::Yes)
+            })
+    });
+    let named = |e: &kapel_journal::Event| e.data.as_ref().and_then(|d| d["version"].as_str()) == Some(&target);
+    yes.is_some_and(|at| {
+        events[at..]
+            .iter()
+            .map(Recorded::event)
+            .any(|e| e.kind == "version_declined" && e.project == project && named(e))
+    })
 }
 
 /// What the stable release of `version` keeps, from the events and the folder of the journal: it runs the release
