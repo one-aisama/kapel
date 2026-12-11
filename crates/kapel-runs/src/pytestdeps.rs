@@ -39,10 +39,13 @@ pub fn test_requirements(folder: &Path) -> Vec<String> {
 
 /// The text of a regular file within the size limit, empty otherwise.
 fn read(path: &Path) -> String {
-    let regular = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file());
+    if !fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()) {
+        return String::new();
+    }
     let mut bytes = Vec::new();
-    let file = fs::File::open(path).ok().filter(|_| regular);
-    let read = file.and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok());
+    let read = fs::File::open(path)
+        .ok()
+        .and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok());
     if read.is_none() || bytes.len() as u64 > MAX_BYTES {
         return String::new();
     }
@@ -114,16 +117,18 @@ mod tests {
     }
 
     #[test]
-    fn a_link_or_a_large_file_gives_nothing() {
+    fn a_link_gives_nothing() {
         let dir = std::env::temp_dir().join(format!("kapel-pytestdeps-{}-link", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        std::os::unix::fs::symlink("nowhere", dir.join("tox.ini")).unwrap();
-        fs::write(
-            dir.join("setup.cfg"),
-            format!("[options]\ntests_require = a\n{}", " ".repeat(5 << 20)),
-        )
-        .unwrap();
+        fs::write(dir.join("real.ini"), "[testenv]\ndeps = pytest\n").unwrap();
+        std::os::unix::fs::symlink("real.ini", dir.join("tox.ini")).unwrap();
         assert!(test_requirements(&dir).is_empty());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_large_file_gives_nothing() {
+        let cfg = format!("[options]\ntests_require = a\n{}", " ".repeat(5 << 20));
+        assert!(declared("large", &[("setup.cfg", &cfg)]).is_empty());
     }
 }
