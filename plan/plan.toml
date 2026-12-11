@@ -41111,3 +41111,15 @@ files = ["crates/kapel-wire/src/centerheld.rs"]
 size = 20
 check = "cargo test -p kapel-wire centerheld"
 what = """R-125, R-051. In crates/kapel-wire/src/centerheld.rs the test bulk_events_after_a_case_change_neither_the_open_nor_the_exhausted_cases appends bulk events of a unit unrelated to the two cases, so it guards weakly. Append bulk events (test_outcome, tool_call, code_check) carrying the unit of the open case and of the exhausted case; keep the assertions. Test only."""
+
+# ---------- units added by a sub-center for item P-095: SC-220: the dropped-center test is still red under load (two owner items for one unit; broken pipe in the stand-in)
+
+[[unit]]
+id = "U-3724"
+item = "P-095"
+title = "A second silent give-up adds no second owner item while one waits"
+deps = []
+files = ["crates/kapel-wire/src/centerheld.rs", "crates/kapel/src/centerdesk.rs"]
+size = 55
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-018. Two changes, found by running the test many times under load. (1) Product: in crates/kapel-wire centerheld.rs record_silent_items records a second gave-up item for a unit when the center first gives up its question case and then its stuck case (the stuck kind is listed even though an owner item already waits). Skip a give-up while a waiting inbox item whose id starts with gave-up-<project>- waits for the same unit. Add a deterministic test in kapel-wire for that order (record items between the two give-ups) that expects exactly one item. (2) Test only: in crates/kapel centerdesk.rs the test a_dropped_center_leaves_no_executor_waiting uses the stand-in script read-one-line-and-exit, which breaks the pipe during the launch under load. Use the script line until<TAB>"type":"user" so the center ends only after it got its prompt. Keep every assertion; no wall-clock bound."""
