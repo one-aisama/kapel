@@ -53,7 +53,11 @@ fn same_prefix(cached: &Cached, events: &[Recorded]) -> bool {
         && cached.samples.iter().all(|(at, rec)| events.get(*at) == Some(rec))
 }
 
-static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
+/// How many folds are kept: one per slice that is live at the same time.
+const KEPT: usize = 4;
+
+/// The kept folds, the least recently used first.
+static CACHE: Mutex<Vec<Cached>> = Mutex::new(Vec::new());
 
 fn status_of(rec: &Recorded) -> Option<UnitStatus> {
     let e = rec.event();
@@ -88,26 +92,39 @@ impl State {
         }
     }
 
-    /// Same as `from_events`, but the fold of the last call is kept process-wide: a slice that
-    /// goes on from the kept one (every sampled event of the kept fold equals the event of the
-    /// slice at its position, at the same buffer address and in the same journal epoch) folds only
-    /// the new events; any other slice is folded whole and replaces the kept fold.
+    /// Same as `from_events`, but the folds of the last `KEPT` slices are kept process-wide: a
+    /// slice that goes on from a kept one (every sampled event of the kept fold equals the event of
+    /// the slice at its position, at the same buffer address and in the same journal epoch) folds
+    /// only the new events; any other slice is folded whole, in place of the least recently used.
     pub fn shared(events: &[Recorded]) -> Arc<State> {
         if events.is_empty() {
             return Arc::new(Self::default());
         }
         let epoch = crate::epoch::epoch();
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        let state = match cache.as_ref() {
-            Some(c) if c.len == events.len() && same_prefix(c, events) => return c.state.clone(),
-            Some(c) if c.len < events.len() && same_prefix(c, events) => {
-                let mut state = (*c.state).clone();
-                state.extend(&events[c.len..]);
-                Arc::new(state)
+        let kept = cache
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.len <= events.len() && same_prefix(c, events))
+            .max_by_key(|(_, c)| c.len)
+            .map(|(at, _)| at);
+        let state = match kept.map(|at| cache.remove(at)) {
+            Some(c) if c.len == events.len() => {
+                let state = c.state.clone();
+                cache.push(c);
+                return state;
             }
-            _ => Arc::new(Self::from_events(events)),
+            Some(c) => {
+                let mut state = c.state;
+                Arc::make_mut(&mut state).extend(&events[c.len..]);
+                state
+            }
+            None => Arc::new(Self::from_events(events)),
         };
-        *cache = Some(Cached {
+        if cache.len() == KEPT {
+            cache.remove(0);
+        }
+        cache.push(Cached {
             state: state.clone(),
             len: events.len(),
             addr: events.as_ptr() as usize,
@@ -140,6 +157,9 @@ mod tests {
     use super::*;
     use crate::event::Event;
     use crate::write::Journal;
+
+    /// Held by every test of `shared`: the kept folds and the epoch are process-wide.
+    static SHARED: Mutex<()> = Mutex::new(());
 
     fn ev(seq: u64, kind: &str, unit: Option<&str>, status: Option<&str>) -> Event {
         let mut v = serde_json::json!({"seq": seq, "kind": kind, "project": "kapel", "who": {"role": "program"}});
@@ -235,6 +255,7 @@ mod tests {
 
     #[test]
     fn shared_equals_from_events_when_the_journal_changes() {
+        let _lock = SHARED.lock().unwrap_or_else(|e| e.into_inner());
         let at =
             |seq, unit: &str, status, at_ms| Recorded::stamp(ev(seq, STATUS_KIND, Some(unit), Some(status)), at_ms);
         let base = vec![
@@ -270,6 +291,7 @@ mod tests {
 
     #[test]
     fn shared_rejects_a_journal_with_a_different_middle() {
+        let _lock = SHARED.lock().unwrap_or_else(|e| e.into_inner());
         let at =
             |seq, unit: &str, status, at_ms| Recorded::stamp(ev(seq, STATUS_KIND, Some(unit), Some(status)), at_ms);
         let check = |events: &[Recorded]| assert_eq!(*State::shared(events), State::from_events(events));
@@ -286,6 +308,7 @@ mod tests {
 
     #[test]
     fn shared_keeps_two_live_journals_apart_and_folds_again_after_a_bump() {
+        let _lock = SHARED.lock().unwrap_or_else(|e| e.into_inner());
         let at =
             |seq, unit: &str, status, at_ms| Recorded::stamp(ev(seq, STATUS_KIND, Some(unit), Some(status)), at_ms);
         let first = at(1, "U-1", "running", 10);
@@ -300,5 +323,23 @@ mod tests {
         let after = State::shared(&one);
         assert!(!Arc::ptr_eq(&before, &after));
         assert_eq!(*after, State::from_events(&one));
+    }
+
+    #[test]
+    fn shared_keeps_a_fold_per_live_slice_and_drops_the_least_recently_used() {
+        let _lock = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+        let slices: Vec<Vec<Recorded>> = (1..=5)
+            .map(|n| vec![Recorded::stamp(ev(n, STATUS_KIND, Some("U-1"), Some("running")), n)])
+            .collect();
+        let first = State::shared(&slices[0]);
+        let second = State::shared(&slices[1]);
+        assert!(Arc::ptr_eq(&first, &State::shared(&slices[0])));
+        assert!(Arc::ptr_eq(&second, &State::shared(&slices[1])));
+        State::shared(&slices[2]);
+        State::shared(&slices[3]);
+        assert!(Arc::ptr_eq(&first, &State::shared(&slices[0])));
+        State::shared(&slices[4]);
+        assert!(Arc::ptr_eq(&first, &State::shared(&slices[0])));
+        assert!(!Arc::ptr_eq(&second, &State::shared(&slices[1])));
     }
 }
