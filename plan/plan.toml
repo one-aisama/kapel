@@ -41487,3 +41487,32 @@ files = ["crates/kapel-runs/src/pyuv.rs"]
 size = 80
 check = "cargo test -p kapel-runs -- pyuv"
 what = """Live: a project whose pyproject.toml holds only tool settings, with requirements.txt and tox.ini deps naming pytest, got an environment with nothing installed, because the uv route runs only `uv sync`. In pyuv::sync, after `uv sync` and before the environment is marked done, when crate::pyreqs::beside_pyproject(folder) is not empty, write it to a requirements file beside the venv (removed first, create_new, as pylist does) and run `uv --no-config pip install --only-binary :all: --link-mode copy --python <venv>/bin/python -r <file>` through the same `step` helper, with the same UV_CACHE_DIR and isolated command and the same log appended. Test with a stand-in run closure: the two commands and their order; nothing extra when the list is empty."""
+
+# Item added by a sub-center for the center: SC-223: a gate step's own runner missing from the gate environment is installed by the program (SC-L8 decision on the gate's test tools, part 2)
+[[item]]
+id = "P-128"
+title = "Live check path B: a missing test runner is installed into the gate environment"
+parent = ["R-077", "R-125"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-128: SC-223: a gate step's own runner missing from the gate environment is installed by the program (SC-L8 decision on the gate's test tools, part 2)
+
+[[unit]]
+id = "U-3754"
+item = "P-128"
+title = "The runners a project's gate environment must hold"
+deps = []
+files = ["crates/kapel-runs/src/envrunners.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-runs -- envrunners"
+what = """New module envrunners in kapel-runs. `pub const RUNNERS: [&str; 3] = ["pytest", "mypy", "nose2"]`. `pub fn wanted(deps: &Path) -> Vec<String>` reads the file `runners` in the project store's deps folder (one name per line; only names of RUNNERS; sorted, unique; missing or linked file gives none). `pub fn want(deps: &Path, runner: &str) -> Result<(), String>` adds a name of RUNNERS to that file (creating the folder; refusing another name and a link). `pub fn missing_runner(script: &str, venv: &Path) -> Option<&'static str>`: the first of RUNNERS that the step script runs itself - the first word of a command segment (segments split at ; & | ( ) and newlines), or the word after `-m` when the first word of the segment is python or python3 - and for which venv/bin/<name> is not a file. A name that is only an argument (grep pytest x) does not count. Tests for each rule."""
+
+[[unit]]
+id = "U-3755"
+item = "P-128"
+title = "A missing runner has an install through the gate environment"
+deps = []
+files = ["crates/kapel-env/src/toolneed.rs"]
+size = 30
+check = "cargo test -p kapel-env -- toolneed"
+what = """install_command("pytest"), ("mypy") and ("nose2") return Some(&[]) : the program installs these itself by adding them to the project's gate environment, with no external command (say so in the doc comment: an empty command means the gate environment). This makes the notification offer "Install the tool" for them. tool_setting stays as it is. Keep the shell-metacharacter test true; add a test of the three."""
