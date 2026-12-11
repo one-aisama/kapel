@@ -41213,3 +41213,32 @@ files = ["crates/kapel-wire/src/confirmgate.rs", "crates/kapel-wire/src/viewimpa
 size = 100
 check = "cargo test -p kapel-wire"
 what = """Add to crates/kapel-wire/src/confirmgate.rs a function that, once for a project, records view_redirected (data id "confirm" and the confirmed retelling text) for every unit of the project that has a status and is not Done, Merged or Dropped; a running one is parked as apply_view in viewimpact.rs parks it (share that code). The center then decides each (Redirected case) and give-out holds them until then. crates/kapel/src/rulesortstart.rs sort_after_step calls it at the View confirmation step of an added existing project, before sorting; the retelling text is read from .kapel/template/retelling.toml. Tests: a unit enlisted before the confirm is held and has a Redirected case after it; a done unit has none; a second call records nothing."""
+
+# Item added by a sub-center for the center: live check path B: hot spots follow renames
+[[item]]
+id = "P-122"
+title = "Hot spots follow renames and name only present files"
+parent = ["R-111"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-122: live check path B: hot spots follow renames
+
+[[unit]]
+id = "U-3732"
+item = "P-122"
+title = "Hot spot counting follows renames and drops absent files"
+deps = []
+files = ["crates/kapel-code/src/hotspots.rs"]
+size = 100
+check = "cargo test -p kapel-code"
+what = """crates/kapel-code/src/hotspots.rs reads the history with git log --name-status -M (newest first) instead of --name-only: a rename line adds the changes of the old path (also older ones, through chains of renames) to the new path. Add from_log_at(log, top, extensions, tree): like from_log_of, but only paths listed in tree (the output of git ls-tree -r --name-only of the analysed commit) are ranked, filtered before the top cut. from_log and from_log_of keep their signatures and read the new log form. Tests: a temp repository where a file is renamed (also twice) has one spot under the new name with the sum; a deleted file is not in from_log_at."""
+
+[[unit]]
+id = "U-3733"
+item = "P-122"
+title = "The hot spot job gives only files present at the analysed commit"
+deps = ["U-3732"]
+files = ["crates/kapel/src/hotspotsstart.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/hotspotsstart.rs the History read also holds git ls-tree -r --name-only (with core.quotePath=false, as the log command) of the same commit, here and on a remote device, and record uses from_log_at with it. Test: a project whose history renamed and deleted files records hot spots with the new name and without the deleted one."""
