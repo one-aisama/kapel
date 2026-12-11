@@ -220,6 +220,7 @@ pub fn silent_give_ups(events: &[Recorded], project: &str, plan: &PlanFile) -> V
             all().any(|e| e.seq > g.seq && e.unit.as_deref() == Some(unit) && followed.contains(&e.kind.as_str()));
         let listed = [CaseKind::Stuck, CaseKind::RunFailed, CaseKind::RolledBack];
         let listed = listed.contains(&kind) || matches!(kind, CaseKind::DependencyDropped | CaseKind::StartRefused);
+        let listed = listed || state.status_in(project, unit) == Some(UnitStatus::Stuck);
         let ended = state.status_in(project, unit).is_some_and(|s| answered.contains(&s));
         let silent = listed && !reopens(events, &state, project, &case) && !ended && !followed;
         silent.then(|| SilentGiveUp {
@@ -1886,6 +1887,90 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-9']},\
             after(what, &mut core)?;
             assert!(silent(&core)?.is_empty(), "{what}");
         }
+        Ok(())
+    }
+
+    /// The unit's answered case ends in a refused decision and a give-up; gives the give-up's cause.
+    fn refused_answer(core: &mut Core, path: &[UnitStatus]) -> R<u64> {
+        moves(core, "U-1", path)?;
+        let answer = note(core, "inbox_item_answered", "kapel", "U-1", json!({}))?;
+        let mut call = draft_in(
+            "kapel",
+            "center_called",
+            Role::Program,
+            Some("U-1"),
+            json!({"case": "answered"}),
+        );
+        call.cause = Some(answer);
+        core.record(call)?;
+        let mut refused = draft_in(
+            "kapel",
+            "center_decision_refused",
+            Role::Program,
+            Some("U-1"),
+            json!({}),
+        );
+        refused.cause = Some(answer);
+        core.record(refused)?;
+        gave_up_on(core, "U-1", answer, "the decision was refused")?;
+        Ok(answer)
+    }
+
+    #[test]
+    fn a_give_up_of_an_answered_case_that_left_the_unit_stuck_is_silent_until_an_item_is_added() -> R {
+        let (_dir, mut core) = journal("answered-stuck")?;
+        refused_answer(&mut core, &[InList, Running, Stuck])?;
+        assert_eq!(
+            silent(&core)?,
+            [(CaseKind::Answered, "the decision was refused".to_string())]
+        );
+        note(&mut core, "inbox_item_added", "kapel", "U-1", json!({}))?;
+        assert!(silent(&core)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_give_up_of_an_answered_case_whose_unit_runs_again_is_not_silent() -> R {
+        let (_dir, mut core) = journal("answered-running")?;
+        refused_answer(&mut core, &[InList, Running])?;
+        assert!(silent(&core)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_apply_module_records_a_give_up() -> R {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut recorders = Vec::new();
+        for krate in std::fs::read_dir(&root)? {
+            let Ok(files) = std::fs::read_dir(krate?.path().join("src")) else {
+                continue;
+            };
+            for file in files {
+                let path = file?.path();
+                if path.extension().is_none_or(|e| e != "rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path)?;
+                let code = text.split("#[cfg(test)]").next().unwrap_or("");
+                let name = "\"center_gave_up\"";
+                let drafted = code.match_indices(name).any(|(at, _)| {
+                    let mut from = at.saturating_sub(80);
+                    while !code.is_char_boundary(from) {
+                        from += 1;
+                    }
+                    let before = &code[from..at];
+                    before.contains("draft_in(") || before.contains("draft(")
+                });
+                if drafted {
+                    recorders.push(
+                        path.file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    );
+                }
+            }
+        }
+        assert_eq!(recorders, ["centerapply.rs"]);
         Ok(())
     }
 }
