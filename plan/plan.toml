@@ -40891,3 +40891,25 @@ files = ["crates/kapel-core/src/server.rs"]
 size = 25
 check = "cargo test -p kapel-core server"
 what = """In crates/kapel-core/src/server.rs the test helper request_during_tick sleeps a fixed 400 ms and then yields. On Windows the client connect and admit take longer than that, so the request is not yet counted as waiting when the tick yields, the yield lets nobody in and the request waits the whole tick (801 ms measured), so the assertion under 500 ms fails. Change only the test helper: when `yields` is true, the tick, instead of the first fixed sleep, polls the waiting counter of its Held (poll of 1 ms, at most the WAIT constant) until it is above zero, then calls yield_to_requests, then sleeps its second part. The yields=false path keeps both fixed sleeps. Keep the assertions of both tests. No change to production code."""
+
+# ---------- units added by a sub-center for item P-114: SC-217 measurement: on the live journal copy the center desk pass costs about 2 s per tick per project (open cases and exhausted cases fold the whole journal for every unit); the key stays slow while a driver turn holds the core (R-125)
+
+[[unit]]
+id = "U-3704"
+item = "P-114"
+title = "The core keeps the events that case folds read apart from bulk events (R-125)"
+deps = []
+files = ["crates/kapel-core/src/core.rs"]
+size = 60
+check = "cargo test -p kapel-core core"
+what = """R-125, R-010. Measured on a journal of 87k events (60 percent are test_outcome, tool_call, hook_callback, assistant_text, code_check and gate_test_started): the center case folds run per unit over the whole journal and take 300-450 ms each; on the journal without those kinds the same folds give the same cases in 60 ms. Add to Core in crates/kapel-core/src/core.rs: a field `folded: Vec<Recorded>` holding every event whose kind is not in the one list `pub const BULK_KINDS: [&str; 6] = [test_outcome, tool_call, hook_callback, assistant_text, code_check, gate_test_started]` (document that no case fold reads them), in journal order; filled when the journal is read at open and extended in the same place where a recorded event is pushed to `events` (line about 284), also after a batch that rolls back (keep it in step with `events`: if events are truncated or replaced anywhere, rebuild it there); and `pub fn folded_events(&self) -> &[Recorded]`. Tests (first): events of bulk kinds are absent from folded_events and present in events_after(0); other kinds are present in order; after a reopen of the journal the two views agree again; a batch that fails leaves folded_events equal to events minus the bulk kinds."""
+
+[[unit]]
+id = "U-3705"
+item = "P-114"
+title = "The center desk case folds read the folded events (R-125)"
+deps = ["U-3704"]
+files = ["crates/kapel-wire/src/centerheld.rs", "crates/kapel/src/centerdesk.rs"]
+size = 50
+check = "cargo test -p kapel-wire center"
+what = """R-125, R-010. In crates/kapel-wire/src/centerheld.rs record_exhausted_items and record_silent_items read `core.events_after(0)` for exhausted_cases and the silent give-ups: read `core.folded_events()` instead (the inbox_item_added lookup too). In crates/kapel/src/centerdesk.rs `pass`: the `events` used for open_cases, wavereview::pending, reportcase::pending, overdue_view and the `at` key (`events.last()` seq with the plan unit count) become `core.folded_events()`; leave center_turn, limited_session and every other reader of events_after(0) as they are (they read usage and limit events). The pass result must not change: add a test in centercase.rs (or the desk's tests) that builds a journal with a case that is open and bulk events after it, and shows open_cases and exhausted_cases over `folded_events()` equal those over `events_after(0)`; and a test that a desk pass over a journal that grew only by bulk events finds the same case. Do not change what any fold computes."""
