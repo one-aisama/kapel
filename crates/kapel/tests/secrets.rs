@@ -2,7 +2,8 @@
 #![cfg(unix)]
 
 use kapel_core::server::request;
-use std::path::PathBuf;
+use kapel_model::testdir::TestDir;
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -10,20 +11,18 @@ use std::time::{Duration, Instant};
 const LIMIT: Duration = Duration::from_secs(120);
 
 /// The served core and its temp folder; both go away also after a failed assert.
-struct Served(Child, PathBuf);
+struct Served(Child, TestDir);
 
 impl Drop for Served {
     fn drop(&mut self) {
         drop(self.0.kill());
         drop(self.0.wait());
-        drop(std::fs::remove_dir_all(&self.1));
     }
 }
 
 #[test]
 fn secret_values_never_reach_the_journal() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = std::env::temp_dir().join(format!("kapel-secrets-{}", std::process::id()));
-    drop(std::fs::remove_dir_all(&dir));
+    let dir = TestDir::new("secrets")?;
     std::fs::create_dir_all(dir.join("kapel"))?;
     std::fs::write(dir.join("kapel/config.toml"), "secret_env = [\"LISTED_ONE\"]")?;
     let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
@@ -34,14 +33,14 @@ fn secret_values_never_reach_the_journal() -> Result<(), Box<dyn std::error::Err
         .arg(&journal)
         .arg("--socket")
         .arg(&socket)
-        .env("HOME", &dir)
-        .env("XDG_CONFIG_HOME", &dir)
+        .env("HOME", &*dir)
+        .env("XDG_CONFIG_HOME", &*dir)
         .env("MY_API_TOKEN", auto)
         .env("LISTED_ONE", listed)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
-    let served = Served(child, dir.clone());
+    let served = Served(child, dir);
     let line = serde_json::json!({"type": "command", "command": "pause", "args": {"a": auto, "b": listed}});
     let started = Instant::now();
     let sent = loop {
@@ -73,15 +72,6 @@ fn secret_values_never_reach_the_journal() -> Result<(), Box<dyn std::error::Err
     Ok(())
 }
 
-/// A temp folder; it goes away also after a failed assert.
-struct Folder(PathBuf);
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 const PROJECT: &str = r#"
 name = "auto-value-7654321"
 plan = "plan.toml"
@@ -96,8 +86,8 @@ roles.reviewer = { model = "model-b", effort = "high" }
 
 #[test]
 fn a_program_command_scrubs_its_journal_and_refuses_a_bad_config() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = Folder(std::env::temp_dir().join(format!("kapel-secrets-cli-{}", std::process::id())));
-    let root = &dir.0;
+    let dir = TestDir::new("secrets-cli")?;
+    let root: &Path = &dir;
     std::fs::create_dir_all(root.join(".kapel"))?;
     std::fs::create_dir_all(root.join("kapel"))?;
     std::fs::write(root.join(".kapel/project.toml"), PROJECT)?;
