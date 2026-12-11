@@ -221,6 +221,7 @@
 | `crates/kapel-pages/src/systempage.rs` | The page of one system: its parts, package versions and life, folded from the journal (R-084, R-136). |
 | `crates/kapel-pages/src/tree.rs` | The sessions of each project: the tree of active ones and the journal of finished ones (R-126, R-139). |
 | `crates/kapel-pages/src/tuisettings.rs` | The TUI's own settings: the page rows and the owner's change, journaled (R-120, R-106). |
+| `crates/kapel-pages/src/twinanswer.rs` | The owner's answer to an inbox item, copied to its open twins. |
 | `crates/kapel-pages/src/typescover.rs` | The declared languages of a project whose types nothing checks, for the card (R-146). |
 | `crates/kapel-pages/src/untested.rs` | The requirements of the baseline that no test names, with their share (R-149). |
 | `crates/kapel-pages/src/usageaction.rs` | The owner's choice of what a system does at the usage threshold (R-039). |

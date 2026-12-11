@@ -208,7 +208,10 @@ pub fn silent_give_ups(events: &[Recorded], project: &str, plan: &PlanFile) -> V
         let unit = g.unit.as_deref().filter(|id| plan.units.iter().any(|u| u.id == *id))?;
         let mut called =
             all().filter(|e| e.kind == "center_called" && e.unit.as_deref() == Some(unit) && e.cause == g.cause);
-        let kind = CaseKind::from_name(called.next_back()?.data.as_ref()?.get("case")?.as_str()?)?;
+        let kind = match called.next_back() {
+            Some(c) => CaseKind::from_name(c.data.as_ref()?.get("case")?.as_str()?)?,
+            None => failed_launch_kind(state.status_in(project, unit)?)?,
+        };
         let case = Case {
             unit: unit.to_string(),
             kind,
@@ -253,6 +256,16 @@ pub fn silent_give_ups(events: &[Recorded], project: &str, plan: &PlanFile) -> V
         .filter_map(silent)
         .filter(|g| units.insert(g.unit.clone()))
         .collect()
+}
+
+/// The case of a give-up that has no center_called event, from the unit's status.
+fn failed_launch_kind(status: UnitStatus) -> Option<CaseKind> {
+    match status {
+        UnitStatus::Stuck => Some(CaseKind::Stuck),
+        UnitStatus::RolledBack => Some(CaseKind::RolledBack),
+        UnitStatus::Running | UnitStatus::AtGate => Some(CaseKind::RunFailed),
+        _ => None,
+    }
 }
 
 /// How often the center gave up the case.
@@ -2025,6 +2038,19 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-9']},\
             silent(&core)?,
             [(CaseKind::RunFailed, "the analysis failed".to_string())]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_launch_give_up_without_a_call_is_silent_by_the_unit_status() -> R {
+        let (_dir, mut core) = journal("launch-failed")?;
+        let case = note(&mut core, "review_failed", "kapel", "U-1", json!({}))?;
+        moves(&mut core, "U-1", &[InList, Running, Stuck])?;
+        gave_up_on(&mut core, "U-1", case, "the session did not start")?;
+        let reason = "the session did not start".to_string();
+        assert_eq!(silent(&core)?, [(CaseKind::Stuck, reason)]);
+        note(&mut core, "inbox_item_added", "kapel", "U-1", json!({}))?;
+        assert!(silent(&core)?.is_empty());
         Ok(())
     }
 

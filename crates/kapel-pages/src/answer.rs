@@ -14,7 +14,7 @@ use kapel_sessions::{Group, QUESTION_TOOL, Registry, SessionRecord, SessionState
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::systemwaits;
 use kapel_word::{
-    Inbox, InboxItem, InboxKind, ItemState, Origin, OwnerWord, PlanChange, Subject, Verdict, WordKind, WordRecorder,
+    InboxItem, InboxKind, ItemState, Origin, OwnerWord, PlanChange, Subject, Verdict, WordKind, WordRecorder,
 };
 use serde_json::Value;
 
@@ -37,7 +37,7 @@ pub fn answer(
     }
 }
 
-fn panel() -> Origin {
+pub(crate) fn panel() -> Origin {
     Origin::OwnerPanel { panel: "tui".into() }
 }
 
@@ -258,15 +258,12 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
         }
         None => None,
     };
-    let mut inbox = Inbox::default();
-    inbox.add(item).map_err(|e| refused(e.to_string()))?;
-    let origin = panel();
-    let mut recorder = WordRecorder::new();
-    let answer = inbox.answer(id, origin, choice, words, now_ms, verdict, reason, &mut recorder);
-    let answer = answer.map_err(|e| refused(e.to_string()))?;
+    let answers = crate::twinanswer::answers(core, id, item, choice, words, (verdict, reason), now_ms)?;
     core.batch(|core| {
-        kapel_wire::word::record_word(core, &answer.word)?;
-        kapel_wire::inbox::record_answer(core, &answer)
+        answers.iter().try_for_each(|answer| {
+            kapel_wire::word::record_word(core, &answer.word)?;
+            kapel_wire::inbox::record_answer(core, answer)
+        })
     })
     .map_err(|e| Refusal::Unavailable(e.to_string()))?;
     if kind == InboxKind::VersionRelease {
@@ -1025,7 +1022,8 @@ mod tests {
         for id in ["hot-spots-p-1", "hot-spots-p-2"] {
             let item = InboxItem::new(id, "p", InboxKind::CenterQuestion, "t", "p");
             let mut item = item.map_err(|e| format!("{e:?}"))?;
-            item.options = vec!["read the history again".into(), "build without safety nets".into()];
+            let again = format!("read the history again{}", &id[id.len() - 1..]);
+            item.options = vec![again, "build without safety nets".into()];
             kapel_wire::inbox::record_item(&mut core, &item)?;
         }
         let before = core.events_after(0).len();

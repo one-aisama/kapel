@@ -174,6 +174,29 @@ pub(crate) fn same_ask(events: &[Recorded], item: &Notification) -> Option<(Stri
     Some((item.project.clone(), kind.to_owned(), subject.to_owned(), asked))
 }
 
+/// The other open inbox items that ask what the item `id` asks.
+pub(crate) fn open_twins(events: &[Recorded], id: &str) -> Vec<kapel_wire::inbox::WaitingItem> {
+    let asking = |item: &kapel_wire::inbox::WaitingItem| {
+        let shown = Notification {
+            id: format!("inbox/{}", item.id),
+            project: item.project.clone(),
+            kind: NotificationKind::Other,
+            title: item.title.clone(),
+            session: None,
+            options: Vec::new(),
+            recommended: None,
+            questions: Vec::new(),
+        };
+        same_ask(events, &shown)
+    };
+    let waiting = waiting_from_events(events);
+    let Some(ask) = waiting.iter().find(|item| item.id == id).and_then(asking) else {
+        return Vec::new();
+    };
+    let same = |item: &kapel_wire::inbox::WaitingItem| item.id != id && asking(item).as_ref() == Some(&ask);
+    waiting.into_iter().filter(same).collect()
+}
+
 /// The number of the session that asked, for an inbox item of a project question held for it (R-125).
 fn held_session(id: &str, kind: &str) -> Option<String> {
     let asked = matches!(kind, "center_question" | "view_question");
