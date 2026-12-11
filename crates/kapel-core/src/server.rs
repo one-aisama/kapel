@@ -79,6 +79,8 @@ fn serve_client(
             Err(e) => return Err(e),
         };
         let mut answer = Answer::Now(Vec::new());
+        // The events of a quick answer are taken under the lock that answered it: a request waits for the core once.
+        let mut events = None;
         if complete {
             let text = std::str::from_utf8(&line).unwrap_or("invalid utf-8\n");
             // Lock order: always the core first, then the hook.
@@ -87,6 +89,10 @@ fn serve_client(
             let _request = turnmark::part("request");
             answer = answer_line(&mut core, &mut session, text, pages.as_mut());
             line.clear();
+            if matches!(answer, Answer::Now(_)) {
+                let _part = turnmark::part("request events");
+                events = Some(pending_events(&core, &mut session));
+            }
         }
         // A slow page or the slow part of an action runs here, with both locks released.
         let mut lines = match answer {
@@ -95,12 +101,19 @@ fn serve_client(
             Answer::ActLater(slow) => {
                 let _part = turnmark::part("request slow part");
                 let finish = slow();
-                finish_lines(&mut *lock_core(core, waiting)?, finish)
+                let mut core = lock_core(core, waiting)?;
+                let lines = finish_lines(&mut core, finish);
+                let _part = turnmark::part("request events");
+                events = Some(pending_events(&core, &mut session));
+                lines
             }
         };
-        let events = {
-            let _part = turnmark::part("request events");
-            pending_events(&*lock_core(core, waiting)?, &mut session)
+        let events = match events {
+            Some(events) => events,
+            None => {
+                let _part = turnmark::part("request events");
+                pending_events(&*lock_core(core, waiting)?, &mut session)
+            }
         };
         lines.extend(events.iter().filter_map(|r| encode_line(r).ok()));
         let sent = send(&mut out, &lines);
@@ -510,6 +523,38 @@ mod tests {
                 "no event"
             );
         }
+        finish(live)
+    }
+
+    #[test]
+    fn a_request_waits_for_a_long_tick_once() -> R {
+        let tick = |core: &mut Held| {
+            std::thread::sleep(Duration::from_millis(400));
+            drop(core.record(guard_crashed("tick", None)));
+        };
+        let live = start_with("waits", move |c, s, t| {
+            serve_ticking(c, s, t, Duration::from_millis(1), tick)
+        })?;
+        // The first tick holds the lock for 400 ms from the start of the server.
+        let started = Instant::now();
+        let lines = request(&live.1, STATE, WAIT)?;
+        assert_eq!(lines.len(), 2);
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "waited {:?}",
+            started.elapsed()
+        );
+        finish(live)
+    }
+
+    #[test]
+    fn a_subscriber_gets_its_command_event_after_the_ack_in_one_batch() -> R {
+        let live = start("batch")?;
+        let sent = "{\"type\":\"command\",\"command\":\"pause\",\"args\":{}}";
+        let lines = request(&live.1, &format!("{{\"type\":\"subscribe\"}}\n{sent}"), WAIT)?;
+        let at = |needle: &str| lines.iter().position(|l| l.contains(needle));
+        assert!(at("\"ack\"") < at("owner_command"), "{lines:?}");
+        assert!(at("owner_command").is_some(), "{lines:?}");
         finish(live)
     }
 
