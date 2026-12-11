@@ -152,7 +152,7 @@ pub fn exhausted_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> V
 }
 
 /// Whether the center's give-ups reopen the case: a safety-net or refused give-out case, a stuck unit held after it,
-/// or an answered or unclear case of a unit that still waits for an answer.
+/// or an answered or unclear case of a unit that waits for an answer or runs again after it.
 fn reopens(events: &[Recorded], state: &State, project: &str, case: &Case) -> bool {
     let held_after = || {
         let held = events.iter().map(Recorded::event);
@@ -165,7 +165,10 @@ fn reopens(events: &[Recorded], state: &State, project: &str, case: &Case) -> bo
     match case.kind {
         CaseKind::SafetyNet | CaseKind::GiveOutRefused => true,
         CaseKind::Stuck => held_after(),
-        CaseKind::Answered | CaseKind::Unclear => state.status_in(project, &case.unit) == Some(UnitStatus::WaitsAnswer),
+        CaseKind::Answered | CaseKind::Unclear => matches!(
+            state.status_in(project, &case.unit),
+            Some(UnitStatus::WaitsAnswer | UnitStatus::Running)
+        ),
         _ => false,
     }
 }

@@ -338,7 +338,12 @@ mod tests {
         let plan = kapel_plan::parse_plan(ONE_UNIT).map_err(|e| format!("{e:?}"))?;
         exhaust(
             &mut core,
-            &[UnitStatus::InList, UnitStatus::Running, UnitStatus::WaitsAnswer],
+            &[
+                UnitStatus::InList,
+                UnitStatus::Running,
+                UnitStatus::WaitsAnswer,
+                UnitStatus::Running,
+            ],
         )?;
         assert_eq!(record_exhausted_items(&mut core, "p", &plan)?, 1);
         let state = State::from_events(core.events_after(0));
