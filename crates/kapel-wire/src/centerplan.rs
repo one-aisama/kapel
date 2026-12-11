@@ -144,8 +144,10 @@ fn apply(units: &mut Vec<Unit>, event: &Event) {
     }
     if let Some(end) = made.last_mut() {
         end.kind = old.kind;
-        end.change = old.change;
-        end.change_group = old.change_group;
+        if end.change.is_none() {
+            end.change = old.change;
+            end.change_group = old.change_group;
+        }
     }
     units.splice(at..at, made);
 }
@@ -218,8 +220,8 @@ fn chain(item: &str, mut deps: Vec<String>, ids: &[String], parts: Vec<Part>, in
         size_limit: None,
         needs: part.needs,
         kind: part.kind,
-        change: None,
-        change_group: None,
+        change: part.change,
+        change_group: part.change_group,
         requirements: part.requirements.unwrap_or_else(|| inherited.to_vec()),
     });
     units.collect()
@@ -382,6 +384,50 @@ mod tests {
                 ("B3", fix, None, None),
                 ("B4", breaking, Some("Dropped x"), Some(ChangeGroup::Removed)),
             ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_cut_keeps_the_old_line_on_the_last_part_unless_it_gives_its_own() -> R {
+        let dir = TestDir::new("centerplan", "ownline")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let part = json!({"title": "t", "what": "do", "files": ["a.rs"], "size": 5, "check": "c"});
+        let own = json!({"title": "t", "what": "do", "files": ["a.rs"], "size": 5, "check": "c", "change": "Own"});
+        for (unit, ids, last) in [("B", ["B1", "B2"], &part), ("C", ["C1", "C2"], &own)] {
+            let data = json!({"outcome": "cut", "ids": ids, "parts": [part, last]});
+            core.record(draft_in("kapel", "center_decision", Role::Center, Some(unit), data))?;
+        }
+        let mut base = plan()?;
+        for unit in &mut base.units[1..] {
+            unit.change = Some("Old".to_string());
+            unit.change_group = Some(ChangeGroup::Fixed);
+        }
+        let view = with_cuts(&base, core.events_after(0), "kapel");
+        let got: Vec<_> = view
+            .units
+            .iter()
+            .map(|u| (u.id.as_str(), u.change.as_deref(), u.change_group))
+            .collect();
+        let old = (Some("Old"), Some(ChangeGroup::Fixed));
+        assert_eq!(got[2], ("B2", old.0, old.1));
+        assert_eq!(got[4], ("C2", Some("Own"), None));
+        Ok(())
+    }
+
+    #[test]
+    fn a_compose_with_a_change_line_gives_a_unit_with_the_line_and_group() -> R {
+        let dir = TestDir::new("centerplan", "composeline")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let part = json!({"title": "t", "what": "do", "files": ["a.rs"], "size": 5, "check": "c",
+            "change": "Added x", "change_group": "added"});
+        let data = json!({"outcome": "compose", "item": "Q", "ids": ["Q-1"], "parts": [part]});
+        core.record(draft_in("kapel", "center_decision", Role::Center, Some("A"), data))?;
+        let view = with_cuts(&plan()?, core.events_after(0), "kapel");
+        let unit = view.units.last().ok_or("no unit")?;
+        assert_eq!(
+            (unit.change.as_deref(), unit.change_group),
+            (Some("Added x"), Some(ChangeGroup::Added))
         );
         Ok(())
     }

@@ -1,7 +1,7 @@
 //! The final text of a center session, parsed into its decision (R-043).
 
 use crate::editfork::Mark;
-use kapel_plan::{ChangeKind, Settings};
+use kapel_plan::{ChangeGroup, ChangeKind, Settings};
 use kapel_word::PlanChange;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,7 @@ A part may also state needs, a string holding a JSON object with the fields os, 
 DECISION: cut
 {"reason":"two things in one unit","parts":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"},{"title":"wiring","what":"call the parser","files":["src/lib.rs"],"size":40,"check":"cargo test"}]}
 
-Only for a case of kind uncomposed, which accepts only compose or ask, and for a case of kind declined_version, which accepts compose or answer: compose the units of the plan item (for a declined version, of its correction), 1 or more, each with the fields of a part of a cut, and optionally "requirements" (a list of requirement ids the unit builds; a part of a cut that leaves it out takes the list of the cut unit) and "kind" (fix, feature or breaking), the kind of change of the unit; left out, the unit takes the strongest kind of the other units of its plan item:
+Only for a case of kind uncomposed, which accepts only compose or ask, and for a case of kind declined_version, which accepts compose or answer: compose the units of the plan item (for a declined version, of its correction), 1 or more, each with the fields of a part of a cut, and optionally "requirements" (a list of requirement ids the unit builds; a part of a cut that leaves it out takes the list of the cut unit) and "kind" (fix, feature or breaking), the kind of change of the unit; left out, the unit takes the strongest kind of the other units of its plan item. A unit whose change users see gives one change line (field "change") and optionally its group (field "change_group": added, changed, deprecated, removed, fixed or security, the Keep a Changelog groups); a unit that users do not see gives none:
 DECISION: compose
 {"units":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"}]}
 
@@ -110,6 +110,12 @@ pub struct Part {
     /// The kind of change, for a composed unit; left out, the unit takes the kind of its plan item (R-151).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<ChangeKind>,
+    /// The line for the list of changes, when users see the change; not blank (R-151).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
+    /// The group of the line in the list of changes (R-151).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_group: Option<ChangeGroup>,
     /// The requirement ids the part builds; left out, a cut part takes those of the cut unit (R-149).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requirements: Option<Vec<String>>,
@@ -357,6 +363,9 @@ fn whole(part: &Part) -> Result<(), String> {
     if part.size == 0 {
         return Err("the size is 0".to_string());
     }
+    if part.change.as_deref().is_some_and(|line| line.trim().is_empty()) {
+        return Err("the change is blank".to_string());
+    }
     Ok(())
 }
 
@@ -478,6 +487,8 @@ mod tests {
             check: "cargo test".to_string(),
             needs: None,
             kind: None,
+            change: None,
+            change_group: None,
             requirements: None,
         }
     }
@@ -495,12 +506,13 @@ mod tests {
         assert_eq!(parse_decision(&text), Ok(Decision::Cut { reason, parts }));
         refused(&[&cut_text(" ", &[part("a", 1), part("b", 1)])], "reason is blank");
         refused(&[&cut_text("r", &[part("a", 1)])], "at least 2 parts");
-        let spoils: [(Spoil, &str); 6] = [
+        let spoils: [(Spoil, &str); 7] = [
             (|p| p.title = " ".to_string(), "title is blank"),
             (|p| p.what.clear(), "what is blank"),
             (|p| p.files.clear(), "files must"),
             (|p| p.files.push(" ".to_string()), "files must"),
             (|p| p.size = 0, "size is 0"),
+            (|p| p.change = Some(" ".to_string()), "change is blank"),
             (|p| p.title.clear(), "part 1"),
         ];
         for (spoil, why) in spoils {
@@ -527,6 +539,21 @@ mod tests {
             &[&format!("DECISION: compose\n{left_out}")],
             "part 0: the check is blank",
         );
+    }
+
+    #[test]
+    fn a_part_with_a_change_line_and_group_is_read() {
+        let json = r#"{"title":"t","what":"w","files":["a.rs"],"size":1,"change":"Added x","change_group":"added"}"#;
+        let mut want = part("t", 1);
+        want.check.clear();
+        want.what = "w".to_string();
+        want.change = Some("Added x".to_string());
+        want.change_group = Some(ChangeGroup::Added);
+        let text = format!("DECISION: compose\n{{\"units\":[{json}]}}");
+        assert_eq!(parse_decision(&text), Err("part 0: the check is blank".to_string()));
+        let with_check = text.replace("\"size\":1,", "\"size\":1,\"check\":\"c\",");
+        want.check = "c".to_string();
+        assert_eq!(parse_decision(&with_check), Ok(Decision::Compose { units: vec![want] }));
     }
 
     #[test]
