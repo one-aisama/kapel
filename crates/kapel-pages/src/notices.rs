@@ -103,6 +103,12 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
             }
         })
         .collect();
+    let asks: Vec<_> = items.iter().map(|item| same_ask(events, item)).collect();
+    let mut at = 0;
+    items.retain(|_| {
+        at += 1;
+        asks[at - 1].is_none() || !asks[at..].contains(&asks[at - 1])
+    });
     let registry = Registry::from_events(events);
     let overview = sessions_by_state(&registry, events, &[], now_ms);
     let asking = overview.groups.iter().filter(|(group, _)| *group == Group::NeedsOwner);
@@ -146,6 +152,20 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
     inbox.reverse();
     inbox.sort_by_key(|item| !blocking.contains(&item.id));
     inbox.into_iter().chain(rest).collect()
+}
+
+/// What makes two open questions one: the project, kind, subject and options of a question item (None for any other item).
+fn same_ask(events: &[Recorded], item: &Notification) -> Option<(String, String, String, Value)> {
+    let id = item.id.strip_prefix("inbox/")?;
+    let data = events.iter().map(Recorded::event).find_map(|e| {
+        let data = e.data.as_ref()?;
+        (e.kind == "inbox_item_added" && data.get("id")?.as_str() == Some(id)).then_some(data)
+    })?;
+    let kind = data.get("kind")?.as_str()?;
+    let subject = data.get("subject")?.as_str().filter(|s| !s.is_empty())?;
+    matches!(kind, "center_question" | "view_question" | "plan_item_change").then_some(())?;
+    let options = data.get("options").cloned().unwrap_or(Value::Null);
+    Some((item.project.clone(), kind.to_owned(), subject.to_owned(), options))
 }
 
 /// The number of the session that asked, for an inbox item of a project question held for it (R-125).
@@ -384,6 +404,49 @@ mod tests {
         let back = return_project("p", core.events_after(0), owner, &SystemStore::default());
         core.record(back.map_err(|e| format!("{e:?}"))?)?;
         assert_eq!(listed(&core), all);
+        Ok(())
+    }
+
+    /// Records open `view_question` items as (id, title, subject, options) and returns the listed titles.
+    fn listed_asks(
+        asks: &[(&str, &str, &str, &str)],
+        answer: Option<&str>,
+    ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-notices-same-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        for (id, title, subject, options) in asks {
+            let options: Vec<&str> = options.split(',').collect();
+            let item = json!({"id": id, "project": "p", "kind": "view_question", "title": title, "subject": subject, "options": options});
+            put(&mut core, "p", None, "inbox_item_added", item)?;
+        }
+        if let Some(id) = answer {
+            put(&mut core, "p", None, "inbox_item_answered", json!({"item_id": id}))?;
+        }
+        Ok(notifications(core.events_after(0), 0)
+            .into_iter()
+            .map(|n| n.title)
+            .collect())
+    }
+
+    #[test]
+    fn open_questions_of_one_subject_and_options_are_one_row_with_the_newest_title() -> R {
+        let same = [
+            ("a", "old", "RULE-6-1", "Keep,Drop"),
+            ("b", "new", "RULE-6-1", "Keep,Drop"),
+        ];
+        assert_eq!(listed_asks(&same, None)?, ["new"]);
+        let options = [
+            ("a", "old", "RULE-6-1", "Keep,Drop"),
+            ("b", "new", "RULE-6-1", "Keep,Cut"),
+        ];
+        assert_eq!(listed_asks(&options, None)?, ["new", "old"]);
+        let subjects = [
+            ("a", "old", "RULE-6-1", "Keep,Drop"),
+            ("b", "new", "RULE-6-2", "Keep,Drop"),
+        ];
+        assert_eq!(listed_asks(&subjects, None)?, ["new", "old"]);
+        assert_eq!(listed_asks(&same, Some("b"))?, ["old"]);
         Ok(())
     }
 }

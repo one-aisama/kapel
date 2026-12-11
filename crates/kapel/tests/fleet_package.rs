@@ -8,11 +8,11 @@ use kapel_core::core::Core;
 use kapel_device::DeviceId;
 use kapel_journal::Event;
 use kapel_metrics::settings::Settings;
+use kapel_model::testdir::TestDir;
 use kapel_project::localproject::parse_project;
 use kapel_wire::device::device_event;
 use kapel_wire::settingslog::change_setting;
 use serde_json::json;
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -58,15 +58,6 @@ printf '### R-001 One\n- What: a thing\n' > reqs.md && git init -q -b main && gi
 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 fn events<'a>(core: &'a Core, kind: &'a str) -> impl Iterator<Item = &'a Event> {
     let all = core.events_after(0).iter().map(|r| r.event());
     all.filter(move |e| e.kind == kind)
@@ -83,16 +74,16 @@ fn turn_until(core: &mut Core, driver: &mut Driver, done: impl Fn(&Core) -> bool
 
 #[test]
 fn a_device_with_a_newer_package_gets_a_line_only_after_its_repair() -> R {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-fleet-package-{}", std::process::id())));
+    let dir = TestDir::new("fleet-package")?;
     let mut sh = Command::new("sh");
-    sh.args(["-c", SETUP, "sh"]).arg(&dir.0).args([PROJECT, PLAN, SSH]);
+    sh.args(["-c", SETUP, "sh"]).arg(&*dir).args([PROJECT, PLAN, SSH]);
     assert!(sh.status()?.success());
     let config = format!(
         "usage_assumed_percent = 10\n[[ssh_device]]\nid = 'dev-a'\nuser = 'builder'\naddress = 'host.example'\n\
          key = '{0}/test-key'\nssh = '{0}/ssh'\nroot = '{0}/root'\nprojects = ['sample']\nenv_version = '0.1'\n",
-        dir.0.display()
+        dir.display()
     );
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     connect_device(&mut core, &config, "dev-a", "sample")?;
     let fleet = kapel::fleet::fleet(&config, core.events_after(0), "sample")?;
     let newer = PROJECT.replace(r#"env_version = "1""#, r#"env_version = "2""#);
@@ -103,9 +94,9 @@ fn a_device_with_a_newer_package_gets_a_line_only_after_its_repair() -> R {
         change_setting(&mut core, &mut settings, "sample", name, 1, "owner", "test", 1)?;
     }
     let options = ServeOptions {
-        project: dir.0.join("repo"),
+        project: dir.join("repo"),
         config_text: config.clone(),
-        claude: dir.0.join("claude").to_string_lossy().into_owned(),
+        claude: dir.join("claude").to_string_lossy().into_owned(),
     };
     let driver = build_driver(&mut core, options)?;
     // The local device admits every project that asks (R-060) and its load is the real one of this machine. Its card
@@ -128,8 +119,8 @@ fn a_device_with_a_newer_package_gets_a_line_only_after_its_repair() -> R {
     assert_eq!(events(&core, "run_started").count(), 0);
 
     // The owner's repair, in one step: a check that still runs never sees half a repository.
-    let environment = dir.0.join("root/sample/.environment.git");
-    std::fs::rename(environment, dir.0.join("root/sample/.environment.old"))?;
+    let environment = dir.join("root/sample/.environment.git");
+    std::fs::rename(environment, dir.join("root/sample/.environment.old"))?;
     turn_until(&mut core, &mut driver, |core| events(core, "run_started").count() > 0);
     let devices: Vec<_> = events(&core, "run_started").map(|e| e.device.as_deref()).collect();
     assert_eq!(devices, [Some("dev-a")]);

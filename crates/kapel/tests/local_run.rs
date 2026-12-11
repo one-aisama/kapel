@@ -6,11 +6,12 @@ use kapel::wire_versions::answer_version;
 use kapel_core::core::Core;
 use kapel_journal::state::STATUS_KIND;
 use kapel_model::UnitStatus;
+use kapel_model::testdir::TestDir;
 use kapel_project::localproject::parse_project;
 use kapel_wire::versions::channels_from_journal;
 use kapel_wire::word::record_word;
 use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -51,15 +52,6 @@ while read -r line; do
 done
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// Runs git in `repo`, which must succeed; gives what it printed.
 fn git(repo: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
     let mut git = Command::new("git");
@@ -85,8 +77,8 @@ fn of_kind_count(core: &Core, kind: &str) -> usize {
 #[test]
 fn a_unit_goes_from_give_out_to_done() -> R {
     // Declared first: it is removed after the driver has killed its sessions.
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-local-run-{}", std::process::id())));
-    let repo = dir.0.join("repo");
+    let dir = TestDir::new("local-run")?;
+    let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
         (".kapel/project.toml", PROJECT),
@@ -99,14 +91,14 @@ fn a_unit_goes_from_give_out_to_done() -> R {
     git(&repo, &["init", "-q", "-b", "main"])?;
     git(&repo, &["add", "-A"])?;
     git(&repo, &["commit", "-q", "-m", "start"])?;
-    let claude = dir.0.join("claude");
+    let claude = dir.join("claude");
     // A child writes the script: no handle of this process can keep it busy when it is run.
     let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
     let mut sh = Command::new("sh");
     sh.args(["-c", write, "sh", CLAUDE]).arg(&claude);
     assert!(sh.status()?.success());
 
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let options = ServeOptions {
         project: repo.clone(),
         config_text: "usage_assumed_percent = 10".into(),

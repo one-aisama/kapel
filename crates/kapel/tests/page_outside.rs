@@ -8,6 +8,7 @@ use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_journal::Who;
 use kapel_link::{Link, Page, Query};
+use kapel_model::testdir::TestDir;
 use kapel_project::card::ProjectKind;
 use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, SystemRef, created_event};
 use serde_json::json;
@@ -35,7 +36,7 @@ roles.reviewer = { model = "m1", effort = "low" }
 
 #[test]
 fn the_sessions_page_lists_only_the_outside_session_apart() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-page-outside-{}", std::process::id()));
+    let dir = TestDir::new("page-outside")?;
     let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
@@ -120,7 +121,6 @@ fn the_sessions_page_lists_only_the_outside_session_apart() -> R {
     let unserved = outside("other");
     stop.store(true, SeqCst);
     server.join().map_err(|_| "server thread panicked")??;
-    std::fs::remove_dir_all(&dir)?;
     assert_eq!(served?, [format!("fix in {}", repo.display())]);
     assert_eq!(unserved?, Vec::<String>::new());
     Ok(())

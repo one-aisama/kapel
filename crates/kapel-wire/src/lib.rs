@@ -26,6 +26,7 @@ pub mod centerreports;
 #[cfg(test)]
 mod centerrotation_tests;
 mod centersafety;
+pub mod centerstale;
 pub mod centerturn;
 pub mod centerwait;
 pub mod centerwithdraw;
