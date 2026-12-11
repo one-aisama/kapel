@@ -55,6 +55,7 @@ pub mod envjournal;
 pub mod envlife;
 pub mod envsessions;
 pub mod failure;
+pub mod findingask;
 mod findings;
 pub use findings::withdraw_notes_items;
 pub mod fixplan;
