@@ -3,7 +3,8 @@
 
 use kapel_core::client::CoreLink;
 use kapel_link::{JournalLine, Link, Page, Query};
-use std::path::{Path, PathBuf};
+use kapel_model::testdir::TestDir;
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -53,8 +54,8 @@ done
 const STACK: &str = r#"mkdir -p node_modules/.bin && echo '{}' > package.json &&
     echo '#!/bin/sh' > node_modules/.bin/eslint && chmod +x node_modules/.bin/eslint"#;
 
-/// The served program and its temp folder; both go away also after a failed assert.
-struct Served(Option<Child>, PathBuf);
+/// The served program, which is stopped also after a failed assert.
+struct Served(Option<Child>);
 
 impl Drop for Served {
     fn drop(&mut self) {
@@ -62,7 +63,6 @@ impl Drop for Served {
             drop(child.kill());
             drop(child.wait());
         }
-        drop(std::fs::remove_dir_all(&self.1));
     }
 }
 
@@ -88,8 +88,8 @@ fn git(repo: &Path, args: &[&str]) -> R {
 
 #[test]
 fn the_journal_page_lists_the_path_of_a_unit_to_the_merge_in_order() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-page-journal-{}", std::process::id()));
-    let mut served = Served(None, dir.clone());
+    let dir = TestDir::new("page-journal")?;
+    let mut served = Served(None);
     let repo = dir.join("repo");
     for folder in [repo.join(".kapel"), dir.join("kapel"), dir.join("bin")] {
         std::fs::create_dir_all(folder)?;
@@ -127,8 +127,8 @@ fn the_journal_page_lists_the_path_of_a_unit_to_the_merge_in_order() -> R {
         .arg("--project")
         .arg(&repo)
         .env("PATH", format!("{}:{path}", dir.join("bin").display()))
-        .env("HOME", &dir)
-        .env("XDG_CONFIG_HOME", &dir)
+        .env("HOME", &*dir)
+        .env("XDG_CONFIG_HOME", &*dir)
         .env("XDG_DATA_HOME", dir.join("data"))
         .env("MY_API_TOKEN", SECRET)
         .stdout(Stdio::null())

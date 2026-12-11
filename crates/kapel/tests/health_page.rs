@@ -3,6 +3,7 @@
 
 use kapel_core::client::CoreLink;
 use kapel_link::{Action, Health, Link, Page, Query, Reply};
+use kapel_model::testdir::TestDir;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -73,8 +74,7 @@ fn health_after_writes(dir: &Path, name: &str, limit: &str) -> Result<Page, Box<
 
 #[test]
 fn the_health_page_carries_the_journal_write_fault() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-health-page-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = TestDir::new("health-page")?;
     let healthy = health_after_writes(&dir, "h", "unlimited")?;
     assert_eq!(healthy, Page::Health(Health { journal_fault: None }));
     let failing = health_after_writes(&dir, "f", "2")?;
@@ -82,6 +82,5 @@ fn the_health_page_carries_the_journal_write_fault() -> R {
         matches!(&failing, Page::Health(Health { journal_fault: Some(m) }) if !m.is_empty()),
         "{failing:?}"
     );
-    std::fs::remove_dir_all(&dir)?;
     Ok(())
 }

@@ -6,8 +6,8 @@ use kapel::remoteconnect::connect;
 use kapel::serve::{ServeOptions, build_with, with_ssh_desk};
 use kapel_core::core::Core;
 use kapel_journal::{Event, Recorded};
+use kapel_model::testdir::TestDir;
 use kapel_model::{Role, UnitStatus};
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -86,15 +86,6 @@ printf '### R-001 One\n- What: a thing\n' > reqs.md && echo a > a.txt && git ini
 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails; that also ends a waiting stand-in.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// While the stand-in ssh holds the read, a turn must not wait for it: it would wait for the stand-in's give-up.
 const READ_PENDING: Duration = Duration::from_secs(10);
 
@@ -122,28 +113,28 @@ fn events<'a>(core: &'a Core, kind: &'a str) -> impl Iterator<Item = &'a Event> 
 #[test]
 fn turns_return_while_a_remote_hand_in_is_read_and_the_unit_is_done_after() -> R {
     // Declared first: it is removed after the driver has killed its sessions.
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-handin-slow-{}", std::process::id())));
+    let dir = TestDir::new("handin-slow")?;
     let mut sh = Command::new("sh");
     sh.args(["-c", SETUP, "sh"])
-        .arg(&dir.0)
+        .arg(&*dir)
         .args([PROJECT, PLAN, SSH, CLAUDE]);
     assert!(sh.status()?.success());
     let config = format!(
         "usage_assumed_percent = 10\n[[ssh_device]]\nid = 'dev-a'\nuser = 'builder'\naddress = 'host.example'\n\
          key = '{0}/test-key'\nssh = '{0}/ssh'\nroot = '{0}/root'\nprojects = ['sample']\nenv_version = '0.1'\n",
-        dir.0.display()
+        dir.display()
     );
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let remote = connect(&mut core, &config, "dev-a", "sample")?;
     let options = ServeOptions {
-        project: dir.0.join("repo"),
+        project: dir.join("repo"),
         config_text: config.clone(),
-        claude: dir.0.join("stand-claude").to_string_lossy().into_owned(),
+        claude: dir.join("stand-claude").to_string_lossy().into_owned(),
     };
     let driver = build_with(&mut core, options, None, Some(remote))?;
     let mut driver = with_ssh_desk(&mut core, driver, "sample", &config, "dev-a")?;
 
-    let calls = dir.0.join("ssh.calls");
+    let calls = dir.join("ssh.calls");
     turn_until(&mut core, &mut driver, READ_PENDING, |_| calls.exists());
     for _ in 0..40 {
         turn(&mut core, &mut driver, READ_PENDING);
@@ -155,7 +146,7 @@ fn turns_return_while_a_remote_hand_in_is_read_and_the_unit_is_done_after() -> R
         assert_eq!(of_unit.count(), 0, "{kind}: {:#?}", core.events_after(0));
     }
 
-    std::fs::write(dir.0.join("release"), "")?;
+    std::fs::write(dir.join("release"), "")?;
     // Nothing holds the read now: the turns that merge the unit are slow on a loaded machine, and only the limit bounds them.
     let done =
         |core: &Core| (core.units().iter()).any(|unit| unit.id == "U-1" && unit.status == Some(UnitStatus::Done));

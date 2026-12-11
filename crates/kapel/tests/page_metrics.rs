@@ -8,8 +8,8 @@ use kapel_core::core::Core;
 use kapel_env::generalrules::general_code_rules;
 use kapel_link::{Link, MetricFigure, Page, Query};
 use kapel_metrics::MetricId;
+use kapel_model::testdir::TestDir;
 use serde_json::json;
-use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -36,9 +36,8 @@ roles.reviewer = { model = "m1", effort = "low" }
 
 const RULES: &str = r#"[{"id": "own-1", "scope": "project_only", "text": "Never frobnicate the widgets."}]"#;
 
-/// The serving thread and its temp folder; both go away also after a failed assert.
+/// The serving thread, which is stopped also after a failed assert.
 struct Served {
-    dir: PathBuf,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<std::io::Result<()>>>,
 }
@@ -57,15 +56,13 @@ impl Drop for Served {
     fn drop(&mut self) {
         // A failed test already reports its own error.
         drop(self.end());
-        drop(std::fs::remove_dir_all(&self.dir));
     }
 }
 
 #[test]
 fn the_loaded_rules_share_counts_the_rule_of_the_served_project() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-page-metrics-{}", std::process::id()));
+    let dir = TestDir::new("page-metrics")?;
     let mut served = Served {
-        dir: dir.clone(),
         stop: Arc::new(AtomicBool::new(false)),
         thread: None,
     };

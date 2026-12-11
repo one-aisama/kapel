@@ -1,6 +1,7 @@
 //! `kapel status` against a real core: a journal write failure is the top line, a healthy core shows none (R-103).
 #![cfg(target_os = "linux")]
 
+use kapel_model::testdir::TestDir;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -71,8 +72,7 @@ fn status(socket: &Path) -> std::io::Result<(Option<i32>, String)> {
 
 #[test]
 fn a_journal_write_failure_is_the_top_line_of_status() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = std::env::temp_dir().join(format!("kapel-health-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = TestDir::new("health-status")?;
     let healthy = serve(&dir.join("j.jsonl"), &dir.join("h.sock"), "unlimited")?;
     command(&dir.join("h.sock"))?;
     let (code, text) = status(&dir.join("h.sock"))?;
@@ -86,7 +86,6 @@ fn a_journal_write_failure_is_the_top_line_of_status() -> Result<(), Box<dyn std
     }
     let (code, text) = status(&dir.join("f.sock"))?;
     drop(failing);
-    std::fs::remove_dir_all(&dir)?;
     assert_eq!(code, Some(0));
     assert!(text.starts_with("journal write failure: "), "{text}");
     Ok(())

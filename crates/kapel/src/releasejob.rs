@@ -23,6 +23,9 @@ use crate::wire_versions::{LIMITER_BUSY, answer_kept, release_red, stable_kept};
 /// The least time between two tries of a release the limiter answered busy.
 const RETRY: Duration = Duration::from_secs(30);
 
+/// A retried release still running after this time has its slot: a busy limiter answers quickly.
+const OVER_AFTER: Duration = Duration::from_secs(5);
+
 /// Records that the release of `version` waits for a run slot, or (`over`) that the wait ended.
 fn record_wait(core: &mut Core, project: &str, version: Version, over: bool) {
     let mut event = program_event(project, "release_waits_slot", None);
@@ -42,6 +45,10 @@ pub(crate) struct ReleaseJobs {
     used: HashSet<String>,
     /// Words whose release met a busy limiter, with the time from which it is tried again.
     retry_at: HashMap<String, Instant>,
+    /// When the running release was started.
+    since: Option<Instant>,
+    /// Replaces `OVER_AFTER` in a test.
+    over_after: Option<Duration>,
     /// The journal state of the last fold: a quiet journal has no new version or word to carry out.
     quiet: Quiet,
 }
@@ -68,7 +75,12 @@ impl ReleaseJobs {
                 }
             }
         }
-        if self.running.is_some() {
+        if let Some((version, key, _)) = &self.running {
+            let after = self.over_after.unwrap_or(OVER_AFTER);
+            // The word stops waiting here; a busy answer after this records the wait again.
+            if self.since.is_some_and(|at| at.elapsed() >= after) && self.retry_at.remove(key).is_some() {
+                record_wait(core, &project.name, *version, true);
+            }
             return;
         }
         // A waiting release is tried again by the clock; otherwise a journal that did not grow has nothing new.
@@ -113,6 +125,7 @@ impl ReleaseJobs {
         let (events, name, repo, limiter) = (events.to_vec(), project.name.clone(), repo.to_owned(), limiter.clone());
         let beside = core.path().parent().unwrap_or(Path::new("")).to_owned();
         let job = move || stable_kept(&events, &beside, &name, &repo, version, &limiter);
+        self.since = Some(Instant::now());
         self.running = Some((version, key, std::thread::spawn(job)));
     }
 }
@@ -217,7 +230,7 @@ mod tests {
             .output()?;
         let commit = String::from_utf8(made.stdout)?.trim().to_owned();
         let mut core = Core::open(&dir.join("j.jsonl"))?;
-        with_system(&mut core, "p", "stable", "#kapel step: release\ntrue")?;
+        with_system(&mut core, "p", "stable", "#kapel step: release\nsleep 3")?;
         let version = publish_version_noted(&mut core, "p", &commit, &[], &[])?;
         let subject = Subject {
             project: "p".into(),
@@ -230,11 +243,11 @@ mod tests {
             env_version = '1'\nunits_folder = 'u'\nrequired_systems = ['linux']\n[roles.executor]\nmodel = 'm'\neffort = 'low'\n\
             [roles.reviewer]\nmodel = 'm'\neffort = 'low'\n";
         let project = kapel_project::localproject::parse_project(file)?;
-        let once = format!(
-            "[ -e {0} ] && exec \"$@\"; : > {0}; exit 78",
+        let twice = format!(
+            "[ -e {0}2 ] && exec \"$@\"; [ -e {0} ] && : > {0}2; : > {0}; exit 78",
             dir.join("seen").display()
         );
-        let prefix = ["bash", "-c", &once, "limiter"].map(str::to_owned).to_vec();
+        let prefix = ["bash", "-c", &twice, "limiter"].map(str::to_owned).to_vec();
         let (mut jobs, limiter) = (
             ReleaseJobs::default(),
             Limiter {
@@ -246,26 +259,38 @@ mod tests {
             core.events_after(0)
                 .iter()
                 .filter(|r| r.event().kind == "release_waits_slot")
-                .filter(|r| r.event().data.as_ref().is_some_and(|d| d["over"] == false))
-                .count()
+                .filter_map(|r| r.event().data.as_ref().map(|d| d["over"] == true))
+                .collect::<Vec<_>>()
         };
         let stable = |core: &Core| channels_from_journal(core.events_after(0), "p").map(|c| c.stable);
         let started = Instant::now();
-        while started.elapsed() < Duration::from_secs(30) && waits(&core) == 0 {
+        while started.elapsed() < Duration::from_secs(30) && waits(&core).is_empty() {
             jobs.step(&mut core, &project, &repo, &limiter);
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert_eq!(waits(&core), 1);
-        assert!(stable(&core).map_err(|e| format!("{e:?}"))?.is_empty());
         jobs.retry_at.values_mut().for_each(|at| *at = Instant::now());
-        while started.elapsed() < Duration::from_secs(30) && !stable(&core).is_ok_and(|s| s == [version]) {
+        jobs.step(&mut core, &project, &repo, &limiter);
+        while started.elapsed() < Duration::from_secs(30) && jobs.running.is_some() {
             jobs.step(&mut core, &project, &repo, &limiter);
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert_eq!(
-            (waits(&core), stable(&core).map_err(|e| format!("{e:?}"))?),
-            (1, vec![version])
-        );
+        assert!(dir.join("seen2").exists());
+        assert_eq!(waits(&core), [false]);
+        // The third try gets a slot: the wait is over while its slow check runs.
+        jobs.over_after = Some(Duration::from_millis(200));
+        jobs.retry_at.values_mut().for_each(|at| *at = Instant::now());
+        jobs.step(&mut core, &project, &repo, &limiter);
+        while started.elapsed() < Duration::from_secs(30) && waits(&core).len() == 1 {
+            std::thread::sleep(Duration::from_millis(50));
+            jobs.step(&mut core, &project, &repo, &limiter);
+        }
+        assert!(jobs.running.is_some());
+        while started.elapsed() < Duration::from_secs(30) && jobs.running.is_some() {
+            jobs.step(&mut core, &project, &repo, &limiter);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(waits(&core), [false, true]);
+        assert_eq!(stable(&core).map_err(|e| format!("{e:?}"))?, [version]);
         Ok(())
     }
 
