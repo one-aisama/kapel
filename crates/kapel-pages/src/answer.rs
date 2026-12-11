@@ -1022,7 +1022,8 @@ mod tests {
         for id in ["hot-spots-p-1", "hot-spots-p-2"] {
             let item = InboxItem::new(id, "p", InboxKind::CenterQuestion, "t", "p");
             let mut item = item.map_err(|e| format!("{e:?}"))?;
-            item.options = vec!["read the history again".into(), "build without safety nets".into()];
+            let again = format!("read the history again{}", &id[id.len() - 1..]);
+            item.options = vec![again, "build without safety nets".into()];
             kapel_wire::inbox::record_item(&mut core, &item)?;
         }
         let before = core.events_after(0).len();

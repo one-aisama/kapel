@@ -348,6 +348,14 @@ mod tests {
             let answer = core.record(draft_in("p", "inbox_item_answered", Role::Program, None, release))?;
             Some(answer.event().seq)
         };
+        let case = if to.last() == Some(&UnitStatus::Stuck) {
+            "stuck"
+        } else {
+            "answered"
+        };
+        let mut called = draft_in("p", "center_called", Role::Program, Some("U-1"), json!({"case": case}));
+        called.cause = cause;
+        core.record(called)?;
         for _ in 0..3 {
             let mut event = draft_in("p", "center_gave_up", Role::Program, Some("U-1"), json!({}));
             event.cause = cause;
