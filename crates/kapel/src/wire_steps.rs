@@ -927,8 +927,14 @@ decision = { owner = { option = 0 } }"#,
         }
     }
 
+    use kapel_model::testdir::TestDir;
+
     /// A temp project folder with a journal of its registration; removed when dropped.
-    pub(crate) struct Dir(pub(crate) PathBuf, Journal);
+    pub(crate) struct Dir(
+        pub(crate) PathBuf,
+        Journal,
+        #[allow(dead_code, reason = "held only to remove the folder on drop")] TestDir,
+    );
 
     impl Dir {
         pub(crate) fn new(tag: &str) -> Result<Self, Box<dyn std::error::Error>> {
@@ -936,7 +942,7 @@ decision = { owner = { option = 0 } }"#,
         }
 
         fn of(tag: &str, kind: ProjectKind) -> Result<Self, Box<dyn std::error::Error>> {
-            let root = std::env::temp_dir().join(format!("kapel-wire-steps-{tag}-{}", std::process::id()));
+            let root = TestDir::new(&format!("wire-steps-{tag}"))?;
             std::fs::create_dir_all(root.join(".kapel/template"))?;
             for (name, text) in FILES {
                 std::fs::write(root.join(name), text)?;
@@ -944,17 +950,11 @@ decision = { owner = { option = 0 } }"#,
             let mut journal = Journal::open(&root.join("journal.jsonl"))?;
             let (_, event) = register_event(&[], "demo", kind, who())?.ok_or("registered")?;
             journal.append(event)?;
-            Ok(Self(root, journal))
+            Ok(Self(root.to_path_buf(), journal, root))
         }
 
         fn events(&self) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
             Ok(read_all(&self.0.join("journal.jsonl"))?.events)
-        }
-    }
-
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
         }
     }
 

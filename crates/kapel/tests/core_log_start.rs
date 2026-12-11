@@ -1,6 +1,7 @@
 //! Every `kapel serve` run begins its part of core.log with a stamped start line holding the version (R-116).
 #![cfg(unix)]
 
+use kapel_model::testdir::TestDir;
 use std::fs::OpenOptions;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -33,12 +34,10 @@ fn run_once(dir: &Path, log: &Path, count: usize) -> R {
 
 #[test]
 fn each_run_appends_a_stamped_start_line() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-core-log-start-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = TestDir::new("core-log-start")?;
     let log = dir.join("core.log");
     let ran = run_once(&dir, &log, 1).and_then(|()| run_once(&dir, &log, 2));
     let text = std::fs::read_to_string(&log);
-    drop(std::fs::remove_dir_all(&dir));
     ran?;
     let text = text?;
     let lines: Vec<&str> = text.lines().filter(|line| line.contains("started")).collect();

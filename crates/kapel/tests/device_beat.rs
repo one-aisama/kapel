@@ -5,9 +5,10 @@ use kapel::devbeat::{Alive, SshAlive};
 use kapel::serve::{ServeOptions, build_driver, with_ssh_desk};
 use kapel_core::core::Core;
 use kapel_device::{DeviceId, parse_ssh_devices};
+use kapel_model::testdir::TestDir;
 use kapel_wire::device::device_event;
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -41,23 +42,6 @@ for last; do :; done
 printf '%s\n' "$last" >> "$0.log"
 HOME="${0%/*}" exec sh -c "$last""#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Dir {
-    fn new(name: &str) -> Result<Self, std::io::Error> {
-        let path = std::env::temp_dir().join(format!("kapel-device-beat-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&path)?;
-        Ok(Self(path))
-    }
-}
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// Writes an executable script from a child, so that no writer of it is open in this process when it is run.
 fn script(path: &Path, text: &str) -> R {
     let write = r#"printf '%s\n' "$1" > "$2" && chmod +x "$2""#;
@@ -67,25 +51,25 @@ fn script(path: &Path, text: &str) -> R {
 }
 
 /// The local config of the ssh device `dev-a`, reached by the stand-in ssh `text` in `dir`.
-fn config(dir: &Dir, text: &str) -> Result<String, Box<dyn std::error::Error>> {
-    let ssh = dir.0.join("ssh");
+fn config(dir: &TestDir, text: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let ssh = dir.join("ssh");
     script(&ssh, text)?;
     Ok(format!(
         "[[ssh_device]]\nid = 'dev-a'\nuser = 'builder'\naddress = 'host.example'\nkey = '{}'\nssh = '{}'\n\
          root = '{}'\nprojects = ['sample']\nenv_version = '1'\nkind = 'own'\n",
-        dir.0.join("key").display(),
+        dir.join("key").display(),
         ssh.display(),
-        dir.0.join("root").display()
+        dir.join("root").display()
     ))
 }
 
-fn calls(dir: &Dir) -> String {
-    std::fs::read_to_string(dir.0.join("ssh.log")).unwrap_or_default()
+fn calls(dir: &TestDir) -> String {
+    std::fs::read_to_string(dir.join("ssh.log")).unwrap_or_default()
 }
 
 #[test]
 fn each_sign_of_life_is_exactly_one_ssh_call() -> R {
-    let dir = Dir::new("count")?;
+    let dir = TestDir::new("count")?;
     let mut alive = SshAlive {
         devices: parse_ssh_devices(&config(&dir, COUNTED)?)?.into(),
     };
@@ -98,7 +82,7 @@ fn each_sign_of_life_is_exactly_one_ssh_call() -> R {
 
 #[test]
 fn an_unreachable_device_is_not_alive() -> R {
-    let dir = Dir::new("lost")?;
+    let dir = TestDir::new("lost")?;
     let mut alive = SshAlive {
         devices: parse_ssh_devices(&config(&dir, "#!/bin/sh\nexit 255")?)?.into(),
     };
@@ -109,8 +93,8 @@ fn an_unreachable_device_is_not_alive() -> R {
 
 #[test]
 fn one_beat_of_the_ssh_desk_makes_one_call_for_the_sign_of_life() -> R {
-    let dir = Dir::new("desk")?;
-    let repo = dir.0.join("repo");
+    let dir = TestDir::new("desk")?;
+    let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
         (".kapel/project.toml", PROJECT),
@@ -134,7 +118,7 @@ fn one_beat_of_the_ssh_desk_makes_one_call_for_the_sign_of_life() -> R {
         assert!(command.args(args).status()?.success());
     }
     let devices = config(&dir, COUNTED)?;
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let id = DeviceId::new("dev-a").map_err(|error| format!("{error:?}"))?;
     let card = json!({"os": "linux", "os_version": "1", "memory_mib": 8000, "cores": 4, "cpu_model": "m",
         "programs": {}, "env_version": "1", "projects": ["sample"], "kind": "own"});
