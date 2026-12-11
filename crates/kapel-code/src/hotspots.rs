@@ -1,6 +1,6 @@
 //! Hot spots: the files that change most often in the history of a repository (R-111).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::Command;
 
@@ -31,34 +31,56 @@ pub struct HotSpot {
     pub changes: u32,
 }
 
-/// Counts the changes per path in the output of `git log --name-only --pretty=format:`,
-/// ranks by count descending then path, and keeps the first `top`.
-/// Blank lines and paths with a leading or trailing blank are ignored.
+/// Counts the changes per path in the output of `git log --name-status -M --pretty=format:`
+/// (newest first), ranks by count descending then path, and keeps the first `top`.
+/// A rename adds the changes of the old path, also older ones, to the new path.
+/// A line without a tab is a plain path. Blank lines and paths with a leading or trailing blank are ignored.
 pub fn from_log(log: &str, top: usize) -> Vec<HotSpot> {
-    let mut counts: HashMap<&str, u32> = HashMap::new();
-    for line in log.lines() {
-        if line.is_empty() || line.trim() != line {
-            continue;
-        }
-        *counts.entry(line).or_insert(0) += 1;
-    }
-    let mut spots: Vec<HotSpot> = counts
-        .into_iter()
-        .map(|(path, changes)| HotSpot {
-            path: path.to_string(),
-            changes,
-        })
-        .collect();
-    spots.sort_by(|a, b| b.changes.cmp(&a.changes).then_with(|| a.path.cmp(&b.path)));
-    spots.truncate(top);
-    spots
+    rank(count_changes(log), top, |_| true)
 }
 
 /// Like `from_log`, but counts only the files of the stack: the extension (without
 /// the dot) is in `extensions` and the path is not a lock file, vendored or generated.
 pub fn from_log_of(log: &str, top: usize, extensions: &[String]) -> Vec<HotSpot> {
-    let kept: Vec<&str> = log.lines().filter(|line| is_stack_file(line, extensions)).collect();
-    from_log(&kept.join("\n"), top)
+    rank(count_changes(log), top, |path| is_stack_file(path, extensions))
+}
+
+/// Like `from_log_of`, but ranks only the paths listed in `tree`, the output of
+/// `git ls-tree -r --name-only` of the analysed commit; the filter comes before the top cut.
+pub fn from_log_at(log: &str, top: usize, extensions: &[String], tree: &str) -> Vec<HotSpot> {
+    let present: HashSet<&str> = tree.lines().collect();
+    rank(count_changes(log), top, |path| {
+        present.contains(path) && is_stack_file(path, extensions)
+    })
+}
+
+fn count_changes(log: &str) -> HashMap<String, u32> {
+    let mut counts: HashMap<String, u32> = HashMap::new();
+    let mut renamed_to: HashMap<&str, &str> = HashMap::new();
+    for line in log.lines() {
+        if line.is_empty() || line.trim() != line {
+            continue;
+        }
+        let parts: Vec<&str> = line.split('\t').collect();
+        let path = parts[parts.len() - 1];
+        let current = renamed_to.get(path).copied().unwrap_or(path);
+        if parts.len() == 3 {
+            renamed_to.insert(parts[1], current);
+        }
+        *counts.entry(current.to_string()).or_insert(0) += 1;
+    }
+    counts
+}
+
+fn rank(counts: HashMap<String, u32>, top: usize, keep: impl Fn(&str) -> bool) -> Vec<HotSpot> {
+    let mut spots: Vec<HotSpot> = counts
+        .into_iter()
+        .filter(|(path, _)| keep(path))
+        .map(|(path, changes)| HotSpot { path, changes })
+        .collect();
+    spots.sort_by(|a, b| b.changes.cmp(&a.changes).then_with(|| a.path.cmp(&b.path)));
+    spots.truncate(top);
+    spots
 }
 
 fn is_stack_file(path: &str, extensions: &[String]) -> bool {
@@ -75,12 +97,13 @@ fn is_stack_file(path: &str, extensions: &[String]) -> bool {
 }
 
 /// The arguments `read_log` gives to git.
-fn log_args() -> [String; 5] {
+fn log_args() -> [String; 6] {
     [
         "log".to_string(),
         "-n".to_string(),
         LOG_LIMIT.to_string(),
-        "--name-only".to_string(),
+        "--name-status".to_string(),
+        "-M".to_string(),
         "--pretty=format:".to_string(),
     ]
 }
@@ -92,7 +115,7 @@ pub fn log_command() -> Vec<String> {
     config.into_iter().chain(log_args()).collect()
 }
 
-/// Runs `git log -n 2000 --name-only --pretty=format:` in the repository and returns its output.
+/// Runs `git log -n 2000 --name-status -M --pretty=format:` in the repository and returns its output.
 pub fn read_log(repo: &Path) -> Result<String, String> {
     if repo.to_string_lossy().starts_with('-') {
         return Err("repository path starts with '-'".to_string());
@@ -173,6 +196,77 @@ mod tests {
         let spots = from_log_of(log, 20, &extensions);
         let paths: Vec<&str> = spots.iter().map(|s| s.path.as_str()).collect();
         assert_eq!(paths, ["package.json"]);
+    }
+
+    #[test]
+    fn rename_chain_sums_under_the_new_name() {
+        let log = "M\tc.rs\nR100\tb.rs\tc.rs\n\nM\tb.rs\nR90\ta.rs\tb.rs\n\nA\ta.rs\nM\tx.rs\n";
+        let spots = from_log(log, 10);
+        assert_eq!(
+            spots,
+            [
+                HotSpot {
+                    path: "c.rs".into(),
+                    changes: 5
+                },
+                HotSpot {
+                    path: "x.rs".into(),
+                    changes: 1
+                }
+            ]
+        );
+    }
+
+    #[test]
+    fn absent_files_are_dropped_before_the_cut() {
+        let log = "D\tgone.rs\nM\tgone.rs\nM\tgone.rs\nM\tkept.rs\nM\tother.rs\n";
+        let spots = from_log_at(log, 1, &["rs".to_string()], "kept.rs\nother.rs\n");
+        assert_eq!(spots[0].path, "kept.rs");
+        assert_eq!(spots.len(), 1);
+    }
+
+    #[test]
+    fn renamed_and_deleted_files_in_a_temp_repository() {
+        let dir = std::env::temp_dir().join(format!("kapel-hotspots-mv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        git(&["init", "-q"]);
+        let body = "line\n".repeat(20);
+        let step = |name: &str, extra: &str| {
+            std::fs::write(dir.join(name), format!("{body}{extra}")).unwrap();
+            git(&["add", "-A"]);
+            git(&["commit", "-q", "-m", extra]);
+        };
+        step("a.rs", "1");
+        std::fs::write(dir.join("d.rs"), &body).unwrap();
+        step("a.rs", "2");
+        git(&["mv", "a.rs", "b.rs"]);
+        git(&["commit", "-q", "-m", "mv1"]);
+        git(&["mv", "b.rs", "c.rs"]);
+        git(&["commit", "-q", "-m", "mv2"]);
+        git(&["rm", "-q", "d.rs"]);
+        git(&["commit", "-q", "-m", "rm"]);
+        let log = read_log(&dir).unwrap();
+        let tree = git(&["ls-tree", "-r", "--name-only", "HEAD"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let spots = from_log_at(&log, 10, &["rs".to_string()], &tree);
+        assert_eq!(
+            spots,
+            [HotSpot {
+                path: "c.rs".into(),
+                changes: 4
+            }]
+        );
     }
 
     #[test]
