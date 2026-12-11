@@ -138,19 +138,9 @@ mod tests {
     use crate::devjournal::record_local_check;
     use crate::devpool::DevicePool;
     use kapel_core::core::Core;
+    use kapel_model::testdir::TestDir;
     use serde_json::json;
     use std::collections::BTreeMap;
-    use std::path::PathBuf;
-
-    /// A temp folder that is removed when the test ends, also by a failed assert.
-    struct TempFolder(PathBuf);
-
-    impl Drop for TempFolder {
-        fn drop(&mut self) {
-            // A folder that cannot be removed is cleared by the next run with this process id.
-            std::fs::remove_dir_all(&self.0).ok();
-        }
-    }
 
     fn check(commands: [&str; 4], config: &str) -> Result<LocalCheck, String> {
         check_commands(commands, "proj-a", "3", config, PROBE_LIMIT)
@@ -188,13 +178,8 @@ mod tests {
 
     #[test]
     fn a_rejected_outcome_in_the_journal_keeps_local_out_of_the_pool() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-devcheck-journal-{}", std::process::id()));
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir)?;
-        }
-        std::fs::create_dir_all(&dir)?;
-        let folder = TempFolder(dir);
-        let mut core = Core::open(&folder.0.join("journal.jsonl"))?;
+        let dir = TestDir::new("devcheck-journal")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let found = check(["false", "true", "true", "true"], "")?;
         record_local_check(&mut core, &found.card, &found.verdict)?;
         let views = DevicePool::rebuild(core.events_after(0), "proj-a").views(&BTreeMap::new());
@@ -217,7 +202,8 @@ mod tests {
 
     #[test]
     fn a_hanging_claude_is_refused_and_named() -> Result<(), Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-devcheck-hang-{}", std::process::id()));
+        let dir = TestDir::new("devcheck-hang")?;
+        let path = dir.join("hang.sh");
         // A child writes the script: a writer open here could be inherited by a parallel spawn
         // and make the script busy. `exec` makes the hang the very process the check kills and
         // waits for, so nothing of the stand-in outlives the test.
@@ -230,7 +216,6 @@ mod tests {
         let limit = Duration::from_secs(15);
         let found = check_commands([&stand_in, "true", "true", "true"], "proj-a", "3", "", limit);
         let elapsed = started.elapsed();
-        std::fs::remove_file(&path)?;
         assert_eq!(found?.verdict, Verdict::Rejected(vec![Mismatch::ClaudeMissing]));
         // Far below the hang: the limit ended the check, not the end of the hanging program.
         assert!(elapsed >= limit && elapsed < Duration::from_secs(120), "{elapsed:?}");

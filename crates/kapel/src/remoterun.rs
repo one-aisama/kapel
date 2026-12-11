@@ -336,10 +336,8 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn temp(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("kapel-remoterun-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    pub(crate) fn temp(name: &str) -> kapel_model::testdir::TestDir {
+        kapel_model::testdir::TestDir::new(&format!("remoterun-{name}")).unwrap()
     }
 
     #[test]
@@ -348,7 +346,6 @@ pub(crate) mod tests {
         let prefix = sandbox_prefix(&remote(&dir, "/home/u", "exit 0"), "/srv/root/proj-a/U-1", &[]).unwrap();
         assert!(prefix.starts_with("'env' '-i' "), "{prefix}");
         assert!(prefix.ends_with(" '--'"), "{prefix}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -358,7 +355,6 @@ pub(crate) mod tests {
             sandbox_prefix(&remote(&dir, "/home/u", "exit 1"), "/srv/root/proj-a/U-1", &[]),
             None
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -370,7 +366,6 @@ pub(crate) mod tests {
         );
         let lost = remote(&dir, "", "exit 0");
         assert_eq!(sandbox_prefix(&lost, "/srv/root/proj-a/U-1", &[]), None);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -380,7 +375,6 @@ pub(crate) mod tests {
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
         assert_eq!(log.lines().count(), 1, "{log}");
         assert!(log.contains("timeout -k 5 30 ") && log.contains("mkdir -p"), "{log}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn step(heavy: bool, timeout_secs: u64) -> Step {
@@ -407,7 +401,6 @@ pub(crate) mod tests {
         let folder = "/srv/root/proj-a/U-1";
         assert_eq!(run_step(&ending(&dir, 0), folder, &step(false, 60)), Some(0));
         assert_eq!(run_step(&ending(&dir, 1), folder, &step(false, 60)), Some(1));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -417,7 +410,6 @@ pub(crate) mod tests {
         for code in [124, 137, 255] {
             assert_eq!(run_step(&ending(&dir, code), folder, &step(false, 60)), None, "{code}");
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -432,7 +424,6 @@ pub(crate) mod tests {
         assert_eq!(gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>(), [None, None]);
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
         assert_eq!(log.lines().filter(|line| line.contains("echo it")).count(), 3, "{log}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -444,7 +435,6 @@ pub(crate) mod tests {
         busy.device.limiter = vec!["limit".into(), "--".into()];
         assert_eq!(run_step(&busy, folder, &step(true, 60)), None);
         assert_eq!(run_step(&busy, folder, &step(false, 60)), Some(78));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -464,7 +454,6 @@ pub(crate) mod tests {
             !runs[1].contains("limit") && runs[1].contains("&& timeout -k 5 60 "),
             "{log}"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -473,7 +462,6 @@ pub(crate) mod tests {
         run_step(&ending(&dir, 0), "/srv/root/proj-a/U-1", &step(false, 60));
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
         assert!(log.contains("set -o pipefail; echo it"), "{log}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -481,7 +469,6 @@ pub(crate) mod tests {
         let dir = temp("zero");
         assert_eq!(run_step(&ending(&dir, 0), "/srv/root/proj-a/U-1", &step(true, 0)), None);
         assert!(!dir.join("log").exists());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -499,7 +486,6 @@ pub(crate) mod tests {
         assert_eq!(gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>(), [None, None]);
         let log = std::fs::read_to_string(dir.join("log")).unwrap_or_default();
         assert!(!log.contains("cmd /d /s /c"), "{log}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -517,7 +503,6 @@ pub(crate) mod tests {
         );
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
         assert!(!log.contains("echo it's"), "{log}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -556,7 +541,6 @@ pub(crate) mod tests {
                 .exit,
             None
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -572,7 +556,6 @@ pub(crate) mod tests {
         );
         assert_eq!(gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>(), [None, None]);
         assert!(!dir.join("log").exists());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -598,7 +581,6 @@ pub(crate) mod tests {
             log.contains("cd / &&") && log.contains("--manifest-path") && !log.contains("cd '/srv"),
             "{log}"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -641,7 +623,6 @@ pub(crate) mod tests {
             None,
         );
         assert!(none.is_empty(), "{none:?}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -661,7 +642,6 @@ pub(crate) mod tests {
             None,
         );
         assert!(none.is_empty(), "{none:?}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -686,7 +666,6 @@ pub(crate) mod tests {
         );
         let modules = "'/srv/root/proj-a.deps/U-1-cache/node/node_modules' '/srv/root/proj-a/U-1/node_modules'";
         assert!(prefix.contains(modules), "{prefix}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -703,7 +682,6 @@ pub(crate) mod tests {
         ] {
             assert!(prefix.contains(part), "{part} {prefix}");
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -717,7 +695,6 @@ pub(crate) mod tests {
         std::fs::set_permissions(bin.join("cargo"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let probe = format!("PATH='{}':$PATH; exec sh -c \"$last\"", bin.display());
         assert!(!prepare(&remote(&dir, "/home/u", &probe), folder.to_str().unwrap()));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The gate of two steps whose first one prints `out` on stdout, `err` on stderr and ends with
@@ -746,12 +723,10 @@ pub(crate) mod tests {
                 log.lines().filter(|line| line.contains("echo it")).count() >= 2,
                 "{log}"
             );
-            std::fs::remove_dir_all(&dir).unwrap();
             // The new failure is told on stderr only, and the step exits 0.
             let dir = temp("judged-red");
             let (exits, _) = judged(&dir, os, ("", "test-outcome: b | fail", 0));
             assert_eq!(exits[0], Some(1), "{os:?}");
-            std::fs::remove_dir_all(&dir).unwrap();
         }
     }
 
@@ -789,6 +764,5 @@ pub(crate) mod tests {
         let steps = [(step(false, 60), true)];
         let (gate, _) = remote_gate(&remote, "/srv/x", &steps, &AtomicBool::default(), Some(&judge));
         assert_eq!(gate.steps[0].exit, Some(1));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

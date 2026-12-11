@@ -100,6 +100,7 @@ mod tests {
     use crate::feed::{FeedParts, LocalFeed};
     use crate::sessiontask::tests::launching;
     use kapel_core::core::Core;
+    use kapel_model::testdir::TestDir;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -115,8 +116,7 @@ mod tests {
     #[test]
     fn handles_handed_on_are_taken_by_the_feed_and_a_finished_one_gives_its_end()
     -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-ownerstops-ended-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("ownerstops-ended")?;
         let project = r#"
             name = "demo"
             plan = "plan.toml"
@@ -129,7 +129,7 @@ mod tests {
             roles.reviewer = { model = "model-b", effort = "high" }
         "#;
         let mut feed = LocalFeed::new(FeedParts {
-            repo: dir.clone(),
+            repo: dir.to_path_buf(),
             units: dir.join("units"),
             project: kapel_project::localproject::parse_project(project)?,
             plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
@@ -155,15 +155,13 @@ mod tests {
         }
         assert!(ended(&core));
         assert!(feed.stops().take_installs().is_empty());
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
     #[test]
     fn the_feed_closes_a_stopped_session_without_ending_its_turn_and_holds_a_left_unit_no_longer()
     -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-ownerstops-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("ownerstops")?;
         let project = r#"
             name = "demo"
             plan = "plan.toml"
@@ -177,7 +175,7 @@ mod tests {
         "#;
         let host = Arc::new(Host::new()?);
         let mut feed = LocalFeed::new(FeedParts {
-            repo: dir.clone(),
+            repo: dir.to_path_buf(),
             units: dir.join("units"),
             project: kapel_project::localproject::parse_project(project)?,
             plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
@@ -202,7 +200,6 @@ mod tests {
         let ends = ["session_dropped", "executor_nudged", "executor_gave_up"];
         let mut events = core.events_after(0).iter();
         assert!(!events.any(|event| ends.contains(&event.event().kind.as_str())));
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }

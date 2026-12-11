@@ -141,8 +141,16 @@ impl Drop for StopOnDrop<'_> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The `lock_core` calls of this thread.
+    static CORE_LOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Locks the core for a request; while it waits, `waiting` is raised so that a tick at a yield point lets it in.
 fn lock_core<'a>(core: &'a Mutex<Core>, waiting: &AtomicUsize) -> io::Result<MutexGuard<'a, Core>> {
+    #[cfg(test)]
+    CORE_LOCKS.with(|n| n.set(n.get() + 1));
     waiting.fetch_add(1, Ordering::SeqCst);
     let locked = core.lock();
     waiting.fetch_sub(1, Ordering::SeqCst);
@@ -526,25 +534,32 @@ mod tests {
         finish(live)
     }
 
+    /// A request line waits for a long tick once: it takes the core lock once, for its answer and its events.
     #[test]
     fn a_request_waits_for_a_long_tick_once() -> R {
-        let tick = |core: &mut Held| {
-            std::thread::sleep(Duration::from_millis(400));
-            drop(core.record(guard_crashed("tick", None)));
-        };
-        let live = start_with("waits", move |c, s, t| {
-            serve_ticking(c, s, t, Duration::from_millis(1), tick)
-        })?;
-        // The first tick holds the lock for 400 ms from the start of the server.
-        let started = Instant::now();
-        let lines = request(&live.1, STATE, WAIT)?;
-        assert_eq!(lines.len(), 2);
-        assert!(
-            started.elapsed() < Duration::from_millis(500),
-            "waited {:?}",
-            started.elapsed()
-        );
-        finish(live)
+        let dir = TmpDir::new("server", "waits")?;
+        let mut core = Core::open_quiet(&dir.join("j.jsonl"))?;
+        let unit = serde_json::json!({"seq": 1, "kind": "status", "project": "kapel", "who": {"role": "program"},
+            "unit": "U-1", "data": {"status": "running"}});
+        core.append(serde_json::from_value(unit)?)?;
+        let socket = dir.join("s.sock");
+        let listener = UnixListener::bind(&socket)?;
+        channel::owner_only(&socket)?;
+        let mut client = channel::connect(&socket)?;
+        client.set_read_timeout(Some(WAIT))?;
+        writeln!(client, "{{\"type\":\"hello\",\"version\":{PROTOCOL_VERSION}}}\n{STATE}")?;
+        client.shutdown(std::net::Shutdown::Write)?;
+        let (stream, _) = listener.accept()?;
+        let (core, pages) = (Mutex::new(core), Mutex::new(Box::new(NoPages) as Box<dyn Pages>));
+        let (waiting, stop) = (AtomicUsize::new(0), AtomicBool::new(false));
+        let before = CORE_LOCKS.get();
+        serve_client(&core, &pages, &waiting, stream, &socket, &stop)?;
+        let locks = CORE_LOCKS.get() - before;
+        let lines = BufReader::new(client).lines().collect::<io::Result<Vec<_>>>()?;
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[1].contains("U-1"), "{lines:?}");
+        assert_eq!(locks, 2);
+        Ok(())
     }
 
     #[test]
