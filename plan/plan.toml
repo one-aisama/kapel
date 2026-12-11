@@ -41242,3 +41242,22 @@ files = ["crates/kapel/src/hotspotsstart.rs"]
 size = 60
 check = "cargo test -p kapel"
 what = """In crates/kapel/src/hotspotsstart.rs the History read also holds git ls-tree -r --name-only (with core.quotePath=false, as the log command) of the same commit, here and on a remote device, and record uses from_log_at with it. Test: a project whose history renamed and deleted files records hot spots with the new name and without the deleted one."""
+
+# Item added by a sub-center for the center: SC-223: live check path B, a re-baseline of an existing project is refused for ever after base version 1 (R-111, R-046)
+[[item]]
+id = "P-123"
+title = "Live check path B: the confirmed retelling counts for later re-baselines"
+parent = ["R-111", "R-046"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-123: SC-223: live check path B, a re-baseline of an existing project is refused for ever after base version 1 (R-111, R-046)
+
+[[unit]]
+id = "U-3734"
+item = "P-123"
+title = "The confirmed retelling counts after the first baseline too"
+deps = []
+files = ["crates/kapel/src/wire_basereview.rs"]
+size = 40
+check = "cargo test -p kapel -- retelling_word recovered"
+what = """In recovered_view_word (wire_basereview.rs) the owner's yes on the current retelling counts only while the project has no baseline. After base version 1 the desk re-baseline of an existing project is therefore refused for ever with 'no word of the owner on the recovered view recovered@...' once the creation session edits .kapel/recovered.toml, and that path raises no question, so nothing can unblock it. Fix: the confirmed retelling counts before and after the first baseline (drop the baseline condition; the yes or no rules for the retelling and for the recovered@ word stay as they are; changed requirements of the owner's view keep their own questions). Update the comment and rename the test the_retelling_word_counts_only_before_the_first_baseline to say the word still counts after the baseline; keep its refusals without a word and with a No."""
