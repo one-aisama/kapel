@@ -933,14 +933,6 @@ mod tests {
         }
         // The first call recovers a restart: it comes before any session of this run exists.
         feed.signals(&mut core);
-        // The stuck case is called before the question is asked: a question called first leaves the unit a second item.
-        let owed = usize::from(center.is_some());
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while called(&core, "center_called") < owed && Instant::now() < deadline {
-            feed.reading(&mut core);
-            feed.signals(&mut core);
-            std::thread::sleep(Duration::from_millis(10));
-        }
         let got = dir.join("got");
         let mut launching = crate::sessiontask::tests::launching_script(&asking(&got))?;
         launching.tag.unit = "U-1".into();
@@ -949,8 +941,10 @@ mod tests {
         launching.rule = session_rule_with(Vec::new(), Asker::Executor, None, crate::localos::local_os(), extras);
         kapel_wire::session::record_created(&mut core, &launching.tag.record, "demo")?;
         host.launch(launching)?;
+        let deadline = Instant::now() + Duration::from_secs(60);
         let kept = || std::fs::read_to_string(&got).is_ok_and(|said| said.ends_with('\n'));
         // The owner item of a silent give-up is recorded by a later pass than the one that keeps the answer.
+        let owed = usize::from(center.is_some());
         while (called(&core, "permission_answered") == 0
             || !kept()
             || kapel_wire::inbox::waiting_from_events(core.events_after(0)).len() < owed)
