@@ -50,32 +50,47 @@ pub fn apply_view(core: &mut Core, project: &str, plan: &PlanFile, id: &str) -> 
         // A unit that has not started has no run to stop and no status to move: it is only told, so the center decides.
         // One with no status record at all is read as in the list, so it opens a Redirected case too.
         for unit in &impact.not_started {
-            let data = json!({"id": id, "retelling": record.retelling()});
-            core.record(draft_in(project, "view_redirected", Role::Program, Some(unit), data))?;
+            redirect_unit(core, project, unit, id, record.retelling(), false)?;
         }
         for unit in impact.in_flight {
-            let data = json!({"id": id, "retelling": record.retelling()});
-            core.record(draft_in(project, "view_redirected", Role::Program, Some(&unit), data))?;
-            if statuses.get(&unit) == Some(&UnitStatus::Running) {
-                // A unit is running from the moment it is given out, so it may have no run to end yet.
-                if open_run(core.events_after(0), project, &unit).is_some() {
-                    end_run(core, project, &unit, RunOutcome::NoResult, UnitStatus::WaitsAnswer).map_err(|e| {
-                        ApplyError::Failed(match e {
-                            LoopError::Move(e) => e.to_string(),
-                            LoopError::Core(e) => e.to_string(),
-                            _ => format!("the run of unit {unit} could not be ended"),
-                        })
-                    })?;
-                } else {
-                    let to = UnitStatus::WaitsAnswer;
-                    record_move_in(core, project, &unit, to, Role::Program, &NO_PROOF)
-                        .map_err(|e| ApplyError::Failed(e.to_string()))?;
-                }
+            if redirect_unit(core, project, &unit, id, record.retelling(), true)? {
                 parked.push(unit);
             }
         }
         Ok(parked)
     })
+}
+
+/// Records view_redirected of the view `id` for `unit`; with `park` a running unit is also parked: its run ended, or
+/// its status moved when it has no run yet. Returns whether the unit was parked.
+pub(crate) fn redirect_unit(
+    core: &mut Core,
+    project: &str,
+    unit: &str,
+    id: &str,
+    retelling: &str,
+    park: bool,
+) -> Result<bool, ApplyError> {
+    let data = json!({"id": id, "retelling": retelling});
+    core.record(draft_in(project, "view_redirected", Role::Program, Some(unit), data))?;
+    if !park || statuses(core, project).get(unit) != Some(&UnitStatus::Running) {
+        return Ok(false);
+    }
+    // A unit is running from the moment it is given out, so it may have no run to end yet.
+    if open_run(core.events_after(0), project, unit).is_some() {
+        end_run(core, project, unit, RunOutcome::NoResult, UnitStatus::WaitsAnswer).map_err(|e| {
+            ApplyError::Failed(match e {
+                LoopError::Move(e) => e.to_string(),
+                LoopError::Core(e) => e.to_string(),
+                _ => format!("the run of unit {unit} could not be ended"),
+            })
+        })?;
+    } else {
+        let to = UnitStatus::WaitsAnswer;
+        record_move_in(core, project, unit, to, Role::Program, &NO_PROOF)
+            .map_err(|e| ApplyError::Failed(e.to_string()))?;
+    }
+    Ok(true)
 }
 
 #[cfg(test)]

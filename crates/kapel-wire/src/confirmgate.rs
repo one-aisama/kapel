@@ -1,6 +1,11 @@
 //! An added existing project gets no unit and no compose before the owner confirms its view (R-111, R-114).
 
+use crate::centerapply::ApplyError;
+use crate::pick::statuses;
+use crate::viewimpact::redirect_unit;
+use kapel_core::core::Core;
 use kapel_journal::Recorded;
+use kapel_model::UnitStatus;
 use kapel_project::card::ProjectKind;
 use kapel_project::registry::registry;
 use kapel_project::steplog::progress;
@@ -21,6 +26,33 @@ pub fn awaits_confirm(project: &str, events: &[Recorded]) -> bool {
         )
 }
 
+/// Once for the project, at its View confirmation: tells the center that the confirmed view `retelling` reaches every
+/// unit made before it (view_redirected, data id "confirm"), so the center decides each and give-out holds them
+/// meanwhile. A running unit is parked as `apply_view` parks it; a Done, Merged or Dropped one is left. Returns the
+/// parked units; a second call records nothing.
+pub fn recheck_made_units(core: &mut Core, project: &str, retelling: &str) -> Result<Vec<String>, ApplyError> {
+    let mut earlier = core.events_after(0).iter().map(Recorded::event);
+    let told = |e: &kapel_journal::Event| e.project == project && e.kind == "view_redirected";
+    if earlier.any(|e| told(e) && e.data.as_ref().is_some_and(|d| d["id"] == "confirm")) {
+        return Ok(Vec::new());
+    }
+    let mut units: Vec<_> = statuses(core, project)
+        .into_iter()
+        .filter(|(_, status)| !matches!(status, UnitStatus::Done | UnitStatus::Merged | UnitStatus::Dropped))
+        .map(|(unit, _)| unit)
+        .collect();
+    units.sort();
+    core.batch(|core| {
+        let mut parked = Vec::new();
+        for unit in units {
+            if redirect_unit(core, project, &unit, "confirm", retelling, true)? {
+                parked.push(unit);
+            }
+        }
+        Ok(parked)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -28,13 +60,14 @@ mod tests {
     use crate::centercase::{CaseKind, open_cases};
     use crate::giveout::GiveOutInputs;
     use crate::pick::{LoopContext, give_out_ready, statuses};
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
     use kapel_metrics::settings::Settings;
     use kapel_model::{Role, UnitStatus};
-    use kapel_plan::{UsageReading, parse_plan};
+    use kapel_plan::{MoveProof, UsageReading, parse_plan};
     use kapel_project::registry::{register_next, registration_event};
     use kapel_project::steplog::step_event;
 
@@ -107,6 +140,40 @@ mod tests {
         let picked = give_out_ready(&mut core, &ctx, reading).map_err(|e| format!("{e:?}"))?;
         assert_eq!(picked.unit.as_deref(), Some("U-1"));
         assert_eq!(uncomposed(&core), ["P-2"]);
+        Ok(())
+    }
+
+    #[test]
+    fn units_made_before_the_confirm_are_rechecked_once() -> Outcome {
+        let dir = TestDir::new("confirmgate", "recheck")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let path = [
+            ("U-1", vec![UnitStatus::InList]),
+            ("U-2", vec![UnitStatus::InList, UnitStatus::Running]),
+        ];
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for (unit, to) in path.into_iter().chain([("U-3", vec![UnitStatus::Done])]) {
+            for to in to {
+                record_move_in(&mut core, "demo", unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            }
+        }
+        let parked = recheck_made_units(&mut core, "demo", "told").map_err(|e| e.to_string())?;
+        assert_eq!(parked, ["U-2"]);
+        let mut seen = open_cases(core.events_after(0), "demo", &plan);
+        seen.sort_by(|a, b| a.unit.cmp(&b.unit));
+        let got: Vec<_> = seen.iter().map(|c| (c.unit.as_str(), c.kind.name())).collect();
+        assert_eq!(got, [("U-1", "redirected"), ("U-2", "redirected")]);
+        let recorded = core.events_after(0).len();
+        assert!(
+            recheck_made_units(&mut core, "demo", "told")
+                .map_err(|e| e.to_string())?
+                .is_empty()
+        );
+        assert_eq!(core.events_after(0).len(), recorded);
         Ok(())
     }
 }

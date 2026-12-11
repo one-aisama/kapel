@@ -8,9 +8,10 @@ use kapel_core::core::Core;
 use kapel_model::Role;
 use kapel_project::card::ProjectKind;
 use kapel_project::registry::registry;
+use kapel_project::retelling::Retelling;
 use kapel_project::rulesort::{OldRule, Place, sort_all};
 use kapel_project::template::Step;
-use kapel_wire::confirmgate::awaits_confirm;
+use kapel_wire::confirmgate::{awaits_confirm, recheck_made_units};
 use kapel_wire::plan::plan_change_event;
 use kapel_wire::rulesortlog::record_sorting;
 use kapel_wire::settingslog::settings_from_events;
@@ -18,6 +19,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 const RULES: &str = ".kapel/old-rules.toml";
+const RETELLING: &str = ".kapel/template/retelling.toml";
 
 /// The fields of [`OldRule`] as the analysis session writes them.
 #[derive(Deserialize)]
@@ -67,7 +69,21 @@ pub(crate) fn sort_after_step(core: &mut Core, folder: &Path, project: &str, ste
         .iter()
         .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
     if existing && has("project_created") && !has("rule_sorted") {
+        recheck_made_units_at_confirm(core, folder, project);
         println!("kapel: {project}: {}", tell_sorting(core, folder));
+    }
+}
+
+/// Tells the center the confirmed retelling of the project, once, for the units made before the confirm.
+fn recheck_made_units_at_confirm(core: &mut Core, folder: &Path, project: &str) {
+    let read = load_project(folder).and_then(|files| {
+        let text = std::fs::read_to_string(files.repo.join(RETELLING)).map_err(|e| format!("{RETELLING}: {e}"))?;
+        toml::from_str::<Retelling>(&text).map_err(|e| format!("{RETELLING}: {e}"))
+    });
+    match read.and_then(|told| recheck_made_units(core, project, &told.text).map_err(|e| e.to_string())) {
+        Ok(parked) if !parked.is_empty() => println!("kapel: {project}: parked for the confirmed view: {parked:?}"),
+        Ok(_) => {}
+        Err(e) => println!("kapel: {project}: no recheck of the made units: {e}"),
     }
 }
 
