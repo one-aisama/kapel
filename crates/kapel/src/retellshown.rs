@@ -194,4 +194,43 @@ mod tests {
         assert_eq!(unanswered(&old, "p", later, vec![1]), Vec::<u16>::new());
         Ok(())
     }
+
+    #[test]
+    fn a_no_without_a_reason_or_before_the_baseline_keeps_the_number_waiting() -> R {
+        let later = "### R-001 A\n- What: b\n- Check: c\n- Origin: owner's view\n";
+        let dir = TestDir::new("retellshown", "reasons")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let say = |core: &mut Core, target: &str, reason: Option<&str>| -> R {
+            let subject = Subject {
+                project: "p".to_string(),
+                target: target.to_string(),
+            };
+            let reason = reason.map(str::to_string);
+            let word = OwnerWord::new(
+                WordKind::View,
+                "view".into(),
+                subject,
+                1,
+                Some(Verdict::No),
+                reason,
+                None,
+            )
+            .map_err(|e| format!("{e:?}"))?;
+            core.record(word_event(&word))?;
+            Ok(())
+        };
+        for reason in [Some("NO"), Some(" "), None] {
+            say(&mut core, "R-001@old", reason)?;
+            assert_eq!(unanswered(core.events_after(0), "p", later, vec![1]), vec![1]);
+        }
+        say(&mut core, "R-001@old", Some("too wide"))?;
+        assert_eq!(unanswered(core.events_after(0), "p", later, vec![1]), Vec::<u16>::new());
+        let based = Event {
+            kind: "baseline_made".into(),
+            ..shown_event("p", "v1", TEXT)
+        };
+        core.record(based)?;
+        assert_eq!(unanswered(core.events_after(0), "p", later, vec![1]), vec![1]);
+        Ok(())
+    }
 }

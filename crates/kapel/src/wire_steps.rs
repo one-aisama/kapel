@@ -10,7 +10,7 @@ use crate::basereviewrounds::{
 };
 use crate::knownredstart::{STEP_RED, excuse_tests};
 use crate::projectfiles::{known_requirements, load_project_or, read_local};
-use crate::retellshown;
+use crate::retellask;
 use crate::skeletonknown::excuse;
 use crate::structureheld;
 use crate::wire_basereview::{requirements_ask, review_journaled, structure_ask};
@@ -375,18 +375,10 @@ pub(crate) fn record_step_journaled(
         Step::ViewConfirmation => {
             let retelling = evidence_file(&files.repo, "retelling.toml", toml::from_str::<Retelling>)?;
             let words = words_from_events(events);
-            if let Some(problem) = retelling.problem() {
-                return Err(format!("step {} refused: {problem}", step.label()));
-            }
-            let target = retelling.target();
-            let told = retellshown::unchanged_since_no(events, project, &files.requirements);
-            if let Some(message) = told.filter(|_| {
-                !words
-                    .iter()
-                    .any(|w| w.kind == WordKind::View && w.subject.target == target)
-            }) {
+            if let Some(message) = retellask::refusal(events, project, &files.requirements, &retelling) {
                 return Err(format!("step {} refused: {message}", step.label()));
             }
+            let target = retelling.target();
             if let Some(reason) = retelling_refusal(project, &words, &target) {
                 let label = step.label();
                 return Err(format!(
@@ -677,12 +669,9 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
             let target = retelling.target();
             // The owner has already said no to this retelling: it is not asked again.
             retelling_refusal(project, &said, &target).is_none().then_some(())?;
-            retelling.problem().is_none().then_some(())?;
-            let seen = said
-                .iter()
-                .any(|w| w.kind == WordKind::View && w.subject.target == target);
-            let unchanged = retellshown::unchanged_since_no(events, project, &files.requirements);
-            (unchanged.is_none() || seen).then_some(())?;
+            retellask::refusal(events, project, &files.requirements, &retelling)
+                .is_none()
+                .then_some(())?;
             let would = with_yes(WordKind::View, &target)?;
             let evidence = |words| Evidence::ViewConfirmation {
                 project,
@@ -972,14 +961,14 @@ decision = { owner = { option = 0 } }"#,
             Ok(Self(root.to_path_buf(), journal, root))
         }
 
-        fn events(&self) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
+        pub(crate) fn events(&self) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
             Ok(read_all(&self.0.join("journal.jsonl"))?.events)
         }
     }
 
     /// Journals the steps before `upto`: the first three from their files, the others by `step_event`;
     /// the base version keeps the baseline 1.
-    fn walk(dir: &mut Dir, upto: Step) -> Outcome {
+    pub(crate) fn walk(dir: &mut Dir, upto: Step) -> Outcome {
         for step in Step::all().into_iter().take_while(|step| *step != upto) {
             let event = match step {
                 Step::Description | Step::Principles | Step::Requirements => {
@@ -1417,33 +1406,6 @@ decision = { owner = { option = 0 } }"#,
         std::fs::write(&file, FILES[5].1.replace("a list", "a longer list"))?;
         let changed = waits_for_word(&dir.0, &dir.events()?, Step::ViewConfirmation);
         assert!(changed.is_some_and(|(target, _)| target != retelling.target()));
-        Ok(())
-    }
-
-    #[test]
-    fn a_new_retelling_on_unchanged_requirements_after_a_no_is_not_asked_and_refused() -> Outcome {
-        let mut dir = Dir::new("retelling-unchanged")?;
-        walk(&mut dir, Step::ViewConfirmation)?;
-        let first = toml::from_str::<Retelling>(FILES[5].1)?;
-        let requirements = std::fs::read_to_string(dir.0.join("requirements.md"))?;
-        dir.1
-            .append(retellshown::shown_event("demo", &first.target(), &requirements))?;
-        let subject = Subject {
-            project: "demo".into(),
-            target: first.target(),
-        };
-        let no = OwnerWord::new(WordKind::View, "no".into(), subject, 1, Some(Verdict::No), None, None);
-        dir.1.append(word_event(&no.map_err(|error| format!("{error:?}"))?))?;
-        std::fs::write(dir.0.join(FILES[5].0), FILES[5].1.replace("number = 1", "number = 2"))?;
-        let events = dir.events()?;
-        assert!(waits_for_word(&dir.0, &events, Step::ViewConfirmation).is_none());
-        let error = record_step(&dir.0, &events, who(), Step::ViewConfirmation, &env("claude")).err();
-        assert!(error.is_some_and(|e| e.contains("write the owner's answers into the requirements file")));
-        std::fs::write(
-            dir.0.join("requirements.md"),
-            requirements.replace("a task is added", "a task is made"),
-        )?;
-        assert!(waits_for_word(&dir.0, &dir.events()?, Step::ViewConfirmation).is_some());
         Ok(())
     }
 
