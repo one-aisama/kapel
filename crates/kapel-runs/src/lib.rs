@@ -21,6 +21,7 @@ pub mod prepare;
 pub mod pydeps;
 pub mod pylist;
 pub mod pyreqs;
+pub mod pytestdeps;
 pub mod pyuv;
 pub mod run;
 pub mod sandbox;
