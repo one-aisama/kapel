@@ -154,8 +154,9 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
     inbox.into_iter().chain(rest).collect()
 }
 
-/// What makes two open questions one: the project, kind, subject and options of a question item (None for any other item).
-fn same_ask(events: &[Recorded], item: &Notification) -> Option<(String, String, String, Value)> {
+/// What makes two open questions one: the project, kind, subject, options and plan change of a question item, and its
+/// title in place of the options when it has none (None for any other item).
+pub(crate) fn same_ask(events: &[Recorded], item: &Notification) -> Option<(String, String, String, Value)> {
     let id = item.id.strip_prefix("inbox/")?;
     let data = events.iter().map(Recorded::event).find_map(|e| {
         let data = e.data.as_ref()?;
@@ -164,8 +165,13 @@ fn same_ask(events: &[Recorded], item: &Notification) -> Option<(String, String,
     let kind = data.get("kind")?.as_str()?;
     let subject = data.get("subject")?.as_str().filter(|s| !s.is_empty())?;
     matches!(kind, "center_question" | "view_question" | "plan_item_change").then_some(())?;
-    let options = data.get("options").cloned().unwrap_or(Value::Null);
-    Some((item.project.clone(), kind.to_owned(), subject.to_owned(), options))
+    let mut options = data.get("options").cloned().unwrap_or_default();
+    if options.is_null() || options.as_array().is_some_and(Vec::is_empty) {
+        options = serde_json::json!({"title": item.title});
+    }
+    let change = data.get("plan_change").cloned().unwrap_or_default();
+    let asked = Value::Array(vec![options, change]);
+    Some((item.project.clone(), kind.to_owned(), subject.to_owned(), asked))
 }
 
 /// The number of the session that asked, for an inbox item of a project question held for it (R-125).
@@ -416,7 +422,7 @@ mod tests {
         std::fs::create_dir_all(&dir.0)?;
         let mut core = Core::open(&dir.0.join("j.jsonl"))?;
         for (id, title, subject, options) in asks {
-            let options: Vec<&str> = options.split(',').collect();
+            let options: Vec<&str> = options.split(',').filter(|o| !o.is_empty()).collect();
             let item = json!({"id": id, "project": "p", "kind": "view_question", "title": title, "subject": subject, "options": options});
             put(&mut core, "p", None, "inbox_item_added", item)?;
         }
@@ -447,6 +453,10 @@ mod tests {
         ];
         assert_eq!(listed_asks(&subjects, None)?, ["new", "old"]);
         assert_eq!(listed_asks(&same, Some("b"))?, ["old"]);
+        let different = [("a", "old", "RULE-6-1", ""), ("b", "new", "RULE-6-1", "")];
+        assert_eq!(listed_asks(&different, None)?, ["new", "old"]);
+        let equal = [("a", "same", "RULE-6-1", ""), ("b", "same", "RULE-6-1", "")];
+        assert_eq!(listed_asks(&equal, None)?, ["same"]);
         Ok(())
     }
 }

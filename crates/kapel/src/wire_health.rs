@@ -63,25 +63,21 @@ mod tests {
     use super::{HealthWatch, fault_line, health_tick};
     use crate::journalgate::JournalGate;
     use kapel_core::core::Core;
+    use kapel_model::testdir::TestDir;
 
     #[test]
     fn a_healthy_core_records_nothing_and_remembers_nothing() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-health-tick-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("health-tick")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let (before, mut watch) = (core.events_after(0).len(), HealthWatch::default());
         health_tick(&mut core, &mut watch, false);
         assert_eq!((core.events_after(0).len(), watch.reported), (before, None));
-        Ok(std::fs::remove_dir_all(&dir)?)
+        Ok(())
     }
 
     /// The journal text after a fault was set and the tick ran with `driven`, and the core and the watch.
-    fn faulted(
-        name: &str,
-        driven: bool,
-    ) -> Result<(Core, HealthWatch, std::path::PathBuf), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-health-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+    fn faulted(name: &str, driven: bool) -> Result<(Core, HealthWatch, TestDir), Box<dyn std::error::Error>> {
+        let dir = TestDir::new(&format!("health-{name}"))?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         core.fail_journal_for_tests("disk full");
         let mut watch = HealthWatch::default();
@@ -95,7 +91,7 @@ mod tests {
         let text = std::fs::read_to_string(dir.join("j.jsonl"))?;
         assert_eq!((core.journal_fault(), watch.reported), (None, None));
         assert_eq!(text.matches("\"message\":\"disk full\"").count(), 1);
-        Ok(std::fs::remove_dir_all(&dir)?)
+        Ok(())
     }
 
     #[test]
@@ -110,7 +106,7 @@ mod tests {
         let text = std::fs::read_to_string(dir.join("j.jsonl"))?;
         assert_eq!(text.matches("merge_refused").count(), 1);
         assert_eq!(text.matches("\"message\":\"disk full\"").count(), 1);
-        Ok(std::fs::remove_dir_all(&dir)?)
+        Ok(())
     }
 
     #[test]

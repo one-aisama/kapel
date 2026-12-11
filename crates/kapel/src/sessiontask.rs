@@ -413,7 +413,7 @@ pub(crate) async fn run(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::testdir::TestDir;
+    use kapel_model::testdir::TestDir;
     use kapel_sessions::{Effort, NewSession, Permissions, SystemRef};
     use std::thread::JoinHandle;
     use std::time::Duration;
@@ -436,10 +436,8 @@ pub(crate) mod tests {
 
     /// Installs the stand-in claude with `script` into a new folder; returns its path.
     fn stand_in(script: &str) -> std::io::Result<std::path::PathBuf> {
-        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let count = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let folder = std::env::temp_dir().join(format!("kapel-sessiontask-{}-{count}", std::process::id()));
-        std::fs::create_dir_all(&folder)?;
+        // The program outlives this call and no caller holds a guard, so the folder is left.
+        let folder = std::mem::ManuallyDrop::new(TestDir::new("sessiontask-stand-in")?);
         crate::standin::install(&folder, "claude", script)
     }
 
@@ -546,9 +544,8 @@ pub(crate) mod tests {
     fn a_launching_folder_is_the_working_folder_of_the_program() -> Result<(), Box<dyn std::error::Error>> {
         let mut l = launching_script("note-args\nserve\non\t\"type\":\"user\"\tprint\tx\n")?;
         let seen = std::path::PathBuf::from(format!("{}.seen", l.program));
-        let folder = std::env::temp_dir().join(format!("kapel-folder-{}", std::process::id()));
-        std::fs::create_dir_all(&folder)?;
-        l.folder = Some(folder.clone());
+        let folder = TestDir::new("sessiontask-folder")?;
+        l.folder = Some(folder.to_path_buf());
         block_limited(async {
             let session = start(l).await?;
             for _ in 0..100 {
@@ -559,7 +556,7 @@ pub(crate) mod tests {
             }
             let text = std::fs::read_to_string(&seen)?;
             let first = text.lines().next().unwrap_or_default();
-            assert_eq!(std::fs::canonicalize(first)?, std::fs::canonicalize(&folder)?);
+            assert_eq!(std::fs::canonicalize(first)?, std::fs::canonicalize(&*folder)?);
             session.close().await?;
             Ok(())
         })
@@ -628,7 +625,7 @@ pub(crate) mod tests {
     #[test]
     fn a_message_said_during_a_turn_follows_its_result_and_an_idle_owner_session_refuses()
     -> Result<(), Box<dyn std::error::Error>> {
-        let dir = TestDir::new("kapel-sessiontask", "said")?;
+        let dir = TestDir::new("sessiontask-said")?;
         let gate = dir.join("gate");
         let mut l = launching_gated(&gate)?;
         l.tag.record.number = "owner-7".into();

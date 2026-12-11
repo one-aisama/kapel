@@ -7,6 +7,7 @@ use kapel::unitdirs::main_tip;
 use kapel::wire_projectcli::{register, step};
 use kapel::wire_steps::StepEnv;
 use kapel_core::core::Core;
+use kapel_model::testdir::TestDir;
 use kapel_project::card::ProjectKind;
 use kapel_project::retelling::Retelling;
 use kapel_project::stack::StackRecord;
@@ -65,15 +66,6 @@ while read -r line; do
 done
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// Runs `program` with `args` in `repo`, which must succeed.
 fn run(repo: &Path, program: &str, args: &[&str]) -> R {
     let output = Command::new(program).args(args).current_dir(repo).output()?;
@@ -100,16 +92,16 @@ fn project(dir: &Path, skeleton: &str) -> Result<PathBuf, Box<dyn std::error::Er
 #[test]
 fn an_empty_unit_passes_the_gate_derived_from_the_skeleton_of_each_stack() -> R {
     for (stack, skeleton) in STACKS {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-skeleton-gate-{stack}-{}", std::process::id())));
-        let repo = project(&dir.0, skeleton)?;
-        let claude = dir.0.join("claude");
+        let dir = TestDir::new(&format!("skeleton-gate-{stack}"))?;
+        let repo = project(&dir, skeleton)?;
+        let claude = dir.join("claude");
         let path = claude.to_string_lossy().into_owned();
         run(
-            &dir.0,
+            &dir,
             "sh",
             &["-c", r#"printf '%s' "$1" > "$2" && chmod +x "$2""#, "sh", CLAUDE, &path],
         )?;
-        let (journal, socket) = (dir.0.join("journal.jsonl"), dir.0.join("none.sock"));
+        let (journal, socket) = (dir.join("journal.jsonl"), dir.join("none.sock"));
         let env = StepEnv {
             claude: path,
             limiter: Limiter::default(),
@@ -163,8 +155,8 @@ fn an_empty_unit_passes_the_gate_derived_from_the_skeleton_of_each_stack() -> R 
 
 #[test]
 fn a_skeleton_without_a_tests_command_is_refused_at_load() -> R {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-skeleton-refused-{}", std::process::id())));
-    let repo = project(&dir.0, "build = \"true\"\nlinter = \"true\"\ntests = \"\"")?;
+    let dir = TestDir::new("skeleton-refused")?;
+    let repo = project(&dir, "build = \"true\"\nlinter = \"true\"\ntests = \"\"")?;
     assert!(load_project(&repo).is_err_and(|e| e.contains("skeleton.toml")));
     Ok(())
 }

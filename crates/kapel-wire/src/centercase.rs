@@ -1,6 +1,8 @@
 //! The units that wait for the center, read from the journal (R-014, R-091, R-119).
 
+use crate::caseorder::call_order;
 use crate::centerplan::with_cuts;
+use crate::confirmgate::awaits_confirm;
 use crate::linestart::{open_run, queued_runs};
 use crate::outcomeview::with_outcomes;
 use crate::safetyheld::SAFETY_NET_HELD;
@@ -134,9 +136,12 @@ pub struct Case {
 /// then one per proposed edit and one per refused or due counter signal, in journal order,
 /// then one per held spot that the plan has no safety-net item for,
 /// then one per declined version, one per refused re-baseline and one per view impact with finished code,
-/// each in journal order.
+/// each in journal order;
+/// handed on in the call order of `call_order`: a case passed over by 3 center calls goes first,
+/// and a safety-net case goes before the run-failed cases of the units that wait for it.
 pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
-    cases_given_up(events, project, plan, REOPENED)
+    let given = cases_given_up(events, project, plan, REOPENED);
+    call_order(events, project, &with_cuts(plan, events, project), given)
 }
 
 /// A held unit's case is opened again after a give-up at most this many times (R-014).
@@ -319,10 +324,11 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
             own.find(|case| !handled(case)).cloned()
         })
     });
-    let empty = view
-        .items
-        .iter()
-        .filter(|item| item.wave == view.wave && !item.unclear && !view.units.iter().any(|u| u.item == item.id));
+    // Nothing is composed before an added existing project has its view confirmed.
+    let confirmed = !awaits_confirm(project, events);
+    let empty = view.items.iter().filter(|item| {
+        confirmed && item.wave == view.wave && !item.unclear && !view.units.iter().any(|u| u.item == item.id)
+    });
     let uncomposed = empty.map(|item| {
         let made = last_seq(events, |e| {
             let field = |key| e.data.as_ref().and_then(|d| d.get(key)).and_then(Value::as_str);
@@ -694,10 +700,32 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
     if let Some(asked) = asked {
         let answer = last_seq(events, |e| {
             e.seq > asked && e.kind == "inbox_item_answered" && says(e, "unit_to_release", unit)
-        })?;
-        let read = last_seq(events, |e| e.seq > answer && ours(e, "center_decision")).is_some();
-        if !read && !closed {
-            return case(CaseKind::Answered, answer);
+        });
+        if let Some(answer) = answer {
+            if undecided(&answer) && !closed {
+                return case(CaseKind::Answered, answer);
+            }
+        } else {
+            // With no answer the unit waits, unless the question was withdrawn: then it is the center's again.
+            let ask = events.iter().map(Recorded::event).find(|e| e.seq == asked)?;
+            let item = ask.data.as_ref()?.get("item_id")?.as_str()?;
+            let back = last_seq(events, |e| {
+                let withdrawn = e.kind == "inbox_item_withdrawn" && e.project == project;
+                e.seq > asked && withdrawn && says(e, "item_id", item)
+            })?;
+            // A unit that the program has moved on since the ask is left to its status rules.
+            let waits = matches!(status, UnitStatus::Stuck | UnitStatus::WaitsAnswer)
+                || last_seq(events, |e| ours(e, STATUS_KIND)) < Some(asked);
+            if undecided(&back) && waits {
+                let kind = if status == UnitStatus::Stuck {
+                    CaseKind::Stuck
+                } else {
+                    let mut calls = events.iter().rev().map(Recorded::event);
+                    let call = calls.find(|e| ours(e, "center_called") && e.cause == ask.cause)?;
+                    CaseKind::from_name(call.data.as_ref()?.get("case")?.as_str()?)?
+                };
+                return case(kind, back).filter(|_| !closed);
+            }
         }
     }
     let latest = |kind: &str| {
@@ -842,6 +870,47 @@ mod tests {
         let data = json!({"reason": reason, "unit": unit});
         let event = draft_in("kapel", "session_start_rejected", Role::Program, None, data);
         Ok(core.record(event)?.event().seq)
+    }
+
+    #[test]
+    fn a_stream_of_failed_runs_does_not_starve_a_safety_net_or_an_edit_proposal() -> R {
+        let unit = |n| format!("[[unit]]\nid='U-{n}'\nitem='P'\ntitle='t'\nfiles=['a.rs']\nsize=1\nwhat='w'\n");
+        let text = format!("wave=1\n{}", (1..=5).map(unit).collect::<String>());
+        let plan = parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        for late in [CaseKind::SafetyNet, CaseKind::Edit] {
+            let (_dir, mut core) = journal(late.name())?;
+            let mut run = 0;
+            let mut fail = |core: &mut Core, unit: &str| -> R {
+                run += 1;
+                record_run_started(core, "kapel", RunId(run), unit, "d")?;
+                record_run_finished(core, "kapel", RunId(run), unit, Some("d"), RunOutcome::NoResult)?;
+                Ok(())
+            };
+            match late {
+                CaseKind::SafetyNet => note(&mut core, SAFETY_NET_HELD, "kapel", "U-1", json!({"spot": "a.rs"}))?,
+                _ => note(&mut core, "edit_proposed", "kapel", "E-1", json!({"id": "E-1"}))?,
+            };
+            for n in 1..=5 {
+                moves(&mut core, &format!("U-{n}"), &[InList, Running])?;
+                fail(&mut core, &format!("U-{n}"))?;
+            }
+            let mut called = Vec::new();
+            for _ in 0..4 {
+                let open = open_cases(core.events_after(0), "kapel", &plan);
+                let first = open.first().ok_or("no open case")?;
+                let mut call = draft_in("kapel", "center_called", Role::Program, Some(&first.unit), json!({}));
+                call.cause = Some(first.seq);
+                core.record(call)?;
+                let mut decided = draft_in("kapel", "center_decision", Role::Center, Some(&first.unit), json!({}));
+                decided.cause = Some(first.seq);
+                core.record(decided)?;
+                called.push(first.kind);
+                let unit = first.unit.clone();
+                fail(&mut core, if unit.starts_with("U-") { &unit } else { "U-1" })?;
+            }
+            assert!(called.contains(&late), "{late:?} {called:?}");
+        }
+        Ok(())
     }
 
     #[test]
@@ -1328,6 +1397,52 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
         note(&mut core, "center_decision", "kapel", "U-1", ask)?;
         note(&mut core, "inbox_item_answered", "kapel", "U-1", release("U-1"))?;
         moves(&mut core, "U-1", &[InList, Running, AtGate, InMergeQueue, Merged])?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_withdrawn_question_gives_the_unit_back_until_the_next_decision() -> R {
+        let (_dir, mut core) = journal("withdrawn")?;
+        let stuck = moves(&mut core, "U-1", &[InList, Running, Stuck])?;
+        let ask = json!({"outcome": "ask", "item_id": "center-1"});
+        note(&mut core, "center_decision", "kapel", "U-1", ask.clone())?;
+        let item = |id: &str| json!({"item_id": id});
+        note(&mut core, "inbox_item_withdrawn", "kapel", "U-1", item("center-2"))?;
+        note(&mut core, "inbox_item_withdrawn", "other", "U-1", item("center-1"))?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        let back = note(&mut core, "inbox_item_withdrawn", "kapel", "U-1", item("center-1"))?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 stuck {back}")]);
+        let rework = json!({"outcome": "rework"});
+        note(&mut core, "center_decision", "kapel", "U-1", rework)?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 stuck {stuck}")]);
+
+        // A unit that is not stuck gets the kind of the case that asked.
+        let case = called(&mut core, "U-2", "run_failed")?;
+        let ask = json!({"outcome": "ask", "item_id": "center-3"});
+        let mut asked = draft_in("kapel", "center_decision", Role::Center, Some("U-2"), ask);
+        asked.cause = Some(case);
+        core.record(asked)?;
+        let back = note(&mut core, "inbox_item_withdrawn", "kapel", "U-2", item("center-3"))?;
+        let open = cases(&core, "kapel")?;
+        assert_eq!(open[0], format!("U-2 run_failed {back}"));
+        moves(&mut core, "U-2", &[AtGate, InMergeQueue, Merged])?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 stuck {stuck}")]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_withdrawal_of_a_fresh_run_leaves_the_unit_in_the_list() -> R {
+        let (_dir, mut core) = journal("freshwithdrawn")?;
+        let case = called(&mut core, "U-1", "stuck")?;
+        moves(&mut core, "U-1", &[Stuck])?;
+        let ask = json!({"outcome": "ask", "item_id": "center-1"});
+        let mut asked = draft_in("kapel", "center_decision", Role::Center, Some("U-1"), ask);
+        asked.cause = Some(case);
+        core.record(asked)?;
+        moves(&mut core, "U-1", &[InList])?;
+        let item = json!({"item_id": "center-1"});
+        note(&mut core, "inbox_item_withdrawn", "kapel", "U-1", item)?;
         assert!(cases(&core, "kapel")?.is_empty());
         Ok(())
     }

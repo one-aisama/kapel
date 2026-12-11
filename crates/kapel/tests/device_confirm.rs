@@ -7,8 +7,8 @@ use kapel::devjournal::record_local_check;
 use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
 use kapel_device::{ClaudePin, DeviceCard, DeviceId, Kind, Os, Probed, Processor, Verdict, confirm};
+use kapel_model::testdir::TestDir;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::process::Command;
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -42,18 +42,9 @@ while read -r line; do
 done
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// The sample project in a git repository and the stand-in claude, in the temp folder.
-fn sample(dir: &Dir) -> R {
-    let repo = dir.0.join("repo");
+fn sample(dir: &TestDir) -> R {
+    let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
         (".kapel/project.toml", PROJECT),
@@ -82,7 +73,7 @@ fn sample(dir: &Dir) -> R {
     // A child writes the script, so that no writer of it is open in this process when it is run.
     let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
     let mut command = Command::new("sh");
-    command.args(["-c", write, "sh", CLAUDE]).arg(dir.0.join("claude"));
+    command.args(["-c", write, "sh", CLAUDE]).arg(dir.join("claude"));
     assert!(command.status()?.success());
     Ok(())
 }
@@ -119,13 +110,13 @@ fn check_card(core: &mut Core, stated: u64) -> R {
 
 #[test]
 fn an_overstated_card_gets_no_unit_until_a_correct_one_is_confirmed() -> R {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-device-confirm-{}", std::process::id())));
+    let dir = TestDir::new("device-confirm")?;
     sample(&dir)?;
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let options = ServeOptions {
-        project: dir.0.join("repo"),
+        project: dir.join("repo"),
         config_text: "usage_assumed_percent = 10".into(),
-        claude: dir.0.join("claude").to_string_lossy().into_owned(),
+        claude: dir.join("claude").to_string_lossy().into_owned(),
     };
     let driver = build_driver(&mut core, options)?;
     check_card(&mut core, 16000)?;

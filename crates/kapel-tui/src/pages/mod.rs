@@ -78,6 +78,8 @@ pub enum Page {
 pub struct Win {
     pub page: Page,
     pub sel: usize,
+    /// Line offset inside the selected item when it is taller than the list.
+    pub line: usize,
     pub tab: usize,
     pub peek: bool,
     pub query: String,
@@ -98,6 +100,7 @@ impl Win {
         Win {
             page,
             sel: 0,
+            line: 0,
             tab: 0,
             peek: false,
             query: String::new(),

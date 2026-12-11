@@ -109,6 +109,7 @@ pub(crate) fn next(
 mod tests {
     use super::*;
     use crate::reviews::Reviews;
+    use kapel_model::testdir::TestDir;
     use serde_json::{Value, json};
     use std::error::Error;
     use std::process::Command;
@@ -125,9 +126,8 @@ mod tests {
     }
 
     /// A repository whose unit commit deletes the only test; gives the folder, the base and the commit.
-    fn repo(label: &str) -> Result<(std::path::PathBuf, String, String), Box<dyn Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-weaklogic-{}-{label}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+    fn repo(label: &str) -> Result<(TestDir, String, String), Box<dyn Error>> {
+        let dir = TestDir::new(&format!("weaklogic-{label}"))?;
         git(&dir, &["init", "-q"])?;
         std::fs::write(dir.join("a.rs"), "#[test]\nfn a() {\n    assert!(x);\n}\n")?;
         git(&dir, &["add", "-A"])?;
@@ -135,7 +135,8 @@ mod tests {
         let base = git(&dir, &["rev-parse", "HEAD"])?;
         std::fs::write(dir.join("a.rs"), "fn b() {}\n")?;
         git(&dir, &["commit", "-qam", "unit"])?;
-        Ok((dir.clone(), base, git(&dir, &["rev-parse", "HEAD"])?))
+        let commit = git(&dir, &["rev-parse", "HEAD"])?;
+        Ok((dir, base, commit))
     }
 
     fn write(core: &mut Core, kind: &str, commit: Option<&str>, data: Value) -> R {
@@ -186,7 +187,6 @@ mod tests {
         reviews.answer(&mut core, &ctx, "U-1", "3", Some("VERDICT: pass\nfine"));
         let last = reviews.advance(&mut core, &ctx, &mut spawn);
         assert!(matches!(last.as_slice(), [Signal::Gated { verdict, .. }] if verdict.accepted()));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
@@ -206,7 +206,6 @@ mod tests {
         let first = next(&mut core, &ctx, key, false, None)?;
         assert!(matches!(first, Next::Ask(signal) if matches!(*signal, Signal::WeakeningReview { .. })));
         assert!(matches!(next(&mut core, &ctx, key, true, None)?, Next::Wait));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
@@ -224,14 +223,12 @@ mod tests {
         };
         let bad = next(&mut core, &ctx, ("U-1", &commit, "nope"), false, None);
         assert!(matches!(bad, Err(reason) if reason.starts_with("the weakened-tests check has no result: ")));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn the_second_reviewer_is_read_from_its_start_event() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-weaklogic-{}-start", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("weaklogic-start")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         assert_eq!(second_reviewer(core.events_after(0), "p", "U-1", "c1"), None);
         write(
@@ -245,7 +242,6 @@ mod tests {
             Some("3")
         );
         assert_eq!(second_reviewer(core.events_after(0), "p", "U-1", "c2"), None);
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
@@ -266,7 +262,6 @@ mod tests {
         assert!(record_answer(&mut core, "p", key, "3", (true, "fine"))?);
         assert!(already_reviewed(core.events_after(0), "p", "U-1", &commit, "e"));
         assert!(record_answer(&mut core, "p", key, "9", (true, "fine")).is_err());
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
@@ -408,7 +403,6 @@ mod tests {
         let events = core.events_after(0).iter().map(Recorded::event);
         let said = events.filter(|e| e.data.as_ref().is_some_and(|d| d["findings"] == why));
         assert_eq!(said.filter(|e| e.commit.as_deref() == Some(&commit)).count(), 2);
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 }

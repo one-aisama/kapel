@@ -82,6 +82,7 @@ mod tests {
     use kapel_metrics::kind;
     use kapel_metrics::settings::Settings;
     use kapel_model::RunOutcome;
+    use kapel_model::testdir::TestDir;
     use kapel_runs::outcome::DEVICE_LOST;
     use kapel_runs::run::RunId;
     use kapel_wire::runevents::{record_run_queued, record_run_started};
@@ -96,26 +97,25 @@ mod tests {
     const PLAN: &str = "wave = 1\n[[unit]]\nid='U-001'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
 
     /// A fresh journal and host where session 7 works on run 1 of running unit U-001; the run is not lost yet.
-    fn setup(name: &str) -> Result<(Core, Host), Box<dyn std::error::Error>> {
-        let mut core = running(name)?;
+    fn setup(name: &str) -> Result<(TestDir, Core, Host), Box<dyn std::error::Error>> {
+        let (dir, mut core) = running(name)?;
         let session = launching("sh")?;
         record_created_for(&mut core, &session.tag.record, "p", "U-001")?;
         let host = Host::new()?;
         host.launch(session)?;
-        Ok((core, host))
+        Ok((dir, core, host))
     }
 
     /// A fresh journal where run 1 of running unit U-001 is on device-a.
-    fn running(name: &str) -> Result<Core, Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-lostfeed-{}-{name}.jsonl", std::process::id()));
-        let _gone = std::fs::remove_file(&path);
-        let mut core = Core::open(&path)?;
+    fn running(name: &str) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
+        let dir = TestDir::new(&format!("lostfeed-{name}"))?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut status = program_event("p", "status", Some("U-001"));
         status.data = Some(json!({"status": "running"}));
         core.record(status)?;
         record_run_queued(&mut core, "p", RunId(1), "U-001")?;
         record_run_started(&mut core, "p", RunId(1), "U-001", "device-a")?;
-        Ok(core)
+        Ok((dir, core))
     }
 
     fn returned(core: &Core) -> bool {
@@ -143,12 +143,11 @@ mod tests {
 
     #[test]
     fn a_retried_unit_has_its_session_closed_and_is_given_out_by_a_recovered_resume() -> R {
-        let (mut core, host) = setup("retry")?;
+        let (dir, mut core, host) = setup("retry")?;
         let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
         let (mut resume, mut finished) = (Resume::default(), HashSet::new());
         // The resume recovers on an empty journal, so it has recovered before the device is lost.
-        let path = std::env::temp_dir().join(format!("kapel-lostfeed-{}-empty.jsonl", std::process::id()));
-        let _gone = std::fs::remove_file(&path);
+        let path = dir.join("empty.jsonl");
         assert!(resume.signals(&mut Core::open(&path)?, "p", &plan).is_empty());
         lose(&mut core)?;
         assert!(signals(&mut core, "p", &host, &mut finished).is_empty());
@@ -161,7 +160,7 @@ mod tests {
 
     #[test]
     fn a_unit_out_of_retries_has_its_session_closed_and_gives_no_hand_in() -> R {
-        let (mut core, host) = setup("giveup")?;
+        let (_dir, mut core, host) = setup("giveup")?;
         let mut settings = Settings::default();
         let name = "device_loss_retries";
         change_setting(&mut core, &mut settings, "p", name, 0, "owner", "none", 1)?;
@@ -179,7 +178,7 @@ mod tests {
 
     #[test]
     fn only_a_remote_executor_is_cut_off() -> R {
-        let mut core = running("cutoff")?;
+        let (_dir, mut core) = running("cutoff")?;
         let mut tag = launching("sh")?.tag;
         tag.record.role = Role::Reviewer;
         assert!(!cut_off(&mut core, "p", &tag));
@@ -204,12 +203,12 @@ mod tests {
             roles.reviewer = { model = "model-b", effort = "high" }
         "#;
         for rejected in [false, true] {
-            let mut core = running(&format!("feed-{rejected}"))?;
+            let (dir, mut core) = running(&format!("feed-{rejected}"))?;
             let host = Arc::new(Host::new()?);
-            let dir = std::env::temp_dir().join(format!("kapel-lostfeed-{}-no-repo", std::process::id()));
+            let no_repo = dir.join("no-repo");
             let mut feed = LocalFeed::new(FeedParts {
-                repo: dir.clone(),
-                units: dir.join("units"),
+                repo: no_repo.clone(),
+                units: no_repo.join("units"),
                 project: kapel_project::localproject::parse_project(project)?,
                 plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
                 host: host.clone(),

@@ -2,6 +2,7 @@
 
 use crate::centerapply::{ApplyError, record_decision};
 use crate::centercase::Case;
+use crate::centerheld::WITHDRAW_OPTION;
 use crate::plan::record_plan_change;
 use crate::status::MoveRecordError;
 use crate::withdraw::WithdrawApplyError;
@@ -29,7 +30,7 @@ pub fn apply_center_withdraw(
     let Some(item) = item else {
         return Err(ApplyError::Refused(format!("unit {unit} has no item in the plan")));
     };
-    if item.view && !owner_allows(core, project, &item.id) {
+    if item.view && !owner_allows(core, project, &item.id, unit) {
         let id = &item.id;
         return Err(ApplyError::Refused(format!(
             "only the owner's word allows withdrawing item {id}: answer with ask and withdraw_item true"
@@ -55,7 +56,7 @@ pub fn apply_center_withdraw(
 }
 
 /// Whether the journal holds an owner word that allows withdrawing the item.
-fn owner_allows(core: &Core, project: &str, item: &str) -> bool {
+fn owner_allows(core: &Core, project: &str, item: &str, unit: &str) -> bool {
     let events = core.events_after(0);
     let answered = events
         .iter()
@@ -67,7 +68,30 @@ fn owner_allows(core: &Core, project: &str, item: &str) -> bool {
         target: item.to_string(),
     };
     let allows = |w| authorize(ProtectedAction::WithdrawOwnerViewItem, &subject, Some(&w)).is_ok();
-    words_from_events(events).into_iter().chain(inbox).any(allows)
+    words_from_events(events).into_iter().chain(inbox).any(allows) || chose_withdraw(core, project, unit)
+}
+
+/// Whether the owner answered a gave-up item of the unit with the withdraw option.
+fn chose_withdraw(core: &Core, project: &str, unit: &str) -> bool {
+    let events = || core.events_after(0).iter().map(Recorded::event);
+    let own = format!("gave-up-{project}-");
+    events()
+        .filter(|e| e.kind == "inbox_item_answered" && e.who.role == Role::Owner)
+        .any(|answer| {
+            let data = answer.data.as_ref();
+            let (Some(id), Some(choice)) = (
+                data.and_then(|d| d["item_id"].as_str()),
+                data.and_then(|d| d["choice"].as_u64()),
+            ) else {
+                return false;
+            };
+            let added = events().find(|e| {
+                e.kind == "inbox_item_added" && e.project == project && e.data.as_ref().is_some_and(|d| d["id"] == id)
+            });
+            let d = added.and_then(|e| e.data.as_ref());
+            id.starts_with(&own)
+                && d.is_some_and(|d| d["subject"] == unit && d["options"][choice as usize] == WITHDRAW_OPTION)
+        })
 }
 
 #[cfg(test)]
@@ -75,13 +99,14 @@ mod tests {
     use super::*;
     use crate::base::draft_in;
     use crate::centercase::CaseKind;
+    use crate::inbox::{record_answer, record_item};
     use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use crate::word::word_event;
     use kapel_journal::{Event, KAPEL_WIDE, State};
     use kapel_model::UnitStatus;
     use kapel_plan::{MoveProof, parse_plan};
-    use kapel_word::{OwnerWord, PlanChange, Verdict, WordKind};
+    use kapel_word::{Inbox, InboxItem, InboxKind, Origin, OwnerWord, PlanChange, Verdict, WordKind, WordRecorder};
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -219,6 +244,52 @@ mod tests {
             assert!(matches!(result, Err(ApplyError::Refused(_))));
             assert!(kinds.is_empty());
             assert_eq!(status, Some(UnitStatus::Stuck));
+        }
+        Ok(())
+    }
+
+    /// Raises a gave-up item for the unit (or another id) and answers it with the choice.
+    fn answered_item(id: &str, subject: &str, choice: usize) -> R<Vec<Event>> {
+        let dir = TestDir::new("centerwithdraw", &format!("item-{id}-{subject}-{choice}"))?;
+        let mut core = Core::open(&dir.join("i.jsonl"))?;
+        let mut item =
+            InboxItem::new(id, "web", InboxKind::CenterQuestion, "t", subject).map_err(|e| format!("{e:?}"))?;
+        item.options = [WITHDRAW_OPTION, "keep the item and cut the unit differently"]
+            .map(String::from)
+            .to_vec();
+        record_item(&mut core, &item)?;
+        let mut inbox = Inbox::default();
+        inbox.add(item).map_err(|e| format!("{e:?}"))?;
+        let origin = Origin::OwnerPanel { panel: "main".into() };
+        let mut recorder = WordRecorder::new();
+        let done = inbox.answer(id, origin, Some(choice), "x".into(), 5, None, None, &mut recorder);
+        record_answer(&mut core, &done.map_err(|e| format!("{e:?}"))?)?;
+        Ok(core.events_after(0).iter().map(|r| r.event().clone()).collect())
+    }
+
+    #[test]
+    fn the_withdraw_choice_on_a_gave_up_item_lets_the_center_withdraw() -> R {
+        let before = answered_item("gave-up-web-1", "U-1", 0)?;
+        let (result, _, status, _) = run("choice0", true, before)?;
+        assert_eq!(result, Ok(()));
+        assert_eq!(status, Some(UnitStatus::Dropped));
+        Ok(())
+    }
+
+    #[test]
+    fn another_choice_unit_or_item_kind_is_refused() -> R {
+        for (id, subject, choice) in [
+            ("gave-up-web-1", "U-1", 1),
+            ("gave-up-web-1", "U-2", 0),
+            ("other-1", "U-1", 0),
+        ] {
+            let (result, kinds, _, _) = run(
+                &format!("{id}{subject}{choice}"),
+                true,
+                answered_item(id, subject, choice)?,
+            )?;
+            assert!(matches!(result, Err(ApplyError::Refused(_))), "{id} {subject} {choice}");
+            assert!(kinds.is_empty());
         }
         Ok(())
     }

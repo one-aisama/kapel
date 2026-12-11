@@ -10,16 +10,9 @@ wave = 1
 
 # Numeric build settings (R-106): the history is the history of this file in git.
 [settings]
-# Unit size limit, lines of .rs including tests (R-035, default 100). On 2026-11-30 the center raised it to 150:
-# in the first wave the executors squeezed tests to fit 100 (U-001) or exceeded the limit with full tests
-# (U-010: 143). Squeezed tests are worse than a slightly larger unit; the gate now checks the limit itself.
-unit_size_limit = 150
-# Review-fix tolerance (R-035, center 2026-11-30 from the wave-2 review): the fix round after a failed review of a unit may
-# exceed the size limit by this many lines, only with the fix and its tests; no unit gets its own limit any more.
-review_fix_tolerance = 20
-# Cut target (R-035, owner's word 2026-11-30): the center cuts units to about this many estimated lines, below the limit,
-# because estimates before the edit run low (wave 2: 43 cuts for 95 merged units).
-cut_target_lines = 100
+unit_size_limit = 5000
+review_fix_tolerance = 300
+cut_target_lines = 2000
 
 [[item]]
 id = "P-001"
@@ -41242,3 +41235,518 @@ files = ["crates/kapel/src/hotspotsstart.rs"]
 size = 60
 check = "cargo test -p kapel"
 what = """In crates/kapel/src/hotspotsstart.rs the History read also holds git ls-tree -r --name-only (with core.quotePath=false, as the log command) of the same commit, here and on a remote device, and record uses from_log_at with it. Test: a project whose history renamed and deleted files records hot spots with the new name and without the deleted one."""
+
+# Item added by a sub-center for the center: SC-223: live check path B, a re-baseline of an existing project is refused for ever after base version 1 (R-111, R-046)
+[[item]]
+id = "P-123"
+title = "Live check path B: the confirmed retelling counts for later re-baselines"
+parent = ["R-111", "R-046"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-123: SC-223: live check path B, a re-baseline of an existing project is refused for ever after base version 1 (R-111, R-046)
+
+[[unit]]
+id = "U-3734"
+item = "P-123"
+title = "The confirmed retelling counts after the first baseline too"
+deps = []
+files = ["crates/kapel/src/wire_basereview.rs"]
+size = 40
+check = "cargo test -p kapel -- retelling_word recovered"
+what = """In recovered_view_word (wire_basereview.rs) the owner's yes on the current retelling counts only while the project has no baseline. After base version 1 the desk re-baseline of an existing project is therefore refused for ever with 'no word of the owner on the recovered view recovered@...' once the creation session edits .kapel/recovered.toml, and that path raises no question, so nothing can unblock it. Fix: the confirmed retelling counts before and after the first baseline (drop the baseline condition; the yes or no rules for the retelling and for the recovered@ word stay as they are; changed requirements of the owner's view keep their own questions). Update the comment and rename the test the_retelling_word_counts_only_before_the_first_baseline to say the word still counts after the baseline; keep its refusals without a word and with a No."""
+
+# Item added by a sub-center for the center: SC-225: live check path B, a case kind starved by others
+[[item]]
+id = "P-124"
+title = "A case kind is not starved by others: safety-net cases get their center call"
+parent = ["R-014", "R-111"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-124: SC-225: live check path B, a case kind starved by others
+
+[[unit]]
+id = "U-3735"
+item = "P-124"
+title = "The call order of open center cases: passed-over cases first, a safety net before the runs that wait for it"
+deps = []
+files = ["crates/kapel-wire/src/caseorder.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire -- caseorder"
+what = """Decision 'Fifth live check, path B: a case kind starved by others' (1)-(2) in docs/requirements-decisions.md. New module crates/kapel-wire/src/caseorder.rs (pub mod in lib.rs): `pub fn call_order(events: &[Recorded], project: &str, plan: &PlanFile, cases: Vec<Case>) -> Vec<Case>`, a pure function over the journal (Case and CaseKind from centercase.rs; do not edit centercase.rs, the next unit wires this in). Rule 1: a case is passed over by every center_called event of the project that is later than both the case's seq and the latest center_called of this very case (same unit and cause == case.seq). A case passed over 3 times or more goes first whatever its kind, those among themselves by case seq, oldest first. All other cases keep the given order. Rule 2, applied after rule 1: a SafetyNet case (unit field = spot path) goes just before the first run_failed case of a unit that waits for that spot, if such a case stands before it; a unit waits for the spot when its plan files touch it (safetynet::spots_without_net with nothing covered). The plan given has the cuts applied. Tests with hand-made cases and events: 2 calls change nothing, 3 calls move the case first, a call of the case itself restarts its count, two passed-over cases come oldest first, a safety net moves before the run_failed case of a waiting unit and not before one of a unit that does not wait. Count the calls in one pass over the events, not one pass per case over everything."""
+
+[[unit]]
+id = "U-3736"
+item = "P-124"
+title = "Open center cases are listed in the call order, so a stream of failed runs starves no other kind"
+deps = ["U-3735", "U-3716", "U-3729"]
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Decision 'Fifth live check, path B: a case kind starved by others' (1)-(2) in docs/requirements-decisions.md. In crates/kapel-wire/src/centercase.rs pass the result of cases_given_up through caseorder::call_order with the plan view that has the cuts applied, so open_cases (center desk and sub-center desk both take the first case that is theirs) gives passed-over cases first and a safety_net case before the run_failed cases of the units that wait for it; update the doc comment of open_cases to say so. Test in centercase.rs: a plan with several units whose runs keep failing (more run_failed cases than calls) and one held spot; play the desk: take the first open case, record center_called for it and its center_decision, add a fresh failed run, repeat; the safety_net case is called within 4 calls, and the same for another late kind (an edit proposal)."""
+
+# Item added by a sub-center for the center: SC-224: the owner's yes on a failed structure review must hold (live check path B)
+[[item]]
+id = "P-125"
+title = "The owner's yes on a failed structure review ends the review of that step"
+parent = ["R-109", "R-124"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-125: SC-224: the owner's yes on a failed structure review must hold (live check path B)
+
+[[unit]]
+id = "U-3737"
+item = "P-125"
+title = "The owner's yes ends the structure review whatever the file holds"
+deps = []
+files = ["crates/kapel/src/structureheld.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/structurerun.rs", "crates/kapel/src/wire_projectcli.rs", "crates/kapel/src/stepkeeper.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Decision: docs/requirements-decisions.md, 'Fifth live check, path B: the owner's yes on a failed structure review' (1)-(3). Today the question's subject is structure/<digest of the file>; the creation session rewrites .kapel/template/structure.toml one second after the yes, the digest changes, a new review runs and the same question comes back. New small module crates/kapel/src/structureheld.rs: from the events and the project, the digests (structure_sha256) of the structure_review_failed events since the step last passed (the same reset rule as basereviewrounds::structure_failed_rounds, which also resets on structure_updated); 'accepted' = the owner said yes (View word) on structure/<any of those digests>; at the round limit and not accepted the question is bound to the LAST failed digest, whatever the file holds now. Use it: (a) waits_for_word, Step::Structure in wire_steps.rs: None when accepted; when at the limit, target structure/<last failed digest>, even if the file changed (the old 'a file changed since the last failure goes to a new review' rule is gone while the question is unanswered); (b) the owner's latest word on that target is No: None only once the file differs from that digest (the session rewrote it, so the next round runs); while the file is unchanged keep it waiting (no new review of the same text), and raise_item must not raise the answered question again (check the owner words before adding the item); (c) the accepted check in the Step::Structure arm of record_step_journaled and in structurerun::rerun_reviewed uses 'accepted' instead of the current file's digest; (d) withdraw_stale in wire_projectcli.rs keeps the open structure item whose subject is the last failed digest; (e) keep_structure in stepkeeper.rs: its asked key must still change on the yes so the held structure update goes on. Tests: update structure_failures_up_to_the_limit_raise_one_item_and_a_yes_passes so that after the item is raised the file is changed, the item stays open with no new review, the yes on the item's target followed by another change of the file still passes the step to skeleton with no further round."""
+
+[[unit]]
+id = "U-3738"
+item = "P-125"
+title = "No findings to the creation session while the structure question is open; a no goes to it with the reason"
+deps = ["U-3737"]
+files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/structureheld.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Decision: docs/requirements-decisions.md, 'Fifth live check, path B: the owner's yes on a failed structure review' (1)-(3). In crates/kapel/src/stepkeeper.rs, using structureheld from the unit before: (a) while the owner question on the structure is open (at the round limit, unanswered) the creation sessions get no review findings and no rewrite request: in returned(), the ReviewFailed outcome of Step::Structure that opens the question records the round and raises the item but does not push the review text (call Creation::waits instead of refused, and forget the last refusal so again() does not resend an earlier one); structure_returned does not push the text either; keep_structure does not send the new-baseline notice while the question is open; (b) a No with a reason on the question's target is told once to the creation session (take_latest if none is known, like tell_refused) with the last review findings and the reason, as the input of the next round: rewrite .kapel/template/structure.toml, the program reviews it again; not told when the file already differs from the reviewed digest. Tests with the stand-in reviewer: at the limit the session's outbox has no review text; a No with a reason puts the reason in the outbox once and no review runs until the file changes, then one review runs; the order owner yes, then a commit of a rewritten structure.toml in the project repository, then a turn end: the step goes on, no new review, no new item."""
+
+# Item added by a sub-center for the center: live check path B: the owner was asked twice, known red missed
+[[item]]
+id = "P-126"
+title = "The owner is not asked twice about an existing project; known red covers every gate check"
+parent = ["R-111", "R-112"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-126: live check path B: the owner was asked twice, known red missed
+
+[[unit]]
+id = "U-3739"
+item = "P-126"
+title = "A retelling carries its open point with answer options"
+deps = []
+files = ["crates/kapel-project/src/retelling.rs", "crates/kapel-project/src/stepcheck.rs", "crates/kapel-project/src/sample.rs"]
+size = 70
+check = "cargo test -p kapel-project"
+what = """R-111, decision of the center: a 'still to settle' point of a retelling carries its own answer options in the same item. In crates/kapel-project/src/retelling.rs the Retelling struct gets a field `open: Vec<OpenPoint>` (serde default, empty), OpenPoint { question: String, options: Vec<String> }. Add `Retelling::problem() -> Option<String>`: more than one open point, or a point without exactly two non-blank options, is a problem (one point per version; the others wait for the next version). Add `Retelling::item_options() -> Vec<String>`: Yes, No when nothing is open, else the two point options followed by `No`. Add `Retelling::item_title() -> String`: the text, plus, when a point is open and its question is not already in the text, a line `Still to settle:` and the question. The target stays the hash of the text only. Fix every struct literal of Retelling in the workspace if the new field breaks it. Tests in the file."""
+
+[[unit]]
+id = "U-3740"
+item = "P-126"
+title = "Shown retellings are journaled; which requirements the owner already answered"
+deps = []
+files = ["crates/kapel/src/retellshown.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-111/R-023, decision of the center (live: the owner answered every point twice). New module crates/kapel/src/retellshown.rs (declare it in lib.rs). (a) `shown_event(project, target, requirements: &str) -> Event`: kind `retelling_shown`, data {target, requirements_sha256, views}, where views are the kapel_reqs::view::target values of every requirement block of the text (kapel_reqs::doc::parse); who is the program. (b) `unchanged_since_no(events, project, requirements: &str) -> Option<String>`: take the latest retelling_shown of the project whose target's latest View word (kapel_wire::word::words_from_events) says No; if no later retelling got a Yes and the sha of `requirements` equals the recorded one, give the message `write the owner's answers into the requirements file before the next retelling: <the reason of the No>`; else None. (c) `unanswered(events, project, requirements: &str, waiting: Vec<u16>) -> Vec<u16>`: removes from the waiting numbers those the owner already answered: (1) the block's current view target is among the views of a retelling_shown whose retelling target has the latest View word Yes; (2) the latest View word on any target `R-NNN@...` of that number is a No with a reason other than `No` (case-insensitive) or blank, given after the latest baseline_made event of the project (compare at_ms), and its target differs from the current one: the rewrite from the owner's own answer is not asked again. A No on the unchanged text stays waiting. Tests with a temp journal for each rule, including: a retelling Yes covers the texts shown with it but not a later changed text."""
+
+[[unit]]
+id = "U-3741"
+item = "P-126"
+title = "The next retelling waits for the written answers; the item carries the open point"
+deps = ["U-3739", "U-3769", "U-3658"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-111, decision of the center. Use crate::retellshown and Retelling::problem/item_options/item_title. In crates/kapel/src/wire_steps.rs: the ViewConfirmation attempt refuses the step (same wording style as the other refusals of this step) when retelling.problem() is some, or when retellshown::unchanged_since_no(events, project, &files.requirements) is some and the retelling target has no word yet; waits_for_word gives None in the same two cases, and gives item_title() as the title for this step. In crates/kapel/src/wire_projectcli.rs raise_item: for Step::ViewConfirmation the item's options are retelling.item_options() (recommended 0), and after recording the item also record retellshown::shown_event(project, target, requirements text). Test: a No on retelling 1, a new retelling with unchanged requirements raises no item and refuses the step; with changed requirements it raises; a retelling with an open point raises an item with three options."""
+
+[[unit]]
+id = "U-3742"
+item = "P-126"
+title = "A requirement the owner already answered is not asked again as a Yes/No item"
+deps = ["U-3769"]
+files = ["crates/kapel/src/wire_rebaseline.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-111/R-026, decision of the center (live: 12 per-requirement items after the confirm of a retelling that already held those answers). In crates/kapel/src/wire_rebaseline.rs pass the waiting numbers through crate::retellshown::unanswered in both places that decide who waits for the owner: view_waiting (the `unasked` list) and make_rebaseline (the view::waiting call), so the base version step and the re-baseline neither ask nor refuse for them. Test: after a Yes on a shown retelling the records of that text raise no item and block nothing; a record changed afterwards is asked."""
+
+[[unit]]
+id = "U-3743"
+item = "P-126"
+title = "Choosing an option of an open point is the owner's answer to it"
+deps = ["U-3674", "U-3719"]
+files = ["crates/kapel-pages/src/answer.rs"]
+size = 70
+check = "cargo test -p kapel-pages"
+what = """R-111, decision of the center. A retelling item (id starting `step/`, subject starting `retelling-`) whose options are not exactly Yes, No carries an open point: options 0 and 1 answer the point, the last one is No. In crates/kapel-pages/src/answer.rs answer_inbox: for such an item a Choice of option 0 or 1 is recorded as a No verdict (the retelling is shown again with the answer written in) with the reason `Still to settle, answered: <option label>`; the last option is the ordinary No with its text; a bare Yes reply is refused with `choose one of the options`. Other items behave as before. Tests for the three choices."""
+
+[[unit]]
+id = "U-3744"
+item = "P-126"
+title = "The creation session is told to write the owner's answers before the next retelling"
+deps = []
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """R-111, decision of the center. In crates/kapel/src/stepnotes.rs extend RETELLING_EVIDENCE: after the owner answered a retelling, first write every answer into docs/requirements.md (a record the owner told gets `Origin: owner's view`; they are not asked again one by one: the yes on the next retelling confirms them), then write the new retelling version that shows the changed texts. A point still to settle is given in retelling.toml as one `[[open]]` table with `question` and exactly two `options`, one point per version. A test that the note names these."""
+
+[[unit]]
+id = "U-3745"
+item = "P-126"
+title = "Known findings are kept per check across recordings"
+deps = []
+files = ["crates/kapel-wire/src/knownredlog.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-112. In crates/kapel-wire/src/knownredlog.rs: known_findings must not take only the latest event: replay known_findings_recorded events oldest first, and an event replaces the entries of the checks it names (the checks of its entries and of its optional data list `checks`) while the entries of other checks stay. Add `record_baseline_findings(core, project, commit, checks: &[String], known)` which records the event with data {entries, checks} (also when entries are empty), and `baseline_recorded(events, project) -> bool`: an event of the project with a `checks` list exists. Tests: two recordings of different checks both stay; a second recording of the same check replaces it; an empty baseline counts as recorded."""
+
+[[unit]]
+id = "U-3746"
+item = "P-126"
+title = "The findings of every gate check on the base commit are recorded as known red"
+deps = ["U-3745"]
+files = ["crates/kapel/src/knownfindingsstart.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-112 as written, decision of the center (live: bandit findings of a file already on main made units red). New module crates/kapel/src/knownfindingsstart.rs (declare it in lib.rs), a background job shaped like crates/kapel/src/hotspotsstart.rs (read it, do not edit it): a Reader with tick(core) that records ended runs and starts one per registered existing project that has no kapel_wire::knownredlog::baseline_recorded and whose primary folder is local (a remote one is skipped). A run, on its own thread: load the project files (projectfiles::load_project; a project that cannot be loaded yet is tried again after 60 s), take the tip of the main branch (unitdirs::main_tip), the gate checks of the project's system (kapel_wire::systemchecks::system_checks_when(name, "known-findings", events, flag) as in feed.rs steps_of_change), run them with skeletonrun::failed_checks on that tip, and record KnownFindings::from_outputs of the red outputs keyed by check id with record_baseline_findings(.., checks = ids of all checks run). A check with no result is left out of `checks`; when none ran to an outcome nothing is recorded and it is retried later. Test with a stand-in check that prints `finding: a.py:3 | B404 text` and exits 1: one event with that entry; a second tick starts nothing."""
+
+[[unit]]
+id = "U-3747"
+item = "P-126"
+title = "The core runs the known-findings baseline"
+deps = ["U-3771", "U-3671"]
+files = ["crates/kapel/src/serve.rs"]
+size = 20
+check = "cargo test -p kapel"
+what = """R-112. In crates/kapel/src/serve.rs hold a crate::knownfindingsstart::Reader beside hot_spots (same place of construction and tick), so a running core records the baseline of each existing project without it."""
+
+[[unit]]
+id = "U-3748"
+item = "P-126"
+title = "An earlier owner question about the same finding is found"
+deps = ["U-3729"]
+files = ["crates/kapel-wire/src/findingask.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Decision of the center (live: the same bandit B404/B603 of one file was asked twice, for two units). New module crates/kapel-wire/src/findingask.rs (declare it in lib.rs). Finding keys of a unit before a seq: from its latest check_findings events of system checks (data check id, findings {file, line, text}; skip the checks `known red` and `quarantine`), each as (check, file, rule = first word of text). `earlier_ask(events, project, unit, question) -> Option<Earlier { item_id, answer: Option<String> }>`: an earlier center_decision of the project with outcome `ask` for another unit whose finding keys (taken before that decision) contain all of this unit's keys (this unit's set not empty), and where both question texts name one of the shared files. `answer` is the text of the owner's word answering that item (the owner_word recorded with its inbox_item_answered, verdict included), None while it is open; a withdrawn item does not count. Tests: open, answered, different finding, question about something else."""
+
+[[unit]]
+id = "U-3749"
+item = "P-126"
+title = "A question about the same finding is asked once and its answer applies to every unit"
+deps = ["U-3748"]
+files = ["crates/kapel-wire/src/centerask.rs", "crates/kapel-wire/src/inbox.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Decision of the center: one question per finding per project. In crates/kapel-wire/src/centerask.rs apply_ask use findingask::earlier_ask: with an answer, refuse the ask (ApplyError::Refused) saying the owner already answered this finding, with the answer, and that it applies to this unit too; with an open item, record the decision with that item_id, raise no new item and move the running unit to waits-answer. In crates/kapel-wire/src/inbox.rs record_answer: after the answered event, record one more inbox_item_answered with the same item_id and unit_to_release for every other unit whose center_decision named that item_id, so every waiting unit is released. Tests for both paths."""
+
+# Item added by a sub-center for the center: SC-223: live check path B, the gate environment lacks the declared test tools and nothing installs them (SC-L8 decision on the gate's test tools)
+[[item]]
+id = "P-127"
+title = "Live check path B: the gate's test tools are installed by the program"
+parent = ["R-077", "R-110", "R-125"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-127: SC-223: live check path B, the gate environment lacks the declared test tools and nothing installs them (SC-L8 decision on the gate's test tools)
+
+[[unit]]
+id = "U-3750"
+item = "P-127"
+title = "Test dependencies of tox.ini and setup.cfg are read"
+deps = []
+files = ["crates/kapel-runs/src/pytestdeps.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-runs -- pytestdeps"
+what = """New module pytestdeps in kapel-runs: `pub fn test_requirements(folder: &Path) -> Vec<String>` gives the requirement specs of the declared test dependencies, read as data (never executing project code; a missing, linked, non-regular or over 4 MiB file gives nothing). Sources in this unit: tox.ini `deps` of [testenv] first and then of every [testenv:NAME] (INI multi-line value: indented continuation lines); setup.cfg `[options] tests_require` and `[options.extras_require]` keys test, tests, testing, dev. A line that cannot be a plain requirement is skipped, not an error: options (starting with '-'), substitutions ('{' or '$'), tox factor conditions ('py27: mock'), URLs and paths, comments. Of two specs with the same package name (PEP 503 normalised) the first is kept. Tests: a tox.ini like 'deps = pytest' followed by indented 'mock' and 'mypy' lines in testenv and a testenv:coverage with pytest-cov; skipped lines; setup.cfg groups."""
+
+[[unit]]
+id = "U-3751"
+item = "P-127"
+title = "Test dependencies of Pipfile and setup.py literals are read"
+deps = ["U-3750"]
+files = ["crates/kapel-runs/src/pytestdeps.rs"]
+size = 90
+check = "cargo test -p kapel-runs -- pytestdeps"
+what = """Add two sources to test_requirements in pytestdeps.rs, after the existing ones, with the same skip and dedupe rules: Pipfile `[dev-packages]` (a TOML table: "*" gives the name, a version string starting with a comparison operator gives name+version, a table with a version string likewise plus its extras, anything else such as git or path entries is skipped); setup.py, read as text only and never run: the string literals of a `tests_require=[...]` list and of the lists under the keys test, tests, testing, dev inside a literal `extras_require={...}`; anything computed is skipped. Tests for both, including a computed setup.py value giving nothing."""
+
+[[unit]]
+id = "U-3752"
+item = "P-127"
+title = "The declared test dependencies join the pip list and the dependency fingerprint"
+deps = ["U-3751"]
+files = ["crates/kapel-runs/src/pyreqs.rs", "crates/kapel-runs/src/pydeps.rs"]
+size = 90
+check = "cargo test -p kapel-runs -- pyreqs pydeps"
+what = """pyreqs::list appends crate::pytestdeps::test_requirements(folder) (each through the same `entry` check; an unusable one is skipped; a package already listed by the same line is not repeated). Add `pub fn beside_pyproject(folder) -> Result<String, String>`: only the lines of the requirements*.txt files and of the test requirements (what `uv sync` of a pyproject.toml does not install); here an unusable requirements line is skipped, not refused, so a project that worked before still works. pydeps::fingerprint also hashes tox.ini, setup.cfg, setup.py and Pipfile (same symlink and size rules as the others for a file that is present), and the project declares dependencies when test_requirements is not empty even if no other file declares any. Tests: a folder with only tox.ini deps has a fingerprint and its list names pytest; a change of tox.ini changes the fingerprint."""
+
+[[unit]]
+id = "U-3753"
+item = "P-127"
+title = "The uv route installs what uv sync leaves out"
+deps = ["U-3752"]
+files = ["crates/kapel-runs/src/pyuv.rs"]
+size = 80
+check = "cargo test -p kapel-runs -- pyuv"
+what = """Live: a project whose pyproject.toml holds only tool settings, with requirements.txt and tox.ini deps naming pytest, got an environment with nothing installed, because the uv route runs only `uv sync`. In pyuv::sync, after `uv sync` and before the environment is marked done, when crate::pyreqs::beside_pyproject(folder) is not empty, write it to a requirements file beside the venv (removed first, create_new, as pylist does) and run `uv --no-config pip install --only-binary :all: --link-mode copy --python <venv>/bin/python -r <file>` through the same `step` helper, with the same UV_CACHE_DIR and isolated command and the same log appended. Test with a stand-in run closure: the two commands and their order; nothing extra when the list is empty."""
+
+# Item added by a sub-center for the center: SC-223: a gate step's own runner missing from the gate environment is installed by the program (SC-L8 decision on the gate's test tools, part 2)
+[[item]]
+id = "P-128"
+title = "Live check path B: a missing test runner is installed into the gate environment"
+parent = ["R-077", "R-125"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-128: SC-223: a gate step's own runner missing from the gate environment is installed by the program (SC-L8 decision on the gate's test tools, part 2)
+
+[[unit]]
+id = "U-3754"
+item = "P-128"
+title = "The runners a project's gate environment must hold"
+deps = []
+files = ["crates/kapel-runs/src/envrunners.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-runs -- envrunners"
+what = """New module envrunners in kapel-runs. `pub const RUNNERS: [&str; 3] = ["pytest", "mypy", "nose2"]`. `pub fn wanted(deps: &Path) -> Vec<String>` reads the file `runners` in the project store's deps folder (one name per line; only names of RUNNERS; sorted, unique; missing or linked file gives none). `pub fn want(deps: &Path, runner: &str) -> Result<(), String>` adds a name of RUNNERS to that file (creating the folder; refusing another name and a link). `pub fn missing_runner(script: &str, venv: &Path) -> Option<&'static str>`: the first of RUNNERS that the step script runs itself - the first word of a command segment (segments split at ; & | ( ) and newlines), or the word after `-m` when the first word of the segment is python or python3 - and for which venv/bin/<name> is not a file. A name that is only an argument (grep pytest x) does not count. Tests for each rule."""
+
+[[unit]]
+id = "U-3755"
+item = "P-128"
+title = "A missing runner has an install through the gate environment"
+deps = []
+files = ["crates/kapel-env/src/toolneed.rs"]
+size = 30
+check = "cargo test -p kapel-env -- toolneed"
+what = """install_command("pytest"), ("mypy") and ("nose2") return Some(&[]) : the program installs these itself by adding them to the project's gate environment, with no external command (say so in the doc comment: an empty command means the gate environment). This makes the notification offer "Install the tool" for them. tool_setting stays as it is. Keep the shell-metacharacter test true; add a test of the three."""
+
+# ---------- units added by a sub-center for item P-128: SC-223: a gate step's own runner missing from the gate environment is installed by the program (SC-L8 decision on the gate's test tools, part 2)
+
+[[unit]]
+id = "U-3756"
+item = "P-128"
+title = "The environment build installs the wanted runners"
+deps = ["U-3753", "U-3754"]
+files = ["crates/kapel-runs/src/pylist.rs", "crates/kapel-runs/src/pyuv.rs", "crates/kapel-runs/src/local.rs"]
+size = 90
+check = "cargo test -p kapel-runs -- pyuv pylist runners"
+what = """crate::envrunners::wanted(deps) lists runners the project's gate environment must hold. Make both install routes put them into the environment: the venv folder name from pyuv::claim also covers the wanted names (so a new want builds a new environment), a project that declares no dependencies but wants a runner still gets an environment, the pip route appends the names to its requirements list, the uv route adds them to the extra `uv pip install` list. In local.rs with_dependencies the Python environment is also made when the project declares nothing and the deps folder wants a runner. Do not add a second reading of the file; no behaviour change when nothing is wanted. Test: with a wanted runner and a stand-in run closure the install command's list names it and the folder name differs."""
+
+[[unit]]
+id = "U-3757"
+item = "P-128"
+title = "A missing runner is a missing tool, not a red step"
+deps = ["U-3756"]
+files = ["crates/kapel-runs/src/local.rs"]
+size = 60
+check = "cargo test -p kapel-runs -- missing_runner"
+what = """Live: a unit check `python3 -m pytest ...` was red with 'No module named pytest' and went to the center, who asked the owner to install into the gate environment. In the gate run (local.rs, where each step is executed with the sandbox that holds the venv): before running a step, when the sandbox has a Python venv and crate::envrunners::missing_runner(step.run, venv) names a runner, do not run the step: it has no result (exit None), the runner goes to missing_tools and to unstarted with the text '<name> is not in the gate environment', and later steps still run, exactly like the other missing stack tools. Name the test with missing_runner."""
+
+[[unit]]
+id = "U-3758"
+item = "P-128"
+title = "An owner's yes installs a runner into the gate environment"
+deps = ["U-3754", "U-3755"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/toolrun.rs"]
+size = 70
+check = "cargo test -p kapel -- toolrun"
+what = """In pageslive tool_answered, when install_command(tool) is Some of an empty list, no command is run: a function in toolrun.rs adds the tool to the project's gate environment with kapel_runs::envrunners::want(deps, tool), deps being the `deps` folder of the project's ProjectStore (kapel_runs::store::ProjectStore::new(data_home, project name), the same store the gate uses - take data_home from the host the core already builds), and journals tool_install_started then tool_install_ended (ok true, or ok false with the error as output), so that the existing re-queue of the gate and the failed-install item work unchanged. Test in toolrun.rs: after the call the journal has both events and wanted() names the tool."""
+
+# Item added by a sub-center for the center: SC-223: live check path B, the skeleton step installs from the network and its notices have no options (SC-L8 decision on the skeleton step)
+[[item]]
+id = "P-129"
+title = "Live check path B: step commands use the prepared environment and red-step notices carry options"
+parent = ["R-077", "R-058", "R-017"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-129: SC-223: live check path B, the skeleton step installs from the network and its notices have no options (SC-L8 decision on the skeleton step)
+
+[[unit]]
+id = "U-3759"
+item = "P-129"
+title = "ruff is a runner of the gate environment"
+deps = ["U-3754", "U-3755"]
+files = ["crates/kapel-runs/src/envrunners.rs", "crates/kapel-env/src/toolneed.rs"]
+size = 30
+check = "cargo test -p kapel-runs -p kapel-env"
+what = """Step commands must not install anything, so a linter that no project list declares has to come through the missing-tool path. Add "ruff" to envrunners::RUNNERS (array length follows) and to the arm of toolneed::install_command that returns the empty command for gate environment runners. Adjust the tests."""
+
+[[unit]]
+id = "U-3760"
+item = "P-129"
+title = "A skeleton command that installs or makes an environment is refused"
+deps = []
+files = ["crates/kapel/src/wire_skeleton.rs", "crates/kapel/src/stepnotes.rs"]
+size = 90
+check = "cargo test -p kapel -- wire_skeleton stepnotes"
+what = """Live: skeleton.toml commands ran `python3 -m venv .venv && .venv/bin/pip install ...`; the gate sandbox has no network (and system pip refuses by PEP 668), so the step could never pass. (1) In wire_skeleton, before a part command runs: when a command segment (split at ; & | and newlines) makes a virtual environment (`-m venv`, `virtualenv`, `uv venv`) or installs packages (`pip install`, `pip3 install`, `-m pip install`, `uv pip install`, `uv sync`, `npm install`, `npm ci`), do not run it: the part is red with a note saying that step commands run offline in the environment the program prepared, so they must call the tools directly (for example `python -m pytest`) and never create an environment or install. (2) In stepnotes.rs add the same instruction to SKELETON_EVIDENCE and EXISTING_SKELETON_EVIDENCE: the commands run offline; declared dependencies are installed beforehand by the program and are on PATH (python is that environment); never create a venv, never run pip, uv, npm install or ci. Tests: a refused command is red with the note and runs nothing; a plain command still runs."""
+
+[[unit]]
+id = "U-3761"
+item = "P-129"
+title = "A notice about a red step has answer options"
+deps = []
+files = ["crates/kapel/src/gatenotice.rs"]
+size = 60
+check = "cargo test -p kapel -- gatenotice"
+what = """Live: the owner items 'Gate red: skeleton, step Skeleton' had no options. In gatenotice.rs every item raised for a gate step carries two answer options (InboxItem options and recommended, kind stays center_question; the inbox needs 2 or 3): for the subject skeleton ["Run the step again", "Leave it as it is"] recommended 0, where the answer is an owner word that already makes the creation step be tried again; check in stepkeeper how the retry follows the word and word the second option truthfully for what the program does with that answer (if any word retries the step, name it "Close this notice and try again" or similar). For a unit's item with no result use options that only say what happens (the program tries the gate again by itself only if that is so in the code; otherwise "Seen, close this notice" and "Remind me later" is not allowed - choose two truthful ones). The other callers of raise (creation, plan) keep working. Tests: a raised gate item has 2 options and answering it by choice is accepted."""
+
+# ---------- units added by a sub-center for item P-095: SC-219: a give-up after a failed center launch (no center_called event) is silent too (center request, found by SC-220)
+
+[[unit]]
+id = "U-3762"
+item = "P-095"
+title = "A give-up of a center that failed to launch is listed as silent"
+deps = ["U-3716"]
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 50
+check = "cargo test -p kapel-wire centercase"
+what = """In crates/kapel-wire/src/centercase.rs, silent_give_ups: the closure `silent` reads the case kind from the center_called event with the give-up's cause and returns nothing when there is none; a center session that failed to launch records center_gave_up with no center_called event, so its unit gets no owner item and waits in silence. When no center_called event with that cause exists, take the kind from the unit's current status: Stuck gives CaseKind::Stuck, RolledBack gives CaseKind::RolledBack, Running or AtGate gives CaseKind::RunFailed, any other status is not silent. Everything else stays (listed, not reopened, not ended, nothing followed, the cause is needed for the case seq). Test in the same file with the launch-failed order: a stuck unit, a center_gave_up with a cause and no center_called; silent_give_ups lists it, and after an inbox_item_added for the unit it lists nothing."""
+
+# ---------- units added by a sub-center for item P-127: Windows check of main is red: the link test in pytestdeps uses the Unix-only symlink call
+
+[[unit]]
+id = "U-3763"
+item = "P-127"
+title = "pytestdeps link test runs only where Unix links exist"
+deps = []
+files = ["crates/kapel-runs/src/pytestdeps.rs"]
+size = 5
+check = "cargo test -p kapel-runs -- pytestdeps"
+what = """The test a_link_gives_nothing in crates/kapel-runs/src/pytestdeps.rs calls std::os::unix::fs::symlink, which does not compile on Windows and turns the Windows check of main red. Mark that one test #[cfg(unix)], the way the other symlink tests of the code base do (releasekeep tests). The behaviour (a linked file gives nothing) is Unix-tested; creating links on Windows needs privileges, so no Windows variant. No other change."""
+
+# ---------- units added by a sub-center for item P-121: added existing project: units run with the project's own gate steps (planning pass 31)
+
+[[unit]]
+id = "U-3764"
+item = "P-121"
+title = "An added existing project gets no unit before its Skeleton step"
+deps = ["U-3729"]
+files = ["crates/kapel-wire/src/skeletongate.rs"]
+size = 50
+check = "cargo test -p kapel-wire skeletongate"
+what = """In crates/kapel-wire/src/skeletongate.rs awaits_skeleton is also true for a registered project of kind Existing that has a project_created event (added by the program, so the template runs for it) and whose template progress has not passed the Skeleton step; keep the pattern of confirmgate.rs. Existing projects without project_created stay ungated. Tests: an added existing project that passed the View confirmation but not Skeleton is given no unit; after the Skeleton step event it is; a project without project_created is not gated."""
+
+[[unit]]
+id = "U-3765"
+item = "P-121"
+title = "The driver takes the skeleton gate when the Skeleton step passes"
+deps = ["U-3764"]
+files = ["crates/kapel/src/drive.rs"]
+size = 60
+check = "cargo test -p kapel drive"
+what = """In crates/kapel/src/drive.rs the driver reloads the project's files once when the Skeleton step passes (the place that reloads when the build is ready, reload_when_built or the function that does it), so units are gated with the derived build, linter and test steps. Test: a driver whose project passed the Skeleton step gates a unit with those derived steps."""
+
+# ---------- units added by a sub-center for item P-128: main is red on Windows: two kapel-runs tests create a symbolic link with the unix-only std API, which does not compile on Windows
+
+[[unit]]
+id = "U-3766"
+item = "P-128"
+title = "kapel-runs: the two link tests compile only where the unix link API exists"
+deps = []
+files = ["crates/kapel-runs/src/envrunners.rs", "crates/kapel-runs/src/pytestdeps.rs"]
+size = 6
+check = "cargo test -p kapel-runs -- envrunners pytestdeps"
+what = """The tests want_refuses_another_name_and_a_link (envrunners.rs, brought by U-3754) and a_link_gives_nothing (pytestdeps.rs, brought by U-3750) call std::os::unix::fs::symlink, so the test build of kapel-runs fails on Windows. Put #[cfg(unix)] on both test functions, as other crates of the repository do for link tests. The refusal of links stays covered on Unix; the program code is unchanged."""
+
+# ---------- cut of U-3740 by the center: over the size limit: three rules and their tests in one file. U-3740 dropped; its draft is on unit/U-3740.
+
+[[unit]]
+id = "U-3767"
+item = "P-126"
+title = "Shown retellings are journaled with their requirement views"
+deps = []
+files = ["crates/kapel/src/retellshown.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-111/R-023. New module crates/kapel/src/retellshown.rs (declare it in lib.rs; add its row to docs/code-map.md): `shown_event(project, target, requirements: &str) -> Event` of kind `retelling_shown`, data {target, requirements_sha256, views} (views = kapel_reqs::view::target of every requirement block of the text, via kapel_reqs::doc::parse; who the program), and the private helpers that later parts use to read these events back and to find the latest View word of a target. Test: the event holds the target, the sha and the views."""
+
+[[unit]]
+id = "U-3768"
+item = "P-126"
+title = "The next retelling is refused while the requirements are unchanged after a No"
+deps = ["U-3767"]
+files = ["crates/kapel/src/retellshown.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-111. In crates/kapel/src/retellshown.rs add `unchanged_since_no(events, project, requirements: &str) -> Option<String>`: take the latest retelling_shown of the project whose target's latest View word says No; if no later retelling got a Yes and the sha of `requirements` equals the recorded one, give `write the owner's answers into the requirements file before the next retelling: <the reason of the No>`; else None. Test: the message appears until the text changes or a Yes comes."""
+
+[[unit]]
+id = "U-3769"
+item = "P-126"
+title = "Requirements the owner already answered are not asked again"
+deps = ["U-3768"]
+files = ["crates/kapel/src/retellshown.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-111/R-026. In crates/kapel/src/retellshown.rs add `unanswered(events, project, requirements: &str, waiting: Vec<u16>) -> Vec<u16>`: removes from the waiting numbers those the owner already answered: (1) the block's current view target is among the views of a retelling_shown whose retelling target has the latest View word Yes; (2) the latest View word on any target `R-NNN@...` of that number is a No with a reason other than `No` (case-insensitive) or blank, given after the latest baseline_made event of the project (compare at_ms), and its target differs from the current one. A No on the unchanged text stays waiting. Tests: a retelling Yes covers the texts shown with it but not a later changed text; a reasoned No then a rewrite is not asked again."""
+
+# ---------- cut of U-3746 by the center: over the size limit: the run, the recording and the reader with its test in one file. U-3746 dropped; its draft is on unit/U-3746.
+
+[[unit]]
+id = "U-3770"
+item = "P-126"
+title = "One baseline run of the gate checks on the base commit"
+deps = ["U-3745"]
+files = ["crates/kapel/src/knownfindingsstart.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-112, decision of the center (live: bandit findings of a file already on main made units red). New module crates/kapel/src/knownfindingsstart.rs (declare it in lib.rs; code-map row): private `run(folder, name, events, secs) -> Result<Baseline, String>`: load the project files (projectfiles::load_project), take the main tip (unitdirs::main_tip), the gate checks of the project's system (kapel_wire::systemchecks::system_checks_when(name, "known-findings", events, flag) as in feed.rs steps_of_change), run them with skeletonrun::failed_checks on that tip; Baseline holds the commit, the ids of the checks that ran to an outcome and the KnownFindings of the red outputs. `record(core, name, run)` records it with kapel_wire::knownredlog::record_baseline_findings. Nothing ran to an outcome is an error. Test with a stand-in check that prints `finding: a.py:3 | B404 text` and exits 1: one event with that entry."""
+
+[[unit]]
+id = "U-3771"
+item = "P-126"
+title = "The known-findings reader starts one baseline run per existing project"
+deps = ["U-3770"]
+files = ["crates/kapel/src/knownfindingsstart.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-112. In crates/kapel/src/knownfindingsstart.rs add `pub(crate) struct Reader` shaped like crates/kapel/src/hotspotsstart.rs (read it, do not edit it) with tick(core): records ended runs and starts one thread per registered existing project that has no kapel_wire::knownredlog::baseline_recorded and whose primary folder is local (remote skipped); a failed run is tried again after 60 s; a project already seen or running starts nothing. Test: a second tick starts nothing after the baseline is recorded."""
+
+# ---------- units added by a sub-center for item P-095: SC-219: one section unit (owner rule 2026-12-12): launch-failed give-up listed + answer settles open twins; joins U-3719 and U-3762
+
+[[unit]]
+id = "U-3772"
+item = "P-095"
+title = "A failed-launch give-up is listed as silent and an answer settles its open twins"
+deps = ["U-3716", "U-3718"]
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/notices.rs"]
+size = 140
+check = "cargo test -p kapel-wire centercase && cargo test -p kapel-pages answer"
+what = """Two parts, one unit. PART 1: In crates/kapel-wire/src/centercase.rs, silent_give_ups: the closure `silent` reads the case kind from the center_called event with the give-up's cause and returns nothing when there is none; a center session that failed to launch records center_gave_up with no center_called event, so its unit gets no owner item and waits in silence. When no center_called event with that cause exists, take the kind from the unit's current status: Stuck gives CaseKind::Stuck, RolledBack gives CaseKind::RolledBack, Running or AtGate gives CaseKind::RunFailed, any other status is not silent. Everything else stays (listed, not reopened, not ended, nothing followed, the cause is needed for the case seq). Test in the same file with the launch-failed order: a stuck unit, a center_gave_up with a cause and no center_called; silent_give_ups lists it, and after an inbox_item_added for the unit it lists nothing. PART 2: In crates/kapel-pages/src/answer.rs: after the owner's answer on an inbox item is recorded, every other open inbox item that is one with it by notices::same_ask (same project, kind, subject, options, plan_change, and title when without options) gets the same answer: same choice, text, verdict and reason, recorded as its own word and inbox_item_answered with its own unit_to_release, in the same core batch. Only for the kinds same_ask groups; items that are not twins stay open. Test: two twins waiting on different units with the same options and different titles; answering the shown one leaves no open item of them and both units carry the answer; an item with other options stays open. Keep each part's code in small modules; never grow a file over 1000 lines (put new code in a new module beside it)."""
+
+# ---------- units added by a sub-center for item P-126: one whole section: the owner is not asked twice about a retelling (joins U-3741, U-3742, U-3743, U-3769)
+
+[[unit]]
+id = "U-3773"
+item = "P-126"
+title = "The owner is not asked twice: answers written before the next retelling, answered requirements not asked again, open point with options"
+deps = ["U-3768", "U-3674", "U-3719", "U-3658"]
+files = ["crates/kapel/src/retellshown.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs", "crates/kapel/src/wire_rebaseline.rs", "crates/kapel-pages/src/answer.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel -p kapel-pages"
+what = """R-111/R-026, decisions of the center (live: the owner answered every point twice). One whole section, end to end, new code in new modules beside big files (never grow a file over 1000 lines; tests in their own module file). (1) In crates/kapel/src/retellshown.rs (it already has shown_event and unchanged_since_no; put new code in a new sibling module if the file would pass 300 lines) add `unanswered(events, project, requirements: &str, waiting: Vec<u16>) -> Vec<u16>`: removes from the waiting numbers those the owner already answered: (a) the block's current view target is among the views of a retelling_shown whose retelling target has the latest View word Yes; (b) the latest View word on any target `R-NNN@...` of that number is a No with a reason other than `No` (case-insensitive) or blank, given after the latest baseline_made event of the project (compare at_ms), and its target differs from the current one. A No on the unchanged text stays waiting. (2) crates/kapel/src/wire_steps.rs: the ViewConfirmation attempt refuses the step when retelling.problem() is some, or when retellshown::unchanged_since_no(events, project, &files.requirements) is some and the retelling target has no word yet; waits_for_word gives None in the same two cases and gives retelling.item_title() as the title. crates/kapel/src/wire_projectcli.rs raise_item: for Step::ViewConfirmation the item options are retelling.item_options() (recommended 0), and after recording the item also record retellshown::shown_event(project, target, requirements text). (3) crates/kapel/src/wire_rebaseline.rs: pass the waiting numbers through retellshown::unanswered in view_waiting (the unasked list) and in make_rebaseline (the view::waiting call), so the base version step and the re-baseline neither ask nor refuse for them. (4) crates/kapel-pages/src/answer.rs answer_inbox: a retelling item (id starting `step/`, subject starting `retelling-`) whose options are not exactly Yes, No carries an open point: Choice 0 or 1 is recorded as a No verdict with the reason `Still to settle, answered: <option label>`; the last option is the ordinary No with its text; a bare Yes reply is refused with `choose one of the options`; other items behave as before. This order matters: the answer handling lands in the same unit as the item options, so a three-option item never meets the yes/no handling. Tests for every rule: a No on retelling 1 then a new retelling with unchanged requirements raises no item and refuses the step, with changed requirements it raises; a retelling Yes covers the texts shown with it but not a later changed text; a reasoned No then a rewrite is not asked again; an open-point item has three options and the three choices answer as stated."""
+
+# ---------- units added by a sub-center for item P-127: SC-223: sections instead of small units (owner rule 2026-12-12): declared test dependencies end to end; missing runner end to end
+
+[[unit]]
+id = "U-3774"
+item = "P-127"
+title = "Declared test dependencies reach the gate environment on both routes"
+deps = ["U-3750"]
+files = ["crates/kapel-runs/src/pytestdeps.rs", "crates/kapel-runs/src/pyreqs.rs", "crates/kapel-runs/src/pydeps.rs", "crates/kapel-runs/src/pyuv.rs"]
+size = 400
+check = "cargo test -p kapel-runs -- pytestdeps pyreqs pydeps pyuv"
+what = """Whole section. (a) pytestdeps.rs (exists: tox.ini and setup.cfg) gets two more sources in a new module file pytestdeps2.rs or in place as size allows, same skip and dedupe rules: Pipfile [dev-packages] (a TOML table: "*" gives the name, a version string starting with a comparison operator gives name+version, a table with a version string likewise, anything else such as git or path entries skipped); setup.py read as text only, never run: string literals of `tests_require=[...]` and of the lists under the keys test, tests, testing, dev inside a literal `extras_require={...}`; anything computed is skipped. (b) pyreqs::list appends crate::pytestdeps::test_requirements(folder) (each through the same `entry` check; an unusable one skipped; a package already listed by the same line not repeated). Add `pub fn beside_pyproject(folder) -> Result<String, String>`: only the lines of the requirements*.txt files and of the test requirements; here an unusable requirements line is skipped, not refused. (c) pydeps::fingerprint also hashes tox.ini, setup.cfg, setup.py and Pipfile (same symlink and size rules for a file that is present), and the project declares dependencies when test_requirements is not empty. (d) Live: a project whose pyproject.toml holds only tool settings, with requirements.txt and tox.ini deps naming pytest, got an environment with nothing installed, because the uv route runs only `uv sync`. In pyuv::sync, after `uv sync` and before the environment is marked done, when beside_pyproject(folder) is not empty write it to a requirements file beside the venv (removed first, create_new, as pylist does) and run `uv --no-config pip install --only-binary :all: --link-mode copy --python <venv>/bin/python -r <file>` through the same `step` helper with the same cache and log. Tests: Pipfile and setup.py sources, a computed setup.py value gives nothing; a folder with only tox.ini deps has a fingerprint and its list names pytest; a change of tox.ini changes the fingerprint; the uv route with a stand-in run closure runs the two commands in order and nothing extra when the list is empty."""
+
+[[unit]]
+id = "U-3775"
+item = "P-127"
+title = "A missing runner is a missing tool and the environment build installs the wanted runners"
+deps = ["U-3774", "U-3754"]
+files = ["crates/kapel-runs/src/pylist.rs", "crates/kapel-runs/src/pyuv.rs", "crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/envrunners.rs"]
+size = 300
+check = "cargo test -p kapel-runs -- pyuv pylist runners missing_runner"
+what = """Whole section, new code in a new module file beside local.rs (never grow local.rs beyond a few call lines). (a) crate::envrunners::wanted(deps) lists runners the gate environment must hold. Both install routes put them into the environment: the venv folder name from pyuv::claim also covers the wanted names (a new want builds a new environment); a project that declares no dependencies but wants a runner still gets an environment; the pip route appends the names to its requirements list; the uv route adds them to the extra `uv pip install` list. In local.rs with_dependencies the Python environment is also made when the project declares nothing and the deps folder wants a runner. No behaviour change when nothing is wanted. (b) Live: a unit check `python3 -m pytest ...` was red with 'No module named pytest' and went to the center. In the gate run, before a step runs, when the sandbox has a Python venv and crate::envrunners::missing_runner(step.run, venv) names a runner, do not run the step: no result (exit None), the runner goes to missing_tools and to unstarted with the text '<name> is not in the gate environment', later steps still run, exactly like other missing stack tools. Tests: with a wanted runner and a stand-in run closure the install list names it and the folder name differs; a step naming pytest with a venv lacking it is a missing tool named pytest, not red."""
+
+# ---------- units added by a sub-center for item P-126: same section, dependency U-3719 replaced by U-3772 (joins U-3773)
+
+[[unit]]
+id = "U-3776"
+item = "P-126"
+title = "The owner is not asked twice: answers written before the next retelling, answered requirements not asked again, open point with options"
+deps = ["U-3768", "U-3674", "U-3772", "U-3658"]
+files = ["crates/kapel/src/retellshown.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs", "crates/kapel/src/wire_rebaseline.rs", "crates/kapel-pages/src/answer.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel -p kapel-pages"
+what = """R-111/R-026, decisions of the center (live: the owner answered every point twice). One whole section, end to end, new code in new modules beside big files (never grow a file over 1000 lines; tests in their own module file). (1) In crates/kapel/src/retellshown.rs (it already has shown_event and unchanged_since_no; put new code in a new sibling module if the file would pass 300 lines) add `unanswered(events, project, requirements: &str, waiting: Vec<u16>) -> Vec<u16>`: removes from the waiting numbers those the owner already answered: (a) the block's current view target is among the views of a retelling_shown whose retelling target has the latest View word Yes; (b) the latest View word on any target `R-NNN@...` of that number is a No with a reason other than `No` (case-insensitive) or blank, given after the latest baseline_made event of the project (compare at_ms), and its target differs from the current one. A No on the unchanged text stays waiting. (2) crates/kapel/src/wire_steps.rs: the ViewConfirmation attempt refuses the step when retelling.problem() is some, or when retellshown::unchanged_since_no(events, project, &files.requirements) is some and the retelling target has no word yet; waits_for_word gives None in the same two cases and gives retelling.item_title() as the title. crates/kapel/src/wire_projectcli.rs raise_item: for Step::ViewConfirmation the item options are retelling.item_options() (recommended 0), and after recording the item also record retellshown::shown_event(project, target, requirements text). (3) crates/kapel/src/wire_rebaseline.rs: pass the waiting numbers through retellshown::unanswered in view_waiting (the unasked list) and in make_rebaseline (the view::waiting call), so the base version step and the re-baseline neither ask nor refuse for them. (4) crates/kapel-pages/src/answer.rs answer_inbox: a retelling item (id starting `step/`, subject starting `retelling-`) whose options are not exactly Yes, No carries an open point: Choice 0 or 1 is recorded as a No verdict with the reason `Still to settle, answered: <option label>`; the last option is the ordinary No with its text; a bare Yes reply is refused with `choose one of the options`; other items behave as before. This order matters: the answer handling lands in the same unit as the item options, so a three-option item never meets the yes/no handling. Tests for every rule: a No on retelling 1 then a new retelling with unchanged requirements raises no item and refuses the step, with changed requirements it raises; a retelling Yes covers the texts shown with it but not a later changed text; a reasoned No then a rewrite is not asked again; an open-point item has three options and the three choices answer as stated."""

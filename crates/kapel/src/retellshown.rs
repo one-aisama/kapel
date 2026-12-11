@@ -1,0 +1,156 @@
+//! Journals the retellings shown to the owner with the views of their requirements (R-111, R-023).
+
+use kapel_journal::{Event, Recorded, Who};
+use kapel_model::Role;
+use kapel_reqs::{doc, view};
+use kapel_wire::word::words_from_events;
+use kapel_word::{OwnerWord, Verdict, WordKind};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+const SHOWN: &str = "retelling_shown";
+
+/// A retelling shown to the owner, read back from the journal.
+#[allow(dead_code, reason = "read by the parts that follow this one")]
+struct Shown {
+    target: String,
+    sha: String,
+    views: Vec<String>,
+}
+
+fn sha(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text))
+}
+
+/// The event of a retelling shown to the owner: its target, the sha of the requirements and their view targets.
+#[allow(dead_code, reason = "called by the parts that follow this one")]
+pub fn shown_event(project: &str, target: &str, requirements: &str) -> Event {
+    let views: Vec<String> = doc::parse(requirements).iter().filter_map(view::target).collect();
+    let who = Who {
+        role: Role::Program,
+        session: None,
+        env: None,
+        model: None,
+    };
+    Event {
+        seq: 0,
+        kind: SHOWN.to_string(),
+        project: project.to_string(),
+        who,
+        unit: None,
+        attempt: None,
+        run: None,
+        device: None,
+        commit: None,
+        package_version: None,
+        outcome: None,
+        cause: None,
+        data: Some(json!({"target": target, "requirements_sha256": sha(requirements), "views": views})),
+    }
+}
+
+#[allow(dead_code, reason = "read by the parts that follow this one")]
+fn shown(events: &[Recorded], project: &str) -> Vec<Shown> {
+    let mine = events.iter().map(Recorded::event);
+    let mine = mine.filter(|e| e.project == project && e.kind == SHOWN);
+    let read = |e: &Event| {
+        let data = e.data.as_ref()?;
+        let text = |key: &str| Some(data.get(key)?.as_str()?.to_string());
+        let views = data.get("views")?.as_array()?;
+        Some(Shown {
+            target: text("target")?,
+            sha: text("requirements_sha256")?,
+            views: views.iter().filter_map(|v| Some(v.as_str()?.to_string())).collect(),
+        })
+    };
+    mine.filter_map(read).collect()
+}
+
+/// The latest View word of the project on a target that `matches`.
+#[allow(dead_code, reason = "read by the parts that follow this one")]
+fn latest<'a>(words: &'a [OwnerWord], project: &str, matches: impl Fn(&str) -> bool) -> Option<&'a OwnerWord> {
+    let view = |w: &&OwnerWord| w.kind == WordKind::View && w.subject.project == project;
+    words.iter().rev().filter(view).find(|w| matches(&w.subject.target))
+}
+
+/// The message that refuses the next retelling while the requirements are as they were when the owner said No.
+#[allow(dead_code, reason = "called by the parts that follow this one")]
+pub fn unchanged_since_no(events: &[Recorded], project: &str, requirements: &str) -> Option<String> {
+    let words = words_from_events(events);
+    let all = shown(events, project);
+    let word = |s: &Shown| latest(&words, project, |t| t == s.target);
+    let at = all
+        .iter()
+        .rposition(|s| word(s).is_some_and(|w| w.verdict == Some(Verdict::No)))?;
+    let yes_later = all[at + 1..]
+        .iter()
+        .any(|s| word(s).is_some_and(|w| w.verdict == Some(Verdict::Yes)));
+    if yes_later || all[at].sha != sha(requirements) {
+        return None;
+    }
+    let no = word(&all[at])?;
+    let reason = no.reason.as_deref().unwrap_or(&no.text);
+    Some(format!(
+        "write the owner's answers into the requirements file before the next retelling: {reason}"
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testdir::TestDir;
+    use kapel_core::core::Core;
+    use kapel_wire::word::word_event;
+    use kapel_word::Subject;
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    const TEXT: &str = "### R-001 A\n- What: a\n- Check: c\n- Origin: owner's view\n";
+
+    #[test]
+    fn the_event_holds_the_target_the_sha_and_the_views() {
+        let event = shown_event("p", "v1", TEXT);
+        let data = event.data.unwrap_or_default();
+        let views: Vec<String> = doc::parse(TEXT).iter().filter_map(view::target).collect();
+        assert_eq!(data["target"], "v1");
+        assert_eq!(data["requirements_sha256"], sha(TEXT));
+        assert_eq!(data["views"], json!(views));
+        assert!(!views.is_empty());
+        assert_eq!(event.who.role, Role::Program);
+    }
+
+    fn events(steps: &[(&str, Option<Verdict>)]) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
+        let dir = TestDir::new("retellshown", "events")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let mut out = Vec::new();
+        for (target, verdict) in steps {
+            out.push(core.record(shown_event("p", target, TEXT))?.clone());
+            if let Some(v) = verdict {
+                let subject = Subject {
+                    project: "p".to_string(),
+                    target: target.to_string(),
+                };
+                let reason = Some("too vague".to_string());
+                let word = OwnerWord::new(WordKind::View, "view".into(), subject, 1, Some(*v), reason, None)
+                    .map_err(|e| format!("{e:?}"))?;
+                out.push(core.record(word_event(&word))?.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    #[test]
+    fn the_message_stays_until_the_text_changes_or_a_yes_comes() -> R {
+        let no = events(&[("v1", Some(Verdict::No))])?;
+        let message = unchanged_since_no(&no, "p", TEXT).ok_or("message")?;
+        assert!(message.ends_with("next retelling: too vague"));
+        assert_eq!(unchanged_since_no(&no, "p", "### R-002 B\n"), None);
+        assert_eq!(unchanged_since_no(&no, "q", TEXT), None);
+        let yes = events(&[("v1", Some(Verdict::No)), ("v2", Some(Verdict::Yes))])?;
+        assert_eq!(unchanged_since_no(&yes, "p", TEXT), None);
+        let waiting = events(&[("v1", Some(Verdict::No)), ("v2", None)])?;
+        assert!(unchanged_since_no(&waiting, "p", TEXT).is_some());
+        assert_eq!(unchanged_since_no(&events(&[("v1", None)])?, "p", TEXT), None);
+        Ok(())
+    }
+}

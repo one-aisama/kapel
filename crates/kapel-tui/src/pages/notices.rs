@@ -264,6 +264,7 @@ fn report(app: &mut App, notice: &Notice, word: &str, result: Result<(), Refusal
     let left = app.source.notices().len();
     if let Some(w) = app.win_mut() {
         w.sel = w.sel.min(left.saturating_sub(1));
+        w.line = 0;
     }
 }
 
@@ -302,6 +303,7 @@ fn answers(notice: &Notice) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::draw::hit::Hit;
     use crate::sample::Sample;
     use crate::shot::{ctrl, press, render_text, sample_app, typed};
     use ratatui::crossterm::event::KeyCode;
@@ -374,6 +376,55 @@ mod tests {
         let mut app = App::new(Box::new(sample));
         ctrl(&mut app, 'w');
         app
+    }
+
+    #[test]
+    fn down_reaches_the_yes_no_keys_of_a_tall_item() {
+        let questions: String = (1..=7)
+            .map(|n| format!("{n}. question {n}\n{}", "detail\n".repeat(5)))
+            .collect();
+        let mut sample = Sample::default();
+        sample.notices.pending.insert(
+            0,
+            Notice {
+                id: "inbox/owner-request/1/6".to_owned(),
+                source: "shop-bot".to_owned(),
+                text: format!("plan\n{questions}confirm all?"),
+                kind: NoticeKind::Other,
+                options: Vec::new(),
+                target: Target::Session("cart".to_owned()),
+            },
+        );
+        let mut app = App::new(Box::new(sample));
+        ctrl(&mut app, 'w');
+        let item = app
+            .source
+            .notices()
+            .iter()
+            .position(|n| n.source == "shop-bot")
+            .unwrap_or(0);
+        if let Some(w) = app.win_mut() {
+            w.sel = item;
+        }
+        let keys_in_view = |app: &App| {
+            app.hits
+                .iter()
+                .any(|(_, h)| matches!(h, Hit::Answer(row, 'y') if *row == item))
+        };
+        let mut shown = render_text(&mut app, 160, 45);
+        assert!(app.marks.over > 0 && !keys_in_view(&app), "{shown}");
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..app.marks.over {
+            press(&mut app, &[KeyCode::Down]);
+            shown = render_text(&mut app, 160, 45);
+            seen.extend((1..=7).filter(|n| shown.contains(&format!("{n}. question {n}"))));
+        }
+        assert_eq!(seen.len(), 7);
+        assert!(shown.contains("confirm all?") && keys_in_view(&app), "{shown}");
+        assert_eq!(app.win().map(|w| w.sel), Some(item));
+        let before = app.source.notices().len();
+        typed(&mut app, "y");
+        assert_eq!(app.source.notices().len(), before - 1);
     }
 
     #[test]
