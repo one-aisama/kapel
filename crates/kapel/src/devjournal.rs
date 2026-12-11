@@ -59,21 +59,10 @@ mod tests {
     use kapel_device::{DeviceId, Os, Processor};
     use std::collections::BTreeMap;
 
-    /// A temp folder, removed on drop, also when an assert fails.
-    struct Folder(std::path::PathBuf);
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     #[test]
     fn a_confirmation_is_recorded_once_and_a_rejection_takes_local_out() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-devjournal-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
-        let folder = Folder(dir);
-        let mut core = Core::open(&folder.0.join("journal.jsonl"))?;
+        let dir = kapel_model::testdir::TestDir::new("devjournal")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let card = DeviceCard {
             id: DeviceId::new("local").map_err(|e| e.to_string())?,
             os: Os::Linux,
