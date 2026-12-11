@@ -663,6 +663,14 @@ pub(crate) mod tests {
         based(&dir, "old")?;
         let git = |args: &[&str]| {
             std::process::Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@localhost",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
                 .args(args)
                 .current_dir(&dir.0)
                 .output()
