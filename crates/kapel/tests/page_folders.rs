@@ -6,7 +6,7 @@ use kapel::serve::{ServeOptions, build_driver, pages};
 use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_link::{Action, Folders, Link, LinkError, Page, Query};
-use std::path::PathBuf;
+use kapel_model::testdir::TestDir;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -30,9 +30,8 @@ roles.executor = { model = "m1", effort = "low" }
 roles.reviewer = { model = "m1", effort = "low" }
 "#;
 
-/// The serving thread and its temp folder; both go away also after a failed assert.
+/// The serving thread, which is stopped also after a failed assert.
 struct Served {
-    dir: PathBuf,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<std::io::Result<()>>>,
 }
@@ -51,15 +50,13 @@ impl Drop for Served {
     fn drop(&mut self) {
         // A failed test already reports its own error.
         drop(self.end());
-        drop(std::fs::remove_dir_all(&self.dir));
     }
 }
 
 #[test]
 fn the_folder_browser_lists_and_creates_folders_through_the_socket() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-page-folders-{}", std::process::id()));
+    let dir = TestDir::new("page-folders")?;
     let mut served = Served {
-        dir: dir.clone(),
         stop: Arc::new(AtomicBool::new(false)),
         thread: None,
     };

@@ -7,6 +7,7 @@ use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_journal::Event;
 use kapel_link::{Action, Done, Link, LinkError, NewProject, Query};
+use kapel_model::testdir::TestDir;
 use kapel_system::connection::{Connection, added_event};
 use serde_json::json;
 use std::path::Path;
@@ -37,7 +38,7 @@ const CLAUDE: &str = "#!/bin/sh\nexec cat > /dev/null\n";
 
 #[test]
 fn another_page_is_answered_while_a_slow_ssh_action_waits() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-page-slow-actions-{}", std::process::id()));
+    let dir = TestDir::new("page-slow-actions")?;
     let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
@@ -159,7 +160,6 @@ fn another_page_is_answered_while_a_slow_ssh_action_waits() -> R {
             .filter(|e| e.project == name && e.kind == kind)
             .collect::<Vec<_>>()
     };
-    std::fs::remove_dir_all(&dir)?;
     assert_eq!(done[0], Ok(Done { seq: None }));
     assert!(created, "the folder was not created");
     assert!(matches!(done[1], Ok(Done { seq: Some(_) })), "{done:?}");

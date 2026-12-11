@@ -6,8 +6,8 @@ use kapel::serve::{ServeOptions, build_driver, pages};
 use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_link::{Action, FinishedSession, Link, Page, Query};
+use kapel_model::testdir::TestDir;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -45,15 +45,6 @@ done
 const WAIT: Duration = Duration::from_secs(120);
 const LINK: Duration = Duration::from_secs(60);
 
-/// A temp folder that is removed on drop, also after a failed assert.
-struct TestDir(PathBuf);
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// Looks until `look` is satisfied; its error says what it saw, and the last one is reported on a timeout.
 fn wait_for(what: &str, mut look: impl FnMut() -> Result<(), String>) -> R {
     let started = Instant::now();
@@ -90,8 +81,7 @@ fn has_finished(link: &mut CoreLink, count: usize) -> Result<(), String> {
 
 #[test]
 fn the_owner_creates_a_session_and_continues_it_through_the_socket() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-page-session-{}", std::process::id()));
-    let _removed = TestDir(dir.clone());
+    let dir = TestDir::new("page-session")?;
     let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
