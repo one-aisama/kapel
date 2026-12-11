@@ -1,8 +1,7 @@
 //! Tests of the retelling items as the product raises and answers them (R-111, R-026).
 
 use crate::wire_projectcli::raise_item;
-use crate::wire_rebaseline::tests::who;
-use crate::wire_steps::tests::{Dir, walk};
+use crate::wire_steps::tests::{Dir, walk, who};
 use crate::wire_steps::{StepEnv, record_step, waits_for_word};
 use kapel_core::core::Core;
 use kapel_link::Reply;

@@ -926,7 +926,7 @@ decision = { owner = { option = 0 } }"#,
         Ok(())
     }
 
-    fn who() -> Who {
+    pub(crate) fn who() -> Who {
         Who {
             role: kapel_model::Role::Program,
             session: None,
