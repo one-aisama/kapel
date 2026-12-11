@@ -24,8 +24,16 @@ pub struct Marker {
     stacks: Mutex<HashMap<ThreadId, Stack>>,
     turns: Mutex<HashSet<ThreadId>>,
     sums: Mutex<HashMap<String, Duration>>,
+    journal: Mutex<Option<(u64, Instant)>>,
     slow: Duration,
     sink: Sink,
+}
+
+/// The start of the current minute and the process cpu at that start; empty until the first check.
+#[derive(Default)]
+pub struct MinuteState {
+    start: Option<Instant>,
+    cpu: Option<Duration>,
 }
 
 /// Guard of the calling thread's open part; dropping it ends the part.
@@ -42,6 +50,7 @@ impl Marker {
             stacks: Mutex::new(HashMap::new()),
             turns: Mutex::new(HashSet::new()),
             sums: Mutex::new(HashMap::new()),
+            journal: Mutex::new(None),
             slow,
             sink,
         }
@@ -101,12 +110,44 @@ impl Marker {
     pub fn spawn_watchdog(&'static self, interval: Duration, limit: Duration) {
         let run = move || {
             let mut last = None;
+            let mut minute = MinuteState::default();
             loop {
                 thread::sleep(interval);
                 self.watch_once(Instant::now(), limit, &mut last);
+                self.minute_check(Instant::now(), crate::cpuuse::process_cpu(), &mut minute);
             }
         };
         let _ = thread::Builder::new().name("turn-watchdog".into()).spawn(run);
+    }
+
+    /// Remembers the last journal seq seen and the time it last changed.
+    pub fn note_journal(&self, seq: u64, now: Instant) {
+        let mut seen = self.journal.lock().unwrap_or_else(|e| e.into_inner());
+        if seen.is_none_or(|(last, _)| last != seq) {
+            *seen = Some((seq, now));
+        }
+    }
+
+    /// Once per 60 s: a quiet journal and more than 30 s of cpu in the minute write the largest parts as one line.
+    /// Every minute clears the sums; a cpu of None never writes.
+    pub fn minute_check(&self, now: Instant, cpu: Option<Duration>, state: &mut MinuteState) {
+        let minute = Duration::from_secs(60);
+        let Some(start) = state.start else {
+            *state = MinuteState { start: Some(now), cpu };
+            return;
+        };
+        let span = now.saturating_duration_since(start);
+        if span < minute {
+            return;
+        }
+        let sums = self.take_sums(5);
+        let seen = *self.journal.lock().unwrap_or_else(|e| e.into_inner());
+        let quiet = seen.is_none_or(|(_, at)| now.saturating_duration_since(at) >= minute);
+        let busy = matches!((state.cpu, cpu), (Some(a), Some(b)) if b.saturating_sub(a) > minute / 2);
+        if let Some(line) = sums_line(&sums, span).filter(|_| quiet && busy) {
+            (self.sink)(line);
+        }
+        *state = MinuteState { start: Some(now), cpu };
     }
 
     /// Per thread with an open stack: its path and the time since its outermost part began.
@@ -424,5 +465,50 @@ mod tests {
             )
         );
         assert_eq!(sums_line(&[], Duration::from_secs(30)), None);
+    }
+
+    fn minute(change: Option<u64>, cpu_s: Option<u64>) -> (Marker, Arc<Mutex<Vec<String>>>, MinuteState, Instant) {
+        let (m, lines) = collecting(10_000);
+        let (t0, mut state) = (Instant::now(), MinuteState::default());
+        m.note_journal(1, t0);
+        m.minute_check(t0, Some(Duration::from_secs(100)), &mut state);
+        for i in 0..7 {
+            m.sums
+                .lock()
+                .unwrap()
+                .insert(format!("p{i}"), Duration::from_secs(i + 1));
+        }
+        if let Some(at) = change {
+            m.note_journal(2, t0 + Duration::from_secs(at));
+        }
+        let cpu = cpu_s.map(|s| Duration::from_secs(100 + s));
+        m.minute_check(t0 + Duration::from_secs(60), cpu, &mut state);
+        (m, lines, state, t0)
+    }
+
+    #[test]
+    fn quiet_busy_minute_names_five_largest_and_clears() {
+        let (m, lines, mut state, t0) = minute(None, Some(40));
+        let got = lines.lock().unwrap().clone();
+        assert_eq!(got.len(), 1);
+        assert!(got[0].contains("p6 7.0 s, p5 6.0 s, p4 5.0 s, p3 4.0 s, p2 3.0 s"));
+        assert!(!got[0].contains("p1"));
+        assert!(m.take_sums(5).is_empty());
+        m.minute_check(t0 + Duration::from_secs(90), Some(Duration::from_secs(200)), &mut state);
+        m.minute_check(
+            t0 + Duration::from_secs(120),
+            Some(Duration::from_secs(200)),
+            &mut state,
+        );
+        assert_eq!(lines.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn no_line_for_low_cpu_changed_journal_or_unreadable_cpu() {
+        for (change, cpu) in [(None, Some(10)), (Some(30), Some(40)), (None, None)] {
+            let (m, lines, _, _) = minute(change, cpu);
+            assert!(lines.lock().unwrap().is_empty());
+            assert!(m.take_sums(5).is_empty());
+        }
     }
 }
