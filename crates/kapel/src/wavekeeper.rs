@@ -303,6 +303,7 @@ mod tests {
             record_json(&mut core, "status", Some(id), json!({"status": "done"}))?;
         }
         keep(&mut core, "p", &plan);
+        keep(&mut core, "p", &plan);
         assert_eq!(waves(&core).len(), 1);
         record_json(&mut core, "wave_end_asked", None, json!({"wave": 1}))?;
         keep(&mut core, "p", &plan);
