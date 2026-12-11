@@ -41413,7 +41413,7 @@ what = """R-112 as written, decision of the center (live: bandit findings of a f
 id = "U-3747"
 item = "P-126"
 title = "The core runs the known-findings baseline"
-deps = ["U-3746", "U-3671"]
+deps = ["U-3771", "U-3671"]
 files = ["crates/kapel/src/serve.rs"]
 size = 20
 check = "cargo test -p kapel"
@@ -41677,3 +41677,25 @@ files = ["crates/kapel/src/retellshown.rs"]
 size = 90
 check = "cargo test -p kapel"
 what = """R-111/R-026. In crates/kapel/src/retellshown.rs add `unanswered(events, project, requirements: &str, waiting: Vec<u16>) -> Vec<u16>`: removes from the waiting numbers those the owner already answered: (1) the block's current view target is among the views of a retelling_shown whose retelling target has the latest View word Yes; (2) the latest View word on any target `R-NNN@...` of that number is a No with a reason other than `No` (case-insensitive) or blank, given after the latest baseline_made event of the project (compare at_ms), and its target differs from the current one. A No on the unchanged text stays waiting. Tests: a retelling Yes covers the texts shown with it but not a later changed text; a reasoned No then a rewrite is not asked again."""
+
+# ---------- cut of U-3746 by the center: over the size limit: the run, the recording and the reader with its test in one file. U-3746 dropped; its draft is on unit/U-3746.
+
+[[unit]]
+id = "U-3770"
+item = "P-126"
+title = "One baseline run of the gate checks on the base commit"
+deps = ["U-3745"]
+files = ["crates/kapel/src/knownfindingsstart.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-112, decision of the center (live: bandit findings of a file already on main made units red). New module crates/kapel/src/knownfindingsstart.rs (declare it in lib.rs; code-map row): private `run(folder, name, events, secs) -> Result<Baseline, String>`: load the project files (projectfiles::load_project), take the main tip (unitdirs::main_tip), the gate checks of the project's system (kapel_wire::systemchecks::system_checks_when(name, "known-findings", events, flag) as in feed.rs steps_of_change), run them with skeletonrun::failed_checks on that tip; Baseline holds the commit, the ids of the checks that ran to an outcome and the KnownFindings of the red outputs. `record(core, name, run)` records it with kapel_wire::knownredlog::record_baseline_findings. Nothing ran to an outcome is an error. Test with a stand-in check that prints `finding: a.py:3 | B404 text` and exits 1: one event with that entry."""
+
+[[unit]]
+id = "U-3771"
+item = "P-126"
+title = "The known-findings reader starts one baseline run per existing project"
+deps = ["U-3770"]
+files = ["crates/kapel/src/knownfindingsstart.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-112. In crates/kapel/src/knownfindingsstart.rs add `pub(crate) struct Reader` shaped like crates/kapel/src/hotspotsstart.rs (read it, do not edit it) with tick(core): records ended runs and starts one thread per registered existing project that has no kapel_wire::knownredlog::baseline_recorded and whose primary folder is local (remote skipped); a failed run is tried again after 60 s; a project already seen or running starts nothing. Test: a second tick starts nothing after the baseline is recorded."""
