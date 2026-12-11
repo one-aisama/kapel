@@ -48,8 +48,7 @@ fn reply(socket: &std::path::Path, sent: &Request) -> R<Response> {
 
 #[test]
 fn a_client_gets_a_page_and_its_action_is_journaled() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-core-{}-pages-socket", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = kapel_model::testdir::TestDir::new("pages-socket")?;
     let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
     let core = Core::open(&journal)?;
     let stop = Arc::new(AtomicBool::new(false));
@@ -72,6 +71,5 @@ fn a_client_gets_a_page_and_its_action_is_journaled() -> R {
     let recorded = core.events_after(0).iter().find(|r| r.event().seq == seq);
     assert_eq!(recorded.map(|r| r.event().kind.as_str()), Some("owner_command"));
     drop(core);
-    std::fs::remove_dir_all(&dir)?;
     Ok(())
 }
