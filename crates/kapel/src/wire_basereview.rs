@@ -333,10 +333,10 @@ pub(crate) fn ask_reviewer(
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use crate::testdir::TestDir;
     use crate::wire_register::register_event;
     use kapel_core::core::Core;
     use kapel_journal::Who;
+    use kapel_model::testdir::TestDir;
     use kapel_project::connections::set_connections;
     use kapel_project::steplog::step_event;
     use kapel_project::template::Step;
@@ -372,7 +372,7 @@ done
 
     #[test]
     fn the_retelling_word_counts_only_before_the_first_baseline() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = TestDir::new("basereview", "retelling")?;
+        let dir = TestDir::new("basereview-retelling")?;
         std::fs::create_dir_all(dir.join(".kapel/template"))?;
         let sound = "[[req]]\nid = \"A\"\ntext = \"t\"\nmark = \"assumed\"\ncode = [\"a.rs:1\"]\n";
         std::fs::write(dir.join(".kapel/recovered.toml"), sound)?;
@@ -418,7 +418,7 @@ done
 
     #[test]
     fn the_reviewer_runs_on_the_connection_of_the_project() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = TestDir::new("basereview", "connection")?;
+        let dir = TestDir::new("basereview-connection")?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let owner = Who {
             role: Role::Owner,
@@ -512,8 +512,7 @@ done
 
     #[test]
     fn the_user_message_carries_the_review_conditions() -> Result<(), String> {
-        let dir = std::env::temp_dir().join(format!("kapel-basereview-seen-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let dir = TestDir::new("basereview-seen").map_err(|e| e.to_string())?;
         let done = review(
             &dir,
             "seen",
@@ -522,7 +521,6 @@ done
             Duration::from_secs(10),
         );
         let seen = std::fs::read_to_string(dir.join("seen.seen")).map_err(|e| e.to_string());
-        drop(std::fs::remove_dir_all(&dir));
         assert!(done.is_ok(), "{done:?}");
         let seen = seen?;
         assert!(seen.contains("Is it more complex than needed now?"), "{seen}");
@@ -539,8 +537,7 @@ done
 
     #[test]
     fn the_verdict_is_read_and_everything_else_is_an_error() -> Result<(), String> {
-        let dir = std::env::temp_dir().join(format!("kapel-basereview-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let dir = TestDir::new("basereview").map_err(|e| e.to_string())?;
         let long = Duration::from_secs(10);
         let tools = |passed: bool, rest: &str| Ok((passed, rest.to_string()));
         let answered = [
@@ -558,7 +555,6 @@ done
             &"x".repeat(200_000),
             Duration::from_millis(300),
         );
-        drop(std::fs::remove_dir_all(&dir));
         assert!(unreadable.is_err_and(|e| e.starts_with(REVIEWER_FAILED) && e.contains("no verdict")));
         assert!(silent.is_err_and(|e| e.starts_with(REVIEWER_FAILED) && e.contains("timed out")));
         Ok(())

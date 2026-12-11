@@ -653,13 +653,12 @@ mod tests {
 
     /// A temp folder with a repository `repo` of one commit that has `a.txt`; removed on drop.
     #[cfg(target_os = "linux")]
-    struct Temp(PathBuf);
+    struct Temp(kapel_model::testdir::TestDir);
 
     #[cfg(target_os = "linux")]
     impl Temp {
         fn new(label: &str) -> std::io::Result<Self> {
-            let name = format!("kapel-gatejob-{}-{label}", std::process::id());
-            let temp = Self(std::env::temp_dir().join(name));
+            let temp = Self(kapel_model::testdir::TestDir::new(&format!("gatejob-{label}"))?);
             std::fs::create_dir_all(temp.0.join("repo"))?;
             temp.git(&["init", "-q"])?;
             std::fs::write(temp.0.join("repo/a.txt"), "a\n")?;
@@ -691,13 +690,6 @@ mod tests {
             let (commit, cancel) = (commit.to_owned(), Arc::default());
             let thread = spawn_gate(repo, units, unit, commit, steps, limiter, project, cancel);
             thread.join().map(|run| run.gate)
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
         }
     }
 
