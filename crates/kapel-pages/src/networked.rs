@@ -23,26 +23,26 @@ pub fn set(core: &mut Core, project: &str, value: bool) -> Result<Done, Refusal>
 mod tests {
     use super::*;
     use kapel_env::declared::Fact;
+    use kapel_model::testdir::TestDir;
     use kapel_wire::declaredfacts::project_facts;
     use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
-    fn journal(name: &str) -> Result<Core, Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-networked-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+    fn journal(name: &str) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
+        let dir = TestDir::new(&format!("networked-{name}"))?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
         let data = json!({"card": card, "package": {"version": 1, "elements": [], "docs": []}});
         let event =
             json!({"seq": 0, "kind": "project_registered", "project": "p", "who": {"role": "owner"}, "data": data});
         core.record(serde_json::from_value(event)?)?;
-        Ok(core)
+        Ok((dir, core))
     }
 
     #[test]
     fn the_owner_records_networked_and_false_removes_it() -> R {
-        let mut core = journal("set")?;
+        let (_dir, mut core) = journal("set")?;
         set(&mut core, "p", true).map_err(|e| format!("{e:?}"))?;
         let last = core.events_after(0).last().map(|r| r.event().who.role);
         assert_eq!(last, Some(Role::Owner));
@@ -54,7 +54,7 @@ mod tests {
 
     #[test]
     fn an_unknown_project_is_refused_by_name() -> R {
-        let mut core = journal("unknown")?;
+        let (_dir, mut core) = journal("unknown")?;
         let before = core.events_after(0).len();
         let answer = set(&mut core, "nope", true);
         assert!(

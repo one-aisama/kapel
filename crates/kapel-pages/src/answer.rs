@@ -310,15 +310,8 @@ fn verdict_reply(reply: Reply) -> Result<Reply, Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
     use serde_json::{Value, json};
-
-    struct TestDir(std::path::PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     #[derive(Default)]
     struct Host {
@@ -376,9 +369,8 @@ mod tests {
 
     #[test]
     fn session_request_is_answered_and_unknown_inbox_refused() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-answer-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("answer")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut host = Host::default();
         assert!(answer(&mut core, &mut host, "inbox/i1", &Reply::Allow, 5).is_err());
         let own = json!({"role": "executor"});
@@ -399,9 +391,8 @@ mod tests {
 
     #[test]
     fn session_answers_are_recorded_as_the_owners_word() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-word-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("word")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut host = Host::default();
         for (number, role, tool) in [
             ("1", "executor", "Bash"),
@@ -475,9 +466,8 @@ mod tests {
 
     #[test]
     fn a_question_of_a_later_turn_is_answered_after_an_earlier_turn_finished() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-turns-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("turns")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut host = Host::default();
         let own = json!({"role": "center"});
         put(&mut core, Some("1"), "session_created", own.clone())?;
@@ -500,9 +490,8 @@ mod tests {
 
     #[test]
     fn the_word_is_about_the_oldest_open_request() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-oldest-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("oldest")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut host = Host::default();
         let ask = |tool: &str| ("permission_request", json!({"tool": tool}));
         let security = || ("owner_request", json!({"tool": "Bash", "class": "security"}));
@@ -548,9 +537,8 @@ mod tests {
 
     #[test]
     fn version_release_is_answered_once() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-inbox-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("inbox")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let item =
             InboxItem::new("i1", "p", InboxKind::VersionRelease, "Release?", "v1").map_err(|e| format!("{e:?}"))?;
         kapel_wire::inbox::record_item(&mut core, &item)?;
@@ -570,9 +558,8 @@ mod tests {
 
     #[test]
     fn plan_item_change_is_answered_by_choice_as_yes_or_no() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-plan-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("plan")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut host = Host::default();
         for (index, id, verdict) in [(0, "i1", "yes"), (1, "i2", "no")] {
             let item = InboxItem::plan_item(id, "p", "Withdraw?", "P-7", PlanChange::Withdraw);
@@ -606,9 +593,8 @@ mod tests {
     #[test]
     fn waiting_template_step_records_the_owners_yes_or_no() -> R {
         use kapel_project::retelling::{Retelling, confirmed};
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-step-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("step")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut host = Host::default();
         for (number, index, yes) in [(1, 0, true), (2, 1, false)] {
             let told = Retelling {
@@ -639,9 +625,8 @@ mod tests {
 
     #[test]
     fn a_stack_question_records_the_chosen_option_or_a_no() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-stack-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("stack")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut host = Host::default();
         let options = ["Rust", "Go", "Pick it yourself"].map(String::from).to_vec();
         for id in ["step/1", "step/2"] {
@@ -677,9 +662,8 @@ mod tests {
     #[test]
     fn a_retold_view_is_answered_as_the_owners_yes_or_no() -> R {
         use kapel_wire::viewchange::{record_request, record_retelling, view_record};
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-view-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("view")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut host = Host::default();
         for (index, text, verdict, reason) in [(1, "No", Verdict::No, Some("No")), (0, "Yes", Verdict::Yes, None)] {
             let id = record_request(&mut core, "p", "a new view").map_err(|e| format!("{e:?}"))?;
@@ -708,9 +692,8 @@ mod tests {
         use kapel_wire::planjournal::record_plan_file;
         use kapel_wire::status::record_move_in;
         use kapel_wire::viewchange::{record_request, record_retelling};
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-view-journal-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("view-journal")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let text = "wave=1\nitem=[{id='A',title='t',wave=1,parent=['R-046']}]\n\
                     unit=[{id='U-1',item='A',title='t',files=[],size=1,what='w'}]\n";
         let plan = parse_plan(text).map_err(|e| format!("{e:?}"))?;
@@ -736,9 +719,8 @@ mod tests {
     fn a_yes_on_a_retelling_without_any_plan_is_refused_and_records_nothing() -> R {
         use crate::live::NoLive;
         use kapel_wire::viewchange::{record_request, record_retelling};
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-view-noplan-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("view-noplan")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let id = record_request(&mut core, "p", "new").map_err(|e| format!("{e:?}"))?;
         record_retelling(&mut core, "p", &id, "retold", &[46]).map_err(|e| format!("{e:?}"))?;
         let before = core.events_after(0).len();
@@ -776,9 +758,8 @@ mod tests {
             reason: "keep it".into(),
         };
         for (name, reply, enabled) in [("yes", yes, false), ("no", no, true)] {
-            let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-system-{name}-{}", std::process::id())));
-            std::fs::create_dir_all(&dir.0)?;
-            let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+            let dir = TestDir::new(&format!("system-{name}"))?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
             let mut host = Host::default();
             apply_authored(&mut core, "system-1", None, &file(true)).map_err(|e| e.reason)?;
             systemwaits::wait_for_word(&mut core, "system-2", "web", &file(false), "secrets goes off")?;
@@ -809,9 +790,8 @@ mod tests {
             })
             .to_string()
         };
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-system-stale-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("system-stale")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut host = Host::default();
         apply_authored(&mut core, "system-1", None, &file("build in steps", true)).map_err(|e| e.reason)?;
         let waiting = file("build in steps", false);
@@ -847,9 +827,8 @@ mod tests {
 
     #[test]
     fn version_hook_gets_yes_and_no_but_not_other_kinds_and_keeps_the_answer() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-hook-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("hook")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let new = |id, kind| InboxItem::new(id, "p", kind, "t", "v1").map_err(|e| format!("{e:?}"));
         for (id, kind) in [("i1", InboxKind::VersionRelease), ("i2", InboxKind::VersionRelease)] {
             kapel_wire::inbox::record_item(&mut core, &new(id, kind)?)?;
@@ -875,9 +854,8 @@ mod tests {
 
     #[test]
     fn a_missing_tool_is_answered_by_install_or_by_switching_the_check_off() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-tool-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("tool")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut host = Host::default();
         let elements = ["static_analysis", "safety_nets", "dependency_audit", "mutants"].map(|name| {
             let (values, default) = if name == "mutants" {
@@ -1051,9 +1029,8 @@ mod tests {
 
     #[test]
     fn every_inbox_kind_is_listed_and_answered() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-kinds-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("kinds")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut projects = Vec::new();
         for (n, kind) in InboxKind::all().into_iter().enumerate() {
             let (id, project) = (format!("i{n}"), ["p1", "p2"][n % 2]);

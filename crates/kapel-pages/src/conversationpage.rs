@@ -51,17 +51,10 @@ mod tests {
     use crate::backend::Backend;
     use kapel_core::core::Core;
     use kapel_link::{ConversationEntry, Page, Query};
+    use kapel_model::testdir::TestDir;
     use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;
-
-    struct TestDir(std::path::PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     fn note(position: u64) -> ConversationEntry {
         ConversationEntry::Note {
@@ -101,9 +94,8 @@ mod tests {
 
     #[test]
     fn the_conversation_query_pages_back_and_names_the_resuming_session() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-conversation-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("conversation")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         created(&mut core, "1", None)?;
         let mut backend = Backend::new(Five);
         let mut ask = |core: &Core, session: &str, before, limit| {

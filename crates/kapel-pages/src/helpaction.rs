@@ -25,13 +25,13 @@ mod tests {
     use kapel_core::pages::Refusal;
     use kapel_metrics::{MetricValue, check_counts, did_not_help_share};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
     use kapel_wire::helpwire::record_trigger;
 
     #[test]
     fn a_mark_is_journaled_without_an_inbox_item_and_counted_and_a_refusal_records_nothing()
     -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-helpact-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("helpact")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let before = core.events_after(0).len();
         assert!(matches!(
@@ -58,7 +58,6 @@ mod tests {
         assert_eq!(notifications(core.events_after(0), 0).len(), items);
         let share = did_not_help_share(&check_counts(core.events_after(0)));
         assert_eq!(share["lint"], MetricValue::Share { part: 1, whole: 1 });
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 }

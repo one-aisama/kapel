@@ -173,6 +173,7 @@ mod tests {
     use kapel_journal::Who;
     use kapel_link::{Action, ClauseHolder, ClauseMark, GroupClauses, HolderKind, Page, Query, SettingLevel};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
     use kapel_system::{record::Author, system::System};
     use kapel_wire::declaredlog::override_setting;
     use kapel_wire::declaredvalue::effective_settings;
@@ -191,8 +192,7 @@ mod tests {
 
     #[test]
     fn the_norms_page_shows_the_declared_settings_by_group() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-declared-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("declared")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let element = |name: &str, group: &str| {
             let text = format!(
@@ -358,7 +358,6 @@ mod tests {
         ];
         assert_eq!(said, expected);
         assert_eq!(cited.data, serde_json::to_value(&words[1]).ok());
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 }
