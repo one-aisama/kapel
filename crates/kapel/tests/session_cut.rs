@@ -6,10 +6,10 @@ use kapel::serve::{ServeOptions, build_with, with_ssh_desk};
 use kapel_core::core::Core;
 use kapel_journal::Event;
 use kapel_metrics::{EventView, attempts_per_unit};
+use kapel_model::testdir::TestDir;
 use kapel_model::{RunOutcome, UnitStatus};
 use kapel_wire::unitcounter::unit_counter;
 use serde_json::json;
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -77,35 +77,26 @@ printf '### R-001 One\n- What: a thing\n' > reqs.md && echo a > a.txt && git ini
 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 #[test]
 fn a_session_cut_off_on_an_answering_device_is_retried_with_no_result() -> R {
     // Declared first: it is removed after the driver has killed its sessions.
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-session-cut-{}", std::process::id())));
+    let dir = TestDir::new("session-cut")?;
     let mut sh = Command::new("timeout");
     sh.args(["60", "sh", "-c", SETUP, "sh"])
-        .arg(&dir.0)
+        .arg(&*dir)
         .args([PROJECT, PLAN, SSH, CLAUDE]);
     assert!(sh.status()?.success());
     let config = format!(
         "usage_assumed_percent = 10\n[[ssh_device]]\nid = 'dev-a'\nuser = 'builder'\naddress = 'host.example'\n\
          key = '{0}/test-key'\nssh = '{0}/ssh'\nroot = '{0}/root'\nprojects = ['sample']\nenv_version = '0.1'\n",
-        dir.0.display()
+        dir.display()
     );
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let remote = connect(&mut core, &config, "dev-a", "sample")?;
     let options = ServeOptions {
-        project: dir.0.join("repo"),
+        project: dir.join("repo"),
         config_text: config.clone(),
-        claude: dir.0.join("stand-claude").to_string_lossy().into_owned(),
+        claude: dir.join("stand-claude").to_string_lossy().into_owned(),
     };
     let driver = build_with(&mut core, options, None, Some(remote))?;
     let mut driver = with_ssh_desk(&mut core, driver, "sample", &config, "dev-a")?;

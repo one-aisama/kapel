@@ -6,9 +6,9 @@ use kapel_core::core::Core;
 use kapel_journal::Recorded;
 use kapel_journal::state::STATUS_KIND;
 use kapel_metrics::settings::Settings;
+use kapel_model::testdir::TestDir;
 use kapel_wire::settingslog::change_setting;
 use kapel_wire::silence::last_movement;
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -45,15 +45,6 @@ printf '### R-001 One\n- What: a thing\n' > reqs.md && git init -q -b main && gi
 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// Where the unit is first given back to the loop as stuck.
 fn stuck(events: &[Recorded]) -> Option<usize> {
     events.iter().map(Recorded::event).position(|e| {
@@ -65,19 +56,19 @@ fn stuck(events: &[Recorded]) -> Option<usize> {
 #[test]
 fn a_silent_session_is_broken_off_and_its_unit_is_given_back() -> R {
     // Declared first: it is removed after the driver has killed its sessions.
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-silent-session-{}", std::process::id())));
+    let dir = TestDir::new("silent-session")?;
     let mut sh = Command::new("sh");
-    sh.args(["-c", SETUP, "sh"]).arg(&dir.0).args([PROJECT, PLAN]);
+    sh.args(["-c", SETUP, "sh"]).arg(&*dir).args([PROJECT, PLAN]);
     assert!(sh.status()?.success());
 
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let mut settings = Settings::default();
     let name = "session_silent_secs";
     change_setting(&mut core, &mut settings, "sample", name, 1, "owner", "test", 1)?;
     let options = ServeOptions {
-        project: dir.0.join("repo"),
+        project: dir.join("repo"),
         config_text: "usage_assumed_percent = 10".into(),
-        claude: dir.0.join("claude").to_string_lossy().into_owned(),
+        claude: dir.join("claude").to_string_lossy().into_owned(),
     };
     let mut driver = build_driver(&mut core, options)?;
     let deadline = Instant::now() + Duration::from_secs(60);
