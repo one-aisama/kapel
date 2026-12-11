@@ -11,6 +11,9 @@ use kapel_plan::{MoveProof, PlanFile};
 use kapel_word::{InboxItem, InboxKind};
 use serde_json::json;
 
+/// The option of a silent give-up item that lets the center withdraw the unit's item.
+pub const WITHDRAW_OPTION: &str = "withdraw the item";
+
 /// Raises one owner item for each silent give-up of the center and holds its unit; gives how many it handled (R-014, R-018, R-048).
 pub fn record_silent_items(core: &mut Core, project: &str, plan: &PlanFile) -> Result<usize, CoreError> {
     let gave_up = silent_give_ups(core.folded_events(), project, plan);
@@ -37,7 +40,7 @@ pub fn record_silent_items(core: &mut Core, project: &str, plan: &PlanFile) -> R
             let mut item = InboxItem::new(&id, project, InboxKind::CenterQuestion, &title, &give_up.unit)
                 .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
             item.options = [
-                "withdraw the item",
+                WITHDRAW_OPTION,
                 "keep the item and cut the unit differently",
                 "release the unit with a note",
             ]
