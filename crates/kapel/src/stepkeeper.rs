@@ -1476,9 +1476,10 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    fn at_the_structure_limit() -> Result<(crate::testdir::TestDir, Core, StepKeeper, String, usize), String> {
-        let (dir, mut core, mut keeper) =
-            structure_keeper("keeper-structure-held", "fail").map_err(|e| e.to_string())?;
+    fn at_the_structure_limit(
+        name: &str,
+    ) -> Result<(crate::testdir::TestDir, Core, StepKeeper, String, usize), String> {
+        let (dir, mut core, mut keeper) = structure_keeper(name, "fail").map_err(|e| e.to_string())?;
         let file = dir.join(".kapel/template/structure.toml");
         let mut told = 0;
         for round in 1..=4 {
@@ -1515,7 +1516,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn at_the_limit_the_session_gets_no_findings_and_a_no_with_a_reason_is_told_once() -> Result<(), String> {
-        let (dir, mut core, mut keeper, target, told) = at_the_structure_limit()?;
+        let (dir, mut core, mut keeper, target, told) = at_the_structure_limit("keeper-held-no")?;
         let outbox = |k: &StepKeeper| k.sessions["creation-1"].outbox.clone();
         assert!(outbox(&keeper)[told..].iter().all(|text| !text.contains(REVIEW_FAILED)));
         owner_says(&mut core, &target, "too coarse", kapel_word::Verdict::No)?;
@@ -1537,7 +1538,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn a_yes_then_a_rewritten_structure_committed_starts_no_new_review() -> Result<(), String> {
-        let (dir, mut core, mut keeper, target, _) = at_the_structure_limit()?;
+        let (dir, mut core, mut keeper, target, _) = at_the_structure_limit("keeper-held-yes")?;
         let items = |c: &Core| count(c, "inbox_item_added");
         let before = items(&core);
         owner_says(&mut core, &target, "yes", kapel_word::Verdict::Yes)?;
