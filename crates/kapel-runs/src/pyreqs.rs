@@ -18,24 +18,10 @@ pub fn list(folder: &Path) -> Result<String, String> {
             names.push(name);
         }
     }
-    names.sort();
-    let mut list = String::new();
-    for name in &names {
-        let text = fs::read_to_string(folder.join(name)).map_err(unread)?;
-        let mut lines = text.lines().enumerate();
-        while let Some((number, first)) = lines.next() {
-            let mut line = first.to_owned();
-            while line.ends_with('\\') && !line.trim_start().starts_with('#') {
-                line.pop();
-                line.push_str(lines.next().map_or("", |(_, next)| next));
-            }
-            let refused = || format!("{name}: line {} cannot be used", number + 1);
-            list.push_str(&entry(folder, &names, &line).ok_or_else(refused)?);
-        }
-    }
+    let (names, mut list) = files(folder, true)?;
     let path = folder.join("pyproject.toml");
     if !path.exists() {
-        return Ok(list);
+        return Ok(with_tests(folder, &names, list));
     }
     let text = fs::read_to_string(path).map_err(unread)?;
     let document: Table = text.parse().map_err(|_| "pyproject.toml is not valid")?;
@@ -69,7 +55,62 @@ pub fn list(folder: &Path) -> Result<String, String> {
             list.push_str(&entry(folder, &names, item).ok_or_else(refused)?);
         }
     }
-    Ok(list)
+    Ok(with_tests(folder, &names, list))
+}
+
+/// Only what pyproject.toml does not hold: the requirements files and the declared test
+/// dependencies; a line that cannot be used is skipped here.
+pub fn beside_pyproject(folder: &Path) -> Result<String, String> {
+    let (names, list) = files(folder, false)?;
+    Ok(with_tests(folder, &names, list))
+}
+
+/// The requirements files of `folder`: their names and their lines; a line that cannot be used
+/// is an error only when `strict`.
+fn files(folder: &Path, strict: bool) -> Result<(Vec<String>, String), String> {
+    let unread = |error: std::io::Error| format!("cannot read the declared lists: {error}");
+    let mut names = Vec::new();
+    for entry in fs::read_dir(folder).map_err(unread)? {
+        let name = entry.map_err(unread)?.file_name().to_string_lossy().into_owned();
+        if name.starts_with("requirements") && name.ends_with(".txt") {
+            names.push(name);
+        }
+    }
+    names.sort();
+    let mut list = String::new();
+    for name in &names {
+        let text = fs::read_to_string(folder.join(name)).map_err(unread)?;
+        let mut lines = text.lines().enumerate();
+        while let Some((number, first)) = lines.next() {
+            let mut line = first.to_owned();
+            while line.ends_with('\\') && !line.trim_start().starts_with('#') {
+                line.pop();
+                line.push_str(lines.next().map_or("", |(_, next)| next));
+            }
+            match entry(folder, &names, &line) {
+                Some(added) => list.push_str(&added),
+                None if strict => return Err(format!("{name}: line {} cannot be used", number + 1)),
+                None => {}
+            }
+        }
+    }
+    Ok((names, list))
+}
+
+/// `list` and the declared test dependencies whose package it does not name yet.
+fn with_tests(folder: &Path, names: &[String], mut list: String) -> String {
+    let package = |line: &str| {
+        let end = line.find(|c: char| !c.is_ascii_alphanumeric() && !"-_.".contains(c));
+        let parts = line[..end.unwrap_or(line.len())].split(['-', '_', '.']);
+        parts.collect::<Vec<_>>().join("-").to_ascii_lowercase()
+    };
+    for spec in crate::pytestdeps::test_requirements(folder) {
+        let listed = list.lines().any(|line| package(line) == package(&spec));
+        if let Some(added) = entry(folder, names, &spec).filter(|_| !listed) {
+            list.push_str(&added);
+        }
+    }
+    list
 }
 
 /// What one line adds to our list, empty if it is skipped; `None` if it cannot be used.
@@ -151,6 +192,18 @@ mod tests {
             fs::remove_dir_all(root)?;
         }
         Ok(())
+    }
+
+    #[test]
+    fn test_requirements_are_appended_once_and_beside_pyproject_skips_bad_lines() -> std::io::Result<()> {
+        let root = temp("tests", "a>1\n-r other.txt\n")?;
+        fs::write(root.join("unit/tox.ini"), "[testenv]\ndeps =\n    pytest\n    A\n")?;
+        let unit = root.join("unit");
+        assert_eq!(beside_pyproject(&unit), Ok("a>1 \npytest \n".to_owned()));
+        assert!(list(&unit).is_err());
+        fs::write(unit.join("requirements.txt"), "")?;
+        assert_eq!(list(&unit), Ok("pytest \nA \n".to_owned()));
+        fs::remove_dir_all(root)
     }
 
     #[test]

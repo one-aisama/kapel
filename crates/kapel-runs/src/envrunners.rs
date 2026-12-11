@@ -113,6 +113,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     #[cfg(unix)]
     fn want_refuses_another_name_and_a_link() -> io::Result<()> {

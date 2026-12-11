@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use crate::host::Host;
 use crate::prepare::isolated;
 use crate::pydeps::fingerprint;
+use crate::pyreqs::beside_pyproject;
 
 /// Written last into the venv: one without it is half made.
 const DONE: &str = "done";
@@ -57,11 +58,29 @@ pub fn sync(
         .args(["--all-groups", "--all-extras", "--link-mode", "copy"])
         .args(folder.join("uv.lock").exists().then_some("--frozen"))
         .env("UV_PROJECT_ENVIRONMENT", &venv)
-        .env("UV_CACHE_DIR", cache);
+        .env("UV_CACHE_DIR", &cache);
     if let Some(system) = system_python() {
         command.args(["--python", system]);
     }
     step("uv sync", &mut command, deadline, &venv, &mut run)?;
+    let beside = beside_pyproject(folder)?;
+    if !beside.is_empty() {
+        let requirements = venv.with_extension("requirements");
+        // Removed first and made anew, so that nothing is written through a link.
+        let _ = fs::remove_file(&requirements);
+        File::create_new(&requirements)
+            .and_then(|mut file| file.write_all(beside.as_bytes()))
+            .map_err(failed)?;
+        let mut install = isolated("uv", host, deadline, Some(&output)).ok_or("no time left for the install")?;
+        install
+            .args(["--no-config", "pip", "install", "--only-binary", ":all:"])
+            .args(["--link-mode", "copy", "--python"])
+            .arg(venv.join("bin/python"))
+            .arg("-r")
+            .arg(&requirements)
+            .env("UV_CACHE_DIR", &cache);
+        step("uv pip install", &mut install, deadline, &venv, &mut run)?;
+    }
     fs::create_dir_all(&venv).map_err(failed)?;
     let _ = fs::remove_file(&kept);
     let resolved = folder.join("uv.lock");
@@ -221,6 +240,32 @@ mod tests {
         let (result, seen) = fake(&root, 0);
         assert!(seen[0].starts_with(&format!("{expected} --frozen")));
         assert_eq!(fake(&root, 0), (result, Vec::new()));
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn declared_test_deps_are_installed_after_the_sync() -> std::io::Result<()> {
+        let root = temp("beside")?;
+        fs::write(root.join("unit/tox.ini"), "[testenv]\ndeps = pytest\n")?;
+        let mut seen = Vec::new();
+        let result = install(&root, |command, _| {
+            let args: Vec<_> = command.get_args().skip(3).map(|arg| arg.to_string_lossy()).collect();
+            seen.push(args.join(" "));
+            Some(Output {
+                status: ExitStatus::from_raw(0),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        });
+        let venv = result.map_err(std::io::Error::other)?.unwrap_or_default();
+        let list = venv.with_extension("requirements");
+        let pip = format!(
+            "uv --no-config pip install --only-binary :all: --link-mode copy --python {} -r {}",
+            venv.join("bin/python").display(),
+            list.display()
+        );
+        assert!(seen.len() == 2 && seen[0].starts_with("uv --no-config sync") && seen[1] == pip);
+        assert_eq!(fs::read_to_string(list)?, "pytest \n");
         fs::remove_dir_all(root)
     }
 
