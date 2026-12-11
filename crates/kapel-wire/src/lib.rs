@@ -32,6 +32,7 @@ pub mod centerwait;
 pub mod centerwithdraw;
 pub mod checkcmd;
 pub mod codegate;
+pub mod confirmgate;
 pub mod connectionchoice;
 pub mod connectionlife;
 pub mod connlimit;
