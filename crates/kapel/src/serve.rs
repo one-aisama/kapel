@@ -1446,10 +1446,6 @@ unclear = []
         let mut core = Core::open(&dir.0.join("j.jsonl"))?;
         crate::firststart::prepare(&mut core)?;
         crate::wire_register::register_in(&mut core, &dir.0, kapel_project::card::ProjectKind::Existing)?;
-        let given = kapel_project::systemuse::given_out_event("demo", "known-findings", core.events_after(0));
-        core.record(given.ok_or("no event")?)?;
-        let given = kapel_project::systemuse::given_out_event("demo", "known-findings", core.events_after(0));
-        core.record(given.ok_or("no event")?)?;
         let mut newcomers = Newcomers::new(&core);
         let recorded = |core: &Core| kapel_wire::knownredlog::baseline_recorded(core.events_after(0), "demo");
         let deadline = Instant::now() + Duration::from_secs(120);
