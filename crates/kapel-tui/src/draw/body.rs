@@ -66,6 +66,7 @@ fn list(
         .unwrap_or(sel_row);
     let below = view.rows.iter().skip(sel_row + 1);
     let height = 1 + below.take_while(|r| matches!(r.kind, Kind::Text | Kind::Keys)).count();
+    marks.page = list_h;
     marks.over = match selectable {
         0 => 0,
         _ => height.saturating_sub(list_h),

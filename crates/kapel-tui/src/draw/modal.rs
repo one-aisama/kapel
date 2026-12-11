@@ -35,6 +35,8 @@ pub struct Marks {
     pub content: Option<(u16, u16)>,
     /// Lines of the selected item that do not fit in the list; 0 when it fits.
     pub over: usize,
+    /// Rows of the list in the last draw.
+    pub page: usize,
     /// Row of the window hints.
     pub hints_y: Option<u16>,
     pub home_box: Option<Rect>,

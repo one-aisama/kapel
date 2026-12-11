@@ -58,6 +58,7 @@ impl App {
                 } else if let Some(w) = self.win_mut() {
                     w.query.clear();
                     w.sel = 0;
+                    w.line = 0;
                 }
             }
             return;
@@ -98,6 +99,8 @@ impl App {
                 Some(w) if w.peek => w.peek = false,
                 _ => self.back(),
             },
+            KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown
+                if self.scroll_line(key.code, win.line) => {}
             KeyCode::Up => self.select(win.sel.min(rows - 1) + rows - 1, rows),
             KeyCode::Down => self.select(win.sel.min(rows - 1) + 1, rows),
             KeyCode::PageUp | KeyCode::Home => self.select(0, rows),
@@ -116,10 +119,29 @@ impl App {
         }
     }
 
+    /// Moves inside the selected item when it is taller than the list: by a line for the arrows,
+    /// by a page of lines for the page keys. False when the item does not scroll that way, so
+    /// the key moves to another item.
+    pub(crate) fn scroll_line(&mut self, code: KeyCode, line: usize) -> bool {
+        let (over, page) = (self.marks.over, self.marks.page.max(1));
+        let to = match code {
+            KeyCode::Down if line < over => line + 1,
+            KeyCode::PageDown if line < over => (line + page).min(over),
+            KeyCode::Up if line > 0 && over > 0 => line.min(over) - 1,
+            KeyCode::PageUp if line > 0 && over > 0 => line.min(over).saturating_sub(page),
+            _ => return false,
+        };
+        if let Some(w) = self.win_mut() {
+            w.line = to;
+        }
+        true
+    }
+
     /// Puts the cursor on a position, counted round the rows.
     fn select(&mut self, at: usize, rows: usize) {
         if let Some(w) = self.win_mut() {
             w.sel = at % rows;
+            w.line = 0;
         }
     }
 
@@ -128,6 +150,7 @@ impl App {
         if let Some(w) = self.win_mut() {
             w.tab = (w.tab + step) % tabs;
             w.sel = 0;
+            w.line = 0;
         }
     }
 }
@@ -142,6 +165,7 @@ fn search_key(win: &mut Win, code: KeyCode) {
         KeyCode::Enter | KeyCode::Down | KeyCode::Up => {
             win.searching = false;
             win.sel = 0;
+            win.line = 0;
         }
         KeyCode::Backspace => {
             win.query.pop();
@@ -149,6 +173,7 @@ fn search_key(win: &mut Win, code: KeyCode) {
         KeyCode::Char(c) => {
             win.query.push(c);
             win.sel = 0;
+            win.line = 0;
         }
         _ => {}
     }
