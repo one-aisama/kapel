@@ -76,19 +76,17 @@ mod tests {
     use super::*;
     use kapel_core::core::Core;
     use kapel_device::{DeviceId, Kind, Os};
+    use kapel_model::testdir::TestDir;
     use kapel_wire::device::device_event;
 
     fn cards(adds: &[(&str, Value)]) -> Result<Vec<DeviceCard>, Box<dyn std::error::Error>> {
-        let name = format!("kapel-devcard-{}-{:?}", std::process::id(), std::thread::current().id());
-        let dir = std::env::temp_dir().join(name.replace(['(', ')'], ""));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("devcard")?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         for (device, data) in adds {
             let id = DeviceId::new(*device).map_err(|e| format!("{e:?}"))?;
             core.record(device_event("device_added", &id, data.clone()))?;
         }
         let found = cards_from_events(core.events_after(0), "proj");
-        std::fs::remove_dir_all(&dir)?;
         Ok(found)
     }
 
@@ -170,8 +168,7 @@ mod tests {
     fn the_install_line_names_only_the_tools_the_card_lacks() -> Result<(), Box<dyn std::error::Error>> {
         let found = cards(&[("dev", remote(1000, "own"))])?;
         let card = found.first().ok_or("no card")?;
-        let dir = std::env::temp_dir().join(format!("kapel-devcard-install-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("devcard-install")?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         core.record(device_event("tool_missing", &card.id, json!({"tool": "git"})))?;
         assert_eq!(install_line(core.events_after(0), card), None);
@@ -189,7 +186,6 @@ mod tests {
             install_line(core.events_after(0), card).as_deref(),
             Some("install: curl, zip")
         );
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }
