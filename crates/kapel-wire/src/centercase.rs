@@ -241,9 +241,12 @@ pub fn silent_give_ups(events: &[Recorded], project: &str, plan: &PlanFile) -> V
                 .to_string(),
         })
     };
+    // One per unit: the item for the first covers the later ones.
+    let mut units = HashSet::new();
     all()
         .filter(|e| e.kind == "center_gave_up" && !gave_up_for_busy(e))
         .filter_map(silent)
+        .filter(|g| units.insert(g.unit.clone()))
         .collect()
 }
 
@@ -1924,7 +1927,8 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-9']},\
     #[test]
     fn a_give_up_of_an_answered_case_that_left_the_unit_stuck_is_silent_until_an_item_is_added() -> R {
         let (_dir, mut core) = journal("answered-stuck")?;
-        refused_answer(&mut core, &[InList, Running, Stuck])?;
+        let answer = refused_answer(&mut core, &[InList, Running, Stuck])?;
+        gave_up_on(&mut core, "U-1", answer, "a second give-up")?;
         assert_eq!(
             silent(&core)?,
             [(CaseKind::Answered, "the decision was refused".to_string())]
