@@ -2,13 +2,16 @@
 
 use std::collections::BTreeMap;
 use std::io::Read;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use kapel_core::core::Core;
+use kapel_runs::envrunners;
 use kapel_runs::local::Limiter;
+use kapel_runs::store::ProjectStore;
 use serde_json::json;
 
 use crate::recover::program_event;
@@ -56,6 +59,24 @@ pub fn run_install(
         ended.data = Some(data);
         Box::new(move |core: &mut Core| drop(core.record(ended))) as Ended
     })
+}
+
+/// Journals the install of `tool` that needs no command: the runner is added to the gate environment of `project`,
+/// the `deps` folder of its store under `data_home`, and both events are journaled at once.
+pub fn want_runner(core: &mut Core, data_home: &Path, project: &str, tool: &str) {
+    let mut started = program_event(project, "tool_install_started", None);
+    started.data = Some(json!({"tool": tool}));
+    drop(core.record(started));
+    let wanted = ProjectStore::new(data_home, project.as_ref())
+        .ok_or_else(|| "no store for the project".to_owned())
+        .and_then(|store| envrunners::want(&store.root().join("deps"), tool));
+    let mut data = json!({"tool": tool, "ok": wanted.is_ok()});
+    if let Err(error) = wanted {
+        data["output"] = json!(error);
+    }
+    let mut ended = program_event(project, "tool_install_ended", None);
+    ended.data = Some(data);
+    drop(core.record(ended));
 }
 
 /// Ends as failed every install of `project` the core lost: its `tool_install_started` has no later end.
@@ -218,6 +239,23 @@ mod tests {
         let events = ended(&path)?;
         assert_eq!(events[0].0, "tool_install_started");
         assert_eq!(events[1].1, json!({"tool": "bandit", "ok": true}));
+        Ok(())
+    }
+
+    #[test]
+    fn a_runner_without_a_command_is_wanted_and_journaled() -> Res {
+        let dir = TestDir::new("kapel-toolrun", "want")?;
+        let path = dir.join("j.jsonl");
+        let data = dir.join("data");
+        let mut core = Core::open(&path)?;
+        want_runner(&mut core, &data, "p", "pytest");
+        want_runner(&mut core, &data, "p", "nonesuch");
+        let store = ProjectStore::new(&data, "p".as_ref()).ok_or("no store")?;
+        assert_eq!(envrunners::wanted(&store.root().join("deps")), ["pytest"]);
+        let events = ended(&path)?;
+        assert_eq!(events[0].0, "tool_install_started");
+        assert_eq!(events[1].1, json!({"tool": "pytest", "ok": true}));
+        assert_eq!(events[3].1["ok"], false);
         Ok(())
     }
 
