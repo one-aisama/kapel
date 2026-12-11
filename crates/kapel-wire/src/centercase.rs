@@ -375,7 +375,16 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
     let noes = noes.filter(|e| e.kind == "version_declined" && e.project == project);
     let declined = noes.filter_map(|e| {
         let version = e.data.as_ref()?.get("version")?.as_str()?;
-        Some(Case {
+        // A version released after its red check has nothing left to fix.
+        let released = events.iter().map(Recorded::event).any(|r| {
+            let named = r
+                .data
+                .as_ref()
+                .and_then(|data| data.get("version"))
+                .and_then(|v| v.as_str());
+            r.kind == "version_released" && r.project == project && r.seq > e.seq && named == Some(version)
+        });
+        (!released).then(|| Case {
             unit: format!("version:{version}"),
             kind: CaseKind::DeclinedVersion,
             seq: e.seq,
@@ -1355,6 +1364,34 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
             core.record(event)?;
             assert_eq!(cases(&core, "kapel")?, left);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_released_after_its_decline_opens_no_case_and_a_decided_one_stays_out() -> R {
+        let (_dir, mut core) = journal("declined-released")?;
+        let data = json!({"version": "1.2.0"});
+        note(&mut core, "version_declined", "kapel", "", data.clone())?;
+        note(&mut core, "version_released", "kapel", "", data.clone())?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        let again = note(&mut core, "version_declined", "kapel", "", data.clone())?;
+        assert_eq!(
+            cases(&core, "kapel")?,
+            [format!("version:1.2.0 declined_version {again}")]
+        );
+        let other = note(&mut core, "version_declined", "kapel", "", json!({"version": "1.3.0"}))?;
+        note(&mut core, "version_released", "other", "", json!({"version": "1.3.0"}))?;
+        let mut event = draft_in(
+            "kapel",
+            "center_decision",
+            Role::Program,
+            Some("version:1.3.0"),
+            json!({}),
+        );
+        event.cause = Some(other);
+        core.record(event)?;
+        note(&mut core, "version_released", "kapel", "", data)?;
+        assert!(cases(&core, "kapel")?.is_empty());
         Ok(())
     }
 
