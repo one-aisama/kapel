@@ -403,7 +403,9 @@ mod tests {
             .iter()
             .position(|n| n.source == "shop-bot")
             .unwrap_or(0);
-        app.win_mut().map(|w| w.sel = item);
+        if let Some(w) = app.win_mut() {
+            w.sel = item;
+        }
         let keys_in_view = |app: &App| {
             app.hits
                 .iter()
