@@ -118,8 +118,8 @@ mod tests {
 
     #[test]
     fn only_the_first_signals_end_the_installs_a_stop_lost() -> Result<(), Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-resume-lost-{}.jsonl", std::process::id()));
-        drop(std::fs::remove_file(&path));
+        let dir = kapel_model::testdir::TestDir::new("resume-lost")?;
+        let path = dir.join("j.jsonl");
         let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
         let mut core = Core::open(&path)?;
         let start = |core: &mut Core, tool: &str| -> Result<(), Box<dyn std::error::Error>> {
@@ -143,13 +143,13 @@ mod tests {
             resume.signals(&mut core, "p", &plan);
         }
         assert_eq!(ends(&core), 1, "a live install is not ended");
-        drop(std::fs::remove_file(&path));
         Ok(())
     }
 
     #[test]
     fn a_restart_gives_out_orphans_again() -> Result<(), Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-resume-{}.jsonl", std::process::id()));
+        let dir = kapel_model::testdir::TestDir::new("resume-restart")?;
+        let path = dir.join("j.jsonl");
         let units = ["U-1", "U-2", "U-3"]
             .map(|id| format!("[[unit]]\nid='{id}'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n"));
         let plan = kapel_plan::parse_plan(&format!("wave = 1\n{}", units.concat())).map_err(|e| format!("{e:?}"))?;
@@ -184,14 +184,12 @@ mod tests {
         record_run_queued(&mut core, "p", RunId(2), "U-1")?;
         resume.reading(Some(&UsageReading { percent: 30 }));
         assert!(resume.signals(&mut core, "p", &plan).is_empty());
-        drop(std::fs::remove_file(&path));
         Ok(())
     }
 
     #[test]
     fn a_handed_in_unit_goes_to_its_gate_and_gets_no_new_executor() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-resume-handed-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = kapel_model::testdir::TestDir::new("resume-handed")?;
         std::fs::write(dir.join("U-1.base"), "b0")?;
         std::fs::write(dir.join("U-3.base"), "b0")?;
         let units = ["U-1", "U-2", "U-3"]
@@ -242,7 +240,6 @@ mod tests {
             })
         });
         assert_eq!(spawned, ["U-1 c1"]);
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
@@ -251,8 +248,7 @@ mod tests {
         let unit = "[[unit]]\nid='U-1'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
         let plan = kapel_plan::parse_plan(&format!("wave = 1\n{unit}")).map_err(|e| format!("{e:?}"))?;
         for answered in [true, false] {
-            let dir = std::env::temp_dir().join(format!("kapel-resume-answered-{}-{answered}", std::process::id()));
-            std::fs::create_dir_all(&dir)?;
+            let dir = kapel_model::testdir::TestDir::new(&format!("resume-answered-{answered}"))?;
             std::fs::write(dir.join("U-1.base"), "b0")?;
             let mut core = Core::open(&dir.join("j.jsonl"))?;
             let mut status = crate::recover::program_event("p", STATUS_KIND, Some("U-1"));
@@ -271,7 +267,6 @@ mod tests {
             resume.reopen(&dir, &mut reviews);
             let waits = (core.events_after(0).iter().map(Recorded::event)).any(|e| e.kind == "review_waits_batch");
             assert_eq!((waits, reviews.waits_for_review("U-1")), (!answered, !answered));
-            drop(std::fs::remove_dir_all(&dir));
         }
         Ok(())
     }
@@ -279,7 +274,8 @@ mod tests {
     #[test]
     fn a_quiet_journal_makes_no_pass_and_two_projects_give_the_same_signals() -> Result<(), Box<dyn std::error::Error>>
     {
-        let path = std::env::temp_dir().join(format!("kapel-resume-quiet-{}.jsonl", std::process::id()));
+        let dir = kapel_model::testdir::TestDir::new("resume-quiet")?;
+        let path = dir.join("j.jsonl");
         let unit = "[[unit]]\nid='U-1'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
         let plan = kapel_plan::parse_plan(&format!("wave = 1\n{unit}")).map_err(|e| format!("{e:?}"))?;
         let mut core = Core::open(&path)?;
@@ -300,7 +296,6 @@ mod tests {
         assert!(resume.signals(&mut core, "p", &plan).is_empty());
         core.record(crate::recover::program_event("other", "note", None))?;
         assert_eq!(resume.signals(&mut core, "p", &plan), [rework]);
-        drop(std::fs::remove_file(&path));
         Ok(())
     }
 }
