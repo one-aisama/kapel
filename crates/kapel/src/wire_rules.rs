@@ -250,13 +250,11 @@ pub fn report_violations(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
     use kapel_project::localproject::parse_project;
 
     fn load(extra: &str, rules: &str) -> Result<LoadedRules, String> {
-        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("kapel-wire-rules-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let dir = TestDir::new("wire-rules").map_err(|e| e.to_string())?;
         std::fs::write(dir.join("own.json"), rules).map_err(|e| e.to_string())?;
         let text = format!(
             "name = \"p\"\nplan = \"a\"\nrequirements = \"b\"\nmain_branch = \"main\"\nunits_folder = \"u\"\n\
@@ -265,9 +263,7 @@ mod tests {
              [roles.reviewer]\nmodel = \"m\"\neffort = \"high\"\n"
         );
         let file = parse_project(&text).map_err(|e| format!("{e:?}"))?;
-        let loaded = load_rules(&dir, &file);
-        let _ = std::fs::remove_dir_all(&dir);
-        loaded
+        load_rules(&dir, &file)
     }
 
     fn own(loaded: &LoadedRules) -> Option<&CodeRule> {
@@ -306,8 +302,8 @@ mod tests {
 
     #[test]
     fn the_own_rule_ids_are_journaled_only_when_they_change() -> Result<(), String> {
-        let path = std::env::temp_dir().join(format!("kapel-own-ids-{}.jsonl", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let dir = TestDir::new("own-ids").map_err(|e| e.to_string())?;
+        let path = dir.join("own-ids.jsonl");
         let mut core = Core::open(&path).map_err(|e| e.to_string())?;
         let none = load("", "[]")?;
         let one = load("", r#"[{"id":"own-rule","scope":"general","text":"t"}]"#)?;
@@ -317,7 +313,6 @@ mod tests {
         let events = core.events_after(0).iter().map(Recorded::event);
         let own = events.filter(|e| e.kind == PROJECT_CODE_RULES);
         let found: Vec<_> = own.filter_map(|e| e.data.clone()).collect();
-        let _ = std::fs::remove_file(&path);
         assert_eq!(found, [json!({ "ids": ["own-rule"] }), json!({ "ids": [] })]);
         Ok(())
     }

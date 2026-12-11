@@ -14,12 +14,13 @@ use ratatui::layout::Rect;
 /// Draws the rows of the view into `area`: the rows between the borders that are left under
 /// the tab and search rows. The lower panel stands under a rule when there is room for it;
 /// the list above it scrolls so that the selected item and its answer keys stay visible.
+/// `at` is the selected item and the line offset inside it, used when it is taller than the list.
 pub fn body(
     buf: &mut Buffer,
     fr: &Frame,
     area: Rect,
     view: &View,
-    sel: usize,
+    at: (usize, usize),
     hits: &mut Vec<(Rect, Hit)>,
     marks: &mut Marks,
 ) {
@@ -34,7 +35,7 @@ pub fn body(
             body_row(buf, fr, y, row, false, None, hits, marks);
         }
     }
-    list(buf, fr, (area.y, list_h), view, sel, hits, marks);
+    list(buf, fr, (area.y, list_h), view, at, hits, marks);
 }
 
 /// The scrolling list of rows, starting at the row `y` and `list_h` rows high.
@@ -43,7 +44,7 @@ fn list(
     fr: &Frame,
     (y, list_h): (u16, usize),
     view: &View,
-    sel: usize,
+    (sel, line): (usize, usize),
     hits: &mut Vec<(Rect, Hit)>,
     marks: &mut Marks,
 ) {
@@ -63,8 +64,16 @@ fn list(
         .map(|(i, _)| i)
         .last()
         .unwrap_or(sel_row);
+    let below = view.rows.iter().skip(sel_row + 1);
+    let height = 1 + below.take_while(|r| matches!(r.kind, Kind::Text | Kind::Keys)).count();
+    marks.over = match selectable {
+        0 => 0,
+        _ => height.saturating_sub(list_h),
+    };
     let off = if selectable == 0 {
         sel.min(view.rows.len().saturating_sub(list_h))
+    } else if marks.over > 0 {
+        sel_row + line.min(marks.over)
     } else {
         (last + 1).saturating_sub(list_h).min(sel_row)
     };
@@ -136,11 +145,11 @@ mod tests {
         }
     }
 
-    fn drawn(view: &View, sel: usize, h: u16) -> (Buffer, Vec<(Rect, Hit)>, Marks) {
+    fn drawn(view: &View, at: (usize, usize), h: u16) -> (Buffer, Vec<(Rect, Hit)>, Marks) {
         let mut buf = Buffer::empty(Rect::new(0, 0, 44, h));
         let (mut hits, mut marks) = (Vec::new(), Marks::default());
         let area = Rect::new(1, 0, 42, h);
-        body(&mut buf, &FR, area, view, sel, &mut hits, &mut marks);
+        body(&mut buf, &FR, area, view, at, &mut hits, &mut marks);
         (buf, hits, marks)
     }
 
@@ -152,7 +161,7 @@ mod tests {
             rows: vec![two("x"), two("a"), answer("1"), text("more"), answer("2"), two("b")],
             ..View::default()
         };
-        let (_, hits, _) = drawn(&view, 1, 4);
+        let (_, hits, _) = drawn(&view, (1, 0), 4);
         let shown: Vec<_> = hits.iter().map(|(_, h)| *h).collect();
         assert!(shown.contains(&Hit::Answer(1, '1')), "{hits:?}");
         assert!(shown.contains(&Hit::Answer(1, '2')), "{hits:?}");
@@ -160,7 +169,7 @@ mod tests {
 
     #[test]
     fn a_long_list_scrolls_to_the_selection() {
-        let (buf, hits, _) = drawn(&numbered(30), 20, 6);
+        let (buf, hits, _) = drawn(&numbered(30), (20, 0), 6);
         let shown: Vec<_> = hits.iter().map(|(_, h)| *h).collect();
         assert_eq!(shown, (15..21).map(Hit::Row).collect::<Vec<_>>());
         assert_eq!(buf[(FR.cx0, 5)].symbol(), "›");
@@ -171,7 +180,7 @@ mod tests {
     fn state_cells_end_at_one_x_and_the_border_stays_clear() {
         let mut view = numbered(4);
         view.panel = vec![text("note")];
-        let (buf, _, marks) = drawn(&view, 1, 12);
+        let (buf, _, marks) = drawn(&view, (1, 0), 12);
         assert_eq!(marks.state.len(), 4);
         assert!(marks.state.iter().all(|&(_, x)| x == FR.xr()));
         for y in 0..12 {
@@ -187,10 +196,37 @@ mod tests {
         let mut view = numbered(3);
         let pair = [("1".to_owned(), "yes".to_owned())];
         view.rows.insert(2, keys(&pair));
-        let (_, hits, _) = drawn(&view, 1, 4);
+        let (_, hits, _) = drawn(&view, (1, 0), 4);
         let answers: Vec<_> = hits.iter().filter(|(_, h)| matches!(h, Hit::Answer(..))).collect();
         assert_eq!(answers.len(), 1);
         assert_eq!(answers[0].1, Hit::Answer(1, '1'));
         assert_eq!(answers[0].0.y, 2);
+    }
+
+    #[test]
+    fn a_tall_item_is_drawn_from_its_line_offset_within_its_height() {
+        let mut view = numbered(3);
+        let mut own: Vec<_> = (0..6).map(|k| text(format!("line-{k}"))).collect();
+        own.push(keys(&[("1".to_owned(), "yes".to_owned())]));
+        view.rows.splice(2..2, own);
+        let seen = |line| {
+            let (buf, hits, marks) = drawn(&view, (1, line), 4);
+            let cells: String = buf.content.iter().map(|c| c.symbol()).collect();
+            let answers: Vec<_> = hits.into_iter().filter(|(_, h)| matches!(h, Hit::Answer(..))).collect();
+            (cells, answers, marks.over)
+        };
+        let (cells, answers, over) = seen(0);
+        assert!(cells.contains("desk-linux-1") && cells.contains("line-2"), "{cells}");
+        assert!(!cells.contains("line-3") && answers.is_empty(), "{cells}");
+        assert_eq!(over, 4);
+        for line in [4, 99] {
+            let (cells, answers, over) = seen(line);
+            assert!(!cells.contains("desk-linux-1") && !cells.contains("line-2"), "{cells}");
+            assert!(cells.contains("line-3") && !cells.contains("desk-linux-2"), "{cells}");
+            assert_eq!(answers.len(), 1);
+            assert_eq!((answers[0].0.y, answers[0].1), (3, Hit::Answer(1, '1')));
+            assert_eq!(over, 4);
+        }
+        assert_eq!(drawn(&view, (0, 3), 4).2.over, 0);
     }
 }

@@ -183,6 +183,7 @@ mod stepnotes;
 pub mod stepoutput;
 mod steprun;
 pub mod stop;
+mod structureheld;
 pub mod structurerun;
 pub mod structurestale;
 mod subdesk;
