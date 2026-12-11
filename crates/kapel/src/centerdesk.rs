@@ -20,6 +20,7 @@ use kapel_wire::centerhandover::{HandoverError, another_open, start_next_center}
 use kapel_wire::centerheld::record_exhausted_items;
 use kapel_wire::centerreply::{Reply, handle_answer};
 use kapel_wire::centerreports::{mark_read, reports_text};
+use kapel_wire::centerstale::withdraw_stale_items;
 use kapel_wire::centerturn::{CenterRef, CenterTurn, center_turn};
 use kapel_wire::connlimit::limited_connections;
 use kapel_wire::freshrun::build_of;
@@ -216,8 +217,18 @@ impl CenterDesk {
         let last = core.events_after(0).last().map_or(0, |r| r.event().seq);
         let seen = (last, self.parts.plan.units.len());
         if self.checked != Some(seen) {
+            let withdrawn = match withdraw_stale_items(core, &project, &self.parts.plan) {
+                Ok(count) => count,
+                Err(e) => {
+                    eprintln!("kapel: cannot withdraw the stale items of {project}: {e:?}");
+                    0
+                }
+            };
+            if withdrawn > 0 {
+                self.checked = None;
+            }
             match record_exhausted_items(core, &project, &self.parts.plan) {
-                Ok(0) => self.checked = Some(seen),
+                Ok(0) if withdrawn == 0 => self.checked = Some(seen),
                 Ok(_) => self.checked = None,
                 Err(e) => eprintln!("kapel: cannot tell the owner of the held cases of {project}: {e:?}"),
             }
@@ -840,7 +851,7 @@ mod tests {
     use kapel_env::package::{Package, Version};
     use kapel_journal::Who;
     use kapel_model::Role;
-    use kapel_model::UnitStatus::{InList, Running, Stuck};
+    use kapel_model::UnitStatus::{AtGate, InList, InMergeQueue, Merged, Running, Stuck};
     use kapel_plan::MoveProof;
     use kapel_project::card::{ProjectCard, ProjectKind, Registration};
     use kapel_project::connections::CONNECTIONS_SET;
@@ -1026,6 +1037,37 @@ mod tests {
         desk.quiet.reset();
         desk.advance(&mut core, UsageReading { percent: 80 });
         assert_eq!(called(&core, "inbox_item_withdrawn"), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_pass_withdraws_an_open_item_that_names_a_merged_unit() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core, mut parts) = stuck_unit("stale")?;
+        let unit = "[[unit]]\nid='U-8'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
+        parts.plan = kapel_plan::parse_plan(&format!("{PLAN}{unit}")).map_err(|e| format!("{e:?}"))?;
+        let proof = MoveProof {
+            merged: true,
+            full_run_green: true,
+        };
+        for to in [InList, Running, AtGate, InMergeQueue, Merged] {
+            record_move_in(&mut core, "demo", "U-8", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let data = json!({"id": "center-1", "project": "demo", "kind": "plan_item_change",
+            "title": "Wait for unit U-8, still open", "subject": "U-1"});
+        core.record(Event {
+            kind: "inbox_item_added".into(),
+            project: "demo".into(),
+            data: Some(data),
+            ..core_started(false)
+        })?;
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 80 });
+        assert_eq!(called(&core, "inbox_item_withdrawn"), 1);
+        assert!(
+            waiting_from_events(core.events_after(0))
+                .iter()
+                .all(|i| i.id != "center-1")
+        );
         Ok(())
     }
 
