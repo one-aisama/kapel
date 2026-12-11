@@ -41633,3 +41633,15 @@ files = ["crates/kapel/src/drive.rs"]
 size = 60
 check = "cargo test -p kapel drive"
 what = """In crates/kapel/src/drive.rs the driver reloads the project's files once when the Skeleton step passes (the place that reloads when the build is ready, reload_when_built or the function that does it), so units are gated with the derived build, linter and test steps. Test: a driver whose project passed the Skeleton step gates a unit with those derived steps."""
+
+# ---------- units added by a sub-center for item P-128: main is red on Windows: two kapel-runs tests create a symbolic link with the unix-only std API, which does not compile on Windows
+
+[[unit]]
+id = "U-3766"
+item = "P-128"
+title = "kapel-runs: the two link tests compile only where the unix link API exists"
+deps = []
+files = ["crates/kapel-runs/src/envrunners.rs", "crates/kapel-runs/src/pytestdeps.rs"]
+size = 6
+check = "cargo test -p kapel-runs -- envrunners pytestdeps"
+what = """The tests want_refuses_another_name_and_a_link (envrunners.rs, brought by U-3754) and a_link_gives_nothing (pytestdeps.rs, brought by U-3750) call std::os::unix::fs::symlink, so the test build of kapel-runs fails on Windows. Put #[cfg(unix)] on both test functions, as other crates of the repository do for link tests. The refusal of links stays covered on Unix; the program code is unchanged."""
