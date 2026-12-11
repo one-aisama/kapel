@@ -119,6 +119,7 @@ mod tests {
     #[test]
     fn only_the_first_signals_end_the_installs_a_stop_lost() -> Result<(), Box<dyn std::error::Error>> {
         let path = std::env::temp_dir().join(format!("kapel-resume-lost-{}.jsonl", std::process::id()));
+        drop(std::fs::remove_file(&path));
         let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
         let mut core = Core::open(&path)?;
         let start = |core: &mut Core, tool: &str| -> Result<(), Box<dyn std::error::Error>> {
@@ -142,6 +143,7 @@ mod tests {
             resume.signals(&mut core, "p", &plan);
         }
         assert_eq!(ends(&core), 1, "a live install is not ended");
+        drop(std::fs::remove_file(&path));
         Ok(())
     }
 
