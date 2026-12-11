@@ -41599,3 +41599,15 @@ files = ["crates/kapel-wire/src/centercase.rs"]
 size = 50
 check = "cargo test -p kapel-wire centercase"
 what = """In crates/kapel-wire/src/centercase.rs, silent_give_ups: the closure `silent` reads the case kind from the center_called event with the give-up's cause and returns nothing when there is none; a center session that failed to launch records center_gave_up with no center_called event, so its unit gets no owner item and waits in silence. When no center_called event with that cause exists, take the kind from the unit's current status: Stuck gives CaseKind::Stuck, RolledBack gives CaseKind::RolledBack, Running or AtGate gives CaseKind::RunFailed, any other status is not silent. Everything else stays (listed, not reopened, not ended, nothing followed, the cause is needed for the case seq). Test in the same file with the launch-failed order: a stuck unit, a center_gave_up with a cause and no center_called; silent_give_ups lists it, and after an inbox_item_added for the unit it lists nothing."""
+
+# ---------- units added by a sub-center for item P-127: Windows check of main is red: the link test in pytestdeps uses the Unix-only symlink call
+
+[[unit]]
+id = "U-3763"
+item = "P-127"
+title = "pytestdeps link test runs only where Unix links exist"
+deps = []
+files = ["crates/kapel-runs/src/pytestdeps.rs"]
+size = 5
+check = "cargo test -p kapel-runs -- pytestdeps"
+what = """The test a_link_gives_nothing in crates/kapel-runs/src/pytestdeps.rs calls std::os::unix::fs::symlink, which does not compile on Windows and turns the Windows check of main red. Mark that one test #[cfg(unix)], the way the other symlink tests of the code base do (releasekeep tests). The behaviour (a linked file gives nothing) is Unix-tested; creating links on Windows needs privileges, so no Windows variant. No other change."""
