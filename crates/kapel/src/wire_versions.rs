@@ -339,7 +339,7 @@ pub fn answer_version(
     answer_kept(core, project, version, kept)
 }
 
-/// Whether a decline of `version` already follows the latest yes of the owner (a red release check records it).
+/// Whether a decline of `version` by a red release check already follows the latest yes of the owner.
 fn declined_since_yes(events: &[Recorded], project: &str, version: Version) -> bool {
     let target = version.to_string();
     let yes = events.iter().rposition(|r| {
@@ -353,7 +353,13 @@ fn declined_since_yes(events: &[Recorded], project: &str, version: Version) -> b
                 w.subject.project == project && w.subject.target == target && w.verdict == Some(Verdict::Yes)
             })
     });
-    let named = |e: &kapel_journal::Event| e.data.as_ref().and_then(|d| d["version"].as_str()) == Some(&target);
+    let named = |e: &kapel_journal::Event| {
+        let data = e.data.as_ref();
+        let red = data
+            .and_then(|d| d["reason"].as_str())
+            .is_some_and(|r| r.starts_with("release check "));
+        red && data.and_then(|d| d["version"].as_str()) == Some(&target)
+    };
     yes.is_some_and(|at| {
         events[at..]
             .iter()
@@ -732,6 +738,48 @@ pub(crate) mod tests {
     }
 
     /// Gives `project` a system with the release check `check` and release_files defaulting to `value`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_no_on_a_stable_version_still_asks_the_rollback_once_the_setting_is_there() -> R {
+        let dir = TestDir::new("kapel-wire-versions", "stable-no")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let file = "name = 'p'\nmain_branch = 'main'\nplan = 'plan.toml'\nrequirements = 'r.md'\n\
+            env_version = '1'\nunits_folder = 'u'\nrequired_systems = ['linux']\n[roles.executor]\nmodel = 'm'\neffort = 'low'\n\
+            [roles.reviewer]\nmodel = 'm'\neffort = 'low'\n";
+        let mut project = kapel_project::localproject::parse_project(file)?;
+        let say = |core: &mut Core, v: Version, verdict, at| {
+            let subject = Subject {
+                project: "p".into(),
+                target: v.to_string(),
+            };
+            let word = OwnerWord::new(
+                WordKind::Version,
+                "w".into(),
+                subject,
+                at,
+                Some(verdict),
+                Some("bad".into()),
+                None,
+            );
+            record_word(core, &word.map_err(|e| format!("{e:?}"))?).map_err(|e| format!("{e:?}"))
+        };
+        let first = publish_version_noted(&mut core, "p", "aaa", &[], &[])?;
+        let second = publish_version_noted(&mut core, "p", "bbb", &[], &[])?;
+        for (at, v) in [(1, first), (2, second)] {
+            say(&mut core, v, Verdict::Yes, at)?;
+            apply_answer(&mut core, "p", v, None).map_err(|e| format!("{e:?}"))?;
+        }
+        say(&mut core, second, Verdict::No, 3)?;
+        let (repo, limiter) = (dir.join("repo"), Limiter::default());
+        let told = answer_version(&mut core, &project, &repo, &second.to_string(), &limiter)?;
+        assert!(told.contains("no on_stable_no setting"), "{told}");
+        project.on_stable_no = Some("rollback".into());
+        say(&mut core, second, Verdict::No, 4)?;
+        let told = answer_version(&mut core, &project, &repo, &second.to_string(), &limiter)?;
+        assert!(told.contains("rollback"), "{told}");
+        Ok(())
+    }
+
     #[cfg(target_os = "linux")]
     pub(crate) fn with_system(core: &mut Core, project: &str, value: &str, check: &str) -> R {
         let setting = format!(
