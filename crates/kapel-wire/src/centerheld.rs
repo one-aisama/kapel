@@ -399,19 +399,21 @@ mod tests {
         let dir = TestDir::new("centerheld", "bulk")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let plan = kapel_plan::parse_plan("wave=1\n").map_err(|e| format!("{e:?}"))?;
-        let held = |spot| draft_in("p", SAFETY_NET_HELD, Role::Program, Some("U-1"), json!({"spot": spot}));
-        let seq = core.record(held("a.rs"))?.event().seq;
-        core.record(held("b.rs"))?;
+        let held = |spot, unit| draft_in("p", SAFETY_NET_HELD, Role::Program, Some(unit), json!({"spot": spot}));
+        let seq = core.record(held("a.rs", "U-1"))?.event().seq;
+        core.record(held("b.rs", "U-2"))?;
         for _ in 0..3 {
             let mut event = draft_in("p", "center_gave_up", Role::Program, Some("a.rs"), json!({}));
             event.cause = Some(seq);
             core.record(event)?;
         }
-        for kind in ["tool_call", "assistant_text", "test_outcome"] {
-            core.record(draft_in("p", kind, Role::Program, Some("U-1"), json!({})))?;
+        for unit in ["U-1", "U-2"] {
+            for kind in ["tool_call", "assistant_text", "test_outcome", "code_check"] {
+                core.record(draft_in("p", kind, Role::Program, Some(unit), json!({})))?;
+            }
         }
         let (all, folded) = (core.events_after(0), core.folded_events());
-        assert_eq!(all.len(), folded.len() + 3);
+        assert_eq!(all.len(), folded.len() + 8);
         let open = open_cases(folded, "p", &plan);
         let exhausted = exhausted_cases(folded, "p", &plan);
         assert_eq!((open.len(), exhausted.len()), (1, 1));
