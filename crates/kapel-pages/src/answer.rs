@@ -617,6 +617,7 @@ mod tests {
             let told = Retelling {
                 number,
                 text: "a list".into(),
+                open: Vec::new(),
             };
             let id = format!("step/{number}");
             let options = vec!["Yes".to_string(), "No".to_string()];
