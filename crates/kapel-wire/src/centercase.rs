@@ -157,7 +157,9 @@ fn reopens(events: &[Recorded], state: &State, project: &str, case: &Case) -> bo
     let held_after = || {
         let held = events.iter().map(Recorded::event);
         let mut held = held.filter(|e| e.kind == "unit_held" && e.project == project);
-        let gave_up = |e: &Event| e.data.get("reason").and_then(|r| r.as_str()) == Some("center_gave_up");
+        let gave_up = |e: &Event| {
+            e.data.as_ref().and_then(|d| d.get("reason")).and_then(|r| r.as_str()) == Some("center_gave_up")
+        };
         held.any(|e| e.unit.as_deref() == Some(case.unit.as_str()) && e.seq > case.seq && !gave_up(e))
     };
     match case.kind {
