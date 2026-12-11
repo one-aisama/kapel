@@ -665,12 +665,10 @@ mod any_system_tests {
 
     #[test]
     fn a_local_driver_of_a_missing_project_is_not_refused() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-serve-missing-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = kapel_model::testdir::TestDir::new("serve-missing")?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let built = local_driver(&mut core, dir.join("no-project"), None);
         drop(core);
-        std::fs::remove_dir_all(&dir)?;
         let error = built.err().ok_or("the build succeeded")?;
         assert!(!error.contains("refused"), "{error}");
         Ok(())
@@ -733,7 +731,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_project_of_an_ssh_device_is_built_once_with_its_device_also_while_in_creation() -> Outcome {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-serve-journaled-ssh-{}", std::process::id())));
+        let dir = Dir::new("journaled-ssh")?;
         std::fs::create_dir_all(&dir.0)?;
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
         register_demo(&mut core, "box", Path::new("/elsewhere"))?;
@@ -784,18 +782,19 @@ check = "cargo test"
 what = "w"
 "#;
 
-    /// A temp folder that is removed when dropped, also when an assert fails.
-    pub(crate) struct Dir(pub(crate) PathBuf);
+    /// A temp folder of the shared test folder type; it is removed when dropped.
+    pub(crate) struct Dir(pub(crate) PathBuf, kapel_model::testdir::TestDir);
 
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
+    impl Dir {
+        pub(crate) fn new(name: &str) -> std::io::Result<Self> {
+            let guard = kapel_model::testdir::TestDir::new(name)?;
+            Ok(Self(guard.to_path_buf(), guard))
         }
     }
 
     /// A sample project folder with a repository, in a temp folder of this case.
     pub(crate) fn sample(case: &str) -> Result<(Dir, PathBuf), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-serve-{case}-{}", std::process::id())));
+        let dir = Dir::new(case)?;
         let repo = dir.0.join("repo");
         std::fs::create_dir_all(repo.join(".kapel"))?;
         for (file, text) in [
@@ -1229,7 +1228,7 @@ unclear = []
     )]
     #[test]
     fn a_new_project_is_read_anew_after_its_last_step_and_its_unit_is_given_out() -> Outcome {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-serve-reload-{}", std::process::id())));
+        let dir = Dir::new("reload")?;
         let repo = dir.0.join("repo");
         std::fs::create_dir_all(&repo)?;
         crate::seedfolder::seed(&repo, "demo")?;
@@ -1270,7 +1269,7 @@ unclear = []
             ("await-added", ProjectKind::Existing, true, true),
             ("await-served", ProjectKind::Existing, false, false),
         ] {
-            let dir = Dir(std::env::temp_dir().join(format!("kapel-serve-{case}-{}", std::process::id())));
+            let dir = Dir::new(case)?;
             std::fs::create_dir_all(&dir.0)?;
             let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
             let who: Who = serde_json::from_value(serde_json::json!({"role": "program"}))?;
@@ -1359,7 +1358,7 @@ unclear = []
 
     #[test]
     fn the_journal_dirs_are_used_and_the_config_table_wins() -> Outcome {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-serve-logins-{}", std::process::id())));
+        let dir = Dir::new("logins")?;
         std::fs::create_dir_all(&dir.0)?;
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
         for name in ["a", "b"] {

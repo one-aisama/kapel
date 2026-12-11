@@ -325,8 +325,8 @@ mod tests {
 
     #[test]
     fn wait_file_sees_other_thread() {
-        let path = std::env::temp_dir().join(format!("kapel-standin-{}", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let dir = kapel_model::testdir::TestDir::new("standin-wait").unwrap();
+        let path = dir.join("marker");
         let p = path.clone();
         let t = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(50));
@@ -334,7 +334,6 @@ mod tests {
         });
         let (r, o, ..) = go(&format!("wait-file\t{}\nprint\tok\n", path.display()), "");
         let _ = t.join();
-        let _ = std::fs::remove_file(&path);
         assert_eq!((r, o.as_str()), (Ok(0), "ok\n"));
     }
 
@@ -354,8 +353,8 @@ mod tests {
 
     #[test]
     fn serve_wait_file_blocks_until_other_thread() {
-        let path = std::env::temp_dir().join(format!("kapel-serve-{}", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let dir = kapel_model::testdir::TestDir::new("standin-serve").unwrap();
+        let path = dir.join("marker");
         let p = path.clone();
         let t = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(50));
@@ -365,20 +364,18 @@ mod tests {
         let (r, o, ..) = go(&script, "go\n");
         assert!(path.exists());
         let _ = t.join();
-        let _ = std::fs::remove_file(&path);
         assert_eq!((r, o.as_str()), (Ok(0), "ok\n"));
     }
 
     #[test]
     fn save_line_appends_the_matched_line_in_a_rule_and_the_last_one_as_op() {
-        let path = std::env::temp_dir().join(format!("kapel-save-line-{}", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let dir = kapel_model::testdir::TestDir::new("standin-save-line").unwrap();
+        let path = dir.join("marker");
         let script = format!("serve\non\tb\tsave-line\t{}\n", path.display());
         assert_eq!(go(&script, "a\nb1\nc\nb2\n").0, Ok(0));
         let plain = format!("read\nsave-line\t{}\n", path.display());
         assert_eq!(go(&plain, "last\n").0, Ok(0));
         let saved = std::fs::read_to_string(&path);
-        let _ = std::fs::remove_file(&path);
         assert_eq!(saved.ok().as_deref(), Some("b1\nb2\nlast\n"));
     }
 
