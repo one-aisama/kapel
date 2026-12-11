@@ -57,7 +57,7 @@ pub(crate) fn tell_sorting(core: &mut Core, folder: &Path) -> String {
 /// After a passed `step` of the project: once its View confirmation passes, sorts the old rules of an existing project
 /// the program added, one time, and prints the outcome.
 pub(crate) fn sort_after_step(core: &mut Core, folder: &Path, project: &str, step: Step) {
-    if step != Step::ViewConfirmation || !folder.join(RULES).exists() {
+    if step != Step::ViewConfirmation {
         return;
     }
     let events = core.events_after(0);
@@ -68,8 +68,12 @@ pub(crate) fn sort_after_step(core: &mut Core, folder: &Path, project: &str, ste
     let existing = registry(events)
         .iter()
         .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
-    if existing && has("project_created") && !has("rule_sorted") {
-        recheck_made_units_at_confirm(core, folder, project);
+    if !existing || !has("project_created") {
+        return;
+    }
+    let unsorted = !has("rule_sorted");
+    recheck_made_units_at_confirm(core, folder, project);
+    if folder.join(RULES).exists() && unsorted {
         println!("kapel: {project}: {}", tell_sorting(core, folder));
     }
 }
@@ -291,6 +295,36 @@ mod tests {
         assert_eq!((sorted(&core), items(&core)), (1, 1));
         sort_after_step(&mut core, &dir.0, "demo", Step::ViewConfirmation);
         assert_eq!((sorted(&core), items(&core)), (1, 1));
+        Ok(())
+    }
+
+    #[test]
+    fn units_made_before_the_confirm_are_rechecked_without_an_old_rules_file() -> Outcome {
+        let dir = Dir::new("rule-sort-recheck")?;
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        let journal = dir.0.join("j.jsonl");
+        register(&journal, &dir.0.join("s.sock"), &dir.0, ProjectKind::Existing)?;
+        let mut core = Core::open(&journal)?;
+        let mut project = core.events_after(0).iter().map(|r| r.event().project.to_string());
+        let project = project.find(|p| !p.is_empty()).ok_or("no project")?;
+        let created = json!({"seq": 0, "kind": "project_created", "project": project, "who": {"role": "owner"}});
+        core.record(serde_json::from_value(created)?)?;
+        let proof = kapel_plan::MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        let status = kapel_model::UnitStatus::InList;
+        kapel_wire::status::record_move_in(&mut core, &project, "U-1", status, Role::Program, &proof)
+            .map_err(|e| format!("{e:?}"))?;
+        std::fs::create_dir_all(dir.0.join(".kapel/template"))?;
+        std::fs::write(dir.0.join(RETELLING), "number = 1\ntext = \"told\"\n")?;
+        let redirected = |core: &Core| {
+            let kinds = core.events_after(0).iter().map(|r| r.event().kind.clone());
+            kinds.filter(|kind| kind == "view_redirected").count()
+        };
+        assert_eq!(redirected(&core), 0);
+        sort_after_step(&mut core, &dir.0, &project, Step::ViewConfirmation);
+        assert_eq!(redirected(&core), 1);
         Ok(())
     }
 }

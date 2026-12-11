@@ -165,6 +165,21 @@ mod tests {
         {
             record_move_in(&mut core, "demo", unit, to, who, &proof).map_err(|e| format!("{e:?}"))?;
         }
+        let default = Package {
+            version: Version(1),
+            elements: vec![],
+            docs: vec![],
+        };
+        let who = draft_in("demo", "x", Role::Program, None, serde_json::json!({})).who;
+        let reg = register_next(&[], "demo", ProjectKind::Existing, &default).map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&reg, who.clone())?)?;
+        let mut created = draft_in("demo", "project_created", Role::Program, None, serde_json::json!({}));
+        created.project = "demo".into();
+        core.record(created)?;
+        for passed in Step::all().into_iter().take_while(|s| *s != Step::ViewConfirmation) {
+            core.record(step_event("demo", passed, who.clone()))?;
+        }
+        core.record(step_event("demo", Step::ViewConfirmation, who))?;
         let parked = recheck_made_units(&mut core, "demo", "told").map_err(|e| e.to_string())?;
         assert_eq!(parked, ["U-2"]);
         let mut seen = open_cases(core.events_after(0), "demo", &plan);
@@ -172,6 +187,22 @@ mod tests {
         seen.sort_by(|a, b| a.unit.cmp(&b.unit));
         let got: Vec<_> = seen.iter().map(|c| c.unit.as_str()).collect();
         assert_eq!(got, ["U-1", "U-2"]);
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+            now_ms: 0,
+        };
+        let held = give_out_ready(&mut core, &ctx, UsageReading { percent: 10 }).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(held.unit, None);
+        assert_eq!(statuses(&core, "demo").get("U-1"), Some(&UnitStatus::InList));
         let recorded = core.events_after(0).len();
         assert!(
             recheck_made_units(&mut core, "demo", "told")
