@@ -739,6 +739,10 @@ mod tests {
         let sent = Instant::now();
         assert!(request(&live.1, STATE, WAIT)?[1].contains("U-1"));
         let took = sent.elapsed();
+        if yields {
+            // The tick signals its end before it lets go of the core: an answer after that was not let in.
+            assert!(ended.try_recv().is_err(), "answered only after the tick ended");
+        }
         ended.recv_timeout(WAIT)?;
         finish(live)?;
         Ok(took)
