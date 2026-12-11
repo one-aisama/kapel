@@ -5,6 +5,7 @@ use kapel::serve::{ServeOptions, build_driver};
 use kapel::wire_projectcli::{register, step};
 use kapel::wire_steps::StepEnv;
 use kapel_core::core::Core;
+use kapel_model::testdir::TestDir;
 use kapel_project::card::ProjectKind;
 use kapel_project::retelling::Retelling;
 use kapel_project::stack::StackRecord;
@@ -12,7 +13,7 @@ use kapel_runs::local::Limiter;
 use kapel_wire::buildloop::StepOutcome;
 use kapel_wire::word::record_word;
 use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -77,15 +78,6 @@ while read -r line; do
 done
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// Runs `program` with `args` in `repo`, which must succeed.
 fn run(repo: &Path, program: &str, args: &[&str]) -> R {
     let output = Command::new(program).args(args).current_dir(repo).output()?;
@@ -127,8 +119,8 @@ fn turns(
 
 #[test]
 fn a_new_project_refuses_skipped_steps_passes_the_template_steps_and_gets_its_first_unit() -> R {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-project-steps-{}", std::process::id())));
-    let repo = dir.0.join("repo");
+    let dir = TestDir::new("project-steps")?;
+    let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel/template"))?;
     let files = [
         (".kapel/project.toml", PROJECT),
@@ -144,11 +136,11 @@ fn a_new_project_refuses_skipped_steps_passes_the_template_steps_and_gets_its_fi
     }
     let start = "git init -q -b main && git add -A && git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start";
     run(&repo, "sh", &["-c", start])?;
-    let claude = dir.0.join("claude");
+    let claude = dir.join("claude");
     // A child writes the script: no handle of this process can keep it busy when it is run.
     let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-    run(&dir.0, "sh", &["-c", write, "sh", CLAUDE, &claude.to_string_lossy()])?;
-    let (journal, socket) = (dir.0.join("journal.jsonl"), dir.0.join("none.sock"));
+    run(&dir, "sh", &["-c", write, "sh", CLAUDE, &claude.to_string_lossy()])?;
+    let (journal, socket) = (dir.join("journal.jsonl"), dir.join("none.sock"));
     let env = StepEnv {
         claude: claude.to_string_lossy().into_owned(),
         limiter: Limiter::default(),

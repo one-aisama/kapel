@@ -465,6 +465,8 @@ impl Feed for LocalFeed {
         self.stops.reap_installs(core);
         let mut signals = Vec::new();
         if quiet.is_none() {
+            part.next("release jobs");
+            self.releases.step(core, &parts.project, &parts.repo, &parts.limiter);
             part.next("lostfeed signals");
             signals = lostfeed::signals(core, name, host, &mut self.finished);
             part.next("resume signals");
@@ -480,9 +482,6 @@ impl Feed for LocalFeed {
                 }
             }
         }
-        part.next("release jobs");
-        self.releases
-            .step(core, &self.parts.project, &self.parts.repo, &self.parts.limiter);
         part.next("stops apply");
         self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
         if quiet.is_none() {
@@ -1548,6 +1547,56 @@ mod tests {
         core.record_owner_command("go", &serde_json::json!({}))?;
         assert_eq!(feed.reading(&mut core), Some(UsageReading { percent: 42 }));
         assert_eq!(feed.folds, folds + 1);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_pending_yes_of_an_archived_project_is_not_released() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::wire_versions::tests::with_system;
+        use kapel_journal::Who;
+        use kapel_model::Role;
+        use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
+        let dir = TestDir::new("feed")?;
+        let project = "name = 'p'\nmain_branch = 'main'\nplan = 'plan.toml'\nrequirements = 'r.md'\n\
+            env_version = '1'\nunits_folder = 'u'\nrequired_systems = ['linux']\n[roles.executor]\nmodel = 'm'\neffort = 'low'\n\
+            [roles.reviewer]\nmodel = 'm'\neffort = 'low'\n";
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: dir.join("repo"),
+            units: dir.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        with_system(&mut core, "p", "stable", "#kapel step: release\ntrue")?;
+        let version = kapel_wire::versions::publish_version_noted(&mut core, "p", "abc", &[], &[])?;
+        let subject = Subject {
+            project: "p".into(),
+            target: version.to_string(),
+        };
+        let word = OwnerWord::new(
+            WordKind::Version,
+            "yes".into(),
+            subject,
+            1,
+            Some(Verdict::Yes),
+            None,
+            None,
+        );
+        kapel_wire::word::record_word(&mut core, &word.map_err(|e| format!("{e:?}"))?)?;
+        let owner = Who {
+            role: Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        };
+        let archive = kapel_project::archive::archive_project("p", core.events_after(0), owner);
+        core.record(archive.map_err(|e| format!("{e:?}"))?)?;
+        assert!(feed.signals(&mut core).is_empty());
+        assert!(feed.releases.running.is_none());
         Ok(())
     }
 

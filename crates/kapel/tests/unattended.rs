@@ -11,11 +11,12 @@ use kapel_gate::review::{ReviewerFacts, Verdict};
 use kapel_gate::steps::{Gate, StepResult};
 use kapel_metrics::settings::Settings;
 use kapel_model::UnitStatus;
+use kapel_model::testdir::TestDir;
 use kapel_plan::UsageReading;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::linestart::{Executor, ExecutorStart};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::thread::JoinHandle;
@@ -112,9 +113,8 @@ fn worked() -> Result<Signal, Box<dyn std::error::Error>> {
     })
 }
 
-/// The serving thread; dropping it stops the server and removes the test folder, also after a failed assert.
+/// The serving thread; dropping it stops the server, also after a failed assert.
 struct Server {
-    dir: PathBuf,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<std::io::Result<()>>>,
 }
@@ -133,7 +133,6 @@ impl Drop for Server {
     fn drop(&mut self) {
         // A failed test already reports its own error.
         drop(self.end());
-        drop(std::fs::remove_dir_all(&self.dir));
     }
 }
 
@@ -160,10 +159,8 @@ fn client_sees(socket: &Path) -> Result<Option<UnitStatus>, Box<dyn std::error::
 
 #[test]
 fn a_unit_advances_with_no_client_connected() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-unattended-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = TestDir::new("unattended")?;
     let mut server = Server {
-        dir: dir.clone(),
         stop: Arc::new(AtomicBool::new(false)),
         thread: None,
     };

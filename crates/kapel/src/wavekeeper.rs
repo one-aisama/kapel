@@ -55,11 +55,34 @@ fn over(events: &[Recorded], project: &str, plan: &PlanFile, wave: u32) -> bool 
     });
     let state = State::shared(events);
     let status = |id: &str| state.status_in(project, id).unwrap_or(UnitStatus::InList);
-    let units: Vec<_> = units_of(plan, wave)
-        .into_iter()
-        .map(|id| (id.clone(), status(&id)))
-        .collect();
+    let made = center_made(events, project);
+    let ids = units_of(plan, wave);
+    let own = plan
+        .units
+        .iter()
+        .filter(|u| ids.contains(&u.id) && !made.contains(&u.item));
+    let units: Vec<_> = own.map(|u| (u.id.clone(), status(&u.id))).collect();
     kapel_plan::wave_ended(&units, asked)
+}
+
+/// The ids of the items the center made: rule_item_added, plan_item_added, and a plan_change "added" by the center
+/// that has neither an entry nor a source (fix and safety-net items); an item of the owner is not among them.
+fn center_made(events: &[Recorded], project: &str) -> BTreeSet<String> {
+    let ours = events.iter().map(Recorded::event).filter(|e| e.project == project);
+    let id = |e: &Event| {
+        let data = e.data.as_ref()?;
+        let key = match e.kind.as_str() {
+            "rule_item_added" => "item",
+            "plan_item_added" => "id",
+            "plan_change" if e.who.role == Role::Center && data["change"] == "added" => {
+                let own = data.get("entry").is_none() && data.get("source").is_none();
+                own.then_some("item")?
+            }
+            _ => return None,
+        };
+        data[key].as_str().map(str::to_string)
+    };
+    ours.filter_map(id).collect()
 }
 
 /// The items of the wave with a unit that is not done; a dropped unit that was cut into parts does not count.
@@ -219,6 +242,72 @@ mod tests {
         assert_eq!(waves(&core)[1..], [of("wave_ended", 1, &FIRST)]);
         keep(&mut core, "p", &plan(2)?);
         assert_eq!(waves(&core)[2..], [of("wave_started", 2, &["U-5"])]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_units_of_a_center_made_item_do_not_hold_the_end_but_stay_in_the_record() -> R {
+        let dir = TestDir::new("kapel-wavekeeper", "made")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let mut plan = plan(1)?;
+        let (mut item, mut unit) = (plan.items[0].clone(), plan.units[0].clone());
+        (item.id, unit.id, unit.item) = ("RULE-1".into(), "U-6".into(), "RULE-1".into());
+        plan.items.push(item);
+        plan.units.push(unit);
+        record_json(&mut core, "rule_item_added", None, json!({"item": "RULE-1"}))?;
+        keep(&mut core, "p", &plan);
+        for id in FIRST {
+            record_json(&mut core, "status", Some(id), json!({"status": "done"}))?;
+        }
+        keep(&mut core, "p", &plan);
+        let all = ["U-1", "U-2", "U-3", "U-4", "U-6"];
+        assert_eq!(waves(&core), [of("wave_started", 1, &all), of("wave_ended", 1, &all)]);
+        assert_eq!(data_of(&core, "wave_ended")[0]["open_items"], json!(["RULE-1"]));
+        Ok(())
+    }
+
+    #[test]
+    fn items_added_by_the_center_are_center_made_and_those_of_the_owner_are_not() -> R {
+        let dir = TestDir::new("kapel-wavekeeper", "kinds")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        record_json(&mut core, "plan_item_added", None, json!({"id": "SAFE-1"}))?;
+        record_json(
+            &mut core,
+            "plan_change",
+            None,
+            json!({"change": "added", "item": "FIX-1"}),
+        )?;
+        record_json(
+            &mut core,
+            "plan_change",
+            None,
+            json!({"change": "added", "item": "U-9", "entry": {}}),
+        )?;
+        let owner = json!({"seq": 0, "kind": "plan_change", "project": "p", "who": {"role": "owner"},
+            "data": {"change": "added", "item": "OWN-1"}});
+        core.record(serde_json::from_value::<Event>(owner)?)?;
+        assert_eq!(
+            center_made(core.events_after(0), "p"),
+            BTreeSet::from(["FIX-1".into(), "SAFE-1".into()])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_wave_of_center_made_items_only_ends_when_the_center_asks() -> R {
+        let dir = TestDir::new("kapel-wavekeeper", "only")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let plan = plan(1)?;
+        record_json(&mut core, "rule_item_added", None, json!({"item": "P-1"}))?;
+        for id in FIRST {
+            record_json(&mut core, "status", Some(id), json!({"status": "done"}))?;
+        }
+        keep(&mut core, "p", &plan);
+        keep(&mut core, "p", &plan);
+        assert_eq!(waves(&core).len(), 1);
+        record_json(&mut core, "wave_end_asked", None, json!({"wave": 1}))?;
+        keep(&mut core, "p", &plan);
+        assert_eq!(waves(&core)[1..], [of("wave_ended", 1, &FIRST)]);
         Ok(())
     }
 

@@ -5,7 +5,7 @@ use kapel::remoteconnect::connect;
 use kapel::serve::{ServeOptions, build_with, with_ssh_desk};
 use kapel_core::core::Core;
 use kapel_model::UnitStatus;
-use std::path::PathBuf;
+use kapel_model::testdir::TestDir;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -71,36 +71,27 @@ printf '### R-001 One\n- What: a thing\n' > reqs.md && echo a > a.txt && git ini
 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 #[test]
 fn a_unit_on_an_ssh_device_is_reviewed_on_the_core_and_merged() -> R {
     // Declared first: it is removed after the driver has killed its sessions.
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-serve-device-{}", std::process::id())));
+    let dir = TestDir::new("serve-device")?;
     let mut sh = Command::new("sh");
     sh.args(["-c", SETUP, "sh"])
-        .arg(&dir.0)
+        .arg(&*dir)
         .args([PROJECT, PLAN, SSH, CLAUDE]);
     assert!(sh.status()?.success());
     let config = format!(
         "usage_assumed_percent = 10\n[[ssh_device]]\nid = 'dev-a'\nuser = 'builder'\naddress = 'host.example'\n\
          key = '{0}/test-key'\nssh = '{0}/ssh'\nroot = '{0}/root'\nprojects = ['sample']\nenv_version = '0.1'\n",
-        dir.0.display()
+        dir.display()
     );
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     // What `remote_driver` and `local_driver` do, with the config as text instead of the environment's.
     let remote = connect(&mut core, &config, "dev-a", "sample")?;
     let options = ServeOptions {
-        project: dir.0.join("repo"),
+        project: dir.join("repo"),
         config_text: config.clone(),
-        claude: dir.0.join("stand-claude").to_string_lossy().into_owned(),
+        claude: dir.join("stand-claude").to_string_lossy().into_owned(),
     };
     let driver = build_with(&mut core, options, None, Some(remote))?;
     let mut driver = with_ssh_desk(&mut core, driver, "sample", &config, "dev-a")?;
@@ -130,10 +121,10 @@ fn a_unit_on_an_ssh_device_is_reviewed_on_the_core_and_merged() -> R {
     assert_eq!(devices_of("reviewer"), [Some("local")], "{kinds:#?}");
     // The work was done in the folder of the device and reached the main branch of the core repository.
     // The folder itself may be gone already: a merged unit's folders are removed.
-    let worked_in = std::fs::read_to_string(dir.0.join("stand-claude.cwd"))?;
+    let worked_in = std::fs::read_to_string(dir.join("stand-claude.cwd"))?;
     assert!(worked_in.trim_end().ends_with("/root/sample/U-1"), "{worked_in}");
     let mut git = Command::new("git");
-    git.arg("-C").arg(dir.0.join("repo"));
+    git.arg("-C").arg(dir.join("repo"));
     assert!(git.args(["cat-file", "-e", "main:b.txt"]).status()?.success());
     Ok(())
 }

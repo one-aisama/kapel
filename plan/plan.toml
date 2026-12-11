@@ -40826,3 +40826,154 @@ files = ["crates/kapel-wire/src/centercase.rs"]
 size = 40
 check = "cargo test -p kapel-wire --lib centercase"
 what = """In centercase.rs a version_declined followed by a version_released of the same project and version, with no center_decision on that case yet, opens no case; a decided case stays as it is. Test first: decline then release gives no case; decline, decision, release keeps the decided case out as before. Keep the intent of each_declined_version_is_a_case_until_decided_or_given_up for two declines with no release between them, or change it with a reason. Decision: planning pass 27 (5)."""
+
+# Item added by a sub-center for the center: SC-218: a wave must end in a live build; units of center-made items do not hold it open (planning pass 29, decision 3)
+[[item]]
+id = "P-119"
+title = "A wave ends when the units of its plan-file items are final"
+parent = ["R-049", "R-043"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-119: SC-218: a wave must end in a live build; units of center-made items do not hold it open (planning pass 29, decision 3)
+
+[[unit]]
+id = "U-3699"
+item = "P-119"
+title = "Wave end ignores units of center-made items"
+deps = []
+files = ["crates/kapel/src/wavekeeper.rs"]
+size = 90
+check = "cargo test -p kapel wavekeeper"
+what = """In crates/kapel/src/wavekeeper.rs: write the test first. A plan with wave 1 holding plan item P-1 (units done) and a center-made item RULE-1 (journal event rule_item_added, unit waiting in the list): keep records wave_started, then wave_ended once P-1's units are final although the RULE-1 unit has no final status. Also cover an item added by the center with plan_item_added and one with plan_change added by the center without an entry kind (fix and safety-net items): they are center-made too; an item whose plan_change was added by the owner is not. Then add a private fn center_made(events, project) -> BTreeSet<String> that reads those three journal kinds, and make `over` leave the units of those items out of the final check (units_of stays whole for the start record and open_items, so the wave review still lists open center items). A wave whose every unit belongs to center-made items has no unit left to check: it does not end by itself, only by wave_end_asked. Keep the existing tests green."""
+
+# ---------- units added by a sub-center for item P-114: SC-217: the window acts on a key within a second while units run (R-125, fourth live check journal growth decision)
+
+[[unit]]
+id = "U-3700"
+item = "P-114"
+title = "A tick lets client requests in between its parts (R-125)"
+deps = []
+files = ["crates/kapel-core/src/server.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/main.rs", "crates/kapel/src/serve.rs"]
+size = 100
+check = "cargo test -p kapel-core server"
+what = """R-125, the decision 'Fourth live check, journal growth': the window stays usable (a key acts within a second) while units run. Cause: run_ticks in crates/kapel-core/src/server.rs holds the core Mutex for the whole tick, and the tick turns every project driver under it, so a client request waits for the whole tick (live: 5.4-11.3 s). Change: (1) add `pub struct Held<'a>` in server.rs: holds the core mutex, an Option of its guard, and a shared waiting counter (AtomicUsize); it implements Deref and DerefMut to Core (the tick sees a Core as before); `pub fn yield_to_requests(&mut self)` drops the guard, waits while the waiting counter is above zero (poll of 1 ms, at most 2 s so a stuck client cannot stop the tick), then locks again. Note: std Mutex is not fair, so a plain unlock followed by a lock gives the lock back to the same thread; the counter is what lets a waiting request in. (2) A request thread (serve_client) raises the counter before it takes the core lock and lowers it after it holds the lock (a small helper `lock_core(core, waiting)` used at both lock sites of serve_client). The counter lives next to the core mutex for the whole serve_pages scope. (3) run_ticks and serve_pages/serve_ticking take the tick as `impl FnMut(&mut Held) + Send` (callers that write `|_|` need no change); run_ticks gives the tick a Held made from the locked core and keeps turnmark::turn('tick') and the note_journal step as now (the journal note reads the core through the Held). (4) In crates/kapel/src/drive.rs serve_loop_serving: the tick closure takes `&mut Held`; call yield_to_requests between the head parts (before 'local watch', 'serving drain', 'newcomers' and before each driver turn, never inside a driver's own turn). Fix the closures with an annotated `&mut Core` parameter in crates/kapel/src/main.rs (about line 824) and crates/kapel/src/serve.rs (about line 1413). Do not change what a tick does or any page. Tests (write first): in server.rs a test with a tick of two parts of 400 ms each, calling yield_to_requests between them, a request (state) sent when the tick has started is answered in under 500 ms (assert the elapsed time; the lock is not fair, so this proves the counter works); a test that a tick that never yields still runs to the end; the existing tick tests pass."""
+
+[[unit]]
+id = "U-3701"
+item = "P-114"
+title = "A request waits for the core once (R-125)"
+deps = ["U-3700"]
+files = ["crates/kapel-core/src/server.rs"]
+size = 40
+check = "cargo test -p kapel-core server"
+what = """R-125. In serve_client (crates/kapel-core/src/server.rs) a request takes the core lock to answer (lock 1) and, after a slow part or a later page, again for its pending events (lock 2): under a long tick it waits twice. Change: when the answer is Answer::Now, take its pending_events under the same lock as answer_line (the Now lines and the events are encoded together); for Later and ActLater keep the separate locks (their work runs unlocked by design) but the events lock is the only one after finish_lines: take pending_events inside the same lock that finish_lines uses. Keep the turnmark parts ('request', 'request slow part', 'request events') so the core log still names them. Lock order stays core first, then the hook. Behaviour of answers and events is unchanged. Tests (write first): with a tick that holds the lock for 400 ms (a tick that sleeps), a state request sent at the tick's start is answered within one tick plus 100 ms (assert the elapsed time); a subscribed client still gets the events its own command recorded in the same answer batch, in order."""
+
+# ---------- units added by a sub-center for item P-095: main red on Windows: a test used the check word true, which is not a program there
+
+[[unit]]
+id = "U-3702"
+item = "P-095"
+title = "Windows: the live-shape give-up test uses a check that is a program on every device"
+deps = []
+files = ["crates/kapel-wire/src/centerreply.rs"]
+size = 3
+check = "cargo test -p kapel-wire centerreply"
+what = """In the test a_give_up_of_the_live_shape_reaches_the_owner in centerreply.rs the cut parts carry the check `true`; the answer handler refuses it on Windows because `true` is not a program there (the programs there are python3, python, node, npm, cargo, pip, pip3). Change the check string of the part in that test to `cargo test`, which is a program on every device. Nothing else changes."""
+
+# ---------- units added by a sub-center for item P-114: main red on Windows: a_request_is_answered_between_the_parts_of_a_tick took the whole tick (801 ms)
+
+[[unit]]
+id = "U-3703"
+item = "P-114"
+title = "The tick-yield test waits until the request is waiting before the tick yields"
+deps = []
+files = ["crates/kapel-core/src/server.rs"]
+size = 25
+check = "cargo test -p kapel-core server"
+what = """In crates/kapel-core/src/server.rs the test helper request_during_tick sleeps a fixed 400 ms and then yields. On Windows the client connect and admit take longer than that, so the request is not yet counted as waiting when the tick yields, the yield lets nobody in and the request waits the whole tick (801 ms measured), so the assertion under 500 ms fails. Change only the test helper: when `yields` is true, the tick, instead of the first fixed sleep, polls the waiting counter of its Held (poll of 1 ms, at most the WAIT constant) until it is above zero, then calls yield_to_requests, then sleeps its second part. The yields=false path keeps both fixed sleeps. Keep the assertions of both tests. No change to production code."""
+
+# ---------- units added by a sub-center for item P-114: SC-217 measurement: on the live journal copy the center desk pass costs about 2 s per tick per project (open cases and exhausted cases fold the whole journal for every unit); the key stays slow while a driver turn holds the core (R-125)
+
+[[unit]]
+id = "U-3704"
+item = "P-114"
+title = "The core keeps the events that case folds read apart from bulk events (R-125)"
+deps = []
+files = ["crates/kapel-core/src/core.rs"]
+size = 60
+check = "cargo test -p kapel-core core"
+what = """R-125, R-010. Measured on a journal of 87k events (60 percent are test_outcome, tool_call, hook_callback, assistant_text, code_check and gate_test_started): the center case folds run per unit over the whole journal and take 300-450 ms each; on the journal without those kinds the same folds give the same cases in 60 ms. Add to Core in crates/kapel-core/src/core.rs: a field `folded: Vec<Recorded>` holding every event whose kind is not in the one list `pub const BULK_KINDS: [&str; 6] = [test_outcome, tool_call, hook_callback, assistant_text, code_check, gate_test_started]` (document that no case fold reads them), in journal order; filled when the journal is read at open and extended in the same place where a recorded event is pushed to `events` (line about 284), also after a batch that rolls back (keep it in step with `events`: if events are truncated or replaced anywhere, rebuild it there); and `pub fn folded_events(&self) -> &[Recorded]`. Tests (first): events of bulk kinds are absent from folded_events and present in events_after(0); other kinds are present in order; after a reopen of the journal the two views agree again; a batch that fails leaves folded_events equal to events minus the bulk kinds."""
+
+[[unit]]
+id = "U-3705"
+item = "P-114"
+title = "The center desk case folds read the folded events (R-125)"
+deps = ["U-3704"]
+files = ["crates/kapel-wire/src/centerheld.rs", "crates/kapel/src/centerdesk.rs"]
+size = 50
+check = "cargo test -p kapel-wire center"
+what = """R-125, R-010. In crates/kapel-wire/src/centerheld.rs record_exhausted_items and record_silent_items read `core.events_after(0)` for exhausted_cases and the silent give-ups: read `core.folded_events()` instead (the inbox_item_added lookup too). In crates/kapel/src/centerdesk.rs `pass`: the `events` used for open_cases, wavereview::pending, reportcase::pending, overdue_view and the `at` key (`events.last()` seq with the plan unit count) become `core.folded_events()`; leave center_turn, limited_session and every other reader of events_after(0) as they are (they read usage and limit events). The pass result must not change: add a test in centercase.rs (or the desk's tests) that builds a journal with a case that is open and bulk events after it, and shows open_cases and exhausted_cases over `folded_events()` equal those over `events_after(0)`; and a test that a desk pass over a journal that grew only by bulk events finds the same case. Do not change what any fold computes."""
+
+# ---------- units added by a sub-center for item P-095: SC-219: give-up after an owner No raises an owner item; stale owner items are withdrawn; duplicate owner items show as one (SC-L7e)
+
+[[unit]]
+id = "U-3706"
+item = "P-095"
+title = "A center give-up that leaves a stuck unit in silence raises the owner item"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 90
+check = "cargo test -p kapel-wire centercase"
+what = """In crates/kapel-wire/src/centercase.rs, silent_give_ups: today only the kinds stuck, run_failed, rolled_back, dependency_dropped and start_refused count (the `listed` test), so a give-up of an answered or unclear case after which the unit is Stuck is missed (live shape: the owner answered No to an item, the center was called with case answered, its decision was refused and it gave up, unit fix-view-2-1-3 stayed stuck with no item). Make `listed` also true when the unit's current status is Stuck, whatever the case kind; all other conditions stay (not reopened, not ended, nothing followed). Tests in the same file: (1) the live shape: unit status stuck, a center_called with case answered caused by an inbox_item_answered, a center_decision_refused and then a center_gave_up with the same cause; silent_give_ups finds it, and after an inbox_item_added for that unit it finds nothing; (2) a give-up of an answered case whose unit runs again is not silent; (3) one place: a test that reads every .rs file under crates/*/src (relative to the crate manifest folder, std::fs), cuts each file at its first `#[cfg(test)]` line and asserts that the text `"center_gave_up"` is written in non-test code only in crates/kapel-wire/src/centerapply.rs (the single recorder, `give_up`), plus the recorders that only read it (centercase.rs, pick.rs, editfork.rs, centerheld.rs, counteract.rs, and any other file that matches only in a comparison) - to keep it simple, assert the set of files whose non-test code has `draft_in(` or `draft(` within 80 characters before `"center_gave_up"` is exactly centerapply.rs."""
+
+[[unit]]
+id = "U-3707"
+item = "P-095"
+title = "The owner item of a silent give-up offers options the program can carry out"
+deps = []
+files = ["crates/kapel-wire/src/centerheld.rs"]
+size = 30
+check = "cargo test -p kapel-wire centerheld"
+what = """In crates/kapel-wire/src/centerheld.rs, record_silent_items: the options are now ["withdraw it", "release it with a note", "cut it differently"]. Change them to ["withdraw the item", "keep the item and cut the unit differently", "release the unit with a note"] (the center's answered-case handling already carries out withdraw, cut and release). Update the existing test in the same file and any other test in crates/kapel-wire or crates/kapel that names the old texts (grep them). Add one test that the item's options are exactly these three and its waits_unit is the unit."""
+
+[[unit]]
+id = "U-3708"
+item = "P-095"
+title = "An open center question whose named plan item or unit has since finished is withdrawn"
+deps = []
+files = ["crates/kapel-wire/src/centerstale.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire centerstale"
+what = """New module crates/kapel-wire/src/centerstale.rs (add `pub mod centerstale;` to crates/kapel-wire/src/lib.rs). pub fn withdraw_stale_items(core: &mut Core, project: &str, plan: &PlanFile) -> Result<usize, CoreError>: for every open inbox item of the project (waiting_from_events, kind plan_item_change, view_question or center_question, id starting with `center-`), take the item's title from its inbox_item_added event; find the words (split on anything that is not a letter, digit or `-`) that equal the id of a plan unit or plan item other than the item's own subject and unit; a named unit is finished when its status in State is Merged, Done or Dropped; a named plan item is finished when it has at least one unit and all its units are finished (use with_cuts view if the module has one at hand, else plan.units). When any named thing is finished, record_withdrawal with reason "a unit or item named in the question has finished since it was written"; give how many were withdrawn. Tests (live shape): a plan with item P-008 (unit U-008 merged) and unit fix-view-2-1-3 of item fix-view-2; an open plan_item_change item center-1 for subject fix-view-2 on that unit, title naming `plan item P-008, still open`; the function withdraws it once and a second call gives 0; an open item whose title names only an unfinished unit is kept; an item that names its own subject only is kept."""
+
+[[unit]]
+id = "U-3709"
+item = "P-095"
+title = "The center desk pass withdraws stale owner items"
+deps = ["U-3708"]
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 50
+check = "cargo test -p kapel centerdesk"
+what = """In crates/kapel/src/centerdesk.rs, in the pass that calls record_exhausted_items (the `if self.checked != Some(seen)` block), call kapel_wire::centerstale::withdraw_stale_items(core, &project, &self.parts.plan) first; Ok(0) changes nothing, Ok(_) sets self.checked = None so the next pass looks again, an error is printed like the neighbours. Test in the same file near the existing test the_first_pass_withdraws_stale_owner_items_and_a_second_records_nothing: a core with a merged unit U-8 and an open center-1 item naming it; after one desk pass the item is withdrawn."""
+
+[[unit]]
+id = "U-3710"
+item = "P-095"
+title = "Two open owner items with the same subject and options show as one"
+deps = []
+files = ["crates/kapel-pages/src/notices.rs"]
+size = 70
+check = "cargo test -p kapel-pages notices"
+what = """In crates/kapel-pages/src/notices.rs, notifications: among the open inbox items whose kind is center_question, view_question or plan_item_change, items of one project with the same non-empty subject, the same kind and the same options (read from their inbox_item_added data) are shown as one: keep the newest and drop the older rows from the list. Other items are untouched. Tests in the same file with the live shape: two open view_question items for subject RULE-6-1 with the same two options and different titles give one row (the newest title); different options or different subjects give two rows; answering the kept item removes it and the older one is shown again (it is still open)."""
+
+# ---------- units added by a sub-center for item P-066: SC-212: note from the live check of the release job (R-051)
+
+[[unit]]
+id = "U-3711"
+item = "P-066"
+title = "A retried release that is running no longer shows as waiting for a slot"
+deps = []
+files = ["crates/kapel/src/releasejob.rs"]
+size = 40
+check = "cargo test -p kapel --lib releasejob"
+what = """In releasejob.rs the wait is recorded as over only when the retried thread ends, so the version row says it waits for a run slot while its check runs. A busy limiter answers quickly: when the retried job of a waiting word is still running after 5 s (a threshold the test can lower), record the wait as over once; if it still ends busy, the wait is recorded again. Test first: a stand-in limiter that is busy once and then runs a slow check: the wait is over while the job runs; a limiter busy twice records no extra events. Decision: planning pass 27 (4), the version row tells the truth."""

@@ -329,7 +329,7 @@ mod tests {
                 let mut core = stand.journal();
                 let devices = WindowDevices {
                     file: stand.0.join("config.toml"),
-                    home: stand.0.clone(),
+                    home: stand.0.to_path_buf(),
                     ssh: stand.0.join("ssh").to_str().map(String::from),
                 };
                 let mut live = HostLive::new(host.clone());

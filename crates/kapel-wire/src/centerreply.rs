@@ -408,6 +408,7 @@ mod tests {
     use crate::centerapply::NO_ANSWER;
     use crate::centercase::open_cases;
     use crate::centerfacts::case_prompt;
+    use crate::centerheld::record_exhausted_items;
     use crate::findings::record_findings;
     use crate::inbox::waiting_from_events;
     use crate::research::pending;
@@ -938,6 +939,88 @@ mod tests {
         let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, true, "boom");
         assert_eq!(got, Reply::GaveUp);
         assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_give_up_of_the_live_shape_reaches_the_owner() -> R {
+        let (_dir, mut core, _, _) = stuck("live-shape", &[InList, Running])?;
+        for (from, to) in [("U-A", "U-B"), ("U-B", "U-1")] {
+            let data = json!({"outcome": "cut", "ids": [to]});
+            core.record(draft_in("web", "center_decision", Role::Center, Some(from), data))?;
+        }
+        let seq = core.events_after(0).last().map(|r| r.event().seq).ok_or("no events")?;
+        let case = Case {
+            unit: "U-1".into(),
+            kind: CaseKind::RunFailed,
+            seq,
+        };
+        let mut called = draft_in(
+            "web",
+            "center_called",
+            Role::Program,
+            Some("U-1"),
+            json!({"case": "run_failed"}),
+        );
+        called.cause = Some(seq);
+        core.record(called)?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let part = "{\"title\": \"t\", \"what\": \"w\", \"files\": [\"a.rs\"], \"size\": 1, \"check\": \"cargo test\"}";
+        let text = format!("DECISION: cut\n{{\"reason\": \"r\", \"parts\": [{part}, {part}]}}");
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, &text);
+        assert!(
+            matches!(&got, Reply::Retry(m) if m.contains("2 cuts in a row")),
+            "{got:?}"
+        );
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, &text);
+        assert_eq!(got, Reply::GaveUp);
+        assert_eq!(record_exhausted_items(&mut core, "web", &plan)?, 1);
+        let events = core.events_after(0);
+        let items = waiting_from_events(events);
+        let [item] = items.as_slice() else {
+            return Err(format!("not one item: {items:?}").into());
+        };
+        assert_eq!(item.waits_unit.as_deref(), Some("U-1"));
+        assert_eq!(
+            State::from_events(events).status_in("web", "U-1"),
+            Some(UnitStatus::WaitsAnswer)
+        );
+        assert_eq!(open_cases(events, "web", &plan), []);
+        let data = json!({"item_id": item.id, "unit_to_release": item.waits_unit});
+        core.record(draft_in("web", "inbox_item_answered", Role::Program, None, data))?;
+        let cases = open_cases(core.events_after(0), "web", &plan);
+        assert_eq!(cases.iter().map(|c| c.kind).collect::<Vec<_>>(), [CaseKind::Answered]);
+        Ok(())
+    }
+
+    #[test]
+    fn every_give_up_path_of_a_run_failed_case_gives_one_item() -> R {
+        let rework = "DECISION: rework\n{\"note\": \"again\"}";
+        for (name, is_error, broken) in [("error", true, false), ("failed", false, true)] {
+            let (_dir, mut core, plan, _) = stuck(name, &[InList, Running])?;
+            let seq = core.events_after(0).last().map(|r| r.event().seq).ok_or("no events")?;
+            let case = Case {
+                unit: "U-1".into(),
+                kind: CaseKind::RunFailed,
+                seq,
+            };
+            let mut called = draft_in(
+                "web",
+                "center_called",
+                Role::Program,
+                Some("U-1"),
+                json!({"case": "run_failed"}),
+            );
+            called.cause = Some(seq);
+            core.record(called)?;
+            if broken {
+                core.record(draft_in("web", "setting_changed", Role::Owner, None, json!({})))?;
+            }
+            let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, is_error, rework);
+            assert_eq!(got, Reply::GaveUp, "{name}");
+            assert_eq!(record_exhausted_items(&mut core, "web", &plan)?, 1, "{name}");
+            assert_eq!(waiting_from_events(core.events_after(0)).len(), 1, "{name}");
+        }
         Ok(())
     }
 }

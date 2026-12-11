@@ -187,10 +187,9 @@ mod tests {
     }
 
     /// A journal where devices `a` and `local` entered the pool, and their cards.
-    fn setup(name: &str) -> Result<(Core, Vec<DeviceCard>), Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-poolcheck-{}-{name}.jsonl", std::process::id()));
-        let _gone = std::fs::remove_file(&path);
-        let mut core = Core::open(&path)?;
+    fn setup(name: &str) -> Result<(Core, Vec<DeviceCard>, kapel_model::testdir::TestDir), Box<dyn std::error::Error>> {
+        let dir = kapel_model::testdir::TestDir::new(&format!("poolcheck-{name}"))?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let card = |id: &str| {
             format!(
                 "[[device]]\nid = \"{id}\"\nos = \"linux\"\nos_version = \"1.0\"\nmemory_mib = 1024\n\
@@ -204,7 +203,7 @@ mod tests {
                 core.record(device_event(kind, &card.id, json!({})))?;
             }
         }
-        Ok((core, cards))
+        Ok((core, cards, dir))
     }
 
     fn checks(answer: Option<Result<Value, String>>, as_job: bool) -> (PoolChecks, Arc<AtomicUsize>) {
@@ -227,7 +226,7 @@ mod tests {
     #[test]
     fn a_rejected_device_leaves_the_pool_with_one_event() -> R {
         for as_job in [false, true] {
-            let (mut core, cards) = setup(&format!("rejected-{as_job}"))?;
+            let (mut core, cards, _dir) = setup(&format!("rejected-{as_job}"))?;
             let (mut checks, asked) = checks(Some(Err("memory_overstated".to_owned())), as_job);
             assert!(round(&mut checks, &mut core, &cards, 10)?);
             assert!(!round(&mut checks, &mut core, &cards, 500)?);
@@ -245,7 +244,7 @@ mod tests {
     fn a_confirmed_or_silent_device_stays_and_waits_for_the_cadence() -> R {
         for (index, answer) in [Some(Ok(json!({}))), None].into_iter().enumerate() {
             for as_job in [false, true] {
-                let (mut core, cards) = setup(&format!("stays-{index}-{as_job}"))?;
+                let (mut core, cards, _dir) = setup(&format!("stays-{index}-{as_job}"))?;
                 let before = core.events_after(0).len();
                 let (mut checks, asked) = checks(answer.clone(), as_job);
                 for (now, total) in [(10, 1), (109, 1), (110, 2)] {
@@ -268,7 +267,7 @@ mod tests {
     #[test]
     fn a_returned_device_is_confirmed_by_a_check_thirty_seconds_later() -> R {
         for as_job in [false, true] {
-            let (mut core, cards) = setup(&format!("returned-{as_job}"))?;
+            let (mut core, cards, _dir) = setup(&format!("returned-{as_job}"))?;
             run_returns(&mut core, &cards)?;
             let before = core.events_after(0).len();
             let (mut checks, asked) = checks(Some(Ok(json!({"card": 1}))), as_job);
@@ -289,7 +288,7 @@ mod tests {
     #[test]
     fn a_failed_check_of_a_returned_device_records_nothing_and_is_tried_again() -> R {
         for as_job in [false, true] {
-            let (mut core, cards) = setup(&format!("unconfirmed-{as_job}"))?;
+            let (mut core, cards, _dir) = setup(&format!("unconfirmed-{as_job}"))?;
             let (mut checks, asked) = checks(Some(Ok(json!({}))), as_job);
             round(&mut checks, &mut core, &cards, 10)?;
             run_returns(&mut core, &cards)?;
@@ -310,7 +309,7 @@ mod tests {
     #[test]
     fn a_changed_card_is_recorded_once_and_the_device_stays() -> R {
         for as_job in [false, true] {
-            let (mut core, cards) = setup(&format!("changed-{as_job}"))?;
+            let (mut core, cards, _dir) = setup(&format!("changed-{as_job}"))?;
             let before = core.events_after(0).len();
             let data = json!({"programs": {"claude": "2"}});
             let (mut checks, asked) = checks(Some(Ok(data.clone())), as_job);
@@ -331,7 +330,7 @@ mod tests {
     #[test]
     fn a_changed_card_waits_while_a_return_is_not_yet_due() -> R {
         for as_job in [false, true] {
-            let (mut core, cards) = setup(&format!("changed-returned-{as_job}"))?;
+            let (mut core, cards, _dir) = setup(&format!("changed-returned-{as_job}"))?;
             run_returns(&mut core, &cards)?;
             let before = core.events_after(0).len();
             let (mut checks, asked) = checks(Some(Ok(json!({"card": 2}))), as_job);

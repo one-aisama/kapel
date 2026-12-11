@@ -6,8 +6,9 @@ use kapel_core::core::Core;
 use kapel_journal::Who;
 use kapel_journal::state::STATUS_KIND;
 use kapel_model::Role;
+use kapel_model::testdir::TestDir;
 use kapel_project::projectfolders::{DeviceFolder, ProjectFolders, folders_event};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -46,15 +47,6 @@ while read -r line; do
     printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"'"$answer"'"}'
 done
 "#;
-
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
 
 /// Runs git in `repo`, which must succeed.
 fn git(repo: &Path, args: &[&str]) -> R {
@@ -134,8 +126,8 @@ fn serve_until_given(dir: &Path, journal: &Path) -> R {
 #[test]
 fn a_safety_net_hold_gets_a_center_session_and_its_test_unit_runs() -> R {
     // Declared first: it is removed after the driver has killed its sessions.
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-safetynet-{}", std::process::id())));
-    let repo = dir.0.join("repo");
+    let dir = TestDir::new("safetynet")?;
+    let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     std::fs::create_dir_all(repo.join("src"))?;
     for (file, text) in [
@@ -150,15 +142,15 @@ fn a_safety_net_hold_gets_a_center_session_and_its_test_unit_runs() -> R {
     git(&repo, &["init", "-q", "-b", "main"])?;
     git(&repo, &["add", "-A"])?;
     git(&repo, &["commit", "-q", "-m", "start"])?;
-    let claude = dir.0.join("claude");
+    let claude = dir.join("claude");
     // A child writes the script: no handle of this process can keep it busy when it is run.
     let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
     let mut sh = Command::new("sh");
     sh.args(["-c", write, "sh", CLAUDE]).arg(&claude);
     assert!(sh.status()?.success());
 
-    let journal = dir.0.join("journal.jsonl");
-    serve_until_given(&dir.0, &journal)?;
+    let journal = dir.join("journal.jsonl");
+    serve_until_given(&dir, &journal)?;
 
     // A core restarted after a hold whose journal holds only the refusal.
     let text = std::fs::read_to_string(&journal)?;
@@ -167,7 +159,7 @@ fn a_safety_net_hold_gets_a_center_session_and_its_test_unit_runs() -> R {
         .take_while(|line| !line.contains("safety_net_held"))
         .collect();
     assert!(before.contains("waits for a safety-net test"), "{before}");
-    let restarted = dir.0.join("restarted.jsonl");
+    let restarted = dir.join("restarted.jsonl");
     std::fs::write(&restarted, before)?;
-    serve_until_given(&dir.0, &restarted)
+    serve_until_given(&dir, &restarted)
 }
