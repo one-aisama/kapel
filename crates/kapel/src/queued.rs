@@ -52,15 +52,6 @@ mod tests {
     use kapel_core::core::Core;
     use serde_json::{Value, json};
 
-    /// A temp folder that is removed when dropped, also when an assert fails.
-    struct Dir(std::path::PathBuf);
-
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
-
     fn record(
         core: &mut Core,
         kind: &str,
@@ -88,9 +79,8 @@ mod tests {
 
     #[test]
     fn the_next_unit_is_picked_per_project_and_in_plan_order() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-queued-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let dir = kapel_model::testdir::TestDir::new("queued")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let mut text = "wave = 1".to_owned();
         for id in ["U-1", "U-2", "U-3"] {
             text += &format!("\n[[unit]]\nid = \"{id}\"\nitem = \"P-1\"\ntitle = \"t\"\n");

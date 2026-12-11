@@ -303,7 +303,7 @@ mod tests {
                 .success()
         );
         // The fixture removes the folder; the borrowed Dir must not.
-        let dir = std::mem::ManuallyDrop::new(Dir(fixture.0.clone()));
+        let dir = std::mem::ManuallyDrop::new(Dir(fixture.0.to_path_buf()));
         let local = harness(&dir, &claude.to_string_lossy())?;
         let remote = Arc::new(fixture.remote());
         Ok((fixture, RemoteHarness { local, remote }))
@@ -765,7 +765,7 @@ mod tests {
         let init = r#"{"type":"system","subtype":"init","session_id":"s","model":"m","claude_code_version":"2.0","capabilities":["a"]}"#;
         let record = r#"cat >> "$(dirname "$0")/stdin.log""#;
         let fixture = Fixture::new("windows", &format!("echo '{init}'; {record}"));
-        let dir = std::mem::ManuallyDrop::new(Dir(fixture.0.clone()));
+        let dir = std::mem::ManuallyDrop::new(Dir(fixture.0.to_path_buf()));
         let mut remote = fixture.remote();
         remote.os = Os::Windows;
         // With a recorded base and a folder that answers, nothing is cloned.

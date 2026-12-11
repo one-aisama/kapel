@@ -55,11 +55,7 @@ mod tests {
     /// What stand-in programs recorded for a project that holds `files`, and whether the tools
     /// folder holds the marks of both installs. Python, `node` and `npm` are stand-ins.
     fn recorded(files: &[&str], fail: bool) -> (String, Vec<bool>) {
-        let dir = std::env::temp_dir().join(format!(
-            "kapel-remotetools-{}-{}{fail}",
-            std::process::id(),
-            files.len()
-        ));
+        let dir = kapel_model::testdir::TestDir::new(&format!("remotetools-{}{fail}", files.len())).unwrap();
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         for name in files {
             std::fs::write(dir.join(name), "{}").unwrap();
@@ -89,7 +85,6 @@ mod tests {
         assert!(status.success());
         let marks = [tools.join(BANDIT_DIR).join(DONE), tools.join(ESLINT_DIR).join(DONE)].map(|mark| mark.is_file());
         let log = std::fs::read_to_string(dir.join("log")).unwrap_or_default();
-        std::fs::remove_dir_all(&dir).unwrap();
         (log, marks.to_vec())
     }
 
