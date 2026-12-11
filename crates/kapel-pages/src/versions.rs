@@ -18,10 +18,11 @@ fn held(events: &[Recorded], project: &str, number: &str, key: &str) -> Option<S
     Some(found.get(key)?.as_str()?.to_string())
 }
 
-/// The limiter was busy when the release of `number` was tried, and nothing came after it.
+/// The latest wait event of the release of `number` says the limiter was busy and the wait has not ended.
 fn waits(events: &[Recorded], project: &str, number: &str) -> bool {
     let mut own = events.iter().map(Recorded::event).filter(|e| e.project == project);
-    own.any(|e| e.kind == "release_waits_slot" && e.data.as_ref().is_some_and(|d| d["version"] == number))
+    let last = own.rfind(|e| e.kind == "release_waits_slot" && e.data.as_ref().is_some_and(|d| d["version"] == number));
+    last.and_then(|e| e.data.as_ref()).is_some_and(|d| d["over"] != true)
 }
 
 fn kept_row(kept: Kept) -> KeptRow {
@@ -41,16 +42,17 @@ pub fn page(events: &[Recorded], project: &str) -> Result<VersionsPage, Versions
     let rows = channels.versions.iter().rev().map(|record| {
         let version = record.version.to_string();
         let stable = channels.stable.contains(&record.version);
+        let declined =
+            latest_version_word(events, project, record.version).is_some_and(|w| w.verdict == Some(Verdict::No));
         VersionRow {
             snapshot: record.snapshot,
             commit: held(events, project, &version, "commit").unwrap_or_default(),
             stable,
             restored_of: held(events, project, &version, "of"),
-            declined: latest_version_word(events, project, record.version)
-                .is_some_and(|w| w.verdict == Some(Verdict::No)),
+            declined,
             kept: kept_of(events, project, &version).map(kept_row),
             changelog: held(events, project, &version, "changelog"),
-            waits_slot: !stable && waits(events, project, &version),
+            waits_slot: !stable && !declined && waits(events, project, &version),
             version,
         }
     });
@@ -229,6 +231,38 @@ mod tests {
         drop(std::fs::remove_dir_all(&dir));
         let declined: Vec<bool> = found.versions.iter().map(|row| row.declined).collect();
         assert_eq!(declined, [false, true, false]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_row_waits_for_a_slot_until_the_wait_ends_or_the_version_is_declined() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut core = project("waits", "stable")?;
+        let note = |core: &mut Core, kind: &str, data: serde_json::Value| -> Result<(), Box<dyn std::error::Error>> {
+            let who = json!({"role": "program"});
+            let event = json!({"seq": 0, "kind": kind, "project": "p", "who": who, "data": data});
+            core.record(serde_json::from_value(event)?)?;
+            Ok(())
+        };
+        note(
+            &mut core,
+            "version_published",
+            json!({"version": "1.0.0", "snapshot": 1, "commit": "aaa"}),
+        )?;
+        let waits = |core: &Core| page(core.events_after(0), "p").map(|p| p.versions[0].waits_slot);
+        assert!(!waits(&core)?);
+        note(
+            &mut core,
+            "release_waits_slot",
+            json!({"version": "1.0.0", "over": false}),
+        )?;
+        assert!(waits(&core)?);
+        note(
+            &mut core,
+            "release_waits_slot",
+            json!({"version": "1.0.0", "over": true}),
+        )?;
+        assert!(!waits(&core)?);
         Ok(())
     }
 

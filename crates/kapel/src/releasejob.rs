@@ -22,6 +22,15 @@ use crate::wire_versions::{LIMITER_BUSY, answer_kept, stable_kept};
 /// The least time between two tries of a release the limiter answered busy.
 const RETRY: Duration = Duration::from_secs(30);
 
+/// Records that the release of `version` waits for a run slot, or (`over`) that the wait ended.
+fn record_wait(core: &mut Core, project: &str, version: Version, over: bool) {
+    let mut event = program_event(project, "release_waits_slot", None);
+    event.data = Some(json!({"version": version.to_string(), "over": over}));
+    if let Err(error) = core.record(event) {
+        eprintln!("kapel: an event is not recorded: {error}");
+    }
+}
+
 type Job = Result<Option<Kept>, String>;
 
 /// The running release, and the words already carried out: a word is used once, also when it ended red, but for a
@@ -44,14 +53,12 @@ impl ReleaseJobs {
                 .unwrap_or_else(|_| Err("the release job stopped".to_owned()));
             if matches!(&kept, Err(why) if why.starts_with(LIMITER_BUSY)) {
                 if self.retry_at.insert(key, Instant::now() + RETRY).is_none() {
-                    let mut event = program_event(&project.name, "release_waits_slot", None);
-                    event.data = Some(json!({"version": version.to_string()}));
-                    if let Err(error) = core.record(event) {
-                        eprintln!("kapel: an event is not recorded: {error}");
-                    }
+                    record_wait(core, &project.name, version, false);
                 }
             } else {
-                self.retry_at.remove(&key);
+                if self.retry_at.remove(&key).is_some() {
+                    record_wait(core, &project.name, version, true);
+                }
                 if let Err(why) = kept.and_then(|kept| answer_kept(core, project, version, kept)) {
                     eprintln!("kapel: version {version} is not released: {why}");
                 }
@@ -173,6 +180,7 @@ mod tests {
             core.events_after(0)
                 .iter()
                 .filter(|r| r.event().kind == "release_waits_slot")
+                .filter(|r| r.event().data.as_ref().is_some_and(|d| d["over"] == false))
                 .count()
         };
         let stable = |core: &Core| channels_from_journal(core.events_after(0), "p").map(|c| c.stable);
