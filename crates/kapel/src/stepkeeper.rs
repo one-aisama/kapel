@@ -1543,7 +1543,8 @@ mod tests {
         let before = items(&core);
         owner_says(&mut core, &target, "yes", kapel_word::Verdict::Yes)?;
         let file = dir.join(".kapel/template/structure.toml");
-        std::fs::write(&file, "# rewritten").map_err(|e| e.to_string())?;
+        let text = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+        std::fs::write(&file, format!("{text}\n# rewritten")).map_err(|e| e.to_string())?;
         let git = |args: &[&str]| core_git(&dir, &[&AS_KAPEL[..], args].concat());
         git(&["init", "-q", "-b", "main"])?;
         git(&["add", ".kapel/template/structure.toml"])?;
