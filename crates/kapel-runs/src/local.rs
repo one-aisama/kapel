@@ -16,6 +16,7 @@ use std::time::SystemTime;
 use kapel_gate::steps::Gate;
 use serde::Deserialize;
 
+use crate::envrunners;
 use crate::failures;
 use crate::host::Host;
 #[cfg(test)]
@@ -315,14 +316,16 @@ fn with_dependencies(
         return Err("project dependencies are not installed on Windows".to_owned());
     }
     let wanted = cfg!(target_os = "linux") && sandbox.prepare.contains(&Prepare::Dependencies) && !is_set(cancel);
-    let python = wanted && own.venv.is_none() && may_install() && !matches!(fingerprint(folder), Ok(None));
+    let store = store.filter(|store| out_of_reach(store.root(), folder, sandbox));
+    let deps = store.map(|store| store.root().join("deps"));
+    let runners = deps.as_deref().is_some_and(|deps| !envrunners::wanted(deps).is_empty());
+    let declares = !matches!(fingerprint(folder), Ok(None)) || runners;
+    let python = wanted && own.venv.is_none() && may_install() && declares;
     let node = wanted && own.node_modules.is_none() && declares_npm(folder);
     if !python && !node {
         return Ok(own);
     }
     let failed = |kind: &str, reason: &str| format!("the {kind} dependencies could not be installed: {reason}");
-    let store = store.filter(|store| out_of_reach(store.root(), folder, sandbox));
-    let deps = store.map(|store| store.root().join("deps"));
     let kind = if python { "Python" } else { "npm" };
     let deps = deps.ok_or_else(|| failed(kind, "no project store out of reach of the steps"))?;
     let deadline = Instant::now() + Duration::from_secs(PREPARE_TIMEOUT_SECS);
@@ -772,6 +775,17 @@ fn exit_of(
     }
     if cfg!(windows) {
         return winstep::exit_of(folder, step, limiter, sandbox, cancel, unstarted);
+    }
+    if let Some(venv) = &sandbox.venv
+        && let Some(name) = envrunners::missing_runner(&step.run, venv)
+    {
+        missing_tools.push(name.to_owned());
+        unstarted.push(Unstarted {
+            step: step.name.clone(),
+            text: format!("{name} is not in the gate environment"),
+        });
+        *tool_missing = true;
+        return None;
     }
     let wrap = usable_wrap(folder, sandbox)?;
     let prefix: &[String] = if step.heavy { &limiter.prefix } else { &[] };
@@ -2238,6 +2252,25 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
             assert_eq!(gate.steps[1].exit, Some(later));
             assert_eq!(gate.outcome(), outcome);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_runner_absent_from_the_venv_is_a_missing_tool_not_red() -> std::io::Result<()> {
+        let folder = Folder::new("runner-missing")?;
+        let venv = Folder::new("runner-venv")?;
+        std::fs::create_dir_all(venv.0.join("bin"))?;
+        let sandbox = Sandbox {
+            venv: Some(venv.0.clone()),
+            prepare: Vec::new(),
+            ..Sandbox::default()
+        };
+        let steps = [step("python3 -m pytest -q", false), step("true", false)];
+        let got = run_gate_report(&folder.0, &steps, &Limiter::default(), &sandbox);
+        assert_eq!(got.gate.steps[0].exit, None);
+        assert_eq!(got.missing_tools, ["pytest"]);
+        let text = "pytest is not in the gate environment";
+        assert!(got.unstarted.iter().any(|one| one.text == text) && got.crashed.is_empty());
         Ok(())
     }
 

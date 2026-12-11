@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Instant;
 
+use crate::envrunners;
 use crate::host::Host;
 use crate::prepare::isolated;
 use crate::pyreqs;
@@ -31,7 +32,8 @@ pub fn sync(
     if is_done(&venv) {
         return Ok(Some(venv));
     }
-    let list = pyreqs::list(folder)?;
+    let mut list = pyreqs::list(folder)?;
+    list.extend(envrunners::wanted(deps).iter().map(|name| format!("{name}\n")));
     let log = fresh(&venv)?;
     let requirements = venv.with_extension("requirements");
     // Removed first and made anew, so that nothing is written through a link.
@@ -136,6 +138,34 @@ mod tests {
             fs::remove_dir_all(root)?;
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_wanted_runner_is_installed_into_a_venv_of_another_name() -> std::io::Result<()> {
+        let root = std::env::temp_dir().join(format!("kapel-pylist-runner-{}", std::process::id()));
+        fs::create_dir_all(root.join("unit"))?;
+        fs::write(root.join("unit/requirements.txt"), "demo\n")?;
+        let mut host = Host::from_env();
+        host.path = root.join("bin").into_os_string();
+        let (unit, deps) = (root.join("unit"), root.join("deps"));
+        let ok = |_: &mut Command, _| {
+            Some(Output {
+                status: ExitStatus::from_raw(0),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        };
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let plain = sync(&unit, &deps, &host, deadline, ok).map_err(std::io::Error::other)?;
+        envrunners::want(&deps, "pytest").map_err(std::io::Error::other)?;
+        let wanted = sync(&unit, &deps, &host, deadline, ok).map_err(std::io::Error::other)?;
+        let (plain, wanted) = (plain.unwrap_or_default(), wanted.unwrap_or_default());
+        assert_ne!(plain, wanted);
+        assert_eq!(
+            fs::read_to_string(wanted.with_extension("requirements"))?,
+            "demo \npytest\n"
+        );
+        fs::remove_dir_all(root)
     }
 
     #[test]
