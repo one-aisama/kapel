@@ -40213,3 +40213,25 @@ files = ["crates/kapel/src/subwake.rs"]
 size = 70
 check = "cargo test -p kapel subwake"
 what = """R-010. In subwake.rs `sweep` reads the whole journal for the settings, the live sub-centers, the scope items and the fresh cost. Read the project's indexed events instead: `let events = core.events_of(project)` with settings_from_iter, live_subcenters_in and cached_in (they already exist and give the same results, see the existing test in subdesk.rs), and give fresh_cost and scope_items an iterator of the project's events (fresh_cost of the session's events: the session's events carry the project). Results must not change. Tests first: the existing sweep tests stay green; add one with two projects in one journal where the other project's sub-center events must not be seen by the sweep of the first."""
+
+# ---------- units added by a sub-center for item P-095: SC-L7d: real options of a give-up item can be carried out
+
+[[unit]]
+id = "U-3640"
+item = "P-095"
+title = "An owner's answer about a unit restarts its count of cuts in a row"
+deps = []
+files = ["crates/kapel-wire/src/centercutapply.rs"]
+size = 50
+check = "cargo test -p kapel-wire --lib centercutapply"
+what = """R-014, R-018. A give-up item offers the owner the option to cut the unit differently, but cuts_in_a_row (centercutapply.rs) counts every earlier cut of the lineage and never looks at an owner answer, so the center's next cut is refused again and the loop runs through the owner. Make cuts_in_a_row count only the cut decisions recorded after the latest inbox_item_answered event whose unit_to_release is the unit; breach_lineage stays as it is. Tests first: a unit that comes from two cuts in a row (limit two) gets a cut refused; after an answer event releasing the unit the cut is applied; after two more cuts with no answer a cut is refused again; an answer that releases another unit changes nothing."""
+
+[[unit]]
+id = "U-3641"
+item = "P-095"
+title = "The case of a unit whose size gate is red says the limit is never raised"
+deps = []
+files = ["crates/kapel-wire/src/centerfacts.rs"]
+size = 50
+check = "cargo test -p kapel-wire --lib centerfacts"
+what = """R-035. In case_prompt (centerfacts.rs) add a size part beside counter_part. When the unit has a red unit size code_check or a size_excess event, add one line: `The unit size gate is red: <lines> added lines against the limit <limit>. A unit never gets its own raised limit (R-035) and the owner cannot raise it: narrow what it builds, cut it (after the owner's answer when it comes from <n> cuts in a row), or withdraw it. Do not offer the owner to exceed the limit.` taking lines and limit from the event data. Tests first: a unit with a size_excess event of 301 lines against 100 gets the line with those numbers; a unit without one does not."""
