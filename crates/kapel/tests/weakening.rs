@@ -4,7 +4,8 @@
 use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
 use kapel_model::UnitStatus;
-use std::path::{Path, PathBuf};
+use kapel_model::testdir::TestDir;
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -50,15 +51,6 @@ while read -r line; do
 done
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// Runs git in `repo`, which must succeed; gives what it printed.
 fn git(repo: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
     let identity = [
@@ -81,8 +73,8 @@ fn git(repo: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>>
 
 /// Runs the unit until it is Done or the separate review has answered; gives the journal events, Done and whether main moved.
 fn run(label: &str, verdict: &str) -> Result<(Events, bool, bool), Box<dyn std::error::Error>> {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-weakening-{}-{label}", std::process::id())));
-    let repo = dir.0.join("repo");
+    let dir = TestDir::new(&format!("weakening-{label}"))?;
+    let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
         (".kapel/project.toml", PROJECT),
@@ -97,14 +89,14 @@ fn run(label: &str, verdict: &str) -> Result<(Events, bool, bool), Box<dyn std::
     git(&repo, &["add", "-A"])?;
     git(&repo, &["commit", "-q", "-m", "start"])?;
     let before = git(&repo, &["rev-parse", "main"])?;
-    let claude = dir.0.join("claude");
+    let claude = dir.join("claude");
     let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
     let mut sh = Command::new("sh");
     sh.args(["-c", write, "sh", &CLAUDE.replace("SEPARATE", verdict)])
         .arg(&claude);
     assert!(sh.status()?.success());
 
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let options = ServeOptions {
         project: repo.clone(),
         config_text: "usage_assumed_percent = 10".into(),

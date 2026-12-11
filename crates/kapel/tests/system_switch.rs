@@ -10,6 +10,7 @@ use kapel_core::core::Core;
 use kapel_journal::{Event, Who, read_all};
 use kapel_link::{Action, Link};
 use kapel_model::Role;
+use kapel_model::testdir::TestDir;
 use kapel_project::card::ProjectKind;
 use kapel_project::projectsystem::switch_system;
 use kapel_system::replay::replay;
@@ -129,11 +130,10 @@ fn arguments(file: &Path, journal: &Path) -> R<String> {
 
 #[test]
 fn a_unit_at_work_keeps_its_system_and_the_next_one_gets_the_new() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-system-switch-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = TestDir::new("system-switch")?;
     let journal = dir.join("j.jsonl");
     seed(&journal)?;
-    let (served, mut link) = serve(dir)?;
+    let (served, mut link) = serve(dir.to_path_buf())?;
     let got = |what: &str| arguments(&served.dir.join(format!("claude.{what}")), &journal);
 
     let executor = got("U-1.executor")?;

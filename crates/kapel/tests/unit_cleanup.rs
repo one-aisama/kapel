@@ -7,12 +7,13 @@ use kapel_core::core::Core;
 use kapel_device::DeviceId;
 use kapel_metrics::settings::Settings;
 use kapel_model::RunOutcome;
+use kapel_model::testdir::TestDir;
 use kapel_runs::run::RunId;
 use kapel_wire::device::device_event;
 use kapel_wire::runevents::{record_run_finished, record_run_started};
 use kapel_wire::settingslog::change_setting;
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -50,15 +51,6 @@ n=0; while [ -e "$here/hold" ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done
 exec sh -c "$last"
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// The journaled removals as (unit, device, folders), those of the core first.
 fn removed(core: &Core) -> Vec<(String, String, Value)> {
     let events = core.events_after(0).iter().map(|r| r.event());
@@ -95,8 +87,8 @@ fn lines(file: &Path) -> usize {
 
 #[test]
 fn the_folders_of_merged_and_dropped_units_go_on_the_core_at_once_and_on_a_device_when_it_answers() -> R {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-unit-cleanup-{}", std::process::id())));
-    let (repo, units) = (dir.0.join("repo"), dir.0.join("units"));
+    let dir = TestDir::new("unit-cleanup")?;
+    let (repo, units) = (dir.join("repo"), dir.join("units"));
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
         (".kapel/project.toml", PROJECT),
@@ -106,7 +98,7 @@ fn the_folders_of_merged_and_dropped_units_go_on_the_core_at_once_and_on_a_devic
         std::fs::write(repo.join(file), text)?;
     }
     assert!(Command::new("git").args(["init", "-q"]).arg(&repo).status()?.success());
-    let device = dir.0.join("device/sample");
+    let device = dir.join("device/sample");
     for unit in ["U-1", "U-2"] {
         std::fs::create_dir_all(device.join(unit))?;
         std::fs::create_dir_all(device.join(format!("{unit}.git")))?;
@@ -114,7 +106,7 @@ fn the_folders_of_merged_and_dropped_units_go_on_the_core_at_once_and_on_a_devic
         std::fs::create_dir_all(units.join(format!("review-{unit}-1")))?;
         std::fs::write(units.join(format!("{unit}.base")), "abc")?;
     }
-    let [ssh, hold, down, called, failed] = ["ssh", "hold", "down", "called", "failed"].map(|name| dir.0.join(name));
+    let [ssh, hold, down, called, failed] = ["ssh", "hold", "down", "called", "failed"].map(|name| dir.join(name));
     // A child writes the stand-in, so that no thread of this test holds it open for writing when it is run.
     let mut write = Command::new("sh");
     write.args(["-c", r#"printf '%s' "$2" > "$1" && chmod +x "$1""#, "sh"]);
@@ -125,9 +117,9 @@ fn the_folders_of_merged_and_dropped_units_go_on_the_core_at_once_and_on_a_devic
     let config = format!(
         "usage_assumed_percent = 100\n[[ssh_device]]\nid = 'dev-a'\nuser = 'builder'\naddress = 'host.example'\n\
          key = '{0}/test-key'\nssh = '{0}/ssh'\nroot = '{0}/device'\nprojects = ['sample']\nenv_version = '1'\n",
-        dir.0.display()
+        dir.display()
     );
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let id = DeviceId::new("dev-a").map_err(|e| e.to_string())?;
     let card = json!({"os": "linux", "os_version": "6", "memory_mib": 4096, "cores": 8,
         "cpu_model": "m", "programs": {}, "env_version": "1", "projects": ["sample"], "kind": "own"});

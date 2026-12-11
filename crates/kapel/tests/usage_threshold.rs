@@ -5,9 +5,9 @@ use kapel::serve::{ServeOptions, build_driver, pages};
 use kapel_core::core::Core;
 use kapel_journal::{Event, KAPEL_WIDE};
 use kapel_link::{Page, Query};
+use kapel_model::testdir::TestDir;
 use kapel_system::connection::{Connection, added_event};
 use serde_json::{Value, json};
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -34,15 +34,6 @@ unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, c
 /// The stand-in claude: reads until its input ends.
 const CLAUDE: &str = "#!/bin/sh\ncat > /dev/null\n";
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 fn event(project: &str, kind: &str, role: &str, data: Value) -> Result<Event, serde_json::Error> {
     serde_json::from_value(json!({"seq": 0, "kind": kind, "project": project, "who": {"role": role}, "data": data}))
 }
@@ -52,8 +43,8 @@ fn event(project: &str, kind: &str, role: &str, data: Value) -> Result<Event, se
 /// turns more. Gives the journaled events and the titles of the Notifications page.
 fn served(action: Option<&str>, awaited: &str) -> Result<(Vec<Event>, Vec<String>), Box<dyn std::error::Error>> {
     // Declared first: it is removed after the driver has killed its sessions.
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-usage-threshold-{awaited}-{}", std::process::id())));
-    let repo = dir.0.join("repo");
+    let dir = TestDir::new(&format!("usage-threshold-{awaited}"))?;
+    let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
         (".kapel/project.toml", PROJECT),
@@ -71,14 +62,14 @@ fn served(action: Option<&str>, awaited: &str) -> Result<(Vec<Event>, Vec<String
             .status()?
             .success()
     );
-    let claude = dir.0.join("claude");
+    let claude = dir.join("claude");
     // A child writes the script: no handle of this process can keep it busy when it is run.
     let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
     let mut sh = Command::new("sh");
     sh.args(["-c", write, "sh", CLAUDE]).arg(&claude);
     assert!(sh.status()?.success());
 
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let options = ServeOptions {
         project: repo,
         config_text: "usage_assumed_percent = 10".into(),

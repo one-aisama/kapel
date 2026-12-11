@@ -3,10 +3,11 @@
 
 use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
+use kapel_model::testdir::TestDir;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::MoveProof;
 use kapel_wire::status::record_move_in;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -46,15 +47,6 @@ while read -r line; do
 done
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// Runs git in `repo`, which must succeed; gives what it printed.
 fn git(repo: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
     let mut git = Command::new("git");
@@ -75,8 +67,8 @@ fn git(repo: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>>
 #[test]
 fn an_ended_wave_with_an_open_item_is_reviewed_by_the_center() -> R {
     // Declared first: it is removed after the driver has killed its sessions.
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-wave-review-{}", std::process::id())));
-    let repo = dir.0.join("repo");
+    let dir = TestDir::new("wave-review")?;
+    let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
         (".kapel/project.toml", PROJECT),
@@ -88,14 +80,14 @@ fn an_ended_wave_with_an_open_item_is_reviewed_by_the_center() -> R {
     git(&repo, &["init", "-q", "-b", "main"])?;
     git(&repo, &["add", "-A"])?;
     git(&repo, &["commit", "-q", "-m", "start"])?;
-    let claude = dir.0.join("claude");
+    let claude = dir.join("claude");
     // A child writes the script: no handle of this process can keep it busy when it is run.
     let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
     let mut sh = Command::new("sh");
     sh.args(["-c", write, "sh", CLAUDE]).arg(&claude);
     assert!(sh.status()?.success());
 
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let options = ServeOptions {
         project: repo.clone(),
         config_text: "usage_assumed_percent = 10".into(),
@@ -136,7 +128,7 @@ fn an_ended_wave_with_an_open_item_is_reviewed_by_the_center() -> R {
     assert_eq!(count("wave_reviewed"), 1, "{kinds:#?}");
     assert_eq!(count("wave_review_gave_up"), 0, "{kinds:#?}");
     // The first answer was refused: the same stand-in was asked again, with the refusal.
-    let asked = std::fs::read_to_string(dir.0.join("claude.asked"))?;
+    let asked = std::fs::read_to_string(dir.join("claude.asked"))?;
     let refused: Vec<_> = asked.lines().map(|line| line.contains("not accepted")).collect();
     assert_eq!(refused, [false, true], "{asked}");
     let called = of("center_called").and_then(|e| e.data.as_ref());
