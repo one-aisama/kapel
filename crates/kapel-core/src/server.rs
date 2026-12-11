@@ -668,7 +668,7 @@ mod tests {
         Ok(lines[1].clone())
     }
 
-    /// Starts a server whose tick is two parts of 400 ms, with a yield between them if `yields`; returns the time a
+    /// Starts a server whose tick is two parts of 400 ms, with a yield between them if `yields` (then the first part ends when a request waits); returns the time a
     /// `state` request sent at the start of the tick takes.
     fn request_during_tick(name: &str, yields: bool) -> Result<Duration, Box<dyn std::error::Error>> {
         let (entered, in_tick) = queue();
@@ -676,9 +676,15 @@ mod tests {
         let part = Duration::from_millis(400);
         let tick = move |held: &mut Held| {
             entered.send(()).ok();
-            std::thread::sleep(part);
             if yields {
+                // The request is counted as waiting only after its connect and admit, which can be slow.
+                let start = Instant::now();
+                while held.waiting.load(Ordering::SeqCst) == 0 && start.elapsed() < WAIT {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
                 held.yield_to_requests();
+            } else {
+                std::thread::sleep(part);
             }
             std::thread::sleep(part);
             done.send(()).ok();
