@@ -41261,3 +41261,32 @@ files = ["crates/kapel/src/wire_basereview.rs"]
 size = 40
 check = "cargo test -p kapel -- retelling_word recovered"
 what = """In recovered_view_word (wire_basereview.rs) the owner's yes on the current retelling counts only while the project has no baseline. After base version 1 the desk re-baseline of an existing project is therefore refused for ever with 'no word of the owner on the recovered view recovered@...' once the creation session edits .kapel/recovered.toml, and that path raises no question, so nothing can unblock it. Fix: the confirmed retelling counts before and after the first baseline (drop the baseline condition; the yes or no rules for the retelling and for the recovered@ word stay as they are; changed requirements of the owner's view keep their own questions). Update the comment and rename the test the_retelling_word_counts_only_before_the_first_baseline to say the word still counts after the baseline; keep its refusals without a word and with a No."""
+
+# Item added by a sub-center for the center: SC-225: live check path B, a case kind starved by others
+[[item]]
+id = "P-124"
+title = "A case kind is not starved by others: safety-net cases get their center call"
+parent = ["R-014", "R-111"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-124: SC-225: live check path B, a case kind starved by others
+
+[[unit]]
+id = "U-3735"
+item = "P-124"
+title = "The call order of open center cases: passed-over cases first, a safety net before the runs that wait for it"
+deps = []
+files = ["crates/kapel-wire/src/caseorder.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire -- caseorder"
+what = """Decision 'Fifth live check, path B: a case kind starved by others' (1)-(2) in docs/requirements-decisions.md. New module crates/kapel-wire/src/caseorder.rs (pub mod in lib.rs): `pub fn call_order(events: &[Recorded], project: &str, plan: &PlanFile, cases: Vec<Case>) -> Vec<Case>`, a pure function over the journal (Case and CaseKind from centercase.rs; do not edit centercase.rs, the next unit wires this in). Rule 1: a case is passed over by every center_called event of the project that is later than both the case's seq and the latest center_called of this very case (same unit and cause == case.seq). A case passed over 3 times or more goes first whatever its kind, those among themselves by case seq, oldest first. All other cases keep the given order. Rule 2, applied after rule 1: a SafetyNet case (unit field = spot path) goes just before the first run_failed case of a unit that waits for that spot, if such a case stands before it; a unit waits for the spot when its plan files touch it (safetynet::spots_without_net with nothing covered). The plan given has the cuts applied. Tests with hand-made cases and events: 2 calls change nothing, 3 calls move the case first, a call of the case itself restarts its count, two passed-over cases come oldest first, a safety net moves before the run_failed case of a waiting unit and not before one of a unit that does not wait. Count the calls in one pass over the events, not one pass per case over everything."""
+
+[[unit]]
+id = "U-3736"
+item = "P-124"
+title = "Open center cases are listed in the call order, so a stream of failed runs starves no other kind"
+deps = ["U-3735", "U-3716", "U-3729"]
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Decision 'Fifth live check, path B: a case kind starved by others' (1)-(2) in docs/requirements-decisions.md. In crates/kapel-wire/src/centercase.rs pass the result of cases_given_up through caseorder::call_order with the plan view that has the cuts applied, so open_cases (center desk and sub-center desk both take the first case that is theirs) gives passed-over cases first and a safety_net case before the run_failed cases of the units that wait for it; update the doc comment of open_cases to say so. Test in centercase.rs: a plan with several units whose runs keep failing (more run_failed cases than calls) and one held spot; play the desk: take the first open case, record center_called for it and its center_decision, add a fresh failed run, repeat; the safety_net case is called within 4 calls, and the same for another late kind (an edit proposal)."""
