@@ -41548,3 +41548,42 @@ files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/toolrun.rs"]
 size = 70
 check = "cargo test -p kapel -- toolrun"
 what = """In pageslive tool_answered, when install_command(tool) is Some of an empty list, no command is run: a function in toolrun.rs adds the tool to the project's gate environment with kapel_runs::envrunners::want(deps, tool), deps being the `deps` folder of the project's ProjectStore (kapel_runs::store::ProjectStore::new(data_home, project name), the same store the gate uses - take data_home from the host the core already builds), and journals tool_install_started then tool_install_ended (ok true, or ok false with the error as output), so that the existing re-queue of the gate and the failed-install item work unchanged. Test in toolrun.rs: after the call the journal has both events and wanted() names the tool."""
+
+# Item added by a sub-center for the center: SC-223: live check path B, the skeleton step installs from the network and its notices have no options (SC-L8 decision on the skeleton step)
+[[item]]
+id = "P-129"
+title = "Live check path B: step commands use the prepared environment and red-step notices carry options"
+parent = ["R-077", "R-058", "R-017"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-129: SC-223: live check path B, the skeleton step installs from the network and its notices have no options (SC-L8 decision on the skeleton step)
+
+[[unit]]
+id = "U-3759"
+item = "P-129"
+title = "ruff is a runner of the gate environment"
+deps = ["U-3754", "U-3755"]
+files = ["crates/kapel-runs/src/envrunners.rs", "crates/kapel-env/src/toolneed.rs"]
+size = 30
+check = "cargo test -p kapel-runs -p kapel-env"
+what = """Step commands must not install anything, so a linter that no project list declares has to come through the missing-tool path. Add "ruff" to envrunners::RUNNERS (array length follows) and to the arm of toolneed::install_command that returns the empty command for gate environment runners. Adjust the tests."""
+
+[[unit]]
+id = "U-3760"
+item = "P-129"
+title = "A skeleton command that installs or makes an environment is refused"
+deps = []
+files = ["crates/kapel/src/wire_skeleton.rs", "crates/kapel/src/stepnotes.rs"]
+size = 90
+check = "cargo test -p kapel -- wire_skeleton stepnotes"
+what = """Live: skeleton.toml commands ran `python3 -m venv .venv && .venv/bin/pip install ...`; the gate sandbox has no network (and system pip refuses by PEP 668), so the step could never pass. (1) In wire_skeleton, before a part command runs: when a command segment (split at ; & | and newlines) makes a virtual environment (`-m venv`, `virtualenv`, `uv venv`) or installs packages (`pip install`, `pip3 install`, `-m pip install`, `uv pip install`, `uv sync`, `npm install`, `npm ci`), do not run it: the part is red with a note saying that step commands run offline in the environment the program prepared, so they must call the tools directly (for example `python -m pytest`) and never create an environment or install. (2) In stepnotes.rs add the same instruction to SKELETON_EVIDENCE and EXISTING_SKELETON_EVIDENCE: the commands run offline; declared dependencies are installed beforehand by the program and are on PATH (python is that environment); never create a venv, never run pip, uv, npm install or ci. Tests: a refused command is red with the note and runs nothing; a plain command still runs."""
+
+[[unit]]
+id = "U-3761"
+item = "P-129"
+title = "A notice about a red step has answer options"
+deps = []
+files = ["crates/kapel/src/gatenotice.rs"]
+size = 60
+check = "cargo test -p kapel -- gatenotice"
+what = """Live: the owner items 'Gate red: skeleton, step Skeleton' had no options. In gatenotice.rs every item raised for a gate step carries two answer options (InboxItem options and recommended, kind stays center_question; the inbox needs 2 or 3): for the subject skeleton ["Run the step again", "Leave it as it is"] recommended 0, where the answer is an owner word that already makes the creation step be tried again; check in stepkeeper how the retry follows the word and word the second option truthfully for what the program does with that answer (if any word retries the step, name it "Close this notice and try again" or similar). For a unit's item with no result use options that only say what happens (the program tries the gate again by itself only if that is so in the code; otherwise "Seen, close this notice" and "Remind me later" is not allowed - choose two truthful ones). The other callers of raise (creation, plan) keep working. Tests: a raised gate item has 2 options and answering it by choice is accepted."""
