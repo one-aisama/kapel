@@ -707,7 +707,10 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
                 let withdrawn = e.kind == "inbox_item_withdrawn" && e.project == project;
                 e.seq > asked && withdrawn && says(e, "item_id", item)
             })?;
-            if undecided(&back) {
+            // A unit that the program has moved on since the ask is left to its status rules.
+            let waits = matches!(status, UnitStatus::Stuck | UnitStatus::WaitsAnswer)
+                || last_seq(events, |e| ours(e, STATUS_KIND)) < Some(asked);
+            if undecided(&back) && waits {
                 let kind = if status == UnitStatus::Stuck {
                     CaseKind::Stuck
                 } else {
@@ -1378,6 +1381,22 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
         assert_eq!(open[0], format!("U-2 run_failed {back}"));
         moves(&mut core, "U-2", &[AtGate, InMergeQueue, Merged])?;
         assert_eq!(cases(&core, "kapel")?, [format!("U-1 stuck {stuck}")]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_withdrawal_of_a_fresh_run_leaves_the_unit_in_the_list() -> R {
+        let (_dir, mut core) = journal("freshwithdrawn")?;
+        let case = called(&mut core, "U-1", "stuck")?;
+        moves(&mut core, "U-1", &[Stuck])?;
+        let ask = json!({"outcome": "ask", "item_id": "center-1"});
+        let mut asked = draft_in("kapel", "center_decision", Role::Center, Some("U-1"), ask);
+        asked.cause = Some(case);
+        core.record(asked)?;
+        moves(&mut core, "U-1", &[InList])?;
+        let item = json!({"item_id": "center-1"});
+        note(&mut core, "inbox_item_withdrawn", "kapel", "U-1", item)?;
+        assert!(cases(&core, "kapel")?.is_empty());
         Ok(())
     }
 
