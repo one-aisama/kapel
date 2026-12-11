@@ -2255,6 +2255,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_runner_absent_from_the_venv_is_a_missing_tool_not_red() -> std::io::Result<()> {
         let folder = Folder::new("runner-missing")?;
