@@ -796,12 +796,10 @@ impl Feed for LocalFeed {
             if let Some(desk) = &self.center {
                 self.subcenters.advance(core, desk, host);
             }
-            signals.extend(crate::subdesk::next_start(
-                core,
-                &self.parts.project,
-                &self.parts.plan,
-                reading,
-            ));
+            signals.extend(
+                self.subcenters
+                    .next_start(core, &self.parts.project, &self.parts.plan, reading),
+            );
         }
         signals
     }

@@ -30,6 +30,8 @@ pub struct SubDesk {
     quiet: Quiet,
     /// The same for `advance`, keyed by the number of ready sub-centers.
     advance_quiet: Quiet,
+    /// The same for `next_start`, keyed by the reading and the plan's unit count.
+    start_quiet: Quiet,
 }
 
 impl SubDesk {
@@ -78,6 +80,27 @@ impl SubDesk {
         for number in woken {
             record_sent(core, project, &number);
         }
+    }
+
+    /// The start of the next sub-center (see `next_start`), skipped while the journal, the reading and the plan's
+    /// unit count are as they were when a pass last gave none, for at most 30 s.
+    pub fn next_start(
+        &mut self,
+        core: &Core,
+        project: &LocalProject,
+        plan: &PlanFile,
+        reading: UsageReading,
+    ) -> Option<Signal> {
+        let key = u64::from(reading.percent) << 32 | plan.units.len() as u64;
+        if !self.start_quiet.due(core, key, Duration::from_secs(30)) {
+            return None;
+        }
+        let signal = next_start(core, project, plan, reading);
+        match signal {
+            None => self.start_quiet.done(core, key),
+            Some(_) => self.start_quiet.reset(),
+        }
+        signal
     }
 
     /// Runs `stop_ended` only when the journal or the usage reading moved since the last pass that stopped
@@ -136,7 +159,7 @@ fn record_sent(core: &mut Core, project: &str, number: &str) {
 }
 
 /// The start of the next sub-center, if the project has a center and the queue gives a scope now.
-pub fn next_start(core: &Core, project: &LocalProject, plan: &PlanFile, reading: UsageReading) -> Option<Signal> {
+fn next_start(core: &Core, project: &LocalProject, plan: &PlanFile, reading: UsageReading) -> Option<Signal> {
     project.roles.center.as_ref()?;
     // A sub-center ended for a fresh one holds its items until it is closed.
     if !crate::subwake::cached(core, &project.name).is_empty() {
@@ -201,13 +224,15 @@ pub fn stop_ended(
 
 #[cfg(test)]
 mod tests {
+    use super::{LocalProject, PlanFile, SubDesk, UsageReading, next_start};
     use crate::drive::Driver;
     use crate::serve::{ServeOptions, build_driver, tests::Dir, tests::sample};
     use kapel_core::core::Core;
     use kapel_journal::Recorded;
     use kapel_metrics::settings::Settings;
     use kapel_model::{Role, UnitStatus};
-    use kapel_plan::MoveProof;
+    use kapel_plan::{MoveProof, parse_plan};
+    use kapel_project::localproject::parse_project;
     use kapel_sessions::SessionState;
     use kapel_wire::scopequeue::{live_subcenters, live_subcenters_in};
     use kapel_wire::session::registry_of;
@@ -514,6 +539,60 @@ mod tests {
         core.record_owner_command("go", &json!({}))?;
         assert!(subs.stop_ended(&mut core, "demo", &plan, &host, low, &mut finished)?);
         assert!(!subs.stop_ended(&mut core, "demo", &plan, &host, low, &mut finished)?);
+        Ok(())
+    }
+
+    /// A journal, a project with a center and a plan of three units.
+    fn start_inputs(case: &str) -> Result<(Dir, Core, LocalProject, PlanFile), Box<dyn std::error::Error>> {
+        let (dir, core, _driver) = desk(case, "drain\n")?;
+        let repo = dir.0.join("repo");
+        let project = parse_project(&std::fs::read_to_string(repo.join(".kapel/project.toml"))?)?;
+        let plan = parse_plan(&std::fs::read_to_string(repo.join("plan.toml"))?).map_err(|e| format!("{e:?}"))?;
+        Ok((dir, core, project, plan))
+    }
+
+    #[test]
+    fn a_quiet_start_pass_is_skipped_until_the_journal_the_reading_or_the_plan_moves() -> R {
+        let low = UsageReading { percent: 10 };
+        let (_dir, mut core, project, plan) = start_inputs("start-quiet")?;
+        let mut bare = project.clone();
+        bare.roles.center = None;
+        let mut fewer = plan.clone();
+        fewer.units.pop();
+        let mut subs = SubDesk::default();
+        assert!(subs.next_start(&core, &bare, &plan, low).is_none());
+        let first = next_start(&core, &project, &plan, low);
+        assert!(first.is_some());
+        assert!(subs.next_start(&core, &project, &plan, low).is_none());
+        for step in 0..3 {
+            let mut subs = SubDesk::default();
+            assert!(subs.next_start(&core, &bare, &plan, low).is_none());
+            let (reading, plan) = match step {
+                0 => (low, &plan),
+                1 => (UsageReading { percent: 11 }, &plan),
+                _ => (low, &fewer),
+            };
+            if step == 0 {
+                core.record_owner_command("go", &json!({}))?;
+            }
+            let own = next_start(&core, &project, plan, reading);
+            assert!(own.is_some());
+            assert_eq!(
+                format!("{:?}", subs.next_start(&core, &project, plan, reading)),
+                format!("{own:?}")
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_start_pass_that_gives_a_signal_is_not_skipped_on_the_next_call() -> R {
+        let low = UsageReading { percent: 10 };
+        let (_dir, core, project, plan) = start_inputs("start-signal")?;
+        let mut subs = SubDesk::default();
+        for _ in 0..2 {
+            assert!(subs.next_start(&core, &project, &plan, low).is_some());
+        }
         Ok(())
     }
 
