@@ -10,6 +10,7 @@ use kapel_project::card::ProjectKind;
 use kapel_project::registry::registry;
 use kapel_project::rulesort::{OldRule, Place, sort_all};
 use kapel_project::template::Step;
+use kapel_wire::confirmgate::awaits_confirm;
 use kapel_wire::plan::plan_change_event;
 use kapel_wire::rulesortlog::record_sorting;
 use kapel_wire::settingslog::settings_from_events;
@@ -51,10 +52,10 @@ pub(crate) fn tell_sorting(core: &mut Core, folder: &Path) -> String {
     record_rules(core, folder).unwrap_or_else(|e| format!("no rule sorting: {e}"))
 }
 
-/// After a passed `step` of the project: once its Requirements pass, sorts the old rules of an existing project the
-/// program added, one time, and prints the outcome.
+/// After a passed `step` of the project: once its View confirmation passes, sorts the old rules of an existing project
+/// the program added, one time, and prints the outcome.
 pub(crate) fn sort_after_step(core: &mut Core, folder: &Path, project: &str, step: Step) {
-    if step != Step::Requirements || !folder.join(RULES).exists() {
+    if step != Step::ViewConfirmation || !folder.join(RULES).exists() {
         return;
     }
     let events = core.events_after(0);
@@ -71,7 +72,7 @@ pub(crate) fn sort_after_step(core: &mut Core, folder: &Path, project: &str, ste
 }
 
 /// Sorts the old rules of the project of `folder`, records their places and drafts one plan item with parent
-/// R-114 for each check and guard.
+/// R-114 for each check and guard. Records nothing while the project awaits the owner's confirm of its view.
 fn record_rules(core: &mut Core, folder: &Path) -> Result<String, String> {
     let files = load_project(folder)?;
     let text = match std::fs::read_to_string(files.repo.join(RULES)) {
@@ -81,6 +82,9 @@ fn record_rules(core: &mut Core, folder: &Path) -> Result<String, String> {
     };
     let rules = parse_rules(&text).map_err(|e| format!("{RULES}: {e}"))?;
     let name = &files.file.name;
+    if awaits_confirm(name, core.events_after(0)) {
+        return Ok("no rules sorted: the sorting waits for the owner's confirm of the view".into());
+    }
     let settings = settings_from_events(core.events_after(0), name).map_err(|e| e.to_string())?;
     let limit = settings.get("rules_core_limit").ok_or("no setting rules_core_limit")?;
     let sorted = sort_all(&rules, usize::try_from(limit).map_err(|e| e.to_string())?);
@@ -115,9 +119,12 @@ mod tests {
     use crate::wire_projectcli::register;
     use crate::wire_register::register_event;
     use crate::wire_steps::tests::Dir;
+    use crate::wire_steps::waits_for_word;
     use kapel_journal::read_all;
     use kapel_project::steplog::progress;
     use kapel_runs::local::Limiter;
+    use kapel_wire::word::record_word;
+    use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
     use serde_json::Value;
     use std::time::{Duration, Instant};
 
@@ -215,7 +222,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sorting_runs_once_when_the_requirements_of_an_added_project_pass() -> Outcome {
+    fn the_sorting_waits_for_the_view_confirmation_of_an_added_project_and_runs_once() -> Outcome {
         let dir = Dir::new("rule-sort-step")?;
         crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
         let rule = "[[rule]]\nid = \"r0\"\ntext = \"one line\"\nno_exceptions = false\n\
@@ -239,10 +246,35 @@ mod tests {
             let events = core.events_after(0).iter();
             events.filter(|r| r.event().kind == "rule_sorted").count()
         };
-        let next = progress("demo", core.events_after(0)).next();
-        assert_eq!(sorted(&core), 1, "next step of the project: {next:?}");
-        sort_after_step(&mut core, &dir.0, "demo", Step::Requirements);
-        assert_eq!(sorted(&core), 1);
+        let items = |core: &Core| {
+            let all = core.events_after(0).iter().filter_map(|r| r.event().data.as_ref());
+            let titles = all.filter_map(|data| data["title"].as_str());
+            titles.filter(|title| title.starts_with("Make a ")).count()
+        };
+        assert_eq!(
+            progress("demo", core.events_after(0)).next(),
+            Some(Step::ViewConfirmation)
+        );
+        assert_eq!((sorted(&core), items(&core)), (0, 0));
+        assert!(tell_sorting(&mut core, &dir.0).contains("waits for the owner's confirm"));
+        assert_eq!((sorted(&core), items(&core)), (0, 0));
+        let (target, _) =
+            waits_for_word(&dir.0, core.events_after(0), Step::ViewConfirmation).ok_or("no item waits")?;
+        let subject = Subject {
+            project: "demo".into(),
+            target,
+        };
+        let yes = OwnerWord::new(WordKind::View, "yes".into(), subject, 2, Some(Verdict::Yes), None, None);
+        record_word(&mut core, &yes.map_err(|e| format!("{e:?}"))?)?;
+        keeper.turn_ended("creation-1");
+        let end = Instant::now() + Duration::from_secs(90);
+        while progress("demo", core.events_after(0)).next() == Some(Step::ViewConfirmation) && Instant::now() < end {
+            keeper.advance(&mut core, "demo", &host)?;
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!((sorted(&core), items(&core)), (1, 1));
+        sort_after_step(&mut core, &dir.0, "demo", Step::ViewConfirmation);
+        assert_eq!((sorted(&core), items(&core)), (1, 1));
         Ok(())
     }
 }
