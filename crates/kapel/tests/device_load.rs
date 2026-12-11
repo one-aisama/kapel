@@ -12,11 +12,11 @@ use kapel_device::waitreason::WaitReason;
 use kapel_device::{DeviceCard, DeviceId, parse_ssh_devices};
 use kapel_journal::Event;
 use kapel_metrics::settings::Settings;
+use kapel_model::testdir::TestDir;
 use kapel_runs::run::RunId;
 use kapel_wire::device::device_event;
 use kapel_wire::runevents::record_run_queued;
 use kapel_wire::settingslog::change_setting;
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -66,15 +66,6 @@ printf '### R-001 One\n- What: a thing\n' > reqs.md && git init -q -b main && gi
 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// Every device gives its sign of life.
 struct Up;
 
@@ -107,18 +98,18 @@ fn of_kind<'a>(core: &'a Core, kind: &str) -> Vec<&'a Event> {
 
 #[test]
 fn a_line_is_held_while_the_measured_devices_are_loaded() -> R {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-device-load-{}", std::process::id())));
+    let dir = TestDir::new("device-load")?;
     let mut sh = Command::new("sh");
-    sh.args(["-c", SETUP, "sh"]).arg(&dir.0).args([PROJECT, PLAN, SSH]);
+    sh.args(["-c", SETUP, "sh"]).arg(&*dir).args([PROJECT, PLAN, SSH]);
     assert!(sh.status()?.success());
-    std::fs::write(dir.0.join("load"), FULL)?;
+    std::fs::write(dir.join("load"), FULL)?;
     let config = format!(
         "usage_assumed_percent = 10\n[[ssh_device]]\nid = 'dev-a'\nuser = 'builder'\naddress = 'host.example'\n\
          key = '{}'\nssh = '{}'\nroot = '/work'\nprojects = ['sample']\nenv_version = '0.1'\n",
-        dir.0.join("test-key").display(),
-        dir.0.join("ssh").display()
+        dir.join("test-key").display(),
+        dir.join("ssh").display()
     );
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let mut settings = Settings::default();
     change_setting(
         &mut core,
@@ -131,9 +122,9 @@ fn a_line_is_held_while_the_measured_devices_are_loaded() -> R {
         1,
     )?;
     let options = ServeOptions {
-        project: dir.0.join("repo"),
+        project: dir.join("repo"),
         config_text: config.clone(),
-        claude: dir.0.join("claude").to_string_lossy().into_owned(),
+        claude: dir.join("claude").to_string_lossy().into_owned(),
     };
     let driver = build_driver(&mut core, options)?;
     // The build only adds the local device; the desk confirms nothing, so the test stands in for the check.
@@ -161,7 +152,7 @@ fn a_line_is_held_while_the_measured_devices_are_loaded() -> R {
     assert!(of_kind(&core, "session_created").iter().all(center) && of_kind(&core, "run_started").is_empty());
 
     // The same desk measures again after the interval and sees the idle ssh device.
-    std::fs::write(dir.0.join("load"), IDLE)?;
+    std::fs::write(dir.join("load"), IDLE)?;
     // A generous limit: a loaded machine is slow to measure and to start; a pass never waits it out.
     let deadline = Instant::now() + Duration::from_secs(180);
     while of_kind(&core, "run_started").is_empty() && Instant::now() < deadline {
