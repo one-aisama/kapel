@@ -181,6 +181,63 @@ fn gave_up_for_busy(event: &Event) -> bool {
     reason.starts_with("central session ") && reason.ends_with(" is still open")
 }
 
+/// A give-up of the center after which nothing followed: no owner item, no new call, the unit waits in silence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SilentGiveUp {
+    pub unit: String,
+    /// The seq of the `center_gave_up` event.
+    pub seq: u64,
+    pub kind: CaseKind,
+    pub reason: String,
+}
+
+/// The silent give-ups of the project, in journal order (R-014, R-018).
+pub fn silent_give_ups(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<SilentGiveUp> {
+    let state = State::shared(events);
+    let all = || events.iter().map(Recorded::event).filter(|e| e.project == project);
+    let silent = |g: &Event| {
+        let unit = g.unit.as_deref().filter(|id| plan.units.iter().any(|u| u.id == *id))?;
+        let mut called =
+            all().filter(|e| e.kind == "center_called" && e.unit.as_deref() == Some(unit) && e.cause == g.cause);
+        let kind = CaseKind::from_name(called.next_back()?.data.as_ref()?.get("case")?.as_str()?)?;
+        let case = Case {
+            unit: unit.to_string(),
+            kind,
+            seq: g.cause?,
+        };
+        let answered = [UnitStatus::Done, UnitStatus::Merged, UnitStatus::Dropped];
+        let followed = [
+            "status",
+            "center_called",
+            "center_decision",
+            "unit_held",
+            "inbox_item_added",
+        ];
+        let followed =
+            all().any(|e| e.seq > g.seq && e.unit.as_deref() == Some(unit) && followed.contains(&e.kind.as_str()));
+        let listed = [CaseKind::Stuck, CaseKind::RunFailed, CaseKind::RolledBack];
+        let listed = listed.contains(&kind) || matches!(kind, CaseKind::DependencyDropped | CaseKind::StartRefused);
+        let ended = state.status_in(project, unit).is_some_and(|s| answered.contains(&s));
+        let silent = listed && !reopens(events, &state, project, &case) && !ended && !followed;
+        silent.then(|| SilentGiveUp {
+            unit: case.unit,
+            seq: g.seq,
+            kind,
+            reason: g
+                .data
+                .as_ref()
+                .and_then(|d| d.get("reason"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        })
+    };
+    all()
+        .filter(|e| e.kind == "center_gave_up" && !gave_up_for_busy(e))
+        .filter_map(silent)
+        .collect()
+}
+
 /// How often the center gave up the case.
 fn gave_up(events: &[Recorded], project: &str, case: &Case) -> usize {
     let same = events.iter().map(Recorded::event);
@@ -1740,6 +1797,92 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-9']},\
         assert!(!held(&core));
         note(&mut core, "unit_held", "kapel", "U-1", json!({"reason": "other"}))?;
         assert!(held(&core));
+        Ok(())
+    }
+
+    /// A unit that a failed review sent to running, its case, and the center's call for it; gives the case seq.
+    fn called(core: &mut Core, unit: &str, kind: &str) -> R<u64> {
+        moves(core, unit, &[InList, Running])?;
+        let case = note(core, "review_failed", "kapel", unit, json!({}))?;
+        let mut event = draft_in(
+            "kapel",
+            "center_called",
+            Role::Program,
+            Some(unit),
+            json!({"case": kind}),
+        );
+        event.cause = Some(case);
+        core.record(event)?;
+        Ok(case)
+    }
+
+    fn gave_up_on(core: &mut Core, unit: &str, cause: u64, reason: &str) -> R {
+        let mut event = draft_in(
+            "kapel",
+            "center_gave_up",
+            Role::Program,
+            Some(unit),
+            json!({"reason": reason}),
+        );
+        event.cause = Some(cause);
+        core.record(event)?;
+        Ok(())
+    }
+
+    fn silent(core: &Core) -> R<Vec<(CaseKind, String)>> {
+        let text = "wave=1\nunit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,check='cargo test'}]";
+        let plan = parse_plan(text).map_err(|e| format!("{e:?}"))?;
+        let found = silent_give_ups(core.events_after(0), "kapel", &plan).into_iter();
+        Ok(found.map(|s| (s.kind, s.reason)).collect())
+    }
+
+    #[test]
+    fn a_give_up_that_nothing_followed_is_silent_with_its_kind_and_reason() -> R {
+        let (_dir, mut core) = journal("silent")?;
+        let case = called(&mut core, "U-1", "run_failed")?;
+        assert!(silent(&core)?.is_empty());
+        gave_up_on(&mut core, "U-1", case, "the analysis failed")?;
+        assert_eq!(
+            silent(&core)?,
+            [(CaseKind::RunFailed, "the analysis failed".to_string())]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_give_up_that_something_followed_or_that_does_not_count_is_not_silent() -> R {
+        let after = |what: &str, core: &mut Core| -> R {
+            match what {
+                "status" => drop(moves(core, "U-1", &[Stuck])?),
+                "inbox" => drop(note(core, "inbox_item_added", "kapel", "U-1", json!({}))?),
+                _ => {}
+            }
+            Ok(())
+        };
+        for what in ["status", "inbox", "dropped", "busy", "question", "held"] {
+            let (_dir, mut core) = journal(what)?;
+            let kind = match what {
+                "question" => "question",
+                "held" => "stuck",
+                _ => "run_failed",
+            };
+            let case = called(&mut core, "U-1", kind)?;
+            if what == "held" {
+                note(&mut core, "unit_held", "kapel", "U-1", json!({}))?;
+            }
+            if what == "dropped" {
+                let gone = json!({"status": UnitStatus::Dropped});
+                note(&mut core, "status", "kapel", "U-1", gone)?;
+            }
+            let reason = if what == "busy" {
+                "central session 7 is still open"
+            } else {
+                "failed"
+            };
+            gave_up_on(&mut core, "U-1", case, reason)?;
+            after(what, &mut core)?;
+            assert!(silent(&core)?.is_empty(), "{what}");
+        }
         Ok(())
     }
 }
