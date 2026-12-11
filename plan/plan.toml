@@ -41013,3 +41013,25 @@ files = ["crates/kapel-wire/src/centercase.rs"]
 size = 30
 check = "cargo test -p kapel-wire --lib centercase"
 what = """In the tests of centercase.rs: a declined 1.3.0 stays an open case when 1.3.0 is released in another project and when another version is released in the same project; it closes only on a release of the same project and version. Dropping either condition in cases_given_up must turn the test red. Test only, no product change. Decision: planning pass 27 (5)."""
+
+# ---------- units added by a sub-center for item P-095: SC-219: a stale question is judged from the time it was written; a withdrawn question gives its unit back to the center (planner gap scan)
+
+[[unit]]
+id = "U-3715"
+item = "P-095"
+title = "A question is stale only when a unit or item it names finished after it was written"
+deps = []
+files = ["crates/kapel-wire/src/centerstale.rs"]
+size = 60
+check = "cargo test -p kapel-wire centerstale"
+what = """In crates/kapel-wire/src/centerstale.rs, withdraw_stale_items judges finished from the unit's status now, so a question that names already finished work as background is withdrawn at the first pass. A named unit counts only when its move to merged, done or dropped (the status event of that unit and project) has a seq greater than the seq of the item's inbox_item_added event; a named plan item counts when all its units are finished and the last of those moves is after the item was added. A unit dropped because it was cut does not count (with_cuts knows the cut parents). Tests in the same file: the live shape (a unit merged after the item was added) is withdrawn; an item naming a unit merged before it was written is kept; an item naming its cut parent is kept. Keep the existing tests passing, adjusting the order of their events where needed."""
+
+[[unit]]
+id = "U-3716"
+item = "P-095"
+title = "A withdrawn question gives its unit back to the center"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 70
+check = "cargo test -p kapel-wire centercase"
+what = """In crates/kapel-wire/src/centercase.rs, case_of, the asked branch returns no case at all when no answer follows the ask, even if the item of the ask was withdrawn, so the unit is left in silence. When the latest ask's item (item_id in that center_decision data) has an inbox_item_withdrawn event after the ask, and no answer came, and no center_decision follows the withdrawal, and the unit is not closed: the unit has an open case with seq of the withdrawal, of the status kind (Stuck for a stuck unit; otherwise fall through to the status rules in a way that yields a case with that seq, using the kind of the case that asked, read from the center_called event that caused the ask). A center_decision after the withdrawal closes it. Test: stuck unit, ask with an item, item withdrawn: open_cases lists the unit at the withdrawal seq; after a later center decision it does not list it for that seq."""
