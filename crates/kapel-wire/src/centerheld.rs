@@ -13,12 +13,12 @@ use serde_json::json;
 
 /// Raises one owner item for each silent give-up of the center and holds its unit; gives how many it handled (R-014, R-018, R-048).
 pub fn record_silent_items(core: &mut Core, project: &str, plan: &PlanFile) -> Result<usize, CoreError> {
-    let gave_up = silent_give_ups(core.events_after(0), project, plan);
+    let gave_up = silent_give_ups(core.folded_events(), project, plan);
     core.batch(|core| {
         let mut handled = 0;
         for give_up in gave_up {
             let id = format!("gave-up-{project}-{}", give_up.seq);
-            let known = core.events_after(0).iter().map(|r| r.event()).any(|e| {
+            let known = core.folded_events().iter().map(|r| r.event()).any(|e| {
                 e.kind == "inbox_item_added" && e.project == project && e.data.as_ref().is_some_and(|d| d["id"] == id)
             });
             if known {
@@ -64,9 +64,9 @@ pub fn record_silent_items(core: &mut Core, project: &str, plan: &PlanFile) -> R
 /// Records one inbox item for each exhausted case whose item was never recorded; gives how many it recorded.
 pub fn record_exhausted_items(core: &mut Core, project: &str, plan: &PlanFile) -> Result<usize, CoreError> {
     let mut recorded = record_silent_items(core, project, plan)?;
-    for case in exhausted_cases(core.events_after(0), project, plan) {
+    for case in exhausted_cases(core.folded_events(), project, plan) {
         let id = format!("held-{project}-{}-given-up", case.seq);
-        let known = core.events_after(0).iter().map(|r| r.event()).any(|e| {
+        let known = core.folded_events().iter().map(|r| r.event()).any(|e| {
             e.kind == "inbox_item_added" && e.project == project && e.data.as_ref().is_some_and(|d| d["id"] == id)
         });
         if known {
@@ -390,6 +390,33 @@ mod tests {
         assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
         let state = State::from_events(core.events_after(0));
         assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::Stuck));
+        Ok(())
+    }
+
+    #[test]
+    fn bulk_events_after_a_case_change_neither_the_open_nor_the_exhausted_cases()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerheld", "bulk")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = kapel_plan::parse_plan("wave=1\n").map_err(|e| format!("{e:?}"))?;
+        let held = |spot| draft_in("p", SAFETY_NET_HELD, Role::Program, Some("U-1"), json!({"spot": spot}));
+        let seq = core.record(held("a.rs"))?.event().seq;
+        core.record(held("b.rs"))?;
+        for _ in 0..3 {
+            let mut event = draft_in("p", "center_gave_up", Role::Program, Some("a.rs"), json!({}));
+            event.cause = Some(seq);
+            core.record(event)?;
+        }
+        for kind in ["tool_call", "assistant_text", "test_outcome"] {
+            core.record(draft_in("p", kind, Role::Program, Some("U-1"), json!({})))?;
+        }
+        let (all, folded) = (core.events_after(0), core.folded_events());
+        assert_eq!(all.len(), folded.len() + 3);
+        let open = open_cases(folded, "p", &plan);
+        let exhausted = exhausted_cases(folded, "p", &plan);
+        assert_eq!((open.len(), exhausted.len()), (1, 1));
+        assert_eq!(open, open_cases(all, "p", &plan));
+        assert_eq!(exhausted, exhausted_cases(all, "p", &plan));
         Ok(())
     }
 }
