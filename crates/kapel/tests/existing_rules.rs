@@ -8,10 +8,13 @@ use kapel::wire_steps::StepEnv;
 use kapel_core::core::Core;
 use kapel_journal::Event;
 use kapel_project::card::ProjectKind;
+use kapel_project::retelling::Retelling;
 use kapel_project::rulesort::Place;
 use kapel_runs::local::Limiter;
 use kapel_system::shipped::DEFAULT_SYSTEM;
 use kapel_wire::rulesortlog::{RemoveError, remove_outdated};
+use kapel_wire::word::record_word;
+use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,8 +22,8 @@ use std::time::Duration;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
-/// What the creation session writes into the project folder up to Requirements.
-const FILES: [(&str, &str); 4] = [
+/// What the creation session writes into the project folder up to View confirmation.
+const FILES: [(&str, &str); 5] = [
     (
         ".kapel/template/description.toml",
         "task = \"t\"\ngoal = \"g\"\nin_scope = [\"a\"]\nout_of_scope = [\"b\"]\nconstraints = [\"c\"]\nunclear = []\nscenarios = [{ text = \"s\", check = \"c\" }]",
@@ -35,7 +38,10 @@ const FILES: [(&str, &str); 4] = [
         ".kapel/recovered.toml",
         "[[req]]\nid = \"R-001\"\ntext = \"a thing\"\nmark = \"confirmed\"\ncode = [\"src/main.rs\"]\n",
     ),
+    (".kapel/template/retelling.toml", RETELLING),
 ];
+
+const RETELLING: &str = "number = 1\ntext = \"a list\"\n";
 
 /// A temp folder that is removed when dropped, also when an assert fails.
 struct Dir(PathBuf);
@@ -69,7 +75,7 @@ fn old_rules() -> String {
 }
 
 #[test]
-fn the_old_rules_of_an_added_repository_are_sorted_when_its_requirements_pass() -> R {
+fn the_old_rules_of_an_added_repository_are_sorted_when_its_view_is_confirmed() -> R {
     let dir = Dir(std::env::temp_dir().join(format!("kapel-existing-rules-{}", std::process::id())));
     let repo = dir.0.join("ordinary");
     write(&repo, "src/main.rs", "fn main() {}\n")?;
@@ -100,6 +106,20 @@ fn the_old_rules_of_an_added_repository_are_sorted_when_its_requirements_pass() 
     for name in ["description", "principles", "requirements"] {
         cli_step(&journal, &socket, &repo, name, &env)?;
     }
+    let mut core = Core::open(&journal)?;
+    assert!(
+        core.events_after(0)
+            .iter()
+            .all(|r| r.event().kind != "rule_sorted" && r.event().kind != "plan_change")
+    );
+    let subject = Subject {
+        project: "ordinary".into(),
+        target: toml::from_str::<Retelling>(RETELLING)?.target(),
+    };
+    let word = OwnerWord::new(WordKind::View, "yes".into(), subject, 1, Some(Verdict::Yes), None, None);
+    record_word(&mut core, &word.map_err(|e| format!("{e:?}"))?)?;
+    drop(core);
+    cli_step(&journal, &socket, &repo, "view_confirmation", &env)?;
 
     let mut core = Core::open(&journal)?;
     let data = |kind: &str| -> Vec<Value> {

@@ -1,6 +1,7 @@
 //! The units that wait for the center, read from the journal (R-014, R-091, R-119).
 
 use crate::centerplan::with_cuts;
+use crate::confirmgate::awaits_confirm;
 use crate::linestart::{open_run, queued_runs};
 use crate::outcomeview::with_outcomes;
 use crate::safetyheld::SAFETY_NET_HELD;
@@ -319,10 +320,11 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
             own.find(|case| !handled(case)).cloned()
         })
     });
-    let empty = view
-        .items
-        .iter()
-        .filter(|item| item.wave == view.wave && !item.unclear && !view.units.iter().any(|u| u.item == item.id));
+    // Nothing is composed before an added existing project has its view confirmed.
+    let confirmed = !awaits_confirm(project, events);
+    let empty = view.items.iter().filter(|item| {
+        confirmed && item.wave == view.wave && !item.unclear && !view.units.iter().any(|u| u.item == item.id)
+    });
     let uncomposed = empty.map(|item| {
         let made = last_seq(events, |e| {
             let field = |key| e.data.as_ref().and_then(|d| d.get(key)).and_then(Value::as_str);

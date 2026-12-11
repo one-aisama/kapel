@@ -9,10 +9,11 @@ use crate::localconfig::local_config_text;
 use crate::projectfiles::load_project_or;
 use crate::rulesortstart::{sort_after_step, tell_sorting};
 use crate::skeletonknown::event_of;
+use crate::structureheld;
 use crate::wire_rebaseline::{raise_waiting, record_rebaseline, view_waiting};
 use crate::wire_register::{ask_core, register_in};
 use crate::wire_secrets::secrets;
-use crate::wire_steps::{StepEnv, evidence_file, record_step_journaled, waits_for_word};
+use crate::wire_steps::{StepEnv, evidence_file, record_step_journaled, structure_target, waits_for_word};
 use crate::wire_toolmiss::record_missing_tools;
 use kapel_core::channel::UnixStream;
 use kapel_core::core::Core;
@@ -145,16 +146,19 @@ fn withdraw_stale(core: &mut Core, project_dir: &Path, step: Step) -> Result<(),
     let Ok(files) = load_project_or(project_dir, |name| from_journal(events, name)) else {
         return Ok(());
     };
-    let (prefix, digest) = match step {
-        Step::BaseVersion => ("base-version/", Sha256::digest(&files.requirements)),
-        Step::Structure => match std::fs::read(files.repo.join(".kapel/template/structure.toml")) {
-            Ok(text) => ("structure/", Sha256::digest(text)),
-            Err(_) => return Ok(()),
-        },
+    let project = files.file.name;
+    let (prefix, current) = match step {
+        Step::BaseVersion => {
+            let digest = Sha256::digest(&files.requirements);
+            ("base-version/", format!("base-version/{digest:x}"))
+        }
+        // The question is about the last failed text, whatever the file holds now.
+        Step::Structure => {
+            let last = structureheld::failed_digests(events, &project).first().copied();
+            ("structure/", last.map(structure_target).unwrap_or_default())
+        }
         _ => return Ok(()),
     };
-    let current = format!("{prefix}{digest:x}");
-    let project = files.file.name;
     let waiting = waiting_from_events(events);
     let stale: Vec<String> = events
         .iter()
@@ -195,6 +199,10 @@ pub(crate) fn raise_item(core: &mut Core, project_dir: &Path, step: Step) -> Res
     };
     let files = load_project_or(project_dir, |name| from_journal(events, name))?;
     let project = files.file.name;
+    // An answered question is not raised again.
+    if step == Step::Structure && structureheld::refused(events, &project, &target) {
+        return Ok(());
+    }
     let waiting = waiting_from_events(events);
     let open = events.iter().map(|r| r.event()).any(|event| {
         let data = |key: &str| event.data.as_ref()?.get(key)?.as_str();
@@ -277,7 +285,7 @@ mod tests {
     use super::*;
     use crate::wire_steps::tests::Dir;
     use kapel_core::channel::{UnixListener, admit, owner_only};
-    use kapel_journal::read_all;
+    use kapel_journal::{Event, read_all};
     use kapel_plan::parse_plan;
     use kapel_project::retelling::Retelling;
     use kapel_runs::local::Limiter;
@@ -415,6 +423,12 @@ mod tests {
             ("e", "other", "base-version/old"),
         ];
         on_stopped_core(&journal, &socket, |core| {
+            let failed = Event {
+                kind: crate::basereviewrounds::STRUCTURE_FAILED.into(),
+                data: Some(serde_json::json!({ "structure_sha256": structure.trim_start_matches("structure/") })),
+                ..kapel_project::steplog::step_event("demo", Step::Structure, who(Role::Program))
+            };
+            core.record(failed).map_err(|e| format!("{e:?}"))?;
             for (id, project, subject) in items {
                 let options = vec!["Yes".into(), "No".into()];
                 let item = InboxItem::question(id, project, "accept it as it is?", subject, options, 0, None)
