@@ -115,9 +115,10 @@ mod tests {
     use crate::testdir::TestDir;
     use crate::wire_versions::{answer_version, tests::with_system};
     use kapel_wire::centercase::open_cases;
-    use kapel_wire::inbox::waiting_from_events;
+    use kapel_wire::inbox::{record_item, waiting_from_events};
     use kapel_wire::versions::publish_version_noted;
     use kapel_wire::word::record_word;
+    use kapel_word::{InboxItem, InboxKind};
     use kapel_word::{OwnerWord, Subject, WordKind};
     use std::time::{Duration, Instant};
 
@@ -356,17 +357,20 @@ echo boom; exit 1",
             env_version = '1'\nunits_folder = 'u'\nrequired_systems = ['linux']\n[roles.executor]\nmodel = 'm'\neffort = 'low'\n\
             [roles.reviewer]\nmodel = 'm'\neffort = 'low'\n";
         let project = kapel_project::localproject::parse_project(file)?;
-        let (mut jobs, limiter) = (ReleaseJobs::default(), Limiter::default());
+        let limiter = Limiter::default();
         let items = |core: &Core| {
             let waiting = waiting_from_events(core.events_after(0));
             waiting.iter().filter(|w| w.id.starts_with("release/p/")).count()
         };
-        let started = Instant::now();
-        while started.elapsed() < Duration::from_secs(30) && items(&core) == 0 {
-            jobs.step(&mut core, &project, &repo, &limiter);
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        assert_eq!(items(&core), 1);
+        // The red item is in the journal, but its decline record never got written.
+        let red = InboxItem::new(
+            &format!("release/p/{version}/1"),
+            "p",
+            InboxKind::VersionRelease,
+            "red",
+            &version.to_string(),
+        );
+        record_item(&mut core, &red.map_err(|e| format!("{e:?}"))?)?;
         drop(core);
         let mut core = Core::open(&path)?;
         let mut restarted = ReleaseJobs::default();
@@ -375,12 +379,12 @@ echo boom; exit 1",
             std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(items(&core), 1);
-        // A second run would have ended red again, with a second decline record.
-        let declines = core
-            .events_after(0)
-            .iter()
-            .filter(|r| r.event().kind == "version_declined");
-        assert_eq!(declines.count(), 1);
+        // A run would have ended red and recorded a decline.
+        assert!(
+            core.events_after(0)
+                .iter()
+                .all(|r| r.event().kind != "version_declined")
+        );
         Ok(())
     }
 }
