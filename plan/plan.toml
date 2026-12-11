@@ -40792,3 +40792,15 @@ files = ["crates/kapel-model/tests/no_pid_temp_paths.rs"]
 size = 90
 check = "cargo test -p kapel-model"
 what = """Add a test in the model crate that walks every crates/*/ Rust file and fails when a test temp path is named by std::process::id() (the pid in a format! or next to temp_dir) outside the shared testdir module; uses of the pid that are not paths (liveness, peer checks, fake agent examples) and the product-code uses already reviewed are listed in a short allow-list with the reason. The test message names file, line and the helper to use. Tests: the scanner flags a sample line and passes a sample with TestDir."""
+
+# ---------- units added by a sub-center for item P-114: Windows check of main red: a driver turn test waits on the process-wide part marker that turns of other tests keep open
+
+[[unit]]
+id = "U-3696"
+item = "P-114"
+title = "The driver turn test checks only its own thread's parts"
+deps = []
+files = ["crates/kapel-core/src/turnmark.rs", "crates/kapel/src/drive.rs"]
+size = 40
+check = "cargo test -p kapel-core turnmark"
+what = """In crates/kapel-core/src/turnmark.rs add `Marker::stand_here(&self) -> Vec<(String, Duration)>`: like stand() but only the calling thread's open stack (empty when none). In crates/kapel/src/drive.rs the test a_driver_turn_leaves_no_part_standing drops the wait loop and asserts `turnmark::Marker::global().stand_here().is_empty()` after driver.turn: turns of other tests on their own threads run at the same time and on a slow system keep the global stand non-empty past the wait. Test in turnmark.rs: a part open on the calling thread shows in stand_here and not after drop; a part open on another thread does not show."""
