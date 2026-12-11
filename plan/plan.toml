@@ -40257,3 +40257,35 @@ files = ["crates/kapel/src/releasejob.rs", "crates/kapel/src/feed.rs"]
 size = 60
 check = "cargo test -p kapel --lib releasejob"
 what = """step() folds the whole journal twice on every feed turn of every project: do the work only when a version or word event was added since the last turn (as the other feed parts skip quiet journals), and move the call inside the feed's not-archived block so an archived project's pending yes is not released. Test first: no version event, no fold; archived project, no release. Decision: journal growth."""
+
+# ---------- units added by a sub-center for item P-066: SC-215: decision of planning pass 28 points (3) and (4): kind of a cut unit counts once; center-made units carry a change line; the center is asked for it (R-151)
+
+[[unit]]
+id = "U-3644"
+item = "P-066"
+title = "A cut unit's kind counts once, on its last part, like its change line"
+deps = []
+files = ["crates/kapel-wire/src/centerplan.rs"]
+size = 60
+check = "cargo test -p kapel-wire --lib -- centerplan"
+what = """R-151. In crates/kapel-wire/src/centerplan.rs: in apply(), a cut gives the kind of the cut unit only to the LAST part (together with the change line, as now); the other parts get kind fix. In the compose branch, a unit without a kind takes the strongest kind of its item (as now, from the item's units and the named parts) only when no other unit made by this compose (named, or assigned earlier in order) carries that kind; otherwise it gets fix; with no strongest kind it stays without a kind. Update the existing tests parts_keep_the_kind_and_only_the_last_one_the_change_line and a_composed_unit_takes_its_own_kind_or_the_strongest_of_its_item to the new rule. New tests: a breaking unit cut into 3 parts gives kinds fix, fix, breaking; a compose whose units lack kinds gives the strongest kind once. Also a test with kapel_merge growth (or the existing version growth function the crate can reach; if kapel-wire cannot reach it, put this one test in the crate that can): after 0.21.0 three snapshots of one part each (fix, fix, breaking) give 0.21.1, 0.21.2, 1.0.0."""
+
+[[unit]]
+id = "U-3645"
+item = "P-066"
+title = "Center-made units carry a line for the list of changes"
+deps = ["U-3644"]
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerplan.rs"]
+size = 80
+check = "cargo test -p kapel-wire --lib -- centeranswer centerplan"
+what = """R-151. In crates/kapel-wire/src/centeranswer.rs add to Part optional fields change: Option<String> and change_group: Option<ChangeGroup> (serde default, skip when none; ChangeGroup from kapel_plan, same names as the plan: added, changed, deprecated, removed, fixed, security); a blank change is refused where the part is validated. In crates/kapel-wire/src/centerplan.rs chain() copies them to the unit (compose and cut). A cut keeps the line of the cut unit on its last part unless that part gives its own line. In the decision format text of centeranswer.rs (the compose paragraph) say: a unit whose change users see gives one change line (field change) and optionally its group (field change_group), in the Keep a Changelog groups; a unit that users do not see gives none. Tests: a part with the fields reads, a blank change is refused, a compose with a change line gives a unit in the plan view with the line and group; a cut without own lines keeps the old line on the last part, with own lines the part's win."""
+
+[[unit]]
+id = "U-3646"
+item = "P-066"
+title = "The center is asked for a change line when users see the change"
+deps = ["U-3645"]
+files = ["crates/kapel-wire/src/centerfacts.rs"]
+size = 40
+check = "cargo test -p kapel-wire --lib -- centerfacts"
+what = """R-151. In crates/kapel-wire/src/centerfacts.rs the case facts of an uncomposed (compose) case, of view_finished and of declined_version say: the item changes what users see (the parent requirement, or the owner's view) and a change line is due on the unit that users see (field change, with optional change_group). Keep the text for a case where the item is not user-visible unchanged if the facts can tell; otherwise state it for every such case. Test on the case text: each of the three cases contains the sentence about the change line."""
