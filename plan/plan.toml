@@ -40289,3 +40289,15 @@ files = ["crates/kapel-wire/src/centerfacts.rs"]
 size = 40
 check = "cargo test -p kapel-wire --lib -- centerfacts"
 what = """R-151. In crates/kapel-wire/src/centerfacts.rs the case facts of an uncomposed (compose) case, of view_finished and of declined_version say: the item changes what users see (the parent requirement, or the owner's view) and a change line is due on the unit that users see (field change, with optional change_group). Keep the text for a case where the item is not user-visible unchanged if the facts can tell; otherwise state it for every such case. Test on the case text: each of the three cases contains the sentence about the change line."""
+
+# ---------- units added by a sub-center for item P-109: Windows check of main is red: a resume test keeps its journal file under a name made from the process number, and Windows reuses process numbers, so a file left by an earlier run adds events
+
+[[unit]]
+id = "U-3647"
+item = "P-109"
+title = "The resume lost-install test starts from an empty journal"
+deps = []
+files = ["crates/kapel/src/resume.rs"]
+size = 8
+check = "cargo test -p kapel resume"
+what = """In crates/kapel/src/resume.rs the test only_the_first_signals_end_the_installs_a_stop_lost opens a journal named from the process id in the temp folder and never removes it. Windows reuses process ids, so a file left by an earlier run holds old install events and the first assertion sees 3 ended installs instead of 1. Remove the file before Core::open, and again at the end of the test (as the sibling tests in the same module do at the end), ignoring a missing file. Change nothing else."""
