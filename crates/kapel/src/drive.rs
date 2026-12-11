@@ -28,6 +28,7 @@ use kapel_model::UnitStatus;
 use kapel_plan::{PlanFile, UsageDecision, UsageReading};
 use kapel_project::archiveeffects::gives_out;
 use kapel_project::steplog::progress;
+use kapel_project::template::Step;
 use kapel_wire::buildloop::{LoopError, Signal, StepOutcome, step, stick_idle};
 use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
@@ -532,7 +533,7 @@ impl Driver {
         self.creation.clone()
     }
 
-    /// Has the project read anew by `reload` at the first turn at which its template has no next step (R-109).
+    /// Has the project read anew by `reload` at the first turn at which its template has passed the Skeleton step (R-109).
     pub fn with_reload(
         mut self,
         reload: impl FnMut(&mut Core, Arc<Host>) -> Result<Driver, String> + Send + 'static,
@@ -549,7 +550,11 @@ impl Driver {
         let (Some(reload), Some(host)) = (&mut self.reload, &self.host) else {
             return;
         };
-        if progress(&self.project, core.events_after(0)).next().is_some() {
+        // The Skeleton step gives the derived build, linter and test steps, so the files are read once it passes.
+        if progress(&self.project, core.events_after(0))
+            .next()
+            .is_some_and(|s| s as usize <= Step::Skeleton as usize)
+        {
             return;
         }
         match reload(core, host.clone()) {
@@ -1630,6 +1635,77 @@ mod tests {
         driver.take_over(make(Box::new(|| None)));
         let started = format!("{:?}", driver.turn(&mut core));
         assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#), "{started}");
+    }
+
+    #[test]
+    fn a_project_that_passed_the_skeleton_step_is_gated_by_the_derived_steps() {
+        use kapel_env::package::{Package, Version};
+        use kapel_project::card::{ProjectCard, ProjectKind, Registration};
+        use kapel_project::registry::registration_event;
+        use kapel_project::steplog::step_event;
+        let dir = kapel_model::testdir::TestDir::new("drive-skeleton").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let who = kapel_journal::Who {
+            role: kapel_model::Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        };
+        let package = Package {
+            version: Version(1),
+            elements: vec![],
+            docs: vec![],
+        };
+        let card = ProjectCard {
+            number: 1,
+            name: "demo".into(),
+            kind: ProjectKind::New,
+            package: Version(1),
+        };
+        core.record(registration_event(&Registration { card, package }, who.clone()).unwrap())
+            .unwrap();
+        let reloads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = reloads.clone();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs.clone(),
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Tips(VecDeque::new())),
+        );
+        let mut driver = driver
+            .with_host(Arc::new(Host::new().unwrap()))
+            .with_reload(move |_, _| {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+                let tips = Box::new(Tips(VecDeque::new()));
+                Ok(Driver::new(
+                    plan,
+                    "demo".into(),
+                    inputs.clone(),
+                    Settings::default(),
+                    Vec::new(),
+                    Box::new(StandIn),
+                    tips,
+                ))
+            });
+        let loads = || reloads.load(std::sync::atomic::Ordering::SeqCst);
+        for passed in Step::all().into_iter().take(Step::Skeleton as usize) {
+            core.record(step_event("demo", passed, who.clone())).unwrap();
+            driver.turn(&mut core);
+            assert_eq!(loads(), 0, "{passed:?}");
+        }
+        core.record(step_event("demo", Step::Skeleton, who)).unwrap();
+        driver.turn(&mut core);
+        driver.turn(&mut core);
+        assert_eq!(loads(), 1);
     }
 
     #[test]
