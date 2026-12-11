@@ -4,11 +4,16 @@ use kapel_core::core::Core;
 use kapel_journal::Recorded;
 use serde_json::{Value, json};
 
-use crate::dirtyaction::{commit_files, discard_files};
+use crate::dirtyaction::{Place, commit_files, discard_files};
 use crate::feed::{FeedParts, program_event, write};
 use crate::mergestack::{notice_id, raise};
+use kapel_project::projectfolders::project_folders;
 use kapel_wire::inbox::record_item;
 use kapel_word::{InboxItem, InboxKind};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use crate::remoteclone::RemoteRepo;
 
 /// The event that tells an answer of the notice was carried out; `answer` is its number among the
 /// answers of the item and `result` is `committed`, `left` or `failed`.
@@ -35,7 +40,7 @@ fn ask_confirm(core: &mut Core, name: &str) {
 /// Carries out the latest answer of the notice that was not handled yet: choice 0 commits the files
 /// of the latest blocked merge, choice 1 asks to confirm a discard, which only its yes carries out; choice 2 leaves them; a failed
 /// commit or discard raises the notice again.
-pub(crate) fn carry_out(core: &mut Core, parts: &FeedParts) {
+pub(crate) fn carry_out(core: &mut Core, parts: &FeedParts, fleet: &BTreeMap<String, Arc<RemoteRepo>>) {
     let name = &parts.project.name;
     let id = notice_id(name);
     let events = core.events_after(0).iter().map(Recorded::event);
@@ -60,8 +65,18 @@ pub(crate) fn carry_out(core: &mut Core, parts: &FeedParts) {
         .clone()
         .filter(|e| e.kind == "merge_blocked")
         .rev()
-        .find_map(|e| e.data.as_ref()?["files"].as_array());
+        .find(|e| e.data.as_ref().is_some_and(|d| d["files"].is_array()));
+    // The hold of the device folder has no unit; its files are in the folder of the primary device.
+    let on_device = blocked.is_some_and(|e| e.unit.as_deref().is_none_or(str::is_empty));
+    let folder = project_folders(name, core.events_after(0)).map(|folders| folders.primary);
+    let device = on_device.then(|| folder.and_then(|f| Some((fleet.get(&f.device)?.clone(), f.folder))));
+    let place = || match &device {
+        None => Ok(Place::Local(&parts.repo)),
+        Some(Some((remote, folder))) => Ok(Place::Device(remote, folder)),
+        Some(None) => Err("the device folder cannot be reached".to_owned()),
+    };
     let files: Vec<String> = blocked
+        .and_then(|e| e.data.as_ref()?["files"].as_array())
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
@@ -79,7 +94,7 @@ pub(crate) fn carry_out(core: &mut Core, parts: &FeedParts) {
         let result = match if stale {
             Ok(())
         } else {
-            discard_files(&parts.repo, &files)
+            place().and_then(|at| discard_files(&at, &files))
         } {
             Ok(()) if stale => "stale",
             Ok(()) => "discarded",
@@ -106,7 +121,7 @@ pub(crate) fn carry_out(core: &mut Core, parts: &FeedParts) {
             ask_confirm(core, name);
             "asked"
         }
-        Some(Some(0)) if !done => match commit_files(&parts.repo, &files) {
+        Some(Some(0)) if !done => match place().and_then(|at| commit_files(&at, &files)) {
             Ok(_) => "committed",
             Err(error) => {
                 write(core, program_event(parts, "note", "", json!({"text": &error})));
@@ -263,6 +278,77 @@ mod tests {
         answer(&mut core, "dirty-main-confirm-demo", 0);
         stack.step(&mut core, &parts, &mut HashSet::new());
         assert_eq!(std::fs::read_to_string(parts.repo.join("shared"))?, "owner edit");
+        Ok(())
+    }
+
+    #[test]
+    fn commit_in_the_device_folder_makes_one_commit_there_and_none_here() -> Result<(), Box<dyn Error>> {
+        use crate::remoteclone::core_git;
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        use kapel_journal::Who;
+        use kapel_model::Role;
+        use kapel_project::card::ProjectKind;
+        use kapel_project::projectfolders::{DeviceFolder, ProjectFolders, folders_event};
+        let temp = Temp::forked("answer-device", "unit.rs")?;
+        let fixture = Fixture::new("answer-device", LOCAL_SH);
+        let project = "name = \"demo\"\nplan = \"p\"\nrequirements = \"r\"\nmain_branch = \"main\"\n\
+            units_folder = \"u\"\nrequired_systems = [\"linux\"]\nenv_version = \"1\"\n\
+            roles.executor = { model = \"a\", effort = \"medium\" }\nroles.reviewer = { model = \"b\", effort = \"high\" }";
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        };
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let owner = Who {
+            role: Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        };
+        let kind = ProjectKind::New;
+        let registered = crate::wire_register::register_event(core.events_after(0), "demo", kind, owner.clone())?;
+        core.record(registered.ok_or("registered already")?.1)?;
+        let primary = DeviceFolder {
+            device: "dev-a".into(),
+            folder: temp.0.join("dev").display().to_string(),
+        };
+        let folders = ProjectFolders {
+            primary,
+            others: Vec::new(),
+        };
+        core.record(folders_event("demo", owner, &folders).map_err(|e| format!("{e:?}"))?)?;
+        let dev = temp.0.join("dev");
+        core_git(&temp.0, &["clone", "-q", "repo", "dev"])?;
+        core_git(&dev, &["config", "user.name", "test"])?;
+        core_git(&dev, &["config", "user.email", "test@example.invalid"])?;
+        std::fs::write(dev.join("shared"), "owner edit")?;
+        let mut stack = MergeStack::default();
+        stack.fleet.insert("dev-a".to_owned(), Arc::new(fixture.remote()));
+        let before = String::from_utf8_lossy(&core_git(&dev, &["rev-parse", "HEAD"])?)
+            .trim()
+            .to_owned();
+        std::fs::write(parts.repo.join("two.rs"), "two")?;
+        temp.git(&["add", "two.rs"])?;
+        temp.git(&["commit", "-q", "-m", "two"])?;
+        let (late, head) = (crate::silent::now_ms() + 16 * 60_000, temp.git(&["rev-parse", "HEAD"])?);
+        let files = vec!["shared".to_owned()];
+        stack.step(&mut core, &parts, &mut HashSet::new());
+        tell_at(&mut core, "demo", &files, late);
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
+        let data = json!({"item_id": "dirty-main-demo", "choice": 0});
+        write(&mut core, program_event(&parts, "inbox_item_answered", "", data));
+        stack.device_at = None;
+        stack.step(&mut core, &parts, &mut HashSet::new());
+        tell_at(&mut core, "demo", &files, late);
+        let count = core_git(&dev, &["rev-list", "--count", &format!("{before}..HEAD")])?;
+        assert_eq!(String::from_utf8_lossy(&count).trim(), "1");
+        assert_eq!(temp.git(&["rev-parse", "HEAD"])?, head);
+        assert!(stack.device_dirty.is_none() && waiting_from_events(core.events_after(0)).is_empty());
         Ok(())
     }
 }

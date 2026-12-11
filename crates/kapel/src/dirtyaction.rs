@@ -3,23 +3,48 @@
 use std::path::{Component, Path};
 use std::process::Command;
 
+use crate::remoteclone::RemoteRepo;
+
 /// At most this many names go into a commit message.
 const NAMES_SHOWN: usize = 5;
 
-/// Runs git in `repo` and returns its trimmed stdout, or the stderr text on failure.
-fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
-        .arg("--literal-pathspecs")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .map_err(|error| format!("git cannot start: {error}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("git {} failed: {}", args.join(" "), stderr.trim()));
+/// Where the files are: a local checkout, or a folder on a device reached through its remote.
+pub(crate) enum Place<'a> {
+    Local(&'a Path),
+    Device(&'a RemoteRepo, &'a str),
+}
+
+/// Runs git in the place and returns its trimmed stdout, or the stderr text on failure.
+fn git(place: &Place, args: &[&str]) -> Result<String, String> {
+    let (code, out, err) = match place {
+        Place::Local(repo) => {
+            let output = Command::new("git")
+                .arg("--literal-pathspecs")
+                .arg("-C")
+                .arg(repo)
+                .args(args)
+                .output()
+                .map_err(|error| format!("git cannot start: {error}"))?;
+            (output.status.code(), output.stdout, output.stderr)
+        }
+        Place::Device(remote, folder) => {
+            let all = ["--literal-pathspecs", "-C", folder]
+                .iter()
+                .chain(args)
+                .copied()
+                .collect::<Vec<_>>();
+            let output = remote.git(&all, &[], b"")?;
+            (Some(output.code), output.stdout, output.stderr.into_bytes())
+        }
+    };
+    if code != Some(0) {
+        return Err(format!(
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&err).trim()
+        ));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    Ok(String::from_utf8_lossy(&out).trim().to_owned())
 }
 
 /// Refuses an empty list and any path that is absolute or has a `..` part.
@@ -37,7 +62,7 @@ fn check_files(files: &[String]) -> Result<(), String> {
 }
 
 /// Makes one commit that holds exactly `files`; returns the new commit id.
-pub(crate) fn commit_files(repo: &Path, files: &[String]) -> Result<String, String> {
+pub(crate) fn commit_files(repo: &Place, files: &[String]) -> Result<String, String> {
     check_files(files)?;
     let mut names = files.iter().take(NAMES_SHOWN).cloned().collect::<Vec<_>>().join(", ");
     if files.len() > NAMES_SHOWN {
@@ -47,7 +72,8 @@ pub(crate) fn commit_files(repo: &Path, files: &[String]) -> Result<String, Stri
     let paths = files.iter().map(String::as_str);
     // A path gone from both the work tree and the index (git rm, git mv) is left to `git commit`.
     let known = |file: &&str| {
-        repo.join(file).symlink_metadata().is_ok() || git(repo, &["ls-files", "--error-unmatch", "--", file]).is_ok()
+        git(repo, &["ls-files", "--error-unmatch", "--", file]).is_ok()
+            || git(repo, &["ls-files", "--others", "--", file]).is_ok_and(|found| !found.is_empty())
     };
     let to_add = paths.clone().filter(known).collect::<Vec<_>>();
     if !to_add.is_empty() {
@@ -62,7 +88,7 @@ pub(crate) fn commit_files(repo: &Path, files: &[String]) -> Result<String, Stri
 }
 
 /// Returns files known to HEAD to their committed state (index and tree) and removes the others.
-pub(crate) fn discard_files(repo: &Path, files: &[String]) -> Result<(), String> {
+pub(crate) fn discard_files(repo: &Place, files: &[String]) -> Result<(), String> {
     check_files(files)?;
     for file in files {
         if git(repo, &["cat-file", "-e", &format!("HEAD:{file}")]).is_ok() {
@@ -74,7 +100,7 @@ pub(crate) fn discard_files(repo: &Path, files: &[String]) -> Result<(), String>
             if git(repo, &["ls-files", "--error-unmatch", "--", file]).is_ok() {
                 git(repo, &["rm", "-q", "--cached", "--", file])?;
             }
-            std::fs::remove_file(repo.join(file)).map_err(|error| format!("cannot remove {file}: {error}"))?;
+            git(repo, &["clean", "-fqx", "--", file])?;
         }
     }
     Ok(())
@@ -102,7 +128,7 @@ mod tests {
         fs::write(repo.join("new.txt"), "new")?;
         fs::write(repo.join("staged"), "staged")?;
         temp.git(&["add", "staged"])?;
-        let id = commit_files(&repo, &names(&["start", "new.txt"]))?;
+        let id = commit_files(&Place::Local(&repo), &names(&["start", "new.txt"]))?;
         assert_eq!(id, temp.git(&["rev-parse", "HEAD"])?);
         assert_eq!(
             temp.git(&["show", "--name-only", "--format=%s", "HEAD"])?,
@@ -119,7 +145,7 @@ mod tests {
         let committed = fs::read_to_string(repo.join("start"))?;
         fs::write(repo.join("start"), "changed")?;
         fs::write(repo.join("new.txt"), "new")?;
-        discard_files(&repo, &names(&["start", "new.txt"]))?;
+        discard_files(&Place::Local(&repo), &names(&["start", "new.txt"]))?;
         assert_eq!(fs::read_to_string(repo.join("start"))?, committed);
         assert!(!repo.join("new.txt").exists());
         assert_eq!(temp.git(&["status", "--porcelain"])?, "");
@@ -133,7 +159,7 @@ mod tests {
         fs::write(repo.join("start"), "changed")?;
         fs::write(repo.join("new.txt"), "new")?;
         temp.git(&["add", "start", "new.txt"])?;
-        discard_files(&repo, &names(&["start", "new.txt"]))?;
+        discard_files(&Place::Local(&repo), &names(&["start", "new.txt"]))?;
         assert_eq!(temp.git(&["status", "--porcelain"])?, "");
         Ok(())
     }
@@ -146,7 +172,7 @@ mod tests {
         temp.git(&["config", "user.email", "test@example.invalid"])?;
         temp.git(&["rm", "-q", "shared"])?;
         temp.git(&["mv", "start", "moved"])?;
-        commit_files(&repo, &names(&["shared", "start", "moved"]))?;
+        commit_files(&Place::Local(&repo), &names(&["shared", "start", "moved"]))?;
         assert_eq!(temp.git(&["status", "--porcelain"])?, "");
         assert!(!repo.join("shared").exists() && repo.join("moved").exists());
         Ok(())
@@ -161,8 +187,8 @@ mod tests {
             |t: &Temp| Ok::<_, Box<dyn Error>>((t.git(&["rev-parse", "HEAD"])?, t.git(&["status", "--porcelain"])?));
         let before = state(&temp)?;
         for list in [names(&[]), names(&["/etc/passwd"]), names(&["start", "a/../b"])] {
-            assert!(commit_files(&repo, &list).is_err());
-            assert!(discard_files(&repo, &list).is_err());
+            assert!(commit_files(&Place::Local(&repo), &list).is_err());
+            assert!(discard_files(&Place::Local(&repo), &list).is_err());
         }
         assert_eq!(state(&temp)?, before);
         assert_eq!(fs::read_to_string(repo.join("start"))?, "changed");
