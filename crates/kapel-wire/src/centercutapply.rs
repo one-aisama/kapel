@@ -77,9 +77,16 @@ fn resolved(parts: &[Part], unit_check: &str, folder: Option<&Path>) -> Result<V
     Ok(out)
 }
 
-/// How many of the project's cuts in a row led to the unit.
+/// How many of the project's cuts in a row led to the unit, since the owner's latest answer releasing it.
 pub(crate) fn cuts_in_a_row(events: &[Recorded], project: &str, unit: &str) -> usize {
-    cut_lineage(events, project, unit).len() - 1
+    let released = |e: &&Recorded| {
+        let e = e.event();
+        e.kind == "inbox_item_answered"
+            && e.project == project
+            && e.data.as_ref().is_some_and(|d| d["unit_to_release"] == unit)
+    };
+    let after = events.iter().rposition(|e| released(&e)).map_or(0, |at| at + 1);
+    cut_lineage(&events[after..], project, unit).len() - 1
 }
 
 /// The unit itself and every unit of the project it was cut from, nearest first.
@@ -124,6 +131,7 @@ pub(crate) fn breach_lineage<'a>(events: &'a [Recorded], project: &str, mut unit
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::draft_in;
     use crate::centeranswer::{Decision, parse_decision};
     use crate::centercase::CaseKind;
     use crate::centerplan::with_cuts;
@@ -323,6 +331,31 @@ mod tests {
         assert_eq!(cut(&mut core, &plan, "U-1", 1), Ok(()));
         make_stuck(&mut core, "U-1-1")?;
         refused(&mut core, &plan, "U-1-1", 1, "comes from 1 cuts in a row");
+        Ok(())
+    }
+
+    #[test]
+    fn an_answer_releasing_the_unit_restarts_its_count_of_cuts_in_a_row() -> R {
+        let (_dir, mut core, plan) = journal("answer")?;
+        assert_eq!(cut(&mut core, &plan, "U-1", 1), Ok(()));
+        make_stuck(&mut core, "U-1-1")?;
+        assert_eq!(cut(&mut core, &plan, "U-1-1", 1), Ok(()));
+        make_stuck(&mut core, "U-1-1-1")?;
+        refused(&mut core, &plan, "U-1-1-1", 1, "ask the owner or withdraw");
+        let other = draft_in(
+            "web",
+            "inbox_item_answered",
+            Role::Owner,
+            None,
+            json!({"unit_to_release": "U-9"}),
+        );
+        core.record(other)?;
+        refused(&mut core, &plan, "U-1-1-1", 1, "ask the owner or withdraw");
+        let answer = json!({"unit_to_release": "U-1-1-1"});
+        core.record(draft_in("web", "inbox_item_answered", Role::Owner, None, answer))?;
+        assert_eq!(cut(&mut core, &plan, "U-1-1-1", 1), Ok(()));
+        make_stuck(&mut core, "U-1-1-1-1")?;
+        refused(&mut core, &plan, "U-1-1-1-1", 1, "ask the owner or withdraw");
         Ok(())
     }
 }
