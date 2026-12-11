@@ -41319,3 +41319,122 @@ files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/structureheld.rs"]
 size = 90
 check = "cargo test -p kapel"
 what = """Decision: docs/requirements-decisions.md, 'Fifth live check, path B: the owner's yes on a failed structure review' (1)-(3). In crates/kapel/src/stepkeeper.rs, using structureheld from the unit before: (a) while the owner question on the structure is open (at the round limit, unanswered) the creation sessions get no review findings and no rewrite request: in returned(), the ReviewFailed outcome of Step::Structure that opens the question records the round and raises the item but does not push the review text (call Creation::waits instead of refused, and forget the last refusal so again() does not resend an earlier one); structure_returned does not push the text either; keep_structure does not send the new-baseline notice while the question is open; (b) a No with a reason on the question's target is told once to the creation session (take_latest if none is known, like tell_refused) with the last review findings and the reason, as the input of the next round: rewrite .kapel/template/structure.toml, the program reviews it again; not told when the file already differs from the reviewed digest. Tests with the stand-in reviewer: at the limit the session's outbox has no review text; a No with a reason puts the reason in the outbox once and no review runs until the file changes, then one review runs; the order owner yes, then a commit of a rewritten structure.toml in the project repository, then a turn end: the step goes on, no new review, no new item."""
+
+# Item added by a sub-center for the center: live check path B: the owner was asked twice, known red missed
+[[item]]
+id = "P-126"
+title = "The owner is not asked twice about an existing project; known red covers every gate check"
+parent = ["R-111", "R-112"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-126: live check path B: the owner was asked twice, known red missed
+
+[[unit]]
+id = "U-3739"
+item = "P-126"
+title = "A retelling carries its open point with answer options"
+deps = []
+files = ["crates/kapel-project/src/retelling.rs", "crates/kapel-project/src/stepcheck.rs", "crates/kapel-project/src/sample.rs"]
+size = 70
+check = "cargo test -p kapel-project"
+what = """R-111, decision of the center: a 'still to settle' point of a retelling carries its own answer options in the same item. In crates/kapel-project/src/retelling.rs the Retelling struct gets a field `open: Vec<OpenPoint>` (serde default, empty), OpenPoint { question: String, options: Vec<String> }. Add `Retelling::problem() -> Option<String>`: more than one open point, or a point without exactly two non-blank options, is a problem (one point per version; the others wait for the next version). Add `Retelling::item_options() -> Vec<String>`: Yes, No when nothing is open, else the two point options followed by `No`. Add `Retelling::item_title() -> String`: the text, plus, when a point is open and its question is not already in the text, a line `Still to settle:` and the question. The target stays the hash of the text only. Fix every struct literal of Retelling in the workspace if the new field breaks it. Tests in the file."""
+
+[[unit]]
+id = "U-3740"
+item = "P-126"
+title = "Shown retellings are journaled; which requirements the owner already answered"
+deps = []
+files = ["crates/kapel/src/retellshown.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-111/R-023, decision of the center (live: the owner answered every point twice). New module crates/kapel/src/retellshown.rs (declare it in lib.rs). (a) `shown_event(project, target, requirements: &str) -> Event`: kind `retelling_shown`, data {target, requirements_sha256, views}, where views are the kapel_reqs::view::target values of every requirement block of the text (kapel_reqs::doc::parse); who is the program. (b) `unchanged_since_no(events, project, requirements: &str) -> Option<String>`: take the latest retelling_shown of the project whose target's latest View word (kapel_wire::word::words_from_events) says No; if no later retelling got a Yes and the sha of `requirements` equals the recorded one, give the message `write the owner's answers into the requirements file before the next retelling: <the reason of the No>`; else None. (c) `unanswered(events, project, requirements: &str, waiting: Vec<u16>) -> Vec<u16>`: removes from the waiting numbers those the owner already answered: (1) the block's current view target is among the views of a retelling_shown whose retelling target has the latest View word Yes; (2) the latest View word on any target `R-NNN@...` of that number is a No with a reason other than `No` (case-insensitive) or blank, given after the latest baseline_made event of the project (compare at_ms), and its target differs from the current one: the rewrite from the owner's own answer is not asked again. A No on the unchanged text stays waiting. Tests with a temp journal for each rule, including: a retelling Yes covers the texts shown with it but not a later changed text."""
+
+[[unit]]
+id = "U-3741"
+item = "P-126"
+title = "The next retelling waits for the written answers; the item carries the open point"
+deps = ["U-3739", "U-3740", "U-3658"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-111, decision of the center. Use crate::retellshown and Retelling::problem/item_options/item_title. In crates/kapel/src/wire_steps.rs: the ViewConfirmation attempt refuses the step (same wording style as the other refusals of this step) when retelling.problem() is some, or when retellshown::unchanged_since_no(events, project, &files.requirements) is some and the retelling target has no word yet; waits_for_word gives None in the same two cases, and gives item_title() as the title for this step. In crates/kapel/src/wire_projectcli.rs raise_item: for Step::ViewConfirmation the item's options are retelling.item_options() (recommended 0), and after recording the item also record retellshown::shown_event(project, target, requirements text). Test: a No on retelling 1, a new retelling with unchanged requirements raises no item and refuses the step; with changed requirements it raises; a retelling with an open point raises an item with three options."""
+
+[[unit]]
+id = "U-3742"
+item = "P-126"
+title = "A requirement the owner already answered is not asked again as a Yes/No item"
+deps = ["U-3740"]
+files = ["crates/kapel/src/wire_rebaseline.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-111/R-026, decision of the center (live: 12 per-requirement items after the confirm of a retelling that already held those answers). In crates/kapel/src/wire_rebaseline.rs pass the waiting numbers through crate::retellshown::unanswered in both places that decide who waits for the owner: view_waiting (the `unasked` list) and make_rebaseline (the view::waiting call), so the base version step and the re-baseline neither ask nor refuse for them. Test: after a Yes on a shown retelling the records of that text raise no item and block nothing; a record changed afterwards is asked."""
+
+[[unit]]
+id = "U-3743"
+item = "P-126"
+title = "Choosing an option of an open point is the owner's answer to it"
+deps = ["U-3674", "U-3719"]
+files = ["crates/kapel-pages/src/answer.rs"]
+size = 70
+check = "cargo test -p kapel-pages"
+what = """R-111, decision of the center. A retelling item (id starting `step/`, subject starting `retelling-`) whose options are not exactly Yes, No carries an open point: options 0 and 1 answer the point, the last one is No. In crates/kapel-pages/src/answer.rs answer_inbox: for such an item a Choice of option 0 or 1 is recorded as a No verdict (the retelling is shown again with the answer written in) with the reason `Still to settle, answered: <option label>`; the last option is the ordinary No with its text; a bare Yes reply is refused with `choose one of the options`. Other items behave as before. Tests for the three choices."""
+
+[[unit]]
+id = "U-3744"
+item = "P-126"
+title = "The creation session is told to write the owner's answers before the next retelling"
+deps = []
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """R-111, decision of the center. In crates/kapel/src/stepnotes.rs extend RETELLING_EVIDENCE: after the owner answered a retelling, first write every answer into docs/requirements.md (a record the owner told gets `Origin: owner's view`; they are not asked again one by one: the yes on the next retelling confirms them), then write the new retelling version that shows the changed texts. A point still to settle is given in retelling.toml as one `[[open]]` table with `question` and exactly two `options`, one point per version. A test that the note names these."""
+
+[[unit]]
+id = "U-3745"
+item = "P-126"
+title = "Known findings are kept per check across recordings"
+deps = []
+files = ["crates/kapel-wire/src/knownredlog.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-112. In crates/kapel-wire/src/knownredlog.rs: known_findings must not take only the latest event: replay known_findings_recorded events oldest first, and an event replaces the entries of the checks it names (the checks of its entries and of its optional data list `checks`) while the entries of other checks stay. Add `record_baseline_findings(core, project, commit, checks: &[String], known)` which records the event with data {entries, checks} (also when entries are empty), and `baseline_recorded(events, project) -> bool`: an event of the project with a `checks` list exists. Tests: two recordings of different checks both stay; a second recording of the same check replaces it; an empty baseline counts as recorded."""
+
+[[unit]]
+id = "U-3746"
+item = "P-126"
+title = "The findings of every gate check on the base commit are recorded as known red"
+deps = ["U-3745"]
+files = ["crates/kapel/src/knownfindingsstart.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-112 as written, decision of the center (live: bandit findings of a file already on main made units red). New module crates/kapel/src/knownfindingsstart.rs (declare it in lib.rs), a background job shaped like crates/kapel/src/hotspotsstart.rs (read it, do not edit it): a Reader with tick(core) that records ended runs and starts one per registered existing project that has no kapel_wire::knownredlog::baseline_recorded and whose primary folder is local (a remote one is skipped). A run, on its own thread: load the project files (projectfiles::load_project; a project that cannot be loaded yet is tried again after 60 s), take the tip of the main branch (unitdirs::main_tip), the gate checks of the project's system (kapel_wire::systemchecks::system_checks_when(name, "known-findings", events, flag) as in feed.rs steps_of_change), run them with skeletonrun::failed_checks on that tip, and record KnownFindings::from_outputs of the red outputs keyed by check id with record_baseline_findings(.., checks = ids of all checks run). A check with no result is left out of `checks`; when none ran to an outcome nothing is recorded and it is retried later. Test with a stand-in check that prints `finding: a.py:3 | B404 text` and exits 1: one event with that entry; a second tick starts nothing."""
+
+[[unit]]
+id = "U-3747"
+item = "P-126"
+title = "The core runs the known-findings baseline"
+deps = ["U-3746", "U-3671"]
+files = ["crates/kapel/src/serve.rs"]
+size = 20
+check = "cargo test -p kapel"
+what = """R-112. In crates/kapel/src/serve.rs hold a crate::knownfindingsstart::Reader beside hot_spots (same place of construction and tick), so a running core records the baseline of each existing project without it."""
+
+[[unit]]
+id = "U-3748"
+item = "P-126"
+title = "An earlier owner question about the same finding is found"
+deps = ["U-3729"]
+files = ["crates/kapel-wire/src/findingask.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Decision of the center (live: the same bandit B404/B603 of one file was asked twice, for two units). New module crates/kapel-wire/src/findingask.rs (declare it in lib.rs). Finding keys of a unit before a seq: from its latest check_findings events of system checks (data check id, findings {file, line, text}; skip the checks `known red` and `quarantine`), each as (check, file, rule = first word of text). `earlier_ask(events, project, unit, question) -> Option<Earlier { item_id, answer: Option<String> }>`: an earlier center_decision of the project with outcome `ask` for another unit whose finding keys (taken before that decision) contain all of this unit's keys (this unit's set not empty), and where both question texts name one of the shared files. `answer` is the text of the owner's word answering that item (the owner_word recorded with its inbox_item_answered, verdict included), None while it is open; a withdrawn item does not count. Tests: open, answered, different finding, question about something else."""
+
+[[unit]]
+id = "U-3749"
+item = "P-126"
+title = "A question about the same finding is asked once and its answer applies to every unit"
+deps = ["U-3748"]
+files = ["crates/kapel-wire/src/centerask.rs", "crates/kapel-wire/src/inbox.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Decision of the center: one question per finding per project. In crates/kapel-wire/src/centerask.rs apply_ask use findingask::earlier_ask: with an answer, refuse the ask (ApplyError::Refused) saying the owner already answered this finding, with the answer, and that it applies to this unit too; with an open item, record the decision with that item_id, raise no new item and move the running unit to waits-answer. In crates/kapel-wire/src/inbox.rs record_answer: after the answered event, record one more inbox_item_answered with the same item_id and unit_to_release for every other unit whose center_decision named that item_id, so every waiting unit is released. Tests for both paths."""
