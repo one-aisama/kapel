@@ -3,7 +3,7 @@
 
 use kapel_core::client::CoreLink;
 use kapel_link::{Action, LimitChange, LimitRow, Link, Page, Query};
-use std::path::PathBuf;
+use kapel_model::testdir::TestDir;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -50,8 +50,8 @@ git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm 
 
 const WAIT: Duration = Duration::from_secs(60);
 
-/// The served core, once started, and its temp folder; both go away also after a failed assert.
-struct Served(Option<Child>, PathBuf);
+/// The served core, once started, which is stopped also after a failed assert.
+struct Served(Option<Child>);
 
 impl Drop for Served {
     fn drop(&mut self) {
@@ -59,7 +59,6 @@ impl Drop for Served {
             drop(core.kill());
             drop(core.wait());
         }
-        drop(std::fs::remove_dir_all(&self.1));
     }
 }
 
@@ -95,10 +94,10 @@ fn now_ms() -> R<u64> {
 
 #[test]
 fn a_limit_set_over_the_socket_is_shown_with_its_history_and_used_by_the_loop() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-page-limits-{}", std::process::id()));
-    let mut served = Served(None, dir.clone());
+    let dir = TestDir::new("page-limits")?;
+    let mut served = Served(None);
     let mut sh = Command::new("sh");
-    sh.args(["-c", SETUP, "sh"]).arg(&dir).args([PROJECT, PLAN, CLAUDE]);
+    sh.args(["-c", SETUP, "sh"]).arg(&*dir).args([PROJECT, PLAN, CLAUDE]);
     assert!(sh.status()?.success());
     let (socket, out, log) = (dir.join("s.sock"), dir.join("out"), dir.join("core.log"));
     let mut path = dir.join("bin").into_os_string();
@@ -111,8 +110,8 @@ fn a_limit_set_over_the_socket_is_shown_with_its_history_and_used_by_the_loop() 
         .arg(&socket)
         .arg("--project")
         .arg(dir.join("repo"));
-    serve.env("PATH", path).env("HOME", &dir).env("OUT", &out);
-    serve.env("XDG_CONFIG_HOME", &dir).env("XDG_DATA_HOME", &dir);
+    serve.env("PATH", path).env("HOME", &*dir).env("OUT", &out);
+    serve.env("XDG_CONFIG_HOME", &*dir).env("XDG_DATA_HOME", &*dir);
     serve.stdout(Stdio::null()).stderr(std::fs::File::create(&log)?);
     served.0 = Some(serve.spawn()?);
 

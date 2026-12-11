@@ -6,8 +6,8 @@ use kapel::serve::{ServeOptions, build_driver, pages};
 use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_link::{Document, Link, LinkError, Page, Query};
+use kapel_model::testdir::TestDir;
 use serde_json::json;
-use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -32,9 +32,8 @@ roles.executor = { model = "m1", effort = "low" }
 roles.reviewer = { model = "m1", effort = "low" }
 "#;
 
-/// The serving thread and its temp folder; both go away also after a failed assert.
+/// The serving thread, which is stopped also after a failed assert.
 struct Served {
-    dir: PathBuf,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<std::io::Result<()>>>,
 }
@@ -53,7 +52,6 @@ impl Drop for Served {
     fn drop(&mut self) {
         // A failed test already reports its own error.
         drop(self.end());
-        drop(std::fs::remove_dir_all(&self.dir));
     }
 }
 
@@ -86,9 +84,8 @@ fn sections(link: &mut CoreLink, project: &str) -> Result<(Vec<Document>, Option
 
 #[test]
 fn only_the_served_project_has_its_documents_and_repository() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-page-sections-{}", std::process::id()));
+    let dir = TestDir::new("page-sections")?;
     let mut served = Served {
-        dir: dir.clone(),
         stop: Arc::new(AtomicBool::new(false)),
         thread: None,
     };
