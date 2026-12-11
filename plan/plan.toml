@@ -41123,3 +41123,15 @@ files = ["crates/kapel-wire/src/centerheld.rs", "crates/kapel/src/centerdesk.rs"
 size = 55
 check = "cargo test -p kapel -p kapel-wire"
 what = """R-018. Two changes, found by running the test many times under load. (1) Product: in crates/kapel-wire centerheld.rs record_silent_items records a second gave-up item for a unit when the center first gives up its question case and then its stuck case (the stuck kind is listed even though an owner item already waits). Skip a give-up while a waiting inbox item whose id starts with gave-up-<project>- waits for the same unit. Add a deterministic test in kapel-wire for that order (record items between the two give-ups) that expects exactly one item. (2) Test only: in crates/kapel centerdesk.rs the test a_dropped_center_leaves_no_executor_waiting uses the stand-in script read-one-line-and-exit, which breaks the pipe during the launch under load. Use the script line until<TAB>"type":"user" so the center ends only after it got its prompt. Keep every assertion; no wall-clock bound."""
+
+# ---------- units added by a sub-center for item P-114: main red on Windows: a one-shot client's state request waits for the whole tick part after a yield
+
+[[unit]]
+id = "U-3725"
+item = "P-114"
+title = "A yield lets a whole one-shot request in: one write by the client, a short quiet window before the tick relocks (R-125)"
+deps = []
+files = ["crates/kapel-core/src/server.rs"]
+size = 35
+check = "cargo test -p kapel-core server"
+what = """R-125. The test server::tests::a_request_is_answered_between_the_parts_of_a_tick fails at times on Windows: 'answered only after the tick ended'. Cause (read from the code): the function request writes the hello line and the request line with writeln!, which sends several separate writes; each line takes the core lock on its own; Held::yield_to_requests relocks as soon as the waiting counter is zero for one 1 ms poll, so after the hello line got the lock the tick can take the core back before the request line asks for it, and the request waits the whole next tick part. Two changes in crates/kapel-core/src/server.rs. (1) request: build the whole text (hello line, newline, request line, newline) first and send it with a single write_all. (2) yield_to_requests: if no request is waiting when it is called (after dropping the guard), take the lock again at once as now; if one was waiting, take it again only after the counter has stayed zero for a short quiet window (a named constant, 10 ms) without a break, so that the next line of the same client gets in; keep the cap of 2 s on the whole wait and the 1 ms poll. Update the doc comment of yield_to_requests. Tests (write first): a deterministic test for the quiet window that does not rely on a sleep being shorter than the window under load, for example a Held-level test where it is reliable, otherwise rely on the existing tests of the yields and noyield cases and say so. Do not weaken or switch off the existing assertions and do not add platform cfg."""
