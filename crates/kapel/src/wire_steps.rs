@@ -11,6 +11,7 @@ use crate::basereviewrounds::{
 use crate::knownredstart::{STEP_RED, excuse_tests};
 use crate::projectfiles::{known_requirements, load_project_or, read_local};
 use crate::skeletonknown::excuse;
+use crate::structureheld;
 use crate::wire_basereview::{requirements_ask, review_journaled, structure_ask};
 use crate::wire_rebaseline::view_waiting;
 use crate::wire_skeleton::{run_skeleton, signed_languages};
@@ -480,12 +481,7 @@ pub(crate) fn record_step_journaled(
             let text = std::fs::read_to_string(files.repo.join(".kapel/template/structure.toml"))
                 .map_err(|error| error.to_string())?;
             let role = &files.file.roles.reviewer;
-            let target = structure_target(&format!("{:x}", Sha256::digest(&text)));
-            let accepted = |w: &OwnerWord| w.subject.project == project && w.subject.target == target;
-            let (passed, review) = if words_from_events(events)
-                .iter()
-                .any(|w| accepted(w) && w.verdict == Some(Verdict::Yes))
-            {
+            let (passed, review) = if structureheld::accepted(events, project) {
                 let failed = structure_failed_rounds(events, project);
                 (true, format!("accepted by the owner after {failed} failed rounds"))
             } else {
@@ -739,18 +735,20 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
             if !at_limit(events, project, failed) {
                 return None;
             }
-            let text = std::fs::read(files.repo.join(".kapel/template/structure.toml")).ok()?;
-            let digest = format!("{:x}", Sha256::digest(text));
+            if structureheld::accepted(events, project) {
+                return None;
+            }
+            let target = structure_target(structureheld::failed_digests(events, project).first()?);
+            // After the owner's no the question waits until the file is rewritten; then the next round runs.
+            if structureheld::refused(events, project, &target) {
+                let text = std::fs::read(files.repo.join(".kapel/template/structure.toml")).ok()?;
+                if structure_target(&format!("{:x}", Sha256::digest(text))) != target {
+                    return None;
+                }
+            }
             let mut last = events.iter().map(Recorded::event).rev();
             let last = last.find(|e| e.project == project && e.kind == STRUCTURE_FAILED)?;
             let data = last.data.as_ref()?;
-            let target = structure_target(&digest);
-            let accepted = |w: &OwnerWord| w.subject.project == project && w.subject.target == target;
-            // A file changed since the last failure goes to a new review, not to the owner.
-            let changed = data["structure_sha256"] != digest.as_str();
-            if changed || said.iter().any(|w| accepted(w) && w.verdict == Some(Verdict::Yes)) {
-                return None;
-            }
             let title = format!(
                 "The Structure review failed {failed} rounds: accept the structure as it is? {}",
                 data["review"].as_str().unwrap_or_default()
