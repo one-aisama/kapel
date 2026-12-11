@@ -3,6 +3,7 @@
 use crate::centeranswer::About;
 use crate::centerapply::{ApplyError, record_decision};
 use crate::centercase::{Case, CaseKind};
+use crate::findingask::{Earlier, earlier_ask};
 use crate::inbox::{record_item, record_withdrawal, waiting_from_events};
 use crate::status::record_move_in;
 use kapel_core::core::{Core, CoreError};
@@ -30,7 +31,17 @@ pub fn apply_ask(
     change: Option<PlanChange>,
 ) -> Result<(), ApplyError> {
     let unit = case.unit.as_str();
-    let id = format!("center-{}", case.seq);
+    let earlier = earlier_ask(core.events_after(0), project, unit, question);
+    if let Some(Earlier {
+        item_id,
+        answer: Some(answer),
+    }) = &earlier
+    {
+        let said = format!("the owner already answered this finding ({item_id}): {answer}; it applies to {unit} too");
+        return Err(ApplyError::Refused(said));
+    }
+    let asked = earlier.is_some();
+    let id = earlier.map_or_else(|| format!("center-{}", case.seq), |e| e.item_id);
     let item = ask_item(
         &id,
         project,
@@ -49,7 +60,9 @@ pub fn apply_ask(
             "recommended": recommended, "withdraw_item": change == Some(PlanChange::Withdraw),
             "about": about, "change": change, "item_id": id});
         record_decision(core, project, session, case, data)?;
-        record_item(core, &item)?;
+        if !asked {
+            record_item(core, &item)?;
+        }
         if status == Some(UnitStatus::Running) {
             let proof = MoveProof {
                 merged: false,
@@ -318,6 +331,111 @@ mod tests {
             ids.collect::<Vec<_>>(),
             ["held-web-U-1-1".to_string(), format!("center-{}", case.seq)]
         );
+        Ok(())
+    }
+
+    /// U-1 was asked about a finding in src/run.py (item center-5); U-2 finds it too and asks the same.
+    fn same_finding(name: &str, answered: bool) -> R<(TestDir, Core, PlanFile, Case)> {
+        let (dir, mut core, mut plan, case) = with_case(name, &[InList, Running])?;
+        let two = "wave=1\n[[unit]]\nid='U-2'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
+        plan.units.extend(parse_plan(two).map_err(|e| format!("{e:?}"))?.units);
+        let found = json!({"check": "bandit", "findings": [{"file": "src/run.py", "line": 3, "text": "B404 x"}]});
+        let asked = json!({"outcome": "ask", "question": "Allow B404 in src/run.py?", "item_id": "center-5"});
+        for unit in ["U-1", "U-2"] {
+            core.record(draft_in(
+                "web",
+                "check_findings",
+                Role::Program,
+                Some(unit),
+                found.clone(),
+            ))?;
+            if unit == "U-1" {
+                core.record(draft_in(
+                    "web",
+                    "center_decision",
+                    Role::Center,
+                    Some(unit),
+                    asked.clone(),
+                ))?;
+            }
+        }
+        if answered {
+            let word = json!({"item_id": "center-5", "word": {"text": "allowed"}});
+            core.record(draft_in("kapel", "inbox_item_answered", Role::Owner, None, word))?;
+        }
+        let other = Case {
+            unit: "U-2".to_string(),
+            kind: CaseKind::Uncomposed,
+            seq: case.seq + 1,
+        };
+        Ok((dir, core, plan, other))
+    }
+
+    #[test]
+    fn a_second_ask_about_an_answered_finding_is_refused_with_the_answer() -> R {
+        let (_dir, mut core, plan, case) = same_finding("answered", true)?;
+        let before = core.events_after(0).len();
+        let refused = apply_ask(
+            &mut core,
+            "web",
+            "s",
+            &plan,
+            &case,
+            "Allow B404 in src/run.py?",
+            &["a".into(), "b".into()],
+            0,
+            About::View,
+            None,
+        );
+        let want = "the owner already answered this finding (center-5): allowed; it applies to U-2 too";
+        assert_eq!(refused, Err(ApplyError::Refused(want.to_string())));
+        assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_ask_about_an_open_finding_names_its_item_and_raises_none() -> R {
+        let (_dir, mut core, plan, case) = same_finding("open", false)?;
+        record_move_in(
+            &mut core,
+            "web",
+            "U-2",
+            UnitStatus::InList,
+            Role::Program,
+            &MoveProof {
+                merged: false,
+                full_run_green: false,
+            },
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        record_move_in(&mut core, "web", "U-2", Running, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        let asks = ["a".to_string(), "b".to_string()];
+        apply_ask(
+            &mut core,
+            "web",
+            "s",
+            &plan,
+            &case,
+            "Allow B404 in src/run.py?",
+            &asks,
+            0,
+            About::View,
+            None,
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        let events = core.events_after(0);
+        let all = || events.iter().map(Recorded::event);
+        let decisions = all().filter(|e| e.kind == "center_decision" && e.unit.as_deref() == Some("U-2"));
+        let ids: Vec<_> = decisions
+            .filter_map(|e| e.data.as_ref().map(|d| d["item_id"].clone()))
+            .collect();
+        assert_eq!(ids, [json!("center-5")]);
+        assert_eq!(all().filter(|e| e.kind == "inbox_item_added").count(), 0);
+        assert_eq!(State::from_events(events).status_in("web", "U-2"), Some(WaitsAnswer));
         Ok(())
     }
 
