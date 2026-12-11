@@ -40965,3 +40965,15 @@ files = ["crates/kapel-pages/src/notices.rs"]
 size = 70
 check = "cargo test -p kapel-pages notices"
 what = """In crates/kapel-pages/src/notices.rs, notifications: among the open inbox items whose kind is center_question, view_question or plan_item_change, items of one project with the same non-empty subject, the same kind and the same options (read from their inbox_item_added data) are shown as one: keep the newest and drop the older rows from the list. Other items are untouched. Tests in the same file with the live shape: two open view_question items for subject RULE-6-1 with the same two options and different titles give one row (the newest title); different options or different subjects give two rows; answering the kept item removes it and the older one is shown again (it is still open)."""
+
+# ---------- units added by a sub-center for item P-066: SC-212: note from the live check of the release job (R-051)
+
+[[unit]]
+id = "U-3711"
+item = "P-066"
+title = "A retried release that is running no longer shows as waiting for a slot"
+deps = []
+files = ["crates/kapel/src/releasejob.rs"]
+size = 40
+check = "cargo test -p kapel --lib releasejob"
+what = """In releasejob.rs the wait is recorded as over only when the retried thread ends, so the version row says it waits for a run slot while its check runs. A busy limiter answers quickly: when the retried job of a waiting word is still running after 5 s (a threshold the test can lower), record the wait as over once; if it still ends busy, the wait is recorded again. Test first: a stand-in limiter that is busy once and then runs a slow check: the wait is over while the job runs; a limiter busy twice records no extra events. Decision: planning pass 27 (4), the version row tells the truth."""
