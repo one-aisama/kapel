@@ -40826,3 +40826,22 @@ files = ["crates/kapel-wire/src/centercase.rs"]
 size = 40
 check = "cargo test -p kapel-wire --lib centercase"
 what = """In centercase.rs a version_declined followed by a version_released of the same project and version, with no center_decision on that case yet, opens no case; a decided case stays as it is. Test first: decline then release gives no case; decline, decision, release keeps the decided case out as before. Keep the intent of each_declined_version_is_a_case_until_decided_or_given_up for two declines with no release between them, or change it with a reason. Decision: planning pass 27 (5)."""
+
+# Item added by a sub-center for the center: SC-218: a wave must end in a live build; units of center-made items do not hold it open (planning pass 29, decision 3)
+[[item]]
+id = "P-119"
+title = "A wave ends when the units of its plan-file items are final"
+parent = ["R-049", "R-043"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-119: SC-218: a wave must end in a live build; units of center-made items do not hold it open (planning pass 29, decision 3)
+
+[[unit]]
+id = "U-3699"
+item = "P-119"
+title = "Wave end ignores units of center-made items"
+deps = []
+files = ["crates/kapel/src/wavekeeper.rs"]
+size = 90
+check = "cargo test -p kapel wavekeeper"
+what = """In crates/kapel/src/wavekeeper.rs: write the test first. A plan with wave 1 holding plan item P-1 (units done) and a center-made item RULE-1 (journal event rule_item_added, unit waiting in the list): keep records wave_started, then wave_ended once P-1's units are final although the RULE-1 unit has no final status. Also cover an item added by the center with plan_item_added and one with plan_change added by the center without an entry kind (fix and safety-net items): they are center-made too; an item whose plan_change was added by the owner is not. Then add a private fn center_made(events, project) -> BTreeSet<String> that reads those three journal kinds, and make `over` leave the units of those items out of the final check (units_of stays whole for the start record and open_items, so the wave review still lists open center items). A wave whose every unit belongs to center-made items has no unit left to check: it does not end by itself, only by wave_end_asked. Keep the existing tests green."""
