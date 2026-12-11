@@ -3,7 +3,7 @@
 
 use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
-use std::path::Path;
+use kapel_model::testdir::TestDir;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -58,15 +58,6 @@ git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm 
 printf '%s' "$4" > "$1/claude" && chmod +x "$1/claude"
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(std::path::PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// The journal entries of `kind` as their data.
 fn data_of(core: &Core, kind: &str) -> Vec<serde_json::Value> {
     let events = core.events_after(0).iter().map(|r| r.event());
@@ -78,16 +69,15 @@ fn data_of(core: &Core, kind: &str) -> Vec<serde_json::Value> {
 
 #[test]
 fn the_served_mutants_step_is_red_with_a_surviving_mutant() -> R {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-gate-mutants-{}", std::process::id())));
-    std::fs::create_dir_all(&dir.0)?;
+    let dir = TestDir::new("gate-mutants")?;
     let mut sh = Command::new("sh");
-    sh.args(["-c", SETUP, "sh"]).arg(&dir.0).args([PROJECT, PLAN, CLAUDE]);
+    sh.args(["-c", SETUP, "sh"]).arg(&*dir).args([PROJECT, PLAN, CLAUDE]);
     assert!(sh.status()?.success());
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let options = ServeOptions {
-        project: dir.0.join("repo"),
+        project: dir.join("repo"),
         config_text: "usage_assumed_percent = 10".into(),
-        claude: Path::new(&dir.0).join("claude").to_string_lossy().into_owned(),
+        claude: dir.join("claude").to_string_lossy().into_owned(),
     };
     let mut driver = build_driver(&mut core, options)?;
     let deadline = Instant::now() + Duration::from_secs(60);

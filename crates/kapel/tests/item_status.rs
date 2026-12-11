@@ -3,8 +3,9 @@
 
 use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
+use kapel_model::testdir::TestDir;
 use kapel_model::{ItemStatus, UnitStatus};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -47,15 +48,6 @@ while read -r line; do
 done
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// Runs git in `repo`, which must succeed.
 fn git(repo: &Path, args: &[&str]) -> R {
     let mut git = Command::new("git");
@@ -70,8 +62,8 @@ fn git(repo: &Path, args: &[&str]) -> R {
 #[test]
 fn the_item_goes_detailed_in_progress_and_done_only_after_its_unit() -> R {
     // Declared first: it is removed after the driver has killed its sessions.
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-item-status-{}", std::process::id())));
-    let repo = dir.0.join("repo");
+    let dir = TestDir::new("item-status")?;
+    let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
         (".kapel/project.toml", PROJECT),
@@ -84,14 +76,14 @@ fn the_item_goes_detailed_in_progress_and_done_only_after_its_unit() -> R {
     git(&repo, &["init", "-q", "-b", "main"])?;
     git(&repo, &["add", "-A"])?;
     git(&repo, &["commit", "-q", "-m", "start"])?;
-    let claude = dir.0.join("claude");
+    let claude = dir.join("claude");
     // A child writes the script: no handle of this process can keep it busy when it is run.
     let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
     let mut sh = Command::new("sh");
     sh.args(["-c", write, "sh", CLAUDE]).arg(&claude);
     assert!(sh.status()?.success());
 
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let options = ServeOptions {
         project: repo.clone(),
         config_text: "usage_assumed_percent = 10".into(),
@@ -107,7 +99,7 @@ fn the_item_goes_detailed_in_progress_and_done_only_after_its_unit() -> R {
         }
         assert_eq!(item(&core), Some(wanted), "{:#?}", core.events_after(0));
         if wanted == ItemStatus::InProgress {
-            std::fs::write(dir.0.join("go"), "")?;
+            std::fs::write(dir.join("go"), "")?;
         }
     }
 

@@ -1,6 +1,7 @@
 //! The serving loop retries a failed journal and keeps one failure signal in it after it healed (R-103).
 #![cfg(target_os = "linux")]
 
+use kapel_model::testdir::TestDir;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -67,8 +68,7 @@ fn fault(socket: &Path) -> Result<Option<String>, Box<dyn std::error::Error>> {
 
 #[test]
 fn a_failed_journal_is_retried_and_leaves_one_failure_signal() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = std::env::temp_dir().join(format!("kapel-health-retry-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = TestDir::new("health-retry")?;
     let (journal, socket) = (dir.join("j.jsonl"), dir.join("h.sock"));
     let _served = serve(&journal, &socket)?;
     for _ in 0..8 {
@@ -89,7 +89,6 @@ fn a_failed_journal_is_retried_and_leaves_one_failure_signal() -> Result<(), Box
     assert_eq!(fault(&socket)?, None, "the fault stayed");
     std::thread::sleep(Duration::from_millis(2500));
     let text = std::fs::read_to_string(&journal)?;
-    std::fs::remove_dir_all(&dir)?;
     assert_eq!(
         text.matches("\"kind\":\"journal_recovered\",\"prev").count(),
         1,

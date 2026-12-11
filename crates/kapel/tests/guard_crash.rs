@@ -8,13 +8,13 @@ use kapel_env::change::Actor;
 use kapel_env::class::{Class, Element, ElementKind, Topic};
 use kapel_env::package::{Package, Version};
 use kapel_journal::Who;
+use kapel_model::testdir::TestDir;
 use kapel_model::{Role, RunOutcome};
 use kapel_system::{edit::Edit, record::Author, system::System};
 use kapel_wire::device::device_event;
 use kapel_wire::projectlife::switch_project_system;
 use kapel_wire::systemword::{Asked, change_system, create_system};
 use serde_json::json;
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -63,27 +63,18 @@ printf '### R-001 One\n- What: a thing\n' > reqs.md && git init -q -b main && gi
 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 #[test]
 fn a_check_killed_by_a_signal_blocks_the_unit_and_returns_the_package() -> R {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-guard-crash-{}", std::process::id())));
+    let dir = TestDir::new("guard-crash")?;
     let mut sh = Command::new("sh");
-    sh.args(["-c", SETUP, "sh"]).arg(&dir.0).args([PROJECT, PLAN, CLAUDE]);
+    sh.args(["-c", SETUP, "sh"]).arg(&*dir).args([PROJECT, PLAN, CLAUDE]);
     assert!(sh.status()?.success());
     let config = "usage_assumed_percent = 10\n".to_owned();
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let options = ServeOptions {
-        project: dir.0.join("repo"),
+        project: dir.join("repo"),
         config_text: config.clone(),
-        claude: dir.0.join("claude").to_string_lossy().into_owned(),
+        claude: dir.join("claude").to_string_lossy().into_owned(),
     };
     let driver = build_driver(&mut core, options)?;
     let local = DeviceId::new("local").map_err(|e| e.to_string())?;

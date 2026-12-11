@@ -7,9 +7,9 @@ use kapel::serve::{ServeOptions, build_with, with_ssh_desk};
 use kapel_core::core::Core;
 use kapel_journal::{Event, Recorded};
 use kapel_metrics::{EventView, attempts_per_unit};
+use kapel_model::testdir::TestDir;
 use kapel_model::{Role, RunOutcome, UnitStatus};
 use kapel_wire::unitcounter::unit_counter;
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -92,34 +92,25 @@ printf '### R-001 One\n- What: a thing\n' > reqs.md && echo a > a.txt && git ini
 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails; that also ends a waiting stand-in.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// The temp project and the stand-ins, and its core and driver pinned to the ssh device.
-fn served(name: &str) -> Result<(Dir, Core, Driver), Box<dyn std::error::Error>> {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-line-slow-{}-{name}", std::process::id())));
+fn served(name: &str) -> Result<(TestDir, Core, Driver), Box<dyn std::error::Error>> {
+    let dir = TestDir::new(&format!("line-slow-{name}"))?;
     let mut sh = Command::new("sh");
     sh.args(["-c", SETUP, "sh"])
-        .arg(&dir.0)
+        .arg(&*dir)
         .args([PROJECT, PLAN, SSH, CLAUDE]);
     assert!(sh.status()?.success());
     let config = format!(
         "usage_assumed_percent = 10\n[[ssh_device]]\nid = 'dev-a'\nuser = 'builder'\naddress = 'host.example'\n\
          key = '{0}/test-key'\nssh = '{0}/ssh'\nroot = '{0}/root'\nprojects = ['sample']\nenv_version = '0.1'\n",
-        dir.0.display()
+        dir.display()
     );
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let remote = connect(&mut core, &config, "dev-a", "sample")?;
     let options = ServeOptions {
-        project: dir.0.join("repo"),
+        project: dir.join("repo"),
         config_text: config.clone(),
-        claude: dir.0.join("stand-claude").to_string_lossy().into_owned(),
+        claude: dir.join("stand-claude").to_string_lossy().into_owned(),
     };
     let driver = build_with(&mut core, options, None, Some(remote))?;
     let driver = with_ssh_desk(&mut core, driver, "sample", &config, "dev-a")?;
@@ -155,14 +146,14 @@ fn of_executor(core: &Core) -> impl Iterator<Item = &Event> {
 #[test]
 fn turns_return_while_the_unit_folder_is_made_and_the_session_starts_after() -> R {
     let (dir, mut core, mut driver) = served("blocked")?;
-    turn_until(&mut core, &mut driver, |_| dir.0.join("ssh.blocked").exists());
+    turn_until(&mut core, &mut driver, |_| dir.join("ssh.blocked").exists());
     for _ in 0..20 {
         turn(&mut core, &mut driver);
     }
     // The executor session is asked for on the device and has not started.
     let seen = of_executor(&core).map(|e| (e.kind.as_str(), e.device.as_deref()));
     assert_eq!(seen.collect::<Vec<_>>(), [("session_created", Some("dev-a"))]);
-    std::fs::write(dir.0.join("release"), "")?;
+    std::fs::write(dir.join("release"), "")?;
     turn_until(&mut core, &mut driver, done);
     Ok(())
 }
@@ -170,8 +161,8 @@ fn turns_return_while_the_unit_folder_is_made_and_the_session_starts_after() -> 
 #[test]
 fn a_failed_creation_of_the_unit_folder_is_a_run_with_no_result_and_a_retry() -> R {
     let (dir, mut core, mut driver) = served("fails")?;
-    std::fs::write(dir.0.join("ssh.fail"), "")?;
-    std::fs::write(dir.0.join("release"), "")?;
+    std::fs::write(dir.join("ssh.fail"), "")?;
+    std::fs::write(dir.join("release"), "")?;
     turn_until(&mut core, &mut driver, done);
     let events = core.events_after(0);
     let first = (events.iter().map(Recorded::event)).find(|e| e.kind == "run_finished");
