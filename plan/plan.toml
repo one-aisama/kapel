@@ -40181,3 +40181,35 @@ files = ["crates/kapel-wire/src/centercase.rs"]
 size = 100
 check = "cargo test -p kapel-wire centercase"
 what = """R-014, R-018. Add `pub struct SilentGiveUp { pub unit: String, pub seq: u64, pub kind: CaseKind, pub reason: String }` and `pub fn silent_give_ups(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<SilentGiveUp>` in centercase.rs, in journal order, using from_name from the earlier part. A center_gave_up event G of the project is silent when: its unit is a unit of the plan; it is not a busy give-up (gave_up_for_busy); the case kind read from the latest center_called event of the same project and unit whose cause equals G's cause (data field "case") is one of stuck, run_failed, rolled_back, dependency_dropped, start_refused; the kind does not reopen (the existing `reopens` fn); the unit's status is not done, merged or dropped; and no event of the same project and unit with seq above G has kind status, center_called, center_decision, unit_held or inbox_item_added. reason is G's data field "reason" (empty text when missing). Tests: a run_failed give-up of a running unit with its center_called gives one entry with kind and reason; each of these gives none: a later status event, a later inbox_item_added of the unit, a dropped unit, a busy give-up, a question-kind give-up, a stuck case with a unit_held before it. Draft: the dropped unit's code is on branch unit/U-3630 (`git show unit/U-3630:crates/kapel-wire/src/centercase.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-095: SC-L7d: the sub-center desk turn costs little on a quiet journal
+
+[[unit]]
+id = "U-3637"
+item = "P-095"
+title = "The sub-center desk skips its advance while its inputs did not change"
+deps = []
+files = ["crates/kapel/src/subdesk.rs"]
+size = 80
+check = "cargo test -p kapel subdesk"
+what = """R-010, R-116. Live: the desk's advance costs about 1.7 s per tick per project on a journal of 80k events while nothing moves. In SubDesk (subdesk.rs) add a second Quiet (quiet.rs) for `advance`: the key is the number of ready sub-centers combined with the number of open cases passed in by nothing else, i.e. key = ready.len() as u64; when `quiet.due(core, key, Duration::from_secs(30))` is false return at once; at the end, when this pass sent no message, woke nobody and recorded nothing besides what it recorded itself, call quiet.done; when it sent or woke, call quiet.reset. turn_ended must call quiet.reset (a sub-center became ready). Tests first, in the existing desk test setup: two advance calls on a quiet journal run the work once (count with the existing record_sent events or a counter of folds); a record in the journal, a turn_ended and a changed number of ready sub-centers each make the next advance run; the 30 s cap makes it run again (use Quiet's cap argument as the existing tests do)."""
+
+[[unit]]
+id = "U-3638"
+item = "P-095"
+title = "The sub-center desk starts its next scope only when its inputs changed"
+deps = ["U-3637"]
+files = ["crates/kapel/src/subdesk.rs", "crates/kapel/src/feed.rs"]
+size = 80
+check = "cargo test -p kapel subdesk"
+what = """R-010, R-116. `next_start` in subdesk.rs folds the whole journal every tick (cached, settings, movable plan, scope queue) to find no scope. Make it a method of SubDesk, `pub fn next_start(&mut self, core, project, plan, reading)`, with its own Quiet: key = reading.percent combined with the plan's unit count; skip (None) while the journal and key are as they were when a pass last gave None, and for at most 30 s; a pass that gives a signal resets the Quiet. Change the one call in feed.rs to use it (self.subcenters.next_start). Tests first: a second call on an unchanged journal returns None without folding (assert through a counter or by changing nothing and checking the result equals the first); a journal record, a changed reading and a changed plan each make it run again and give the same answer as the free function; a pass that gives a signal is not skipped on the next call."""
+
+[[unit]]
+id = "U-3639"
+item = "P-095"
+title = "The wake sweep of waiting sub-centers reads the project's own events"
+deps = []
+files = ["crates/kapel/src/subwake.rs"]
+size = 70
+check = "cargo test -p kapel subwake"
+what = """R-010. In subwake.rs `sweep` reads the whole journal for the settings, the live sub-centers, the scope items and the fresh cost. Read the project's indexed events instead: `let events = core.events_of(project)` with settings_from_iter, live_subcenters_in and cached_in (they already exist and give the same results, see the existing test in subdesk.rs), and give fresh_cost and scope_items an iterator of the project's events (fresh_cost of the session's events: the session's events carry the project). Results must not change. Tests first: the existing sweep tests stay green; add one with two projects in one journal where the other project's sub-center events must not be seen by the sweep of the first."""
