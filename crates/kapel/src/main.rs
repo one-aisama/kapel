@@ -536,6 +536,7 @@ mod tests {
     use super::*;
     use kapel_core::channel::{UnixListener, admit, owner_only};
     use kapel_core::server::serve_ticking;
+    use kapel_model::testdir::TestDir;
     use std::io::{BufRead, BufReader, ErrorKind};
     use std::time::Instant;
 
@@ -760,33 +761,9 @@ mod tests {
         assert_eq!(default_paths(&all), expected);
     }
 
-    /// A test folder that is removed when it goes out of scope, also after a failed assert.
-    struct TmpDir(PathBuf);
-
-    impl std::ops::Deref for TmpDir {
-        type Target = std::path::Path;
-
-        fn deref(&self) -> &std::path::Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TmpDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
-
-    fn temp(name: &str) -> Result<TmpDir, std::io::Error> {
-        let dir = std::env::temp_dir().join(format!("kapel-main-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)?;
-        Ok(TmpDir(dir))
-    }
-
     #[test]
     fn status_lists_the_units_of_a_running_core() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = temp("live")?;
+        let dir = TestDir::new("main-live")?;
         let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
         let mut core = Core::open(&journal)?;
         let unit = serde_json::json!({"seq": 1, "kind": "status", "project": "kapel", "who": {"role": "program"},
@@ -810,7 +787,7 @@ mod tests {
 
     #[test]
     fn status_tells_a_busy_core_from_one_that_is_not_running() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = temp("busy")?;
+        let dir = TestDir::new("main-busy")?;
         let socket = dir.join("s.sock");
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let unit = serde_json::json!({"seq": 1, "kind": "status", "project": "kapel", "who": {"role": "program"},
@@ -873,7 +850,7 @@ mod tests {
 
     #[test]
     fn status_tells_an_error_reply_from_a_close_without_an_answer() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = temp("reply")?;
+        let dir = TestDir::new("main-reply")?;
         let refused = concat!(
             r#"{"type":"error","code":"unsupported_version","message":"this core speaks protocol version 2"}"#,
             "\n",
@@ -923,7 +900,7 @@ mod tests {
 
     #[test]
     fn a_served_core_answers_the_projects_page() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = temp("pages")?;
+        let dir = TestDir::new("main-pages")?;
         let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
         let stop = Arc::new(AtomicBool::new(false));
         let (j, s, flag) = (journal.clone(), socket.clone(), stop.clone());
@@ -944,7 +921,7 @@ mod tests {
 
     #[test]
     fn a_second_serve_is_refused_and_leaves_the_journal_intact() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = temp("twice")?;
+        let dir = TestDir::new("main-twice")?;
         let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
         let stop = Arc::new(AtomicBool::new(false));
         let (j, s, flag) = (journal.clone(), socket.clone(), stop.clone());
@@ -966,7 +943,7 @@ mod tests {
 
     #[test]
     fn device_list_writes_the_devices_of_the_local_config() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = temp("devices")?;
+        let dir = TestDir::new("main-devices")?;
         std::fs::create_dir_all(dir.join("kapel"))?;
         let config = format!(
             "[[ssh_device]]\nid = 'dev-a'\nuser = 'user'\naddress = 'host'\nkey = '{}'\n\
@@ -984,7 +961,7 @@ mod tests {
     #[test]
     fn device_connect_loads_a_folder_without_its_plan_file_from_the_journal() -> Result<(), Box<dyn std::error::Error>>
     {
-        let dir = temp("noplan")?;
+        let dir = TestDir::new("main-noplan")?;
         std::fs::create_dir_all(dir.join(".kapel"))?;
         let project = r#"
 name = "demo"
@@ -1002,7 +979,7 @@ roles.reviewer = { model = "model-b", effort = "high" }
         let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
         // No config lists this device, so nothing is reached over the network.
         let id = "no-such-device-for-this-test";
-        let without = device_connect(&journal, &socket, id, &dir.0);
+        let without = device_connect(&journal, &socket, id, &dir);
         assert!(without.as_ref().is_err_and(|e| e.contains("plan.toml")), "{without:?}");
         let mut core = Core::open(&journal)?;
         let seq = core.events_after(0).last().map_or(1, |r| r.event().seq + 1);
@@ -1012,7 +989,7 @@ roles.reviewer = { model = "model-b", effort = "high" }
         drop(core);
         // The unknown device is only looked up once the project is loaded.
         assert_eq!(
-            device_connect(&journal, &socket, id, &dir.0),
+            device_connect(&journal, &socket, id, &dir),
             Err(format!("no ssh device {id}"))
         );
         Ok(())
@@ -1020,7 +997,7 @@ roles.reviewer = { model = "model-b", effort = "high" }
 
     #[test]
     fn status_without_a_core_exits_with_code_3() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = temp("none")?;
+        let dir = TestDir::new("main-none")?;
         let mut out = Vec::new();
         let code = status(&dir.join("none.sock"), &mut out, STATUS_WAIT);
         assert_eq!(

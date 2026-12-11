@@ -1,0 +1,161 @@
+//! Test runners a project's gate environment must hold: the wanted list and the missing check.
+
+use std::fs;
+use std::path::Path;
+
+/// Runners a gate environment may be asked to hold.
+pub const RUNNERS: [&str; 3] = ["pytest", "mypy", "nose2"];
+
+const FILE: &str = "runners";
+
+fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|data| data.is_symlink())
+}
+
+fn names(text: &str) -> Vec<String> {
+    let mut names: Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| RUNNERS.contains(line))
+        .map(str::to_owned)
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Runner names in the deps folder's `runners` file: sorted, unique; none if missing or a link.
+pub fn wanted(deps: &Path) -> Vec<String> {
+    let file = deps.join(FILE);
+    if is_link(&file) {
+        return Vec::new();
+    }
+    fs::read_to_string(file).map(|text| names(&text)).unwrap_or_default()
+}
+
+/// Adds a runner of `RUNNERS` to the deps folder's `runners` file.
+pub fn want(deps: &Path, runner: &str) -> Result<(), String> {
+    if !RUNNERS.contains(&runner) {
+        return Err(format!("not a known runner: {runner}"));
+    }
+    let file = deps.join(FILE);
+    if is_link(&file) {
+        return Err("the runners file is a link".to_owned());
+    }
+    fs::create_dir_all(deps).map_err(|error| error.to_string())?;
+    let mut all = wanted(deps);
+    all.push(runner.to_owned());
+    all.sort();
+    all.dedup();
+    fs::write(file, all.join("\n") + "\n").map_err(|error| error.to_string())
+}
+
+/// The runner a command segment runs itself: its first word, or the word after `-m` for python.
+fn run_by(segment: &str) -> Option<&str> {
+    let mut words = segment.split_whitespace();
+    let first = words.next()?;
+    if matches!(first, "python" | "python3") {
+        return words.skip_while(|word| *word != "-m").nth(1);
+    }
+    Some(first)
+}
+
+/// The first runner the step script runs itself that `venv/bin` does not hold as a file.
+pub fn missing_runner(script: &str, venv: &Path) -> Option<&'static str> {
+    script
+        .split([';', '&', '|', '(', ')', '\n'])
+        .filter_map(run_by)
+        .filter_map(|word| RUNNERS.iter().find(|runner| **runner == word))
+        .find(|runner| !venv.join("bin").join(runner).is_file())
+        .copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io;
+    use std::path::PathBuf;
+
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new(test: &str) -> io::Result<Self> {
+            let name = format!("kapel-envrunners-{}-{test}", std::process::id());
+            let root = Self(std::env::temp_dir().join(name));
+            fs::create_dir_all(&root.0)?;
+            Ok(root)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            drop(fs::remove_dir_all(&self.0));
+        }
+    }
+
+    #[test]
+    fn wanted_is_sorted_unique_and_only_known_names() -> io::Result<()> {
+        let temp = Temp::new("wanted")?;
+        assert!(wanted(&temp.0).is_empty());
+        fs::write(temp.0.join(FILE), "pytest\nbogus\nmypy\npytest\n")?;
+        assert_eq!(wanted(&temp.0), ["mypy", "pytest"]);
+        Ok(())
+    }
+
+    #[test]
+    fn want_adds_names_and_creates_the_folder() -> io::Result<()> {
+        let temp = Temp::new("want")?;
+        let deps = temp.0.join("deps");
+        assert_eq!(want(&deps, "pytest"), Ok(()));
+        assert_eq!(want(&deps, "nose2"), Ok(()));
+        assert_eq!(want(&deps, "pytest"), Ok(()));
+        assert_eq!(wanted(&deps), ["nose2", "pytest"]);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn want_refuses_another_name_and_a_link() -> io::Result<()> {
+        let temp = Temp::new("refuse")?;
+        assert!(want(&temp.0, "rm").is_err());
+        assert!(!temp.0.join(FILE).exists());
+        let target = temp.0.join("target");
+        fs::write(&target, "mypy\n")?;
+        std::os::unix::fs::symlink(&target, temp.0.join(FILE))?;
+        assert!(want(&temp.0, "pytest").is_err());
+        assert!(wanted(&temp.0).is_empty());
+        assert_eq!(fs::read_to_string(&target)?, "mypy\n");
+        Ok(())
+    }
+
+    #[test]
+    fn a_runner_run_by_the_script_and_absent_is_missing() {
+        let venv = Path::new("/nonexistent-venv");
+        assert_eq!(missing_runner("pytest -q", venv), Some("pytest"));
+        assert_eq!(missing_runner("cd x\nmypy src", venv), Some("mypy"));
+        assert_eq!(missing_runner("make && (nose2 -v)", venv), Some("nose2"));
+        assert_eq!(missing_runner("a | b; mypy x; pytest", venv), Some("mypy"));
+    }
+
+    #[test]
+    fn python_dash_m_counts_and_arguments_do_not() {
+        let venv = Path::new("/nonexistent-venv");
+        assert_eq!(missing_runner("python3 -m pytest", venv), Some("pytest"));
+        assert_eq!(missing_runner("python -u -m mypy .", venv), Some("mypy"));
+        assert_eq!(missing_runner("grep pytest x", venv), None);
+        assert_eq!(missing_runner("python pytest.py", venv), None);
+        assert_eq!(missing_runner("echo a; ls mypy", venv), None);
+    }
+
+    #[test]
+    fn an_installed_runner_is_not_missing() -> io::Result<()> {
+        let temp = Temp::new("present")?;
+        fs::create_dir_all(temp.0.join("bin"))?;
+        fs::write(temp.0.join("bin/pytest"), "")?;
+        assert_eq!(missing_runner("pytest; nose2", &temp.0), Some("nose2"));
+        assert_eq!(missing_runner("pytest", &temp.0), None);
+        fs::create_dir_all(temp.0.join("bin/mypy"))?;
+        assert_eq!(missing_runner("mypy", &temp.0), Some("mypy"));
+        Ok(())
+    }
+}

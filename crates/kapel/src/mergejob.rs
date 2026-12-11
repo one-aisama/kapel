@@ -553,29 +553,24 @@ pub(crate) mod tests {
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
     use kapel_device::DeviceId;
     use kapel_journal::Recorded;
+    use kapel_model::testdir::TestDir;
     use kapel_project::localproject::parse_project;
     use kapel_runs::device::DeviceView;
     use kapel_runs::run::Os as RunOs;
     use std::error::Error;
     use std::fs;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
 
     type Outcome = Result<(), Box<dyn Error>>;
 
     /// A temp folder with a repository `repo` on `main` and a branch `unit/U-1` that adds
     /// `unit_file`, while `main` adds `shared`; removed on drop.
-    pub(crate) struct Temp(pub(crate) PathBuf);
+    pub(crate) struct Temp(pub(crate) TestDir);
 
     impl Temp {
         pub(crate) fn forked(label: &str, unit_file: &str) -> Result<Self, Box<dyn Error>> {
-            static COUNTER: AtomicUsize = AtomicUsize::new(0);
-            let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-            let count = COUNTER.fetch_add(1, Ordering::SeqCst);
-            let name = format!("kapel-mergejob-{}-{count}-{nanos}-{label}", std::process::id());
-            let temp = Self(std::env::temp_dir().join(name));
-            // A folder of that name left by an earlier run must not leak its repository.
-            drop(fs::remove_dir_all(&temp.0));
+            let temp = Self(TestDir::new(&format!("mergejob-{label}"))?);
             fs::create_dir_all(temp.0.join("repo"))?;
             temp.git(&["init", "-q"])?;
             temp.git(&["symbolic-ref", "HEAD", "refs/heads/main"])?;
@@ -645,12 +640,6 @@ pub(crate) mod tests {
         }
     }
 
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.0));
-        }
-    }
-
     impl Temp {
         /// Settles `ran` with a core on a journal in the temp folder.
         fn settle(&self, ran: Ran) -> Result<Settled, Box<dyn Error>> {
@@ -708,18 +697,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_folder_of_the_old_name_with_a_committed_start_file_does_not_break_forked() -> Outcome {
-        let old = std::env::temp_dir().join(format!("kapel-mergejob-{}-stale-old", std::process::id()));
-        drop(fs::remove_dir_all(&old));
-        fs::create_dir_all(old.join("repo"))?;
-        let stale = Temp(old);
-        stale.git(&["init", "-q"])?;
-        stale.git(&["symbolic-ref", "HEAD", "refs/heads/main"])?;
-        fs::write(stale.0.join("repo").join("start"), "refs/heads/main")?;
-        stale.git(&["add", "start"])?;
-        stale.git(&["commit", "-q", "-m", "start"])?;
-        let fresh = Temp::forked("stale-old", "unit.rs")?;
-        assert_ne!(fresh.0, stale.0);
+    fn two_forked_folders_of_one_label_are_apart() -> Outcome {
+        let first = Temp::forked("twice", "unit.rs")?;
+        let second = Temp::forked("twice", "unit.rs")?;
+        assert_ne!(*second.0, *first.0);
         Ok(())
     }
 
