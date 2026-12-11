@@ -89,9 +89,9 @@ pub(crate) struct MergeStack {
     notice: Option<Vec<String>>,
     /// The tracked files of the device folder of an ssh primary folder that stop main from following;
     /// no merge starts while there are any (R-142).
-    device_dirty: Option<Vec<String>>,
+    pub(crate) device_dirty: Option<Vec<String>>,
     /// When the device folder was last asked.
-    device_at: Option<Instant>,
+    pub(crate) device_at: Option<Instant>,
     /// Whether the error of asking the held device folder was printed already.
     device_failed: bool,
     /// When the pick of the next merge last found nothing to start (R-010).
@@ -121,7 +121,7 @@ impl MergeStack {
             self.notice = left_notice(core, parts);
             self.swept = noted(gaterun::end_left_merges(core, &parts.project.name)).is_some();
         }
-        crate::dirtyanswer::carry_out(core, parts);
+        crate::dirtyanswer::carry_out(core, parts, &self.fleet);
         self.release(core, parts, held);
         let asked = self.device_at.is_none_or(|at| at.elapsed() >= RECHECK);
         if !self.swept_device || (self.device_dirty.is_some() && asked) {
