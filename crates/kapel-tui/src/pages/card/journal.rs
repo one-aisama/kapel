@@ -293,7 +293,7 @@ mod tests {
             &frame,
             area,
             &view,
-            last,
+            (last, 0),
             &mut Vec::new(),
             &mut Marks::default(),
         );
