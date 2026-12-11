@@ -123,6 +123,7 @@ pub mod quiet;
 pub mod recheck;
 pub mod recover;
 pub mod redbisect;
+mod releasejob;
 pub mod remoteclone;
 pub mod remoteconnect;
 pub mod remotedeps;

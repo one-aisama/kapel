@@ -843,6 +843,7 @@
 | `crates/kapel/src/recheck.rs` | The check a returned device has to pass on itself before it is back in the pool (R-062, R-063). |
 | `crates/kapel/src/recover.rs` | Restart recovery: drops the old sessions and finds the running units to give out again (R-010, R-099). |
 | `crates/kapel/src/redbisect.rs` | Finds the guilty merge of a red snapshot by bisection over full runs (R-079). |
+| `crates/kapel/src/releasejob.rs` | The stable release of a version the owner said yes to runs in a thread of the feed, not in the answer (R-081, R-125). |
 | `crates/kapel/src/remoteclone.rs` | A git handle on a remote device: the unit folder and the bare repository outside the agent's reach (R-005, R-015). |
 | `crates/kapel/src/remoteconnect.rs` | Connects an ssh device: probe, admission of the project and the card in the journal (R-061, R-062, R-073). |
 | `crates/kapel/src/remotedeps.rs` | The shell script that installs the Python dependencies of a project on a remote Linux device (R-077, R-110). |

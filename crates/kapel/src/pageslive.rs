@@ -809,6 +809,12 @@ impl Live for HostLive {
         let Some(folder) = self.folder(project) else {
             return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
         };
+        // A yes is carried out by the feed of the project (releasejob): the release checks may take long.
+        let word = |v| kapel_reqs::releaselog::latest_version_word(core.events_after(0), project, v);
+        let yes = version.parse().ok().and_then(word);
+        if yes.is_some_and(|w| w.verdict == Some(kapel_word::Verdict::Yes)) {
+            return Ok(());
+        }
         let files = load_project_or(folder, |name| from_journal(core.events_after(0), name));
         let files = files.map_err(Refusal::Refused)?;
         answer_version(core, &files.file, &files.repo, version, &self.limiter).map_err(Refusal::Refused)?;
@@ -1222,7 +1228,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_busy_limiter_releases_nothing_on_a_version_answer() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_yes_on_a_version_answer_returns_at_once_and_releases_nothing() -> Result<(), Box<dyn std::error::Error>> {
         let (dir, repo) = sample("pagesbusy")?;
         let git = "git init -q -b main && git -c user.name=t -c user.email=t@localhost \
             -c commit.gpgsign=false commit -qm work --allow-empty && git rev-parse HEAD";
@@ -1251,7 +1257,7 @@ mod tests {
             .with_limiter(busy);
         let before = core.events_after(0).len();
         let answered = live.version_answered(&mut core, "demo", &version.to_string());
-        assert!(matches!(&answered, Err(Refusal::Refused(text)) if text.contains("The limiter is busy")));
+        assert_eq!(answered, Ok(()));
         assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }

@@ -59,7 +59,20 @@ fn kept_release(
     channel: &str,
     limiter: &Limiter,
 ) -> Result<Option<Kept>, NotKept> {
-    let events = core.events_after(0);
+    let beside = core.path().parent().unwrap_or(Path::new(""));
+    kept_from(core.events_after(0), beside, project, repo, version, channel, limiter)
+}
+
+/// [`kept_release`] on the events and the folder of the journal, so that it can run in a thread.
+fn kept_from(
+    events: &[Recorded],
+    beside: &Path,
+    project: &str,
+    repo: &Path,
+    version: Version,
+    channel: &str,
+    limiter: &Limiter,
+) -> Result<Option<Kept>, NotKept> {
     let named = |e: &&kapel_journal::Event| {
         let versioned = matches!(e.kind.as_str(), "version_published" | "version_restored");
         versioned && e.data.as_ref().and_then(|d| d["version"].as_str()) == Some(version.to_string().as_str())
@@ -105,7 +118,6 @@ fn kept_release(
             .is_file()
             .then(|| std::fs::read(file).ok())?
     };
-    let beside = core.path().parent().unwrap_or(Path::new(""));
     let released = beside.join("released").join(project).join(version.to_string());
     let kept = run_release(events, project, version, channel, &released, &mut run, &read);
     drop(std::fs::remove_dir_all(&folder));
@@ -312,16 +324,47 @@ pub fn answer_version(
     let said_yes = latest_version_word(core.events_after(0), &project.name, version)
         .is_some_and(|w| w.verdict == Some(Verdict::Yes));
     let kept = if said_yes {
-        let kept = kept_release(core, &project.name, repo, version, "stable", limiter);
-        kept.map_err(|not| match not {
-            NotKept::Busy => {
-                format!("The limiter is busy, so version {version} is not released yet; answer again later.")
-            }
-            NotKept::Red(why) | NotKept::Passing(why) | NotKept::Why(why) => why,
-        })?
+        let beside = core.path().parent().unwrap_or(Path::new(""));
+        stable_kept(core.events_after(0), beside, &project.name, repo, version, limiter)?
     } else {
         None
     };
+    answer_kept(core, project, version, kept)
+}
+
+/// What the stable release of `version` keeps, from the events and the folder of the journal: it runs the release
+/// checks and may be called in a thread.
+pub fn stable_kept(
+    events: &[Recorded],
+    beside: &Path,
+    project: &str,
+    repo: &Path,
+    version: Version,
+    limiter: &Limiter,
+) -> Result<Option<Kept>, String> {
+    kept_from(events, beside, project, repo, version, "stable", limiter).map_err(|not| match not {
+        NotKept::Busy => format!("The limiter is busy, so version {version} is not released yet; answer again later."),
+        NotKept::Red(why) | NotKept::Passing(why) | NotKept::Why(why) => why,
+    })
+}
+
+/// Journals that the release of `version` did not happen, as the feed does not try the same word again.
+pub fn release_failed(core: &mut Core, project: &str, version: Version, why: &str) {
+    note(
+        core,
+        project,
+        "version_release_failed",
+        json!({"version": version.to_string(), "reason": why}),
+    );
+}
+
+/// Applies the answer on `version` with the files its release `kept`.
+pub fn answer_kept(
+    core: &mut Core,
+    project: &LocalProject,
+    version: Version,
+    kept: Option<Kept>,
+) -> Result<String, String> {
     let answered = apply_answer(core, &project.name, version, project.no_on_stable());
     if let (Ok(Answered::Released(released)), Some(kept)) = (&answered, &kept) {
         record(core, &project.name, &released.to_string(), kept)
