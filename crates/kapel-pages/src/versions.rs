@@ -18,6 +18,12 @@ fn held(events: &[Recorded], project: &str, number: &str, key: &str) -> Option<S
     Some(found.get(key)?.as_str()?.to_string())
 }
 
+/// The limiter was busy when the release of `number` was tried, and nothing came after it.
+fn waits(events: &[Recorded], project: &str, number: &str) -> bool {
+    let mut own = events.iter().map(Recorded::event).filter(|e| e.project == project);
+    own.any(|e| e.kind == "release_waits_slot" && e.data.as_ref().is_some_and(|d| d["version"] == number))
+}
+
 fn kept_row(kept: Kept) -> KeptRow {
     let files = kept.files.into_iter();
     KeptRow {
@@ -34,15 +40,17 @@ pub fn page(events: &[Recorded], project: &str) -> Result<VersionsPage, Versions
     let channels = channels_from_journal(events, project)?;
     let rows = channels.versions.iter().rev().map(|record| {
         let version = record.version.to_string();
+        let stable = channels.stable.contains(&record.version);
         VersionRow {
             snapshot: record.snapshot,
             commit: held(events, project, &version, "commit").unwrap_or_default(),
-            stable: channels.stable.contains(&record.version),
+            stable,
             restored_of: held(events, project, &version, "of"),
             declined: latest_version_word(events, project, record.version)
                 .is_some_and(|w| w.verdict == Some(Verdict::No)),
             kept: kept_of(events, project, &version).map(kept_row),
             changelog: held(events, project, &version, "changelog"),
+            waits_slot: !stable && waits(events, project, &version),
             version,
         }
     });
@@ -117,6 +125,7 @@ mod tests {
             declined: false,
             kept: None,
             changelog: None,
+            waits_slot: false,
         };
         assert_eq!(
             page.versions,
@@ -173,6 +182,7 @@ mod tests {
             declined: false,
             kept: None,
             changelog: None,
+            waits_slot: false,
         };
         assert_eq!(page.versions.first(), Some(&restored));
         let stable: Vec<bool> = page.versions.iter().map(|row| row.stable).collect();
