@@ -32,9 +32,13 @@ pub fn record_silent_items(core: &mut Core, project: &str, plan: &PlanFile) -> R
             );
             let mut item = InboxItem::new(&id, project, InboxKind::CenterQuestion, &title, &give_up.unit)
                 .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
-            item.options = ["withdraw it", "release it with a note", "cut it differently"]
-                .map(String::from)
-                .to_vec();
+            item.options = [
+                "withdraw the item",
+                "keep the item and cut the unit differently",
+                "release the unit with a note",
+            ]
+            .map(String::from)
+            .to_vec();
             item.waits_unit = Some(give_up.unit.clone());
             record_item(core, &item)?;
             let data = json!({"reason": "center_gave_up", "failures": 0});
@@ -285,19 +289,36 @@ mod tests {
         let items = waiting_from_events(core.events_after(0));
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].waits_unit.as_deref(), Some("U-1"));
-        let added = core
-            .events_after(0)
-            .iter()
-            .map(|r| r.event())
-            .find(|e| e.kind == "inbox_item_added");
-        let options = added.and_then(|e| e.data.as_ref()).map(|d| d["options"].clone());
-        assert_eq!(options.and_then(|o| o.as_array().map(Vec::len)), Some(3));
         let state = State::from_events(core.events_after(0));
         assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::WaitsAnswer));
         let answered = json!({"item_id": items[0].id, "unit_to_release": "U-1"});
         core.record(draft_in("p", "inbox_item_answered", Role::Owner, None, answered))?;
         let open = open_cases(core.events_after(0), "p", &plan);
         assert_eq!(open.iter().map(|c| c.kind).collect::<Vec<_>>(), [CaseKind::Answered]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_silent_item_offers_the_three_options_and_waits_on_the_unit() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerheld", "silent-options")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = kapel_plan::parse_plan(ONE_UNIT).map_err(|e| format!("{e:?}"))?;
+        live_shape(&mut core, UnitStatus::Running)?;
+        record_silent_items(&mut core, "p", &plan)?;
+        let items = waiting_from_events(core.events_after(0));
+        let options = [
+            "withdraw the item",
+            "keep the item and cut the unit differently",
+            "release the unit with a note",
+        ];
+        let events = core.events_after(0).iter().map(|r| r.event());
+        let added = events.filter(|e| e.kind == "inbox_item_added");
+        let got: Vec<_> = added
+            .filter_map(|e| e.data.as_ref())
+            .map(|d| d["options"].clone())
+            .collect();
+        assert_eq!(got, [json!(options)]);
+        assert_eq!(items[0].waits_unit.as_deref(), Some("U-1"));
         Ok(())
     }
 
