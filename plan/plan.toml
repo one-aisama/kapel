@@ -41135,3 +41135,42 @@ files = ["crates/kapel-core/src/server.rs"]
 size = 35
 check = "cargo test -p kapel-core server"
 what = """R-125. The test server::tests::a_request_is_answered_between_the_parts_of_a_tick fails at times on Windows: 'answered only after the tick ended'. Cause (read from the code): the function request writes the hello line and the request line with writeln!, which sends several separate writes; each line takes the core lock on its own; Held::yield_to_requests relocks as soon as the waiting counter is zero for one 1 ms poll, so after the hello line got the lock the tick can take the core back before the request line asks for it, and the request waits the whole next tick part. Two changes in crates/kapel-core/src/server.rs. (1) request: build the whole text (hello line, newline, request line, newline) first and send it with a single write_all. (2) yield_to_requests: if no request is waiting when it is called (after dropping the guard), take the lock again at once as now; if one was waiting, take it again only after the counter has stayed zero for a short quiet window (a named constant, 10 ms) without a break, so that the next line of the same client gets in; keep the cap of 2 s on the whole wait and the 1 ms poll. Update the doc comment of yield_to_requests. Tests (write first): a deterministic test for the quiet window that does not rely on a sleep being shorter than the window under load, for example a Held-level test where it is reliable, otherwise rely on the existing tests of the yields and noyield cases and say so. Do not weaken or switch off the existing assertions and do not add platform cfg."""
+
+# Item added by a sub-center for the center: live check path B: tall notification items and the add-existing key
+[[item]]
+id = "P-120"
+title = "Notifications and Projects page reachable keys"
+parent = ["R-111", "R-124"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-120: live check path B: tall notification items and the add-existing key
+
+[[unit]]
+id = "U-3726"
+item = "P-120"
+title = "A tall selected item is drawn from a line offset"
+deps = []
+files = ["crates/kapel-tui/src/draw/body.rs", "crates/kapel-tui/src/draw/modal.rs", "crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/screen/mod.rs", "crates/kapel-tui/src/pages/card/journal.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """In crates/kapel-tui/src/draw/body.rs a selected item that is taller than the list (the item row plus all its text and answer-key rows up to the next item) is drawn from a line offset inside the item: offset 0 shows its top, the largest offset (item height minus list height) shows its last answer keys; the offset is clamped to that range. Today off = min(last+1-list_h, sel_row) cuts the item at its top. The offset comes from the window (a new field `line` of Win in pages/mod.rs, 0 in new) and the draw records in Marks how many lines the selected item overflows (0 when it fits). Answer hits keep pointing to the selected item when its first row is scrolled out. Items that fit behave as now. Tests in body.rs: a tall item at offset 0, at the largest offset (keys visible, hit on the selected item), and an offset past the end."""
+
+[[unit]]
+id = "U-3727"
+item = "P-120"
+title = "Keys and wheel scroll a tall selected item by lines"
+deps = ["U-3726"]
+files = ["crates/kapel-tui/src/keys.rs", "crates/kapel-tui/src/mouse.rs", "crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/draw/modal.rs", "crates/kapel-tui/src/pages/notices.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """While the selected item overflows the list (Marks of the last draw, see the previous unit), Down and the wheel down step the window's `line` by one and move to the next item only at the largest offset; Up and wheel up step back and move to the previous item only at offset 0; PageDown and PageUp move a list page of lines inside the item, then behave as before. Every change of the selected item or tab (keys, mouse row, search) resets `line` to 0. Test with a rendered screen of 160 by 45: a Notifications item whose text holds 7 numbered questions and a confirm line, with Yes and No keys; at first draw the keys are out of view, pressing Down reaches every question, the confirm line and the Yes/No keys, and y answers that item."""
+
+[[unit]]
+id = "U-3728"
+item = "P-120"
+title = "The Projects footer shows the key of adding an existing project"
+deps = []
+files = ["crates/kapel-tui/src/pages/projects.rs", "locales/tui/projects.en.toml", "locales/tui/projects.ru.toml"]
+size = 20
+check = "cargo test -p kapel-tui"
+what = """The Projects page (crates/kapel-tui/src/pages/projects.rs) lists the key o for adding an existing project in its window hints beside the keys it has now, so it is visible without opening help (today only the + New project row and the help list it). Add the hint word to locales/tui/projects.en.toml and projects.ru.toml. Test: the rendered Projects page at 160 by 45 shows the key o with its word in the hints line."""
