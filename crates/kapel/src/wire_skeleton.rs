@@ -126,6 +126,25 @@ pub fn signed_languages(project: &str, events: &[Recorded]) -> Vec<String> {
         .collect()
 }
 
+/// Words that make an environment or install packages, as a segment starts with them.
+const ENV_MAKERS: [&str; 9] = [
+    "-m venv",
+    "virtualenv",
+    "uv venv",
+    "pip install",
+    "pip3 install",
+    "-m pip install",
+    "uv sync",
+    "npm install",
+    "npm ci",
+];
+
+/// The first segment of `command` (split at ; & | and newlines) that makes an environment or installs packages.
+fn env_maker(command: &str) -> Option<&str> {
+    let segments = command.split([';', '&', '|', '\n']).map(str::trim);
+    segments.into_iter().find(|s| ENV_MAKERS.iter().any(|m| s.contains(m)))
+}
+
 /// Runs the `(name, command)` as one heavy step of one gate on a fresh clone of `tip`.
 fn run_part(
     files: &ProjectFiles,
@@ -135,6 +154,17 @@ fn run_part(
     secs: u64,
     missing: &mut Vec<String>,
 ) -> (PartRun, Option<String>, Option<String>) {
+    if let Some(segment) = env_maker(command) {
+        let note = format!(
+            "{name}: red; refused `{segment}`: step commands run offline in the environment the program prepared, \
+             so call the tools directly (for example `python -m pytest`) and never create an environment or install"
+        );
+        let run = PartRun {
+            command: command.to_owned(),
+            outcome: Some(RunOutcome::Red),
+        };
+        return (run, Some(note), None);
+    }
     let step = Step {
         name: name.to_owned(),
         run: command.to_owned(),
@@ -205,6 +235,41 @@ pub(crate) mod tests {
             )?;
             assert_eq!(skeleton.problems(), problems, "{commands:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_command_that_makes_an_environment_or_installs_is_red_and_runs_nothing() -> Outcome {
+        let refused = [
+            "python3 -m venv .venv && .venv/bin/pip install pytest",
+            "touch ran\nuv sync",
+            "true; npm ci",
+            "pip3 install x | cat",
+        ];
+        for (index, command) in refused.into_iter().enumerate() {
+            let dir = Dir::new(&format!("skeleton-env-{index}"))?;
+            commit_skeleton(&dir.0, [command, "true", "true"])?;
+            let (skeleton, _, notes, ..) = run_skeleton(
+                &load_project(&dir.0)?,
+                &Limiter::default(),
+                &[],
+                &[],
+                false,
+                &mut Vec::new(),
+            )?;
+            assert_eq!(
+                skeleton.problems(),
+                vec![SkeletonProblem::Red(Part::Build)],
+                "{command}"
+            );
+            assert!(notes.iter().any(|n| n.contains("run offline")), "{notes:?}");
+            assert!(!dir.0.join("ran").exists() && !dir.0.join(".venv").exists());
+        }
+        let plain = Dir::new("skeleton-env-plain")?;
+        commit_skeleton(&plain.0, ["python -m pytest --version || true", "true", "true"])?;
+        let files = load_project(&plain.0)?;
+        let run = run_skeleton(&files, &Limiter::default(), &[], &[], false, &mut Vec::new())?;
+        assert!(run.0.problems().is_empty());
         Ok(())
     }
 

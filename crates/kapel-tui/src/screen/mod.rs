@@ -108,6 +108,7 @@ fn window(buf: &mut Buffer, area: Rect, app: &mut App, win: &Win) {
     fit(&mut view.panel);
     let extra = Extra {
         sel: win.sel,
+        line: win.line,
         search: (win.query.clone(), win.searching),
         msg: message(app),
         edit: app.edit.as_ref().map(|e| (t(&e.label), e.text.clone())),

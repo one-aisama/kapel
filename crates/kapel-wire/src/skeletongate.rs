@@ -6,18 +6,25 @@ use kapel_project::registry::registry;
 use kapel_project::steplog::progress;
 use kapel_project::template::Step;
 
-/// Whether the project is registered as new and has not passed the Skeleton step, which is journaled only
-/// after a green build, linter and tests. Unregistered and existing projects are not gated here.
+/// Whether the project is registered as new, or as existing and added by the program (`project_created`, so the
+/// template runs for it), and has not passed the Skeleton step, which is journaled only after a green build,
+/// linter and tests. Unregistered projects and existing ones without that event are not gated here.
 pub fn awaits_skeleton(project: &str, events: &[Recorded]) -> bool {
     let registered = registry(events).into_iter().find(|reg| reg.card.name == project);
     // Plan is the only step after Skeleton; no next step means all are passed.
-    registered.is_some_and(|reg| reg.card.kind == ProjectKind::New)
+    let added = || {
+        let mut events = events.iter().map(Recorded::event);
+        events.any(|e| e.kind == "project_created" && e.project == project)
+    };
+    registered
+        .is_some_and(|reg| reg.card.kind == ProjectKind::New || (reg.card.kind == ProjectKind::Existing && added()))
         && !matches!(progress(project, events).next(), None | Some(Step::Plan))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::draft_in;
     use crate::buildloop::tests::StandIn;
     use crate::buildloop::{Signal, StepOutcome, step};
     use crate::giveout::GiveOutInputs;
@@ -165,6 +172,26 @@ mod tests {
             assert_eq!(next(&mut core, &plan)?, [StepOutcome::Idle], "{name}");
             assert_eq!(core.events_after(0).len(), recorded, "{name}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn an_added_existing_project_gets_its_first_unit_only_after_the_skeleton_step() -> Outcome {
+        let dir = TestDir::new("skeletongate", "added")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        register(&mut core, ProjectKind::Existing)?;
+        let mut created = draft_in("demo", "project_created", Role::Program, None, serde_json::json!({}));
+        created.project = "demo".into();
+        core.record(created)?;
+        for passed in Step::all().into_iter().take_while(|s| *s != Step::Skeleton) {
+            core.record(step_event("demo", passed, who()))?;
+        }
+        enlist(&mut core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
+        let project = "demo".into();
+        assert_eq!(next(&mut core, &plan)?, [StepOutcome::AwaitingSkeleton { project }]);
+        core.record(step_event("demo", Step::Skeleton, who()))?;
+        assert_eq!(next(&mut core, &plan)?, [started()]);
         Ok(())
     }
 

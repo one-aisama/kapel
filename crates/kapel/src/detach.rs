@@ -287,6 +287,7 @@ fn spawn_with(program: &Path, args: &[OsString], log: &Path, env: &[(&str, Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     #[test]
     fn taskkill_is_limited_to_the_image_of_the_started_program() {
@@ -295,26 +296,6 @@ mod tests {
             taskkill_args(42, &image),
             ["/F", "/PID", "42", "/FI", "IMAGENAME eq kapel.exe"]
         );
-    }
-
-    /// An answer path of one test; on drop, also after a failed assert, removes what may be there.
-    struct TempAnswer(PathBuf);
-
-    impl TempAnswer {
-        fn new(test: &str) -> Self {
-            let name = format!("kapel-relay-{}-{test}.pid", std::process::id());
-            Self(std::env::temp_dir().join(name))
-        }
-    }
-
-    impl Drop for TempAnswer {
-        fn drop(&mut self) {
-            for path in [&self.0, &marker_path(&self.0), &self.0.with_extension("part")] {
-                // A test may have made a directory in place of the answer.
-                drop(std::fs::remove_file(path));
-                drop(std::fs::remove_dir(path));
-            }
-        }
     }
 
     /// A system command that runs far longer than any test here; the test stops it.
@@ -331,8 +312,8 @@ mod tests {
 
     #[test]
     fn a_core_nobody_collected_is_stopped_and_its_answer_removed() {
-        let temp = TempAnswer::new("uncollected");
-        let answer = &temp.0;
+        let temp = TestDir::new("relay-uncollected").unwrap();
+        let answer = &temp.join("answer.pid");
         std::fs::write(answer, "1").unwrap();
         let mut child = idle_child();
         await_collection(&mut child, answer, Duration::from_millis(100));
@@ -344,8 +325,8 @@ mod tests {
 
     #[test]
     fn a_collected_answer_leaves_the_core_running_and_ends_the_wait() {
-        let temp = TempAnswer::new("collected");
-        let answer = &temp.0;
+        let temp = TestDir::new("relay-collected").unwrap();
+        let answer = &temp.join("answer.pid");
         std::fs::write(answer, "1").unwrap();
         let mut child = idle_child();
         let limit = Duration::from_secs(30);
@@ -366,8 +347,8 @@ mod tests {
 
     #[test]
     fn a_marker_ends_the_wait_and_keeps_the_core_though_the_answer_stays() {
-        let temp = TempAnswer::new("marked");
-        let answer = &temp.0;
+        let temp = TestDir::new("relay-marked").unwrap();
+        let answer = &temp.join("answer.pid");
         // A directory stays through `remove_file` on every system, like a file that another process holds.
         std::fs::create_dir_all(answer).unwrap();
         let marker = marker_path(answer);
@@ -436,8 +417,8 @@ mod tests {
 
     #[test]
     fn an_error_before_there_is_a_core_is_the_answer() {
-        let temp = TempAnswer::new("error");
-        let answer = &temp.0;
+        let temp = TestDir::new("relay-error").unwrap();
+        let answer = &temp.join("answer.pid");
         let values = ["program", "not JSON", "log"].map(|v| Ok(v.to_string()));
         answer_with(values, None, answer, Duration::ZERO).unwrap();
         let text = std::fs::read_to_string(answer).unwrap();
@@ -446,8 +427,8 @@ mod tests {
 
     #[test]
     fn a_missing_relay_variable_is_named_in_the_answer() {
-        let temp = TempAnswer::new("missing");
-        let answer = &temp.0;
+        let temp = TestDir::new("relay-missing").unwrap();
+        let answer = &temp.join("answer.pid");
         let [program, args, log, pid] = VARS;
         for missing in [program, args, log] {
             let read = |name: &str| match name {

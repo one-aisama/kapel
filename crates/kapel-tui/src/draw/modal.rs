@@ -17,6 +17,8 @@ pub struct Extra {
     pub sel: usize,
     /// The query and whether it is being typed now.
     pub search: (String, bool),
+    /// Line offset inside a selected item that is taller than the list.
+    pub line: usize,
     /// Message line: text and style.
     pub msg: Option<(String, Style)>,
     /// Text entry: label and text.
@@ -31,6 +33,10 @@ pub struct Marks {
     pub state: Vec<(u16, u16)>,
     /// First and last content column of the window.
     pub content: Option<(u16, u16)>,
+    /// Lines of the selected item that do not fit in the list; 0 when it fits.
+    pub over: usize,
+    /// Rows of the list in the last draw.
+    pub page: usize,
     /// Row of the window hints.
     pub hints_y: Option<u16>,
     pub home_box: Option<Rect>,
@@ -142,7 +148,7 @@ pub fn render(
     // The last content row is five rows above the bottom border.
     let height = bottom.saturating_sub(4).saturating_sub(y);
     let area = Rect::new(inner_x, y, inner_w, height);
-    body(buf, &fr, area, view, extra.sel, hits, marks);
+    body(buf, &fr, area, view, (extra.sel, extra.line), hits, marks);
 }
 
 #[cfg(test)]

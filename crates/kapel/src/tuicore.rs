@@ -214,8 +214,8 @@ fn failure(timed_out: bool, tail: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testdir::TestDir;
     use kapel_core::channel::{UnixListener, owner_only};
+    use kapel_model::testdir::TestDir;
     use std::io::BufRead;
 
     #[test]
@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     fn missing_program_error_names_the_path() -> io::Result<()> {
-        let dir = TestDir::new("kapel-tuicore", "missing")?;
+        let dir = TestDir::new("missing")?;
         let missing = dir.join("kapel");
         let Err(err) = existing(missing.clone()) else {
             return Err(io::Error::other("a missing file was accepted"));
@@ -283,7 +283,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_core_that_has_stopped_is_not_left_defunct() -> io::Result<()> {
-        let dir = TestDir::new("kapel-tuicore", "reap")?;
+        let dir = TestDir::new("reap")?;
         let program = dir.join("core.sh");
         crate::testdir::write_exec(&program, "#!/bin/sh\nsleep 0.3\n")?;
         let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
@@ -305,23 +305,24 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn exiting_core() -> io::Result<PathBuf> {
-        Ok(std::env::temp_dir().join(format!("kapel-exiting-core-{}.sh", std::process::id())))
+    thread_local! {
+        static SCRIPT: std::cell::RefCell<PathBuf> = const { std::cell::RefCell::new(PathBuf::new()) };
     }
 
     #[cfg(unix)]
-    fn counting_core() -> io::Result<PathBuf> {
-        Ok(std::env::temp_dir().join(format!("kapel-counting-core-{}.sh", std::process::id())))
+    fn script_core() -> io::Result<PathBuf> {
+        Ok(SCRIPT.with(|script| script.borrow().clone()))
     }
 
     #[cfg(unix)]
     #[test]
     fn a_started_core_that_exits_gives_its_log_as_failure() -> io::Result<()> {
-        let dir = TestDir::new("kapel-tuicore", "begin-exits")?;
-        let script = exiting_core()?;
+        let dir = TestDir::new("begin-exits")?;
+        let script = dir.join("exiting-core.sh");
+        SCRIPT.with(|slot| slot.replace(script.clone()));
         crate::testdir::write_exec(&script, "#!/bin/sh\necho start failed: journal is broken\n")?;
         let mut core = TuiCore {
-            program: exiting_core,
+            program: script_core,
             ..core_at(&dir)
         };
         core.begin_start().map_err(io::Error::other)?;
@@ -332,7 +333,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
             failed = core.start_failed();
         }
-        drop(std::fs::remove_file(script));
         let text = failed.unwrap_or_default();
         assert!(text.contains("start failed: journal is broken"), "{text}");
         assert!(core.starting_secs().is_none());
@@ -342,11 +342,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_second_begin_start_while_pending_starts_no_second_core() -> io::Result<()> {
-        let dir = TestDir::new("kapel-tuicore", "begin-twice")?;
-        let script = counting_core()?;
+        let dir = TestDir::new("begin-twice")?;
+        let script = dir.join("counting-core.sh");
+        SCRIPT.with(|slot| slot.replace(script.clone()));
         crate::testdir::write_exec(&script, "#!/bin/sh\necho x >> \"$0.count\"\nsleep 3\n")?;
         let mut core = TuiCore {
-            program: counting_core,
+            program: script_core,
             ..core_at(&dir)
         };
         core.begin_start().map_err(io::Error::other)?;
@@ -354,8 +355,6 @@ mod tests {
         std::thread::sleep(Duration::from_millis(700));
         let count = script.with_extension("sh.count");
         let starts = std::fs::read_to_string(&count).unwrap_or_default().lines().count();
-        drop(std::fs::remove_file(script));
-        drop(std::fs::remove_file(count));
         assert_eq!(starts, 1);
         assert!(core.start_failed().is_none());
         Ok(())
@@ -363,7 +362,7 @@ mod tests {
 
     #[test]
     fn log_tail_keeps_the_last_ten_lines() -> io::Result<()> {
-        let dir = TestDir::new("kapel-tuicore", "tail")?;
+        let dir = TestDir::new("tail")?;
         let log = dir.join("core.log");
         assert_eq!(log_tail(&log), "");
         let text: String = (1..=30).map(|n| format!("line {n}\n")).collect();
@@ -377,7 +376,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_core_that_exits_at_once_shows_its_log() -> io::Result<()> {
-        let dir = TestDir::new("kapel-tuicore", "exits")?;
+        let dir = TestDir::new("exits")?;
         let program = dir.join("core.sh");
         crate::testdir::write_exec(&program, "#!/bin/sh\necho start failed: journal is broken\n")?;
         let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
@@ -390,7 +389,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_core_that_lives_is_waited_for_past_five_seconds() -> io::Result<()> {
-        let dir = TestDir::new("kapel-tuicore", "slow")?;
+        let dir = TestDir::new("slow")?;
         let program = dir.join("core.sh");
         crate::testdir::write_exec(&program, "#!/bin/sh\nsleep 30\n")?;
         let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
@@ -423,7 +422,7 @@ mod tests {
 
     #[test]
     fn only_a_core_that_accepts_and_never_answers_is_busy() -> io::Result<()> {
-        let dir = TestDir::new("kapel-tuicore", "busy")?;
+        let dir = TestDir::new("busy")?;
         let mut core = core_at(&dir);
         assert!(core.connect().is_none() && !core.busy());
         // The system takes the connection into the queue; the health request ends at `REQUEST_WAIT`.
@@ -440,7 +439,7 @@ mod tests {
 
     #[test]
     fn a_close_without_a_reply_is_busy_and_an_error_reply_is_not() -> io::Result<()> {
-        let dir = TestDir::new("kapel-tuicore", "reply")?;
+        let dir = TestDir::new("reply")?;
         let mut core = core_at(&dir);
         let listener = UnixListener::bind(&core.socket)?;
         owner_only(&core.socket)?;
