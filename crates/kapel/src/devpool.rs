@@ -69,15 +69,14 @@ mod tests {
         Ok(())
     }
 
-    fn open(tag: &str) -> Result<(Core, std::path::PathBuf), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-devpool-{tag}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+    fn open(tag: &str) -> Result<(Core, kapel_model::testdir::TestDir), Box<dyn std::error::Error>> {
+        let dir = kapel_model::testdir::TestDir::new(&format!("devpool-{tag}"))?;
         Ok((Core::open(&dir.join("journal.jsonl"))?, dir))
     }
 
     #[test]
     fn load_lessens_free_memory_and_retired_has_no_view() -> R {
-        let (mut core, dir) = open("load")?;
+        let (mut core, _dir) = open("load")?;
         added(&mut core, "a")?;
         added(&mut core, "b")?;
         let load = Load {
@@ -93,7 +92,6 @@ mod tests {
         core.record(device_event("device_retired", &id, json!({})))?;
         let views = DevicePool::rebuild(core.events_after(0), "p").views(&loads);
         assert_eq!(views.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["b"]);
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }

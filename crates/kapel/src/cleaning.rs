@@ -75,8 +75,7 @@ mod tests {
 
     #[test]
     fn stores_are_cleaned_by_the_journal_at_most_once_an_hour() {
-        let dir = std::env::temp_dir().join(format!("kapel-cleaning-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = kapel_model::testdir::TestDir::new("cleaning").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let (_, event) = register_event(core.events_after(0), "demo", ProjectKind::Existing, who(Role::Program))
             .unwrap()
@@ -95,6 +94,5 @@ mod tests {
         core.record(event).unwrap();
         cleaner.tick(core.events_after(0), "demo", &settings, now + Duration::from_secs(3600));
         assert!(!demo.exists() && !again.exists());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

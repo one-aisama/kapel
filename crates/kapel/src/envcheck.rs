@@ -209,11 +209,8 @@ mod tests {
         parse_project(&text).unwrap_or_else(|e| unreachable!("{e:?}"))
     }
 
-    fn dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("kapel-envcheck-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap_or_else(|e| unreachable!("{e}"));
-        dir
+    fn dir(name: &str) -> kapel_model::testdir::TestDir {
+        kapel_model::testdir::TestDir::new(&format!("envcheck-{name}")).unwrap_or_else(|e| unreachable!("{e}"))
     }
 
     fn core(units: &Path) -> Core {
@@ -232,7 +229,7 @@ mod tests {
         record_missing_tools(&mut core, "p", &["git".to_owned(), "zip".to_owned()]);
         record_missing_tools(&mut core, "other", &["curl".to_owned()]);
         for _ in 0..2 {
-            let check = driver_check(&mut core, units.clone(), project(2));
+            let check = driver_check(&mut core, units.to_path_buf(), project(2));
             assert_eq!(check.map(|mut check| check()), Ok(None));
         }
         let events = core.events_after(0).iter().map(Recorded::event);
@@ -286,7 +283,7 @@ mod tests {
     fn needs_owner(name: &str, text: &str) -> serde_json::Value {
         let units = dir(name);
         let mut check =
-            driver_check(&mut core(&units), units.clone(), project(2)).unwrap_or_else(|e| unreachable!("{e}"));
+            driver_check(&mut core(&units), units.to_path_buf(), project(2)).unwrap_or_else(|e| unreachable!("{e}"));
         std::fs::write(file(&units), text).unwrap_or_else(|e| unreachable!("{e}"));
         let data = check().and_then(|e| e.data).unwrap_or_else(|| unreachable!());
         data["needs_owner"].clone()
@@ -304,7 +301,7 @@ mod tests {
     fn the_driver_check_withholds_once_for_an_older_version() {
         let units = dir("driver");
         let mut check =
-            driver_check(&mut core(&units), units.clone(), project(2)).unwrap_or_else(|e| unreachable!("{e}"));
+            driver_check(&mut core(&units), units.to_path_buf(), project(2)).unwrap_or_else(|e| unreachable!("{e}"));
         assert_eq!(check(), None);
         let older = package(&project(1)).unwrap_or_else(|e| unreachable!("{e}"));
         let text = serde_json::to_string(&older).unwrap_or_default();
