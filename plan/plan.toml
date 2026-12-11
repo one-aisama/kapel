@@ -40124,7 +40124,7 @@ what = """R-014, R-018. Live (fourth live check): the center gave up on a failed
 id = "U-3631"
 item = "P-095"
 title = "A silent center give-up raises one owner item and holds the unit"
-deps = ["U-3630"]
+deps = ["U-3636"]
 files = ["crates/kapel-wire/src/centerheld.rs"]
 size = 100
 check = "cargo test -p kapel-wire centerheld"
@@ -40159,3 +40159,25 @@ files = ["crates/kapel-wire/src/centeranswer.rs"]
 size = 60
 check = "cargo test -p kapel-wire centeranswer"
 what = """R-043, R-091. Live: the center answered `DECISION: cut`, a JSON object, then a blank line and a `VIOLATION: {...}` line; the whole round was lost with `bad decision JSON: trailing characters`. In centeranswer.rs the private fn `object` reads the body with serde_json::Deserializer::from_str(body).into_iter::<T>() and takes the first value, ignoring any text after it; the body must still start with `{` (an array or text first is refused as before), and a first object that is incomplete or fails the shape is refused with the same `bad decision JSON: <error>` text. Tests first: a rework, a cut and a withdraw object each followed by `\n\nVIOLATION: {"rule":"r"}` parse to the same decision as without the tail; a tail of plain words and a tail holding a second object are ignored; an unfinished object, an empty body and an array body are refused as before."""
+
+# ---------- cut of U-3630 by the center: over the size limit: 191 lines. U-3630 dropped; its draft is on unit/U-3630.
+
+[[unit]]
+id = "U-3635"
+item = "P-095"
+title = "Case kinds are read from their names and a give-up hold does not reopen a stuck case"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 70
+check = "cargo test -p kapel-wire centercase"
+what = """R-014. In centercase.rs add `CaseKind::from_name(&str) -> Option<CaseKind>` as the exact inverse of name() (a test walks every kind and checks name then from_name returns it, and an unknown word gives None). In `reopens`'s held_after check ignore a unit_held event whose data field "reason" is "center_gave_up"; test: a stuck case with a unit_held of that reason after it does not reopen, with another reason it does. Draft: the dropped unit's code is on branch unit/U-3630 (`git show unit/U-3630:crates/kapel-wire/src/centercase.rs`); take only this part."""
+
+[[unit]]
+id = "U-3636"
+item = "P-095"
+title = "A center give-up that left a unit in silence is found"
+deps = ["U-3635"]
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 100
+check = "cargo test -p kapel-wire centercase"
+what = """R-014, R-018. Add `pub struct SilentGiveUp { pub unit: String, pub seq: u64, pub kind: CaseKind, pub reason: String }` and `pub fn silent_give_ups(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<SilentGiveUp>` in centercase.rs, in journal order, using from_name from the earlier part. A center_gave_up event G of the project is silent when: its unit is a unit of the plan; it is not a busy give-up (gave_up_for_busy); the case kind read from the latest center_called event of the same project and unit whose cause equals G's cause (data field "case") is one of stuck, run_failed, rolled_back, dependency_dropped, start_refused; the kind does not reopen (the existing `reopens` fn); the unit's status is not done, merged or dropped; and no event of the same project and unit with seq above G has kind status, center_called, center_decision, unit_held or inbox_item_added. reason is G's data field "reason" (empty text when missing). Tests: a run_failed give-up of a running unit with its center_called gives one entry with kind and reason; each of these gives none: a later status event, a later inbox_item_added of the unit, a dropped unit, a busy give-up, a question-kind give-up, a stuck case with a unit_held before it. Draft: the dropped unit's code is on branch unit/U-3630 (`git show unit/U-3630:crates/kapel-wire/src/centercase.rs`); take only this part."""
