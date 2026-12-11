@@ -11,12 +11,15 @@ use std::time::{Duration, Instant};
 const LIMIT: Duration = Duration::from_secs(120);
 
 /// The served core and its temp folder; both go away also after a failed assert.
-struct Served(Child, TestDir);
+struct Served {
+    child: Child,
+    _dir: TestDir,
+}
 
 impl Drop for Served {
     fn drop(&mut self) {
-        drop(self.0.kill());
-        drop(self.0.wait());
+        drop(self.child.kill());
+        drop(self.child.wait());
     }
 }
 
@@ -40,7 +43,7 @@ fn secret_values_never_reach_the_journal() -> Result<(), Box<dyn std::error::Err
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
-    let served = Served(child, dir);
+    let served = Served { child, _dir: dir };
     let line = serde_json::json!({"type": "command", "command": "pause", "args": {"a": auto, "b": listed}});
     let started = Instant::now();
     let sent = loop {
@@ -59,7 +62,7 @@ fn secret_values_never_reach_the_journal() -> Result<(), Box<dyn std::error::Err
     assert!(stop.success());
     let mut served = served;
     let deadline = Instant::now() + LIMIT;
-    while served.0.try_wait()?.is_none() {
+    while served.child.try_wait()?.is_none() {
         assert!(Instant::now() < deadline, "the core did not stop");
         std::thread::sleep(Duration::from_millis(20));
     }
