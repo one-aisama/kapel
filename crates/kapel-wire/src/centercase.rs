@@ -90,6 +90,35 @@ impl CaseKind {
             Self::StartRefused => "start_refused",
         }
     }
+
+    /// Every kind, for reading a kind back from its name.
+    const ALL: [CaseKind; 20] = [
+        CaseKind::Question,
+        CaseKind::Stuck,
+        CaseKind::RunFailed,
+        CaseKind::RolledBack,
+        CaseKind::MergeBlocked,
+        CaseKind::Answered,
+        CaseKind::Unclear,
+        CaseKind::Uncomposed,
+        CaseKind::NoRule,
+        CaseKind::Redirected,
+        CaseKind::Edit,
+        CaseKind::CounterRefused,
+        CaseKind::CounterDue,
+        CaseKind::SafetyNet,
+        CaseKind::DeclinedVersion,
+        CaseKind::DependencyDropped,
+        CaseKind::GiveOutRefused,
+        CaseKind::RebaselineRefused,
+        CaseKind::ViewFinished,
+        CaseKind::StartRefused,
+    ];
+
+    /// The kind that `name` gives; none for an unknown name.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
+    }
 }
 
 /// A unit that waits for the center; `seq` is the journal seq of the event that made the case.
@@ -128,7 +157,8 @@ fn reopens(events: &[Recorded], state: &State, project: &str, case: &Case) -> bo
     let held_after = || {
         let held = events.iter().map(Recorded::event);
         let mut held = held.filter(|e| e.kind == "unit_held" && e.project == project);
-        held.any(|e| e.unit.as_deref() == Some(case.unit.as_str()) && e.seq > case.seq)
+        let gave_up = |e: &Event| e.data.get("reason").and_then(|r| r.as_str()) == Some("center_gave_up");
+        held.any(|e| e.unit.as_deref() == Some(case.unit.as_str()) && e.seq > case.seq && !gave_up(e))
     };
     match case.kind {
         CaseKind::SafetyNet | CaseKind::GiveOutRefused => true,
@@ -1670,6 +1700,44 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-9']},\
             };
             assert_eq!(found, want, "{}", unit.id);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_case_kind_is_read_back_from_its_name() {
+        for kind in CaseKind::ALL {
+            assert_eq!(CaseKind::from_name(kind.name()), Some(kind));
+        }
+        assert_eq!(CaseKind::from_name("no_such_kind"), None);
+    }
+
+    #[test]
+    fn a_hold_marked_as_a_give_up_does_not_reopen_a_stuck_case() -> R {
+        let (_dir, mut core) = journal("marker")?;
+        let seq = moves(&mut core, "U-1", &[InList, Running, Stuck])?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq,
+        };
+        let held = |core: &Core| {
+            reopens(
+                core.events_after(0),
+                &State::shared(core.events_after(0)),
+                "kapel",
+                &case,
+            )
+        };
+        note(
+            &mut core,
+            "unit_held",
+            "kapel",
+            "U-1",
+            json!({"reason": "center_gave_up"}),
+        )?;
+        assert!(!held(&core));
+        note(&mut core, "unit_held", "kapel", "U-1", json!({"reason": "other"}))?;
+        assert!(held(&core));
         Ok(())
     }
 }
