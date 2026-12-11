@@ -41174,3 +41174,42 @@ files = ["crates/kapel-tui/src/pages/projects.rs", "locales/tui/projects.en.toml
 size = 20
 check = "cargo test -p kapel-tui"
 what = """The Projects page (crates/kapel-tui/src/pages/projects.rs) lists the key o for adding an existing project in its window hints beside the keys it has now, so it is visible without opening help (today only the + New project row and the help list it). Add the hint word to locales/tui/projects.en.toml and projects.ru.toml. Test: the rendered Projects page at 160 by 45 shows the key o with its word in the hints line."""
+
+# Item added by a sub-center for the center: live check path B: no work before the confirm, hot spots follow renames
+[[item]]
+id = "P-121"
+title = "Existing project: work waits for the confirmed view"
+parent = ["R-111", "R-114"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-121: live check path B: no work before the confirm, hot spots follow renames
+
+[[unit]]
+id = "U-3729"
+item = "P-121"
+title = "An added existing project gets no unit and no compose before the confirm"
+deps = []
+files = ["crates/kapel-wire/src/confirmgate.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/pick.rs", "crates/kapel-wire/src/centercase.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """New module crates/kapel-wire/src/confirmgate.rs: awaits_confirm(project, events) is true for a registered project of kind Existing that has a project_created event (added by the program, so the template runs for it) and whose template progress has not passed the View confirmation step (see skeletongate.rs for the pattern). Projects without project_created have no confirm step and are not gated. While it is true, give_out_ready in pick.rs gives out nothing (units are still enlisted) and centercase.rs opens no Uncomposed case, so the center composes nothing. Test on a registered added existing project with plan items and a unit: nothing is given out and no Uncomposed case is open before the View confirmation step event; after it the unit is given out and the empty item has its case."""
+
+[[unit]]
+id = "U-3730"
+item = "P-121"
+title = "Old rules are sorted at the confirm, not at the Requirements step"
+deps = ["U-3729"]
+files = ["crates/kapel/src/rulesortstart.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/rulesortstart.rs sort_after_step sorts the old rules (rules core places, check and guard plan items) when the View confirmation step passes, not Requirements. tell_sorting and record_rules record nothing and say that the sorting waits for the owner's confirm while kapel_wire::confirmgate::awaits_confirm is true; the registration of a project without project_created sorts as now. Tests: after the Requirements step of an added existing project no rule_sorted and no old-rule item exist; after the View confirmation step they do, once."""
+
+[[unit]]
+id = "U-3731"
+item = "P-121"
+title = "Units made before the confirm are rechecked against the confirmed view"
+deps = ["U-3730"]
+files = ["crates/kapel-wire/src/confirmgate.rs", "crates/kapel-wire/src/viewimpact.rs", "crates/kapel/src/rulesortstart.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Add to crates/kapel-wire/src/confirmgate.rs a function that, once for a project, records view_redirected (data id "confirm" and the confirmed retelling text) for every unit of the project that has a status and is not Done, Merged or Dropped; a running one is parked as apply_view in viewimpact.rs parks it (share that code). The center then decides each (Redirected case) and give-out holds them until then. crates/kapel/src/rulesortstart.rs sort_after_step calls it at the View confirmation step of an added existing project, before sorting; the retelling text is read from .kapel/template/retelling.toml. Tests: a unit enlisted before the confirm is held and has a Redirected case after it; a done unit has none; a second call records nothing."""
