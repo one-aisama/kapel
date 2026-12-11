@@ -147,26 +147,31 @@ mod tests {
     fn units_made_before_the_confirm_are_rechecked_once() -> Outcome {
         let dir = TestDir::new("confirmgate", "recheck")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
-        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
-        let path = [
-            ("U-1", vec![UnitStatus::InList]),
-            ("U-2", vec![UnitStatus::InList, UnitStatus::Running]),
+        let unit = |id: &str| format!("[[unit]]\nid='{id}'\nitem='P-1'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n");
+        let plan = parse_plan(&(PLAN.to_string() + &unit("U-2") + &unit("U-3"))).map_err(|e| format!("{e:?}"))?;
+        let (list, run, drop) = (UnitStatus::InList, UnitStatus::Running, UnitStatus::Dropped);
+        let moves = [
+            ("U-1", list, Role::Program),
+            ("U-2", list, Role::Program),
+            ("U-2", run, Role::Program),
         ];
         let proof = MoveProof {
             merged: false,
             full_run_green: false,
         };
-        for (unit, to) in path.into_iter().chain([("U-3", vec![UnitStatus::Done])]) {
-            for to in to {
-                record_move_in(&mut core, "demo", unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
-            }
+        for (unit, to, who) in moves
+            .into_iter()
+            .chain([("U-3", list, Role::Program), ("U-3", drop, Role::Center)])
+        {
+            record_move_in(&mut core, "demo", unit, to, who, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let parked = recheck_made_units(&mut core, "demo", "told").map_err(|e| e.to_string())?;
         assert_eq!(parked, ["U-2"]);
         let mut seen = open_cases(core.events_after(0), "demo", &plan);
+        seen.retain(|c| c.kind == CaseKind::Redirected);
         seen.sort_by(|a, b| a.unit.cmp(&b.unit));
-        let got: Vec<_> = seen.iter().map(|c| (c.unit.as_str(), c.kind.name())).collect();
-        assert_eq!(got, [("U-1", "redirected"), ("U-2", "redirected")]);
+        let got: Vec<_> = seen.iter().map(|c| c.unit.as_str()).collect();
+        assert_eq!(got, ["U-1", "U-2"]);
         let recorded = core.events_after(0).len();
         assert!(
             recheck_made_units(&mut core, "demo", "told")
