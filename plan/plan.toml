@@ -40134,7 +40134,7 @@ what = """R-014, R-018, R-048. Uses silent_give_ups of the previous unit. In cen
 id = "U-3632"
 item = "P-095"
 title = "A unit whose case was given up three times waits for the owner"
-deps = ["U-3631"]
+deps = ["U-3649"]
 files = ["crates/kapel-wire/src/centerheld.rs"]
 size = 50
 check = "cargo test -p kapel-wire centerheld"
@@ -40144,7 +40144,7 @@ what = """R-014, R-048. In record_exhausted_items (centerheld.rs), after the ite
 id = "U-3633"
 item = "P-095"
 title = "A give-up of the live shape reaches the owner through the answer handler"
-deps = ["U-3631"]
+deps = ["U-3649"]
 files = ["crates/kapel-wire/src/centerreply.rs"]
 size = 90
 check = "cargo test -p kapel-wire centerreply"
@@ -40301,3 +40301,25 @@ files = ["crates/kapel/src/resume.rs"]
 size = 8
 check = "cargo test -p kapel resume"
 what = """In crates/kapel/src/resume.rs the test only_the_first_signals_end_the_installs_a_stop_lost opens a journal named from the process id in the temp folder and never removes it. Windows reuses process ids, so a file left by an earlier run holds old install events and the first assertion sees 3 ended installs instead of 1. Remove the file before Core::open, and again at the end of the test (as the sibling tests in the same module do at the end), ignoring a missing file. Change nothing else."""
+
+# ---------- cut of U-3631 by the center: the gate is red on four tests of the kapel crate that hold a silent give-up; the wiring needs their files. U-3631 dropped; its draft is on unit/U-3631.
+
+[[unit]]
+id = "U-3648"
+item = "P-095"
+title = "A silent center give-up raises one owner item and holds the unit"
+deps = ["U-3636"]
+files = ["crates/kapel-wire/src/centerheld.rs"]
+size = 100
+check = "cargo test -p kapel-wire centerheld"
+what = """R-014, R-018, R-048. In centerheld.rs add `pub fn record_silent_items(core, project, plan) -> Result<usize, CoreError>` as in the draft (an inbox item of kind CenterQuestion with id `gave-up-<project>-<seq>`, title naming the kind, the unit and the reason cut to 200 characters, options withdraw it / release it with a note / cut it differently, waits_unit the unit; a unit_held event with reason center_gave_up; a running unit moves to waits_answer; one core batch; a second call records nothing) with its tests. Do NOT call it from record_exhausted_items yet: the next part wires it. Draft: the dropped unit's code is on branch unit/U-3631 (`git show unit/U-3631:crates/kapel-wire/src/centerheld.rs`); take only this part."""
+
+[[unit]]
+id = "U-3649"
+item = "P-095"
+title = "The held-case pass raises the silent give-up items and the desk tests follow"
+deps = ["U-3648"]
+files = ["crates/kapel-wire/src/centerheld.rs", "crates/kapel/src/centerdesk.rs", "crates/kapel/src/centerlaunch.rs"]
+size = 90
+check = "cargo test -p kapel centerdesk"
+what = """R-014, R-018. Call record_silent_items first inside record_exhausted_items (centerheld.rs) and add its count to the returned count. The gate then fails four existing tests of the kapel crate that contain a silent center give-up and assumed no owner item or an exact session id: centerdesk tests a_dropped_center_leaves_no_executor_waiting, repeated_failed_reviews_of_an_ended_wave_are_counted_and_end_stuck, the_centers_answer_reaches_the_asking_executor, and the centerlaunch test a_center_starts_under_the_switched_system_and_its_center_model. Change those tests to the new fact (a silent give-up of a unit case now gives one owner item for the unit and the unit waits for the answer; make the fixture's case outcome a decision or an item raised on purpose where the test is about something else, so the test keeps its own point); change no production code in them."""
