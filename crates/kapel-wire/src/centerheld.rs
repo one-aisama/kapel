@@ -1,10 +1,65 @@
 //! The owner's item for a held case that the center gave up three times (R-014, R-017).
 
-use crate::centercase::{CaseKind, exhausted_cases};
+use crate::base::draft_in;
+use crate::centercase::{CaseKind, exhausted_cases, silent_give_ups};
 use crate::inbox::record_item;
+use crate::status::record_move_in;
 use kapel_core::core::{Core, CoreError};
-use kapel_plan::PlanFile;
+use kapel_journal::State;
+use kapel_model::{Role, UnitStatus};
+use kapel_plan::{MoveProof, PlanFile};
 use kapel_word::{InboxItem, InboxKind};
+use serde_json::json;
+
+/// Raises one owner item for each silent give-up of the center and holds its unit; gives how many it handled (R-014, R-018, R-048).
+pub fn record_silent_items(core: &mut Core, project: &str, plan: &PlanFile) -> Result<usize, CoreError> {
+    let gave_up = silent_give_ups(core.events_after(0), project, plan);
+    core.batch(|core| {
+        let mut handled = 0;
+        for give_up in gave_up {
+            let id = format!("gave-up-{project}-{}", give_up.seq);
+            let known = core.events_after(0).iter().map(|r| r.event()).any(|e| {
+                e.kind == "inbox_item_added" && e.project == project && e.data.as_ref().is_some_and(|d| d["id"] == id)
+            });
+            if known {
+                continue;
+            }
+            let reason: String = give_up.reason.chars().take(200).collect();
+            let title = format!(
+                "The center gave up the {} case of {}: {reason}",
+                give_up.kind.name(),
+                give_up.unit
+            );
+            let mut item = InboxItem::new(&id, project, InboxKind::CenterQuestion, &title, &give_up.unit)
+                .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
+            item.options = ["withdraw it", "release it with a note", "cut it differently"]
+                .map(String::from)
+                .to_vec();
+            item.waits_unit = Some(give_up.unit.clone());
+            record_item(core, &item)?;
+            let data = json!({"reason": "center_gave_up", "failures": 0});
+            core.record(draft_in(project, "unit_held", Role::Program, Some(&give_up.unit), data))?;
+            let current = State::from_events(core.events_after(0)).status_in(project, &give_up.unit);
+            if current == Some(UnitStatus::Running) {
+                let proof = MoveProof {
+                    merged: false,
+                    full_run_green: false,
+                };
+                record_move_in(
+                    core,
+                    project,
+                    &give_up.unit,
+                    UnitStatus::WaitsAnswer,
+                    Role::Program,
+                    &proof,
+                )
+                .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
+            }
+            handled += 1;
+        }
+        Ok(handled)
+    })
+}
 
 /// Records one inbox item for each exhausted case whose item was never recorded; gives how many it recorded.
 pub fn record_exhausted_items(core: &mut Core, project: &str, plan: &PlanFile) -> Result<usize, CoreError> {
@@ -164,6 +219,78 @@ mod tests {
         core.record(draft_in("p", "inbox_item_answered", Role::Owner, None, answered))?;
         let open = open_cases(core.events_after(0), "p", &plan);
         assert_eq!(open.iter().map(|c| c.kind).collect::<Vec<_>>(), [CaseKind::Answered]);
+        Ok(())
+    }
+
+    fn live_shape(core: &mut Core, to: UnitStatus) -> Result<(), Box<dyn std::error::Error>> {
+        let proof = kapel_plan::MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        let mut steps = vec![UnitStatus::InList, UnitStatus::Running];
+        if to != UnitStatus::Running {
+            steps.push(to);
+        }
+        for step in steps {
+            record_move_in(core, "p", "U-1", step, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let failed = core.record(draft_in("p", "run_failed", Role::Program, Some("U-1"), json!({})))?;
+        let failed = failed.event().seq;
+        let called = json!({"case": "run_failed"});
+        let mut call = draft_in("p", "center_called", Role::Program, Some("U-1"), called);
+        call.cause = Some(failed);
+        core.record(call)?;
+        let mut gave_up = draft_in(
+            "p",
+            "center_gave_up",
+            Role::Program,
+            Some("U-1"),
+            json!({"reason": "no"}),
+        );
+        gave_up.cause = Some(failed);
+        core.record(gave_up)?;
+        Ok(())
+    }
+
+    const ONE_UNIT: &str = "wave=1\nunit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,check='cargo test'}]";
+
+    #[test]
+    fn a_silent_give_up_gives_one_item_and_holds_the_running_unit() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerheld", "silent")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = kapel_plan::parse_plan(ONE_UNIT).map_err(|e| format!("{e:?}"))?;
+        live_shape(&mut core, UnitStatus::Running)?;
+        assert_eq!(record_silent_items(&mut core, "p", &plan)?, 1);
+        assert_eq!(record_silent_items(&mut core, "p", &plan)?, 0);
+        let items = waiting_from_events(core.events_after(0));
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].waits_unit.as_deref(), Some("U-1"));
+        let added = core
+            .events_after(0)
+            .iter()
+            .map(|r| r.event())
+            .find(|e| e.kind == "inbox_item_added");
+        let options = added.and_then(|e| e.data.as_ref()).map(|d| d["options"].clone());
+        assert_eq!(options.and_then(|o| o.as_array().map(Vec::len)), Some(3));
+        let state = State::from_events(core.events_after(0));
+        assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::WaitsAnswer));
+        let answered = json!({"item_id": items[0].id, "unit_to_release": "U-1"});
+        core.record(draft_in("p", "inbox_item_answered", Role::Owner, None, answered))?;
+        let open = open_cases(core.events_after(0), "p", &plan);
+        assert_eq!(open.iter().map(|c| c.kind).collect::<Vec<_>>(), [CaseKind::Answered]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_silent_give_up_of_a_stuck_unit_gets_the_item_and_stays_stuck() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerheld", "silent-stuck")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = kapel_plan::parse_plan(ONE_UNIT).map_err(|e| format!("{e:?}"))?;
+        live_shape(&mut core, UnitStatus::Stuck)?;
+        assert_eq!(record_silent_items(&mut core, "p", &plan)?, 1);
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
+        let state = State::from_events(core.events_after(0));
+        assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::Stuck));
         Ok(())
     }
 }
