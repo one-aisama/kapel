@@ -344,6 +344,12 @@ echo boom; exit 1",
         say(&mut core, 2, Verdict::No, Some("bad"))?;
         let sentence = answer_version(&mut core, &project, &repo, &version.to_string(), &limiter)?;
         assert!(sentence.contains("your no is recorded"), "{sentence}");
+        let noes = |core: &Core, kind: &str| core.events_after(0).iter().filter(|r| r.event().kind == kind).count();
+        assert_eq!(noes(&core, "version_declined"), 1);
+        let plan2 =
+            kapel_plan::parse_plan("wave=1\n[[unit]]\nid='U-1'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n");
+        let cases = open_cases(core.events_after(0), "p", &plan2.map_err(|e| format!("{e:?}"))?);
+        assert_eq!(cases.iter().filter(|c| c.kind.name() == "declined_version").count(), 1);
         say(&mut core, 3, Verdict::Yes, None)?;
         pump(&mut core, &|core| items(core).len() == 2);
         assert_eq!(items(&core).len(), 2);
