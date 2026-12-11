@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 const POLL: Duration = Duration::from_millis(20);
 /// Longest wait for a client to take a write.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long no request may wait before a yield that let one in takes the core back.
+const QUIET: Duration = Duration::from_millis(10);
 
 fn busy(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
@@ -141,8 +143,16 @@ impl Drop for StopOnDrop<'_> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The `lock_core` calls of this thread.
+    static CORE_LOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Locks the core for a request; while it waits, `waiting` is raised so that a tick at a yield point lets it in.
 fn lock_core<'a>(core: &'a Mutex<Core>, waiting: &AtomicUsize) -> io::Result<MutexGuard<'a, Core>> {
+    #[cfg(test)]
+    CORE_LOCKS.with(|n| n.set(n.get() + 1));
     waiting.fetch_add(1, Ordering::SeqCst);
     let locked = core.lock();
     waiting.fetch_sub(1, Ordering::SeqCst);
@@ -157,13 +167,22 @@ pub struct Held<'a> {
 }
 
 impl Held<'_> {
-    /// Lets the requests that wait for the core run, then takes it again. The lock is not fair, so it waits for the
-    /// counter of waiting requests to fall to zero, at most 2 s so that a stuck client cannot stop the tick.
+    /// Lets the requests that wait for the core run, then takes it again: at once if none waits. The lock is not fair,
+    /// and a client locks it once for each of its lines, so after a request waited the counter of waiting requests must
+    /// stay zero for `QUIET`; the whole wait is at most 2 s so that a stuck client cannot stop the tick.
     pub fn yield_to_requests(&mut self) {
         self.guard = None;
         let start = Instant::now();
-        while self.waiting.load(Ordering::SeqCst) > 0 && start.elapsed() < Duration::from_secs(2) {
-            std::thread::sleep(Duration::from_millis(1));
+        if self.waiting.load(Ordering::SeqCst) > 0 {
+            let mut quiet_since = None;
+            while start.elapsed() < Duration::from_secs(2) {
+                if self.waiting.load(Ordering::SeqCst) > 0 {
+                    quiet_since = None;
+                } else if quiet_since.get_or_insert_with(Instant::now).elapsed() >= QUIET {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
         self.guard = Some(self.mutex.lock().unwrap_or_else(|e| e.into_inner()));
     }
@@ -291,7 +310,9 @@ pub fn request(socket: &Path, line: &str, timeout: Duration) -> io::Result<Vec<S
     let mut stream = channel::connect(socket)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
-    writeln!(stream, "{{\"type\":\"hello\",\"version\":{PROTOCOL_VERSION}}}\n{line}")?;
+    // One write: the server must not see the hello line and wait for the request line (R-125).
+    let text = format!("{{\"type\":\"hello\",\"version\":{PROTOCOL_VERSION}}}\n{line}\n");
+    stream.write_all(text.as_bytes())?;
     stream.shutdown(std::net::Shutdown::Write)?;
     BufReader::new(stream).lines().collect()
 }
@@ -526,25 +547,32 @@ mod tests {
         finish(live)
     }
 
+    /// A request line waits for a long tick once: it takes the core lock once, for its answer and its events.
     #[test]
     fn a_request_waits_for_a_long_tick_once() -> R {
-        let tick = |core: &mut Held| {
-            std::thread::sleep(Duration::from_millis(400));
-            drop(core.record(guard_crashed("tick", None)));
-        };
-        let live = start_with("waits", move |c, s, t| {
-            serve_ticking(c, s, t, Duration::from_millis(1), tick)
-        })?;
-        // The first tick holds the lock for 400 ms from the start of the server.
-        let started = Instant::now();
-        let lines = request(&live.1, STATE, WAIT)?;
-        assert_eq!(lines.len(), 2);
-        assert!(
-            started.elapsed() < Duration::from_millis(500),
-            "waited {:?}",
-            started.elapsed()
-        );
-        finish(live)
+        let dir = TmpDir::new("server", "waits")?;
+        let mut core = Core::open_quiet(&dir.join("j.jsonl"))?;
+        let unit = serde_json::json!({"seq": 1, "kind": "status", "project": "kapel", "who": {"role": "program"},
+            "unit": "U-1", "data": {"status": "running"}});
+        core.append(serde_json::from_value(unit)?)?;
+        let socket = dir.join("s.sock");
+        let listener = UnixListener::bind(&socket)?;
+        channel::owner_only(&socket)?;
+        let mut client = channel::connect(&socket)?;
+        client.set_read_timeout(Some(WAIT))?;
+        writeln!(client, "{{\"type\":\"hello\",\"version\":{PROTOCOL_VERSION}}}\n{STATE}")?;
+        client.shutdown(std::net::Shutdown::Write)?;
+        let (stream, _) = listener.accept()?;
+        let (core, pages) = (Mutex::new(core), Mutex::new(Box::new(NoPages) as Box<dyn Pages>));
+        let (waiting, stop) = (AtomicUsize::new(0), AtomicBool::new(false));
+        let before = CORE_LOCKS.get();
+        serve_client(&core, &pages, &waiting, stream, &socket, &stop)?;
+        let locks = CORE_LOCKS.get() - before;
+        let lines = BufReader::new(client).lines().collect::<io::Result<Vec<_>>>()?;
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[1].contains("U-1"), "{lines:?}");
+        assert_eq!(locks, 2);
+        Ok(())
     }
 
     #[test]
@@ -713,17 +741,23 @@ mod tests {
         Ok(lines[1].clone())
     }
 
-    /// Starts a server whose tick is two parts of 400 ms, with a yield between them if `yields`; returns the time a
-    /// `state` request sent at the start of the tick takes.
+    /// Starts a server whose tick is two parts of 400 ms, with a yield between them if `yields` (then the first part
+    /// ends when a request waits); returns the time a `state` request sent at the start of the tick takes.
     fn request_during_tick(name: &str, yields: bool) -> Result<Duration, Box<dyn std::error::Error>> {
         let (entered, in_tick) = queue();
         let (done, ended) = queue();
         let part = Duration::from_millis(400);
         let tick = move |held: &mut Held| {
             entered.send(()).ok();
-            std::thread::sleep(part);
             if yields {
+                // The request is counted as waiting only after its connect and admit, which can be slow.
+                let start = Instant::now();
+                while held.waiting.load(Ordering::SeqCst) == 0 && start.elapsed() < WAIT {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
                 held.yield_to_requests();
+            } else {
+                std::thread::sleep(part);
             }
             std::thread::sleep(part);
             done.send(()).ok();
@@ -733,6 +767,10 @@ mod tests {
         let sent = Instant::now();
         assert!(request(&live.1, STATE, WAIT)?[1].contains("U-1"));
         let took = sent.elapsed();
+        if yields {
+            // The tick signals its end before it lets go of the core: an answer after that was not let in.
+            assert!(ended.try_recv().is_err(), "answered only after the tick ended");
+        }
         ended.recv_timeout(WAIT)?;
         finish(live)?;
         Ok(took)
@@ -742,6 +780,33 @@ mod tests {
     fn a_request_is_answered_between_the_parts_of_a_tick() -> R {
         let took = request_during_tick("yields", true)?;
         assert!(took < Duration::from_millis(500), "{took:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_yield_that_found_a_request_waiting_returns_only_after_a_quiet_window() -> R {
+        let dir = TmpDir::new("server", "quiet")?;
+        let core = Mutex::new(Core::open_quiet(&dir.join("j.jsonl"))?);
+        let waiting = AtomicUsize::new(1);
+        let mut held = Held {
+            mutex: &core,
+            guard: Some(core.lock().map_err(|_| "poisoned")?),
+            waiting: &waiting,
+        };
+        let (zeroed, back) = std::thread::scope(|scope| {
+            let request = scope.spawn(|| {
+                // Locked only once the yield has let the core go; the sleep lets it see the waiting request.
+                drop(core.lock());
+                std::thread::sleep(Duration::from_millis(100));
+                let zeroed = Instant::now();
+                waiting.store(0, Ordering::SeqCst);
+                zeroed
+            });
+            held.yield_to_requests();
+            (request.join(), Instant::now())
+        });
+        let quiet = back.duration_since(zeroed.map_err(|_| "request panicked")?);
+        assert!(quiet >= QUIET, "{quiet:?}");
         Ok(())
     }
 

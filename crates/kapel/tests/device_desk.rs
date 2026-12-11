@@ -11,11 +11,11 @@ use kapel_device::waitreason::WaitReason;
 use kapel_device::{DeviceId, PoolState};
 use kapel_journal::{Event, State};
 use kapel_metrics::settings::Settings;
+use kapel_model::testdir::TestDir;
 use kapel_model::{RunOutcome, UnitStatus};
 use kapel_runs::run::RunId;
 use kapel_wire::device::device_event;
 use kapel_wire::runevents::record_run_queued;
-use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,15 +50,6 @@ printf '### R-001 One\n- What: a thing\n' > reqs.md && git init -q -b main && gi
 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// A stand-in sign of life that answers until the switch is turned off.
 struct Switch(Arc<AtomicBool>);
 
@@ -68,19 +59,19 @@ impl Alive for Switch {
     }
 }
 
-fn project(tag: &str) -> R<Dir> {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-device-desk-{tag}-{}", std::process::id())));
+fn project(tag: &str) -> R<TestDir> {
+    let dir = TestDir::new(&format!("device-desk-{tag}"))?;
     let mut sh = Command::new("sh");
-    sh.args(["-c", SETUP, "sh"]).arg(&dir.0).args([PROJECT, PLAN]);
+    sh.args(["-c", SETUP, "sh"]).arg(&*dir).args([PROJECT, PLAN]);
     assert!(sh.status()?.success());
     Ok(dir)
 }
 
-fn serve(core: &mut Core, dir: &Dir) -> R<Driver> {
+fn serve(core: &mut Core, dir: &TestDir) -> R<Driver> {
     let options = ServeOptions {
-        project: dir.0.join("repo"),
+        project: dir.join("repo"),
         config_text: "usage_assumed_percent = 10".into(),
-        claude: dir.0.join("claude").to_string_lossy().into_owned(),
+        claude: dir.join("claude").to_string_lossy().into_owned(),
     };
     let driver = build_driver(core, options)?;
     // The build only adds the local device; the desk confirms nothing, so the test stands in for the check.
@@ -105,7 +96,7 @@ fn turn_until_started(core: &mut Core, driver: &mut Driver) {
 #[test]
 fn a_waiting_run_holds_the_line_until_the_loaded_device_is_free() -> R {
     let dir = project("busy")?;
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let driver = serve(&mut core, &dir)?;
     // The desk judges only runs already in the list; one of a unit without a status is never closed as dead.
     record_run_queued(&mut core, "sample", RunId(1), "U-9")?;
@@ -149,7 +140,7 @@ fn a_waiting_run_holds_the_line_until_the_loaded_device_is_free() -> R {
 #[test]
 fn a_lost_device_returns_its_run_and_stays_vanished_after_a_restart() -> R {
     let dir = project("lost")?;
-    let journal = dir.0.join("journal.jsonl");
+    let journal = dir.join("journal.jsonl");
     let mut core = Core::open(&journal)?;
     let mut driver = serve(&mut core, &dir)?;
     turn_until_started(&mut core, &mut driver);

@@ -5,10 +5,11 @@
 use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
 use kapel_env::violation::{FoundBy, Violation};
+use kapel_model::testdir::TestDir;
 use kapel_wire::keeperwire::after_violation;
 use kapel_wire::violation::record_violation;
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -49,15 +50,6 @@ while read -r line; do
 done
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// Runs git in `repo`, which must succeed.
 fn git(repo: &Path, args: &[&str]) {
     let mut git = Command::new("git");
@@ -77,8 +69,8 @@ fn git(repo: &Path, args: &[&str]) {
 #[test]
 fn the_executor_prompt_holds_the_project_rule() -> R {
     // Declared first: it is removed after the driver has killed its sessions.
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-rules-run-{}", std::process::id())));
-    let repo = dir.0.join("repo");
+    let dir = TestDir::new("rules-run")?;
+    let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
         (".kapel/project.toml", PROJECT),
@@ -93,8 +85,8 @@ fn the_executor_prompt_holds_the_project_rule() -> R {
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "start"]);
     // Outside the unit folder, so the stand-in's record is not part of any commit.
-    let saved = dir.0.join("saved.txt");
-    let claude = dir.0.join("claude");
+    let saved = dir.join("saved.txt");
+    let claude = dir.join("claude");
     let script = CLAUDE.replace("out=\"$1\"", &format!("out='{}'", saved.display()));
     // A child writes the script: no handle of this process can keep it busy when it is run.
     let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
@@ -102,7 +94,7 @@ fn the_executor_prompt_holds_the_project_rule() -> R {
     sh.args(["-c", write, "sh", &script]).arg(&claude);
     assert!(sh.status()?.success());
 
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let options = ServeOptions {
         project: repo,
         config_text: "usage_assumed_percent = 10".into(),
@@ -143,8 +135,8 @@ fn served_events(
     accepted: &str,
     starts: usize,
 ) -> Result<Vec<kapel_journal::Event>, Box<dyn std::error::Error>> {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-rules-{name}-{}", std::process::id())));
-    let repo = dir.0.join("repo");
+    let dir = TestDir::new(&format!("rules-{name}"))?;
+    let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     let names: Vec<String> = files.iter().map(|(name, _)| format!("{name:?}")).collect();
     let project = PROJECT.replace("[\"rules.json\"]", &format!("[{}]", names.join(", "))) + extra;
@@ -161,7 +153,7 @@ fn served_events(
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "start"]);
-    let claude = dir.0.join("claude");
+    let claude = dir.join("claude");
     let work = "echo b > b.txt && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm work";
     let script = format!(
         "#!/bin/sh\nwhile read -r l; do case \"$l\" in *'\"type\":\"user\"'*) ;; *) continue ;; esac\n{work}\nprintf '%s\\n' '{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s\",\"model\":\"m1\",\"capabilities\":[]}}' '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s\",\"result\":\"VERDICT: pass\\nVIOLATED: own-1 | b.txt\"}}'\ndone\n"
@@ -170,7 +162,7 @@ fn served_events(
     sh.args(["-c", r#"printf '%s' "$1" > "$2" && chmod +x "$2""#, "sh", &script])
         .arg(&claude);
     assert!(sh.status()?.success());
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     for _ in 0..2 * usize::from(!accepted.is_empty()) {
         let found = Violation::new("seeded", "a.txt", "executor", FoundBy::Review).map_err(|e| format!("{e:?}"))?;
         record_violation(&mut core, "sample", &found)?;

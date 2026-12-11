@@ -234,6 +234,8 @@ impl CenterDesk {
             }
         }
         let events = core.events_after(0);
+        // The case folds read no bulk event, so bulk events alone do not fold the cases again (R-125).
+        let folded = core.folded_events();
         let now_secs = now.as_secs();
         let turn = center_turn(events, &project, now_secs);
         if let Some(ViewCall { number, .. }) = &self.view {
@@ -269,22 +271,22 @@ impl CenterDesk {
             CenterTurn::NoConnection | CenterTurn::Wait { .. } | CenterTurn::Keep(_) => return,
         };
         // A view that waited longer than its setting is retold before the cases; they stay open (R-016, R-091).
-        if let Some(request) = overdue_view(events, &project, now_ms) {
+        if let Some(request) = overdue_view(folded, &project, now_ms) {
             let events = events.to_vec();
             self.retell(core, &events, request, next);
             return;
         }
-        let at = (events.last().map_or(0, |r| r.event().seq), self.parts.plan.units.len());
+        let at = (folded.last().map_or(0, |r| r.event().seq), self.parts.plan.units.len());
         if self.folded.as_ref().is_none_or(|(kept, _)| *kept != at) {
-            let cases = open_cases(events, &project, &self.parts.plan);
+            let cases = open_cases(folded, &project, &self.parts.plan);
             // A wave is reviewed only when no unit case is open, whoever owns it (R-043).
             let review = cases
                 .is_empty()
-                .then(|| wavereview::pending(events, &project))
+                .then(|| wavereview::pending(folded, &project))
                 .flatten();
             let report = cases
                 .is_empty()
-                .then(|| reportcase::pending(events, &project))
+                .then(|| reportcase::pending(folded, &project))
                 .flatten();
             self.folded = Some((at, Folded { cases, review, report }));
             #[cfg(test)]
@@ -952,9 +954,21 @@ mod tests {
         launching.rule = session_rule_with(Vec::new(), Asker::Executor, None, crate::localos::local_os(), extras);
         kapel_wire::session::record_created(&mut core, &launching.tag.record, "demo")?;
         host.launch(launching)?;
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         let kept = || std::fs::read_to_string(&got).is_ok_and(|said| said.ends_with('\n'));
-        while (called(&core, "permission_answered") == 0 || !kept()) && Instant::now() < deadline {
+        // The owner item of a silent give-up is recorded by a later pass than the one that keeps the answer.
+        let owed = usize::from(center.is_some());
+        while (called(&core, "permission_answered") == 0
+            || !kept()
+            || kapel_wire::inbox::waiting_from_events(core.events_after(0)).len() < owed)
+            && Instant::now() < deadline
+        {
+            feed.reading(&mut core);
+            feed.signals(&mut core);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // A few more passes, so that a second owner item is still caught.
+        for _ in 0..5 {
             feed.reading(&mut core);
             feed.signals(&mut core);
             std::thread::sleep(Duration::from_millis(10));
@@ -964,7 +978,7 @@ mod tests {
         assert_eq!(called(&core, "permission_answered"), 1);
         // A center that gave no decision on the stuck unit's case leaves one item for that unit; nothing else reaches the owner.
         let items = kapel_wire::inbox::waiting_from_events(core.events_after(0));
-        assert_eq!(items.len(), usize::from(center.is_some()));
+        assert_eq!(items.len(), owed);
         assert!(
             items
                 .iter()
@@ -985,7 +999,7 @@ mod tests {
     fn a_dropped_center_leaves_no_executor_waiting() -> Result<(), Box<dyn std::error::Error>> {
         asked(
             "silent",
-            Some("read\n"),
+            Some("until\t\"type\":\"user\"\n"),
             "The center answers: the center gave no answer",
         )
     }
@@ -1974,6 +1988,26 @@ mod tests {
         core.record(report)?;
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!((desk.passes, desk.folds), (first + 1, 2));
+        Ok(())
+    }
+
+    #[test]
+    fn a_pass_over_a_journal_that_grew_only_by_bulk_events_finds_the_same_case()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core, parts) = stuck_unit("bulk-pass")?;
+        // A paused center keeps the pass from calling, so only the test writes to the journal.
+        core.record(event("demo", "center_paused", Role::Program, None, json!({})))?;
+        let mut desk = CenterDesk::new(parts, 80);
+        let found = |desk: &CenterDesk| desk.folded.as_ref().map(|(_, kept)| kept.cases.clone());
+        desk.pass(&mut core, UsageReading { percent: 10 });
+        let first = found(&desk).ok_or("no fold")?;
+        assert_eq!(first.iter().map(|c| c.unit.as_str()).collect::<Vec<_>>(), ["U-1"]);
+        core.record(event("demo", "tool_call", Role::Program, None, json!({})))?;
+        desk.pass(&mut core, UsageReading { percent: 10 });
+        assert_eq!((desk.folds, found(&desk)), (1, Some(first.clone())));
+        desk.folded = None;
+        desk.pass(&mut core, UsageReading { percent: 10 });
+        assert_eq!((desk.folds, found(&desk)), (2, Some(first)));
         Ok(())
     }
 

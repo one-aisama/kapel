@@ -10,10 +10,11 @@ use kapel::serve::{ServeOptions, build_driver, pages};
 use kapel_core::core::Core;
 use kapel_device::{DeviceId, parse_ssh_devices};
 use kapel_link::{JobState, Page, Processes, Query};
+use kapel_model::testdir::TestDir;
 use kapel_wire::device::device_event;
 use kapel_wire::deviceplaces::set_places;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -70,15 +71,6 @@ printf '### R-001 One\n- What: a thing\n' > reqs.md && git init -q -b main && gi
 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 fn shell(script: &str, folder: &Path, args: &[&str]) -> R {
     let mut sh = Command::new("sh");
     sh.args(["-c", script, "sh"]).arg(folder).args(args);
@@ -112,9 +104,9 @@ fn served(core: &mut Core, root: &Path, config: &str) -> R<Vec<Driver>> {
 
 #[test]
 fn the_runs_of_two_projects_show_on_the_same_three_devices() -> R {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-serve-projects-{}", std::process::id())));
-    shell(TOOLS, &dir.0, &[SSH])?;
-    let root = dir.0.display();
+    let dir = TestDir::new("serve-projects")?;
+    shell(TOOLS, &dir, &[SSH])?;
+    let root = dir.display();
     let table = |id: &str| {
         format!(
             "[[ssh_device]]\nid = '{id}'\nuser = 'builder'\naddress = 'host.example'\nkey = '{root}/test-key'\n\
@@ -122,11 +114,11 @@ fn the_runs_of_two_projects_show_on_the_same_three_devices() -> R {
         )
     };
     let config = format!("usage_assumed_percent = 10\n{}{}", table("dev-a"), table("dev-b"));
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     // The fleet of a driver is made from the devices connected before it is built.
     connect_device(&mut core, &config, "dev-a", "alpha")?;
     connect_device(&mut core, &config, "dev-b", "alpha")?;
-    let mut drivers = served(&mut core, &dir.0, &config)?;
+    let mut drivers = served(&mut core, &dir, &config)?;
     // The builds only add the local device; the test stands in for its check.
     let local = DeviceId::new("local").map_err(|e| e.to_string())?;
     core.record(device_event("device_confirmed", &local, serde_json::json!({})))?;

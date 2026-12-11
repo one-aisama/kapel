@@ -1,5 +1,6 @@
 //! Build loop: enters plan units in the list and gives out the next ready one (R-091, R-039).
 
+use crate::confirmgate::awaits_confirm;
 use crate::giveout::{GiveOutError, GiveOutInputs, give_out_next};
 use crate::outcomeview::held;
 use crate::refusals::record_refusal;
@@ -147,8 +148,8 @@ fn held_spots(core: &Core, project: &str) -> Vec<String> {
 }
 
 /// Gives out the first ready product unit in plan order that is not refused, at most one per call; when none is given out
-/// and no usage threshold refusal came, the same loop runs over the ready rule units (R-087). A usage threshold refusal ends the call. A new project before a ready skeleton and an archived project get none
-/// (R-091, R-039, R-110, R-134).
+/// and no usage threshold refusal came, the same loop runs over the ready rule units (R-087). A usage threshold refusal ends the call. A new project before a ready skeleton an existing one before the
+/// confirmed view and an archived project get none (R-091, R-039, R-110, R-111, R-134).
 pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading) -> Result<Picked, MoveRecordError> {
     enlist(core, ctx.project, ctx.plan)?;
     let open = without_held(core, ctx);
@@ -158,7 +159,7 @@ pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading)
         refused: Vec::new(),
         awaiting_skeleton: false,
     };
-    if !gives_out(ctx.project, core.events_after(0)) {
+    if !gives_out(ctx.project, core.events_after(0)) || awaits_confirm(ctx.project, core.events_after(0)) {
         return Ok(picked);
     }
     let current = statuses(core, ctx.project);

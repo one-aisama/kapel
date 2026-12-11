@@ -65,6 +65,7 @@ impl Sample {
         let retelling = Retelling {
             number: 1,
             text: "a todo list that works offline".into(),
+            open: Vec::new(),
         };
         let words = vec![
             yes(WordKind::View, &retelling.target()),

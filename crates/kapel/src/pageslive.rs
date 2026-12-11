@@ -21,7 +21,7 @@ use crate::pagessshfolders;
 use crate::projectfiles::{load_project, load_project_or, read_local};
 use crate::runmirror::RunMirror;
 use crate::systemsession::launch_system_session;
-use crate::toolrun::{Ended, run_install};
+use crate::toolrun::{Ended, run_install, want_runner};
 use crate::windowdevice::WindowDevices;
 use crate::wire_rules::load_rules;
 use crate::wire_versions::answer_version;
@@ -826,7 +826,11 @@ impl Live for HostLive {
         if self.folder(project).is_none() {
             return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
         }
-        if let (true, Some(command)) = (install, install_command(tool)) {
+        if let (true, Some([])) = (install, install_command(tool)) {
+            // No command: the runner joins the gate environment, and the gate is queued again as for any install.
+            let data_home = kapel_runs::sandbox::Sandbox::default().host.data_home;
+            want_runner(core, &data_home, project, tool);
+        } else if let (true, Some(command)) = (install, install_command(tool)) {
             // The install ends in its thread; the feed of the stops, or a later hook, journals its end.
             let install = run_install(core, project, tool, command, &self.limiter);
             match &self.stops {

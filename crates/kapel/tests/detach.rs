@@ -1,7 +1,8 @@
 //! `kapel start` leaves a core that outlives the command and belongs to no client (R-010).
 
+use kapel_model::testdir::TestDir;
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -11,7 +12,7 @@ const LIMIT: Duration = Duration::from_secs(120);
 
 /// The temp folder and the cores started in it; both go away also after a failed assert.
 struct Guard {
-    dir: PathBuf,
+    dir: TestDir,
     cores: Vec<u32>,
 }
 
@@ -24,16 +25,13 @@ impl Drop for Guard {
             }
             drop(kill.arg(pid.to_string()).status());
         }
-        drop(std::fs::remove_dir_all(&self.dir));
     }
 }
 
 impl Guard {
     /// A guard of an empty temp folder.
     fn new(name: &str) -> std::io::Result<Self> {
-        let dir = std::env::temp_dir().join(format!("{name}{}", std::process::id()));
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new(name)?;
         Ok(Guard { dir, cores: Vec::new() })
     }
 
@@ -45,7 +43,7 @@ impl Guard {
 
     /// The last 40 lines of every `core.log` under the folder, to name what a silent core was doing.
     fn logs(&self) -> String {
-        let (mut found, mut todo) = (String::new(), vec![self.dir.clone()]);
+        let (mut found, mut todo) = (String::new(), vec![self.dir.to_path_buf()]);
         while let Some(dir) = todo.pop() {
             let entries = std::fs::read_dir(&dir).into_iter().flatten().flatten();
             for path in entries.map(|e| e.path()) {
