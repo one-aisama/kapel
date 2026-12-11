@@ -168,16 +168,18 @@ mod tests {
     use crate::runmirror::RunMirror;
     use kapel_wire::settingslog::change_setting;
 
+    use kapel_model::testdir::TestDir;
+
     type R = Result<(), Box<dyn std::error::Error>>;
 
     fn running(core: &Core) -> Vec<RunId> {
         RunMirror::from_events(core.events_after(0), "p").list.running_on("d")
     }
 
-    fn open_core(name: &str) -> Result<Core, Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-gaterun-{}-{name}.jsonl", std::process::id()));
-        let _gone = std::fs::remove_file(&path);
-        Ok(Core::open(&path)?)
+    fn open_core(name: &str) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
+        let dir = TestDir::new(&format!("gaterun-{name}"))?;
+        let core = Core::open(&dir.join("journal.jsonl"))?;
+        Ok((dir, core))
     }
 
     /// The kind in the data of the queue event of `run`.
@@ -189,7 +191,7 @@ mod tests {
 
     #[test]
     fn a_unit_gate_is_long_without_a_past_run_and_short_after_a_fast_one() -> R {
-        let mut core = open_core("kind-fast")?;
+        let (_dir, mut core) = open_core("kind-fast")?;
         let first = begin(&mut core, "p", "U-1", "d")?;
         assert_eq!(queued_kind(&core, first), Some(json!(RunKind::Long)));
         end(&mut core, "p", first, RunOutcome::Green)?;
@@ -202,7 +204,7 @@ mod tests {
 
     #[test]
     fn a_unit_gate_is_long_when_the_past_one_took_more_than_the_setting() -> R {
-        let mut core = open_core("kind-slow")?;
+        let (_dir, mut core) = open_core("kind-slow")?;
         let mut settings = Settings::default();
         change_setting(
             &mut core,
@@ -224,7 +226,7 @@ mod tests {
 
     #[test]
     fn a_bisection_check_is_listed_as_running_and_ends() -> R {
-        let mut core = open_core("bisect-end")?;
+        let (_dir, mut core) = open_core("bisect-end")?;
         let run = begin_bisect(&mut core, "p", "d")?;
         assert_eq!(running(&core), [run]);
         let queued = core
@@ -244,7 +246,7 @@ mod tests {
 
     #[test]
     fn a_left_bisection_check_is_swept_and_no_other_mark() -> R {
-        let mut core = open_core("bisect-left")?;
+        let (_dir, mut core) = open_core("bisect-left")?;
         begin_bisect(&mut core, "p", "d")?;
         let revert = begin_revert(&mut core, "p", "U-1", "d")?;
         let merge = begin_merge(&mut core, "p", "U-2", "d")?;
@@ -257,7 +259,7 @@ mod tests {
 
     #[test]
     fn a_run_names_the_session_of_the_latest_hand_in_of_its_unit() -> R {
-        let mut core = open_core("session")?;
+        let (_dir, mut core) = open_core("session")?;
         for (project, unit, session) in [
             ("p", "U-1", "1"),
             ("p", "U-1", "2"),

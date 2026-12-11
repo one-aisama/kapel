@@ -41,20 +41,19 @@ mod tests {
 
     #[test]
     fn a_fault_stops_the_turn_until_the_journal_is_written_again() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-journalgate-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = kapel_model::testdir::TestDir::new("journalgate")?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let mut gate = JournalGate::default();
         assert!(gate.open(&mut core, "demo"));
         core.fail_journal_for_tests("disk full");
-        std::fs::remove_dir_all(&dir)?;
+        std::fs::remove_dir_all(&*dir)?;
         assert!(!gate.open(&mut core, "demo") && !gate.open(&mut core, "demo"));
         assert_eq!(gate.printed.as_deref(), Some("disk full"));
-        std::fs::create_dir_all(&dir)?;
+        std::fs::create_dir_all(&*dir)?;
         assert!(gate.open(&mut core, "demo") && core.journal_fault().is_none());
         let text = std::fs::read_to_string(dir.join("journal.jsonl"))?;
         assert_eq!(text.matches("merge_refused").count(), 1);
-        std::fs::remove_dir_all(&dir)?;
+        std::fs::remove_dir_all(&*dir)?;
         Ok(())
     }
 }
