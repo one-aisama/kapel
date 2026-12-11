@@ -2,7 +2,7 @@
 
 use crate::base::draft_in;
 use crate::centercase::{CaseKind, exhausted_cases, silent_give_ups};
-use crate::inbox::record_item;
+use crate::inbox::{record_item, waiting_from_events};
 use crate::status::record_move_in;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::State;
@@ -21,7 +21,11 @@ pub fn record_silent_items(core: &mut Core, project: &str, plan: &PlanFile) -> R
             let known = core.folded_events().iter().map(|r| r.event()).any(|e| {
                 e.kind == "inbox_item_added" && e.project == project && e.data.as_ref().is_some_and(|d| d["id"] == id)
             });
-            if known {
+            let own = format!("gave-up-{project}-");
+            let waits = waiting_from_events(core.folded_events()).iter().any(|i| {
+                i.project == project && i.id.starts_with(&own) && i.waits_unit.as_deref() == Some(give_up.unit.as_str())
+            });
+            if known || waits {
                 continue;
             }
             let reason: String = give_up.reason.chars().take(200).collect();
@@ -390,6 +394,32 @@ mod tests {
         assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
         let state = State::from_events(core.events_after(0));
         assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::Stuck));
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_silent_give_up_adds_no_item_while_one_waits() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerheld", "silent-second")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = kapel_plan::parse_plan(ONE_UNIT).map_err(|e| format!("{e:?}"))?;
+        let proof = kapel_plan::MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running, UnitStatus::Stuck] {
+            record_move_in(&mut core, "p", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        for (case, owed) in [("question", 1), ("stuck", 0)] {
+            let cause = core.record(draft_in("p", "run_failed", Role::Program, Some("U-1"), json!({})))?;
+            let cause = cause.event().seq;
+            for kind in ["center_called", "center_gave_up"] {
+                let mut event = draft_in("p", kind, Role::Program, Some("U-1"), json!({"case": case}));
+                event.cause = Some(cause);
+                core.record(event)?;
+            }
+            assert_eq!(record_silent_items(&mut core, "p", &plan)?, owed, "{case}");
+        }
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
         Ok(())
     }
 
