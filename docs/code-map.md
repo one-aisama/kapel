@@ -120,7 +120,7 @@
 | `crates/kapel-journal/src/secrets.rs` | Secrets never reach the journal (R-102): a value is replaced by a reference "secret:<name>". |
 | `crates/kapel-journal/src/stamp.rs` | Fields the journal fills in itself: the attempt of a unit, harness version and run times (R-100). |
 | `crates/kapel-journal/src/state.rs` | Unit state from the journal: status and time of the last move (R-099, R-101). |
-| `crates/kapel-journal/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
+| `crates/kapel-journal/src/testdir.rs` | Test-only temp folder guard: a thin wrapper over the shared `kapel_model::testdir::TestDir`. |
 | `crates/kapel-journal/src/times.rs` | Open runs, active items, gates, sessions and merges, and the times set on the entry that ends each (R-100). |
 | `crates/kapel-journal/src/write.rs` | Journal writing: JSONL, append only, time set by the journal, flush to disk after every line. |
 | `crates/kapel-link/src/action.rs` | Owner actions of the client link and the replies to notifications (R-124, R-125, R-120, R-134..R-138, R-142). |
@@ -294,6 +294,7 @@
 | `crates/kapel-reqs/src/wording.rs` | Check the wording of a requirement: no deferred or vague words, and no 'how' in What (R-025). |
 | `crates/kapel-runs/src/cleanup.rs` | Store cleaning: removes gone projects' stores and live projects' unused builds (R-077). |
 | `crates/kapel-runs/src/device.rs` | Matching a run to a device that has everything it needs (R-067, R-068). |
+| `crates/kapel-runs/src/envrunners.rs` | Test runners a project's gate environment must hold: the wanted list and the missing check. |
 | `crates/kapel-runs/src/failures.rs` | Counter of prepare failures in a row on the same manifest and lock (R-077). |
 | `crates/kapel-runs/src/flaky.rs` | Detects a flaky run by repeating the same input and comparing outcomes (R-064). |
 | `crates/kapel-runs/src/host.rs` | Gate sandbox host: the caller's toolchain locations, all a gate takes from the caller (R-077). |
@@ -314,6 +315,7 @@
 | `crates/kapel-runs/src/pydeps.rs` | What a Python project declares as third-party dependencies, read as data (R-077, R-110). |
 | `crates/kapel-runs/src/pylist.rs` | Gate dependencies of a Python project without `uv` or `pyproject.toml`: a venv and an install of prebuilt packages (R-077, R-110). |
 | `crates/kapel-runs/src/pyreqs.rs` | The pip requirement list of a Python project, written from its declared lists (R-077, R-110). |
+| `crates/kapel-runs/src/pytestdeps.rs` | The test dependencies a Python project declares in tox.ini and setup.cfg, read as data. |
 | `crates/kapel-runs/src/pyuv.rs` | Gate dependencies of a Python project: `uv sync` of prebuilt packages into the project store (R-077, R-110). |
 | `crates/kapel-runs/src/run.rs` | Run kinds and strict requirements (R-065, R-069). |
 | `crates/kapel-runs/src/sandbox.rs` | Gate sandbox: the bubblewrap command with only the step's folders writable (R-077, R-053). |
@@ -546,6 +548,7 @@
 | `crates/kapel-wire/src/batchstart.rs` | Starting one reviewer for a group of handed-in small units (R-057). |
 | `crates/kapel-wire/src/buildloop.rs` | Build loop: one step answers give-out and line start, gate and review result, rework, merge outcome, full run (R-091). |
 | `crates/kapel-wire/src/buildloop_faults.rs` | Tests: a journal write that fails part way through a build loop step leaves only whole batches (R-091, R-099). |
+| `crates/kapel-wire/src/caseorder.rs` | The order in which the open cases get their center calls: no kind starves another (R-014, R-111). |
 | `crates/kapel-wire/src/centeracts.rs` | The leading lines of a center answer by which the center acts on the project (R-087, R-089, R-144, R-155). |
 | `crates/kapel-wire/src/centeranswer.rs` | The final text of a center session, parsed into its decision (R-043). |
 | `crates/kapel-wire/src/centerapply.rs` | The center's decision on a case, or its give-up, written to the journal (R-119, R-091, R-099). |
@@ -570,6 +573,7 @@
 | `crates/kapel-wire/src/centerwithdraw.rs` | The center withdraws a unit; an item with the owner's view needs the owner's word (R-045, R-047, R-044). |
 | `crates/kapel-wire/src/checkcmd.rs` | Decides whether a unit's check is a command the core can start (R-058, R-051). |
 | `crates/kapel-wire/src/codegate.rs` | The weakened-test and weakened-type checks of a unit as gate steps and journal records (R-052, R-054). |
+| `crates/kapel-wire/src/confirmgate.rs` | An added existing project gets no unit and no compose before the owner confirms its view (R-111, R-114). |
 | `crates/kapel-wire/src/connectionchoice.rs` | The owner's model and effort of a connection, recorded and folded (R-013, R-140). |
 | `crates/kapel-wire/src/connectionlife.rs` | Connections and the connections of a project, recorded in the journal (R-140, R-099). |
 | `crates/kapel-wire/src/connlimit.rs` | Which connections are out of their limit now, read from the journal (R-141, R-039). |
@@ -591,6 +595,7 @@
 | `crates/kapel-wire/src/envlife.rs` | Connect and disconnect of an environment, written to the journal (R-138, R-130, R-099). |
 | `crates/kapel-wire/src/envsessions.rs` | Open sessions of the journal, as holders of an environment (R-138, R-130). |
 | `crates/kapel-wire/src/failure.rs` | Wiring of failure records to the journal. |
+| `crates/kapel-wire/src/findingask.rs` | Finds an earlier owner question about the same finding of a system check (P-126, R-111). |
 | `crates/kapel-wire/src/findings.rs` | A reviewer's non-blocking findings become edit proposals of their own, never part of a unit's task (R-051). |
 | `crates/kapel-wire/src/fixplan.rs` | The plan with the fix units of rolled-back units added: a view of the plan from the journal (R-079, R-041). |
 | `crates/kapel-wire/src/freshrun.rs` | A newer program build gives a unit stopped by a start refusal one fresh run (R-014, R-091). |
@@ -798,6 +803,7 @@
 | `crates/kapel/src/journalgate.rs` | The turn's look at the journal: a faulted journal stops the turn until it is written again (R-118). |
 | `crates/kapel/src/judgechecks.rs` | Judges the steps of a unit gate by what the project already had (R-112). |
 | `crates/kapel/src/keyplace.rs` | Project keys placed as files on a Linux or Windows device, the value only on stdin (R-070, R-102). |
+| `crates/kapel/src/knownfindingsstart.rs` | One baseline run of the gate checks on the main tip, recorded as known red (R-112). |
 | `crates/kapel/src/knownredstart.rs` | The first test run of a registered existing project: its known red and the plan items to fix it (R-112). |
 | `crates/kapel/src/lib.rs` | Library of the `kapel` program: what the binary drives. |
 | `crates/kapel/src/limiterwait.rs` | A busy run limiter is a wait in the list, not no result (R-072, R-064). |
@@ -872,6 +878,7 @@
 | `crates/kapel/src/reportcheck.rs` | Records a commit named in an executor's final text that differs from the one the program read (R-058). |
 | `crates/kapel/src/researchdesk.rs` | The research desk: keeps the open researches and records their reports (R-016). |
 | `crates/kapel/src/resume.rs` | The restart state of one feed: orphaned units are given out again (R-010, R-015, R-099). |
+| `crates/kapel/src/retellshown.rs` | Journals the retellings shown to the owner with the views of their requirements (R-111, R-023). |
 | `crates/kapel/src/retryfit.rs` | The device of a further try, skipping devices of the pool that are busy now (R-067, R-064). |
 | `crates/kapel/src/retryplace.rs` | Where a further try of a run goes, and its gate on another device of the same system (R-064, R-063, R-133). |
 | `crates/kapel/src/reviewanswers.rs` | The readable answer of a reviewer, kept in the journal so that a restart does not lose it (R-057, R-099). |
@@ -906,6 +913,7 @@
 | `crates/kapel/src/stepoutput.rs` | One gate step run in a clone, with the end of its output (R-050, R-052). |
 | `crates/kapel/src/steprun.rs` | One attempt on a creation step, run on its own thread (R-109, R-010). |
 | `crates/kapel/src/stop.rs` | `kapel stop`: asks the running core to stop and waits until it is gone (R-116, R-010). |
+| `crates/kapel/src/structureheld.rs` | The structure texts that failed their review since the step last passed, and the owner's word on them (R-109, R-124). |
 | `crates/kapel/src/structurerun.rs` | The Structure step run again after a new baseline: its event and the notice for the creation session (R-028, R-046). |
 | `crates/kapel/src/structurestale.rs` | Which requirements a new baseline changed since the structure was last made (R-028, R-046). |
 | `crates/kapel/src/subdesk.rs` | The sub-center desk: starts sub-centers from the queue of scopes, sends them their cases and stops the ended ones (R-016, R-039). |

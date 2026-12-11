@@ -34,7 +34,7 @@ pub(crate) struct Creation {
     /// How many times each refusal or failure text was sent.
     pub(crate) told: HashMap<String, u8>,
     /// The text of the last refusal.
-    last: Option<String>,
+    pub(crate) last: Option<String>,
     /// When a failed reviewer run is tried again by itself.
     pub(crate) retry_at: Option<Instant>,
     /// The messages the session has not taken yet.

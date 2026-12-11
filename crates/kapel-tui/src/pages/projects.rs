@@ -93,6 +93,7 @@ impl PageImpl for Projects {
                 ("Enter", &t("projects.hint_open")),
                 ("/", &t("projects.hint_search")),
                 ("f", &t("projects.hint_filter")),
+                ("o", &t("projects.hint_existing")),
                 ("Esc", &t("projects.hint_close")),
             ]),
             ..View::default()
@@ -122,7 +123,7 @@ impl PageImpl for Projects {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shot::{ctrl, press, sample_app, typed};
+    use crate::shot::{ctrl, press, render_text, sample_app, typed};
     use ratatui::crossterm::event::KeyCode;
 
     fn list() -> App {
@@ -195,6 +196,15 @@ mod tests {
         let mut app = list();
         press(&mut app, &[KeyCode::Char('o')]);
         assert_eq!(app.win().map(|w| &w.page), Some(&Page::AddExisting));
+    }
+
+    #[test]
+    fn the_hints_line_shows_the_key_of_adding_an_existing_project() {
+        let screen = render_text(&mut list(), 160, 45);
+        let hint = format!("o {}", t("projects.hint_existing"));
+        let close = t("projects.hint_close");
+        let line = screen.lines().find(|l| l.contains(&hint));
+        assert!(line.is_some_and(|l| l.contains(&close)), "{screen}");
     }
 
     #[test]

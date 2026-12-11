@@ -2,6 +2,7 @@
 
 pub mod cleanup;
 pub mod device;
+pub mod envrunners;
 pub mod failures;
 pub mod flaky;
 pub mod host;
@@ -21,6 +22,7 @@ pub mod prepare;
 pub mod pydeps;
 pub mod pylist;
 pub mod pyreqs;
+pub mod pytestdeps;
 pub mod pyuv;
 pub mod run;
 pub mod sandbox;

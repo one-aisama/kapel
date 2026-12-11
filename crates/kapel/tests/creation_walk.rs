@@ -4,6 +4,7 @@
 use kapel_core::client::CoreLink;
 use kapel_journal::{Event, read::read_all};
 use kapel_link::{Action, Link, NewProject, Page, Query, Reply};
+use kapel_model::testdir::TestDir;
 use kapel_project::template::Step;
 use kapel_system::shipped::DEFAULT_SYSTEM;
 use std::path::PathBuf;
@@ -72,7 +73,8 @@ impl Drop for Served {
 
 #[test]
 fn a_served_core_walks_a_new_project_from_its_first_step_to_a_building_unit() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-creation-walk-{}", std::process::id()));
+    let folder = TestDir::new("creation-walk")?;
+    let dir = folder.to_path_buf();
     let mut served = Served(None, dir.clone());
     let mut sh = Command::new("sh");
     sh.args(["-c", SETUP, "sh"]).arg(&dir).arg(CLAUDE);

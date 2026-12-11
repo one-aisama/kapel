@@ -1,16 +1,16 @@
-//! Test-only temp folder guard that removes the folder when dropped.
+//! Test-only temp folder guard: a thin wrapper over the shared `kapel_model::testdir::TestDir`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-pub(crate) struct TestDir(PathBuf);
+pub(crate) struct TestDir(kapel_model::testdir::TestDir);
 
 impl TestDir {
-    /// Makes `<temp>/kapel-<prefix>-<pid>-<name>`, emptied first so a stale run cannot leak in.
+    /// Makes a fresh unique folder named `<prefix>-<name>` by the shared helper.
     pub(crate) fn new(prefix: &str, name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("kapel-{prefix}-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::create_dir_all(&dir);
-        Self(dir)
+        match kapel_model::testdir::TestDir::new(&format!("{prefix}-{name}")) {
+            Ok(dir) => Self(dir),
+            Err(e) => panic!("test folder: {e}"),
+        }
     }
 }
 
@@ -19,11 +19,5 @@ impl std::ops::Deref for TestDir {
 
     fn deref(&self) -> &Path {
         &self.0
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
     }
 }

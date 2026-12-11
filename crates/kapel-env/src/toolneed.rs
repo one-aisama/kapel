@@ -56,11 +56,13 @@ pub fn install_failed(title: &str) -> bool {
 }
 
 /// The program and arguments that install `tool` by one plain command, None when Kapel does not install it.
+/// An empty command means the gate environment: the program installs the tool itself by adding it to the project's gate environment, with no external command.
 pub fn install_command(tool: &str) -> Option<&'static [&'static str]> {
     match tool {
         "cargo-mutants" => Some(&["cargo", "install", "cargo-mutants", "--locked"]),
         "cargo-llvm-cov" => Some(&["cargo", "install", "cargo-llvm-cov", "--locked"]),
         "cargo-clippy" => Some(&["rustup", "component", "add", "clippy"]),
+        "pytest" | "mypy" | "nose2" => Some(&[]),
         _ => None,
     }
 }
@@ -164,6 +166,13 @@ mod tests {
             install_command("cargo-clippy"),
             Some(&["rustup", "component", "add", "clippy"][..])
         );
+    }
+
+    #[test]
+    fn python_runners_install_through_the_gate_environment() {
+        for tool in ["pytest", "mypy", "nose2"] {
+            assert_eq!(install_command(tool), Some(&[][..]), "{tool}");
+        }
     }
 
     #[test]

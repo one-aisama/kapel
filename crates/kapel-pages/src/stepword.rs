@@ -75,6 +75,7 @@ mod tests {
         let retelling = Retelling {
             number: 1,
             text: "a thing".into(),
+            open: Vec::new(),
         };
         let target = retelling.target();
         let done =

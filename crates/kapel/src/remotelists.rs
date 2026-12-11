@@ -138,7 +138,6 @@ mod tests {
                 "{path}"
             );
         }
-        fs::remove_dir_all(&dir).unwrap_or_default();
     }
 
     #[test]
@@ -150,6 +149,5 @@ mod tests {
         let vars = make_with(&remote, &folder, &|_| None);
         let kept = [("KAPEL_REGISTRY_LIST_KEPT".to_owned(), "1".to_owned())];
         assert_eq!(vars[1..], kept, "{vars:?}");
-        fs::remove_dir_all(&dir).unwrap_or_default();
     }
 }

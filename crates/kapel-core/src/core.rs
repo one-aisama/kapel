@@ -132,7 +132,7 @@ pub struct Core {
     journal_fault: Option<String>,
     path: PathBuf,
     events: Vec<Recorded>,
-    /// `events` without `BULK_KINDS`; rebuilt wherever `events` is truncated or replaced.
+    /// `events` without `BULK_KINDS`; cut or rebuilt wherever `events` is truncated or replaced.
     folded: Vec<Recorded>,
     /// The (project, unit) keys of the first `.1` events; reset wherever events are truncated or replaced.
     unit_keys: RefCell<(BTreeSet<(String, String)>, usize)>,
@@ -332,7 +332,7 @@ impl Core {
         if self.batch.is_some() {
             return f(self).inspect_err(|_| self.batch = Some(true));
         }
-        let start = self.events.len();
+        let (start, folded_start) = (self.events.len(), self.folded.len());
         self.journal.begin_batch();
         self.batch = Some(false);
         let result = f(self);
@@ -344,7 +344,7 @@ impl Core {
         if result.is_err() {
             self.journal.rollback_batch();
             self.events.truncate(start);
-            self.folded = without_bulk(&self.events);
+            self.folded.truncate(folded_start);
             self.unit_keys.take();
             self.event_index.take();
             kapel_journal::epoch::bump();
@@ -674,6 +674,26 @@ mod tests {
             assert_eq!(core.next_seq()?, seqs.len() as u64 + 1);
             assert_eq!(Core::open_quiet(&path)?.next_seq()?, core.next_seq()?);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn retry_journal_rebuilds_folded_events_from_the_file() -> R {
+        let dir = tmp("foldedretry")?;
+        let path = dir.join("j.jsonl");
+        let fail = Arc::new(AtomicBool::new(false));
+        let (f, p) = (fail.clone(), path.clone());
+        let mut core = Core::open_with_sink(&path, move |q| {
+            Ok(Box::new(Flaky(Journal::open(q)?, f, p, Leave::Complete)))
+        })?;
+        core.append(unit_ev(1, "status", "U-1", None)?)?;
+        core.append(unit_ev(2, "tool_call", "U-1", None)?)?;
+        fail.store(true, Ordering::SeqCst);
+        assert!(core.append(unit_ev(3, "note", "U-1", None)?).is_err());
+        fail.store(false, Ordering::SeqCst);
+        core.retry_journal()?;
+        assert_eq!(core.folded_events(), without_bulk(core.events_after(0)));
+        assert_eq!((core.events_after(0).len(), core.folded_events().len()), (4, 3));
         Ok(())
     }
 
