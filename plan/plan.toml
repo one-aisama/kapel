@@ -40804,3 +40804,25 @@ files = ["crates/kapel-core/src/turnmark.rs", "crates/kapel/src/drive.rs"]
 size = 40
 check = "cargo test -p kapel-core turnmark"
 what = """In crates/kapel-core/src/turnmark.rs add `Marker::stand_here(&self) -> Vec<(String, Duration)>`: like stand() but only the calling thread's open stack (empty when none). In crates/kapel/src/drive.rs the test a_driver_turn_leaves_no_part_standing drops the wait loop and asserts `turnmark::Marker::global().stand_here().is_empty()` after driver.turn: turns of other tests on their own threads run at the same time and on a slow system keep the global stand non-empty past the wait. Test in turnmark.rs: a part open on the calling thread shows in stand_here and not after drop; a part open on another thread does not show."""
+
+# ---------- units added by a sub-center for item P-066: SC-212: planner points on one red release check giving several fix cases (pass 27 (5))
+
+[[unit]]
+id = "U-3697"
+item = "P-066"
+title = "The owner's No on a red release-check item adds no second decline"
+deps = ["U-3643"]
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/releasejob.rs"]
+size = 50
+check = "cargo test -p kapel --lib releasejob"
+what = """Where the No of an item whose id starts with release/<project>/ is carried out (wire_versions.rs answer path or release.rs), no version_declined is recorded when a version_declined of that version already follows the latest yes; the item is answered as before. Test first: red after a yes, then the No through the item gives exactly one version_declined and one declined_version case; fix the existing test a_red_release_check_tells_the_owner_and_both_answers_work if it expects more. Decision: planning pass 27 (5), one fix case."""
+
+[[unit]]
+id = "U-3698"
+item = "P-066"
+title = "A version released after its red check has no open fix case"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 40
+check = "cargo test -p kapel-wire --lib centercase"
+what = """In centercase.rs a version_declined followed by a version_released of the same project and version, with no center_decision on that case yet, opens no case; a decided case stays as it is. Test first: decline then release gives no case; decline, decision, release keeps the decided case out as before. Keep the intent of each_declined_version_is_a_case_until_decided_or_given_up for two declines with no release between them, or change it with a reason. Decision: planning pass 27 (5)."""
