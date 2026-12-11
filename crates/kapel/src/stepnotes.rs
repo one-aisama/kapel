@@ -80,6 +80,8 @@ ending in a slash, whose change needs the closest checks; an empty list when the
 const SKELETON_EVIDENCE: &str = "
 Write the project skeleton and its evidence, the file .kapel/template/skeleton.toml with the keys build, linter, \
 tests (a command each) and timeout (seconds). The commands run in a sandbox on a fresh clone of the main branch. \
+The commands run offline: declared dependencies are installed beforehand by the program and are on PATH \
+(python is that environment). Never create a venv, never run pip, uv, npm install or npm ci. \
 Write the key `languages` into .kapel/project.toml: the languages of the chosen stack in lower case \
 (rust, python, typescript). \
 A Python project writes its manifest pyproject.toml (the step refuses without it). \
@@ -96,6 +98,8 @@ const EXISTING_SKELETON_EVIDENCE: &str = "
 The repository already exists. Name its real build, linter and test commands in the evidence file \
 .kapel/template/skeleton.toml with the keys build, linter, tests (a command each) and timeout (seconds). \
 The commands run in a sandbox on a fresh clone of the main branch. \
+The commands run offline: declared dependencies are installed beforehand by the program and are on PATH \
+(python is that environment). Never create a venv, never run pip, uv, npm install or npm ci. \
 Write the key `languages` into .kapel/project.toml: the languages of the repository in lower case \
 (rust, python, typescript). Write no manifest, no stand-in test and no other project file. \
 The step does not require a Python manifest: do not write one and do not ask the owner for one.";
