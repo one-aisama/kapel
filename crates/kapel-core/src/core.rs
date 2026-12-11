@@ -452,16 +452,13 @@ impl Core {
 
 /// A temp folder for one test; the guard deletes it on drop, even after a failed assert.
 #[cfg(test)]
-pub(crate) struct TmpDir(PathBuf);
+pub(crate) struct TmpDir(kapel_model::testdir::TestDir);
 
 #[cfg(test)]
 impl TmpDir {
-    /// Makes `<temp>/kapel-<prefix>-<pid>-<name>`, emptied first so a stale run cannot leak in.
+    /// Makes a fresh empty folder named from `prefix` and `name`.
     pub(crate) fn new(prefix: &str, name: &str) -> Result<Self, std::io::Error> {
-        let dir = std::env::temp_dir().join(format!("kapel-{prefix}-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)?;
-        Ok(Self(dir))
+        kapel_model::testdir::TestDir::new(&format!("{prefix}-{name}")).map(Self)
     }
 }
 
@@ -471,13 +468,6 @@ impl std::ops::Deref for TmpDir {
 
     fn deref(&self) -> &Path {
         &self.0
-    }
-}
-
-#[cfg(test)]
-impl Drop for TmpDir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
     }
 }
 
