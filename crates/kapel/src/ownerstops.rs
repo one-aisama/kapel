@@ -129,7 +129,7 @@ mod tests {
             roles.reviewer = { model = "model-b", effort = "high" }
         "#;
         let mut feed = LocalFeed::new(FeedParts {
-            repo: dir.clone(),
+            repo: dir.to_path_buf(),
             units: dir.join("units"),
             project: kapel_project::localproject::parse_project(project)?,
             plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
@@ -175,7 +175,7 @@ mod tests {
         "#;
         let host = Arc::new(Host::new()?);
         let mut feed = LocalFeed::new(FeedParts {
-            repo: dir.clone(),
+            repo: dir.to_path_buf(),
             units: dir.join("units"),
             project: kapel_project::localproject::parse_project(project)?,
             plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,

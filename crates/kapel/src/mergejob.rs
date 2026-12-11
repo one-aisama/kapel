@@ -559,8 +559,8 @@ pub(crate) mod tests {
     use kapel_runs::run::Os as RunOs;
     use std::error::Error;
     use std::fs;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
 
     type Outcome = Result<(), Box<dyn Error>>;
 
@@ -700,7 +700,7 @@ pub(crate) mod tests {
     fn a_folder_of_the_old_name_with_a_committed_start_file_does_not_break_forked() -> Outcome {
         let stale = Temp::forked("stale-old", "unit.rs")?;
         let fresh = Temp::forked("stale-old", "unit.rs")?;
-        assert_ne!(fresh.0, stale.0);
+        assert_ne!(*fresh.0, *stale.0);
         Ok(())
     }
 
