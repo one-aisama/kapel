@@ -7,6 +7,7 @@ mod served;
 use kapel::projectfiles::load_project;
 use kapel_core::core::Core;
 use kapel_link::{Action, Link, Reply};
+use kapel_model::testdir::TestDir;
 use kapel_wire::word::words_from_events;
 use kapel_word::WordKind;
 use serde_json::Value;
@@ -15,7 +16,7 @@ use std::process::Command;
 
 #[test]
 fn the_sample_project_loads_and_has_its_first_commit() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = std::env::temp_dir().join(format!("kapel-unclear-view-{}", std::process::id()));
+    let dir = TestDir::new("unclear-view")?;
     let (repo, claude) = project::write(&dir)?;
     let loaded = load_project(&repo);
     let log = Command::new("git")
@@ -24,7 +25,7 @@ fn the_sample_project_loads_and_has_its_first_commit() -> Result<(), Box<dyn std
         .args(["log", "--format=%s", "main"])
         .output();
     let script_written = claude.is_file();
-    std::fs::remove_dir_all(&dir)?;
+    drop(dir);
 
     let loaded = loaded?;
     assert_eq!(loaded.file.name, "sample");
@@ -37,8 +38,9 @@ fn the_sample_project_loads_and_has_its_first_commit() -> Result<(), Box<dyn std
 
 #[test]
 fn the_question_is_listed_and_the_answer_reaches_the_center() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = std::env::temp_dir().join(format!("kapel-unclear-live-{}", std::process::id()));
-    let (served, mut link) = serve(dir)?;
+    // Declared first: it outlives the server.
+    let dir = TestDir::new("unclear-live")?;
+    let (served, mut link) = serve(dir.to_path_buf())?;
     let mut asked = Vec::new();
     wait_for("the question", || {
         asked = questions(&mut link)?;
