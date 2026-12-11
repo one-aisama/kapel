@@ -7,12 +7,12 @@ use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_journal::Event;
 use kapel_link::{Action, Link, NewProject, Page, Query};
+use kapel_model::testdir::TestDir;
 use kapel_system::connection::{Connection, added_event};
 use kapel_wire::systemauthored::session_number;
 use kapel_wire::systemword::systems_from_journal;
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::{Duration, Instant};
@@ -48,15 +48,6 @@ while read -r line; do
 done
 "#;
 
-/// A temp folder that is removed on drop, also after a failed assert.
-struct TestDir(PathBuf);
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) -> R {
     let started = Instant::now();
     while !done() {
@@ -79,8 +70,7 @@ fn system(name: &str) -> serde_json::Value {
 
 #[test]
 fn sessions_started_through_the_socket_write_a_system_and_change_only_it() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-system-session-{}", std::process::id()));
-    let _removed = TestDir(dir.clone());
+    let dir = TestDir::new("system-session")?;
     let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [

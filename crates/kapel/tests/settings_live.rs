@@ -3,6 +3,7 @@
 
 use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
+use kapel_model::testdir::TestDir;
 use kapel_wire::settingslog::change_setting;
 use std::process::Command;
 
@@ -40,7 +41,7 @@ done
 
 #[test]
 fn a_changed_usage_limit_refuses_the_next_give_out() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-settings-live-{}", std::process::id()));
+    let dir = TestDir::new("settings-live")?;
     let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
@@ -106,6 +107,5 @@ fn a_changed_usage_limit_refuses_the_next_give_out() -> R {
     )?;
     let second = format!("{:?}", driver.turn(&mut core));
     assert!(second.contains("UsageThreshold"), "{second}");
-    drop(std::fs::remove_dir_all(&dir));
     Ok(())
 }

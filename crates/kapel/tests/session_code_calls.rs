@@ -6,6 +6,7 @@
 mod served;
 
 use kapel_journal::read_all;
+use kapel_model::testdir::TestDir;
 use served::{serve, wait_for};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -62,8 +63,8 @@ git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm 
 
 #[test]
 fn the_served_journal_shows_a_call_of_a_code_tool() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-session-code-calls-{}", std::process::id()));
-    let (served, _link) = serve(dir)?;
+    let dir = TestDir::new("session-code-calls")?;
+    let (served, _link) = serve(dir.to_path_buf())?;
     let journal = served.dir.join("j.jsonl");
 
     let mut found = None;
