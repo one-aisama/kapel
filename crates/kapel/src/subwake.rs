@@ -8,8 +8,8 @@ use kapel_metrics::kind::{CONTEXT_USE, TOKENS_USED};
 use kapel_model::UnitStatus;
 use kapel_plan::PlanFile;
 use kapel_sessions::WaitDecision;
-use kapel_wire::scopequeue::{live_subcenters, live_subcenters_in};
-use kapel_wire::settingslog::settings_from_events;
+use kapel_wire::scopequeue::live_subcenters_in;
+use kapel_wire::settingslog::settings_from_iter;
 use kapel_wire::waker::decide_for_session;
 use serde_json::{Value, json};
 
@@ -49,19 +49,21 @@ pub(crate) fn sweep(
     now_secs: u64,
     mut send: impl FnMut(&str, &str),
 ) -> Result<(), String> {
-    let settings = settings_from_events(core.events_after(0), project).map_err(|e| e.to_string())?;
+    let events = core.events_of(project);
+    let settings = settings_from_iter(events.iter().copied(), project).map_err(|e| e.to_string())?;
+    let live = live_subcenters_in(core, events.iter().copied(), project);
     let ttl = settings.get("cache_ttl_secs").unwrap_or(3600);
-    for number in live_subcenters(core, project) {
+    for number in live {
         let Some(since) = waiting.get_mut(&number) else {
             continue;
         };
         let idle = now_secs.saturating_sub(*since.get_or_insert(now_secs));
-        let fresh = fresh_cost(core.events_after(0), &number);
+        let fresh = fresh_cost(core.events_of(project).into_iter(), &number);
         let decision = decide_for_session(core, &settings, &number, idle, ttl, None, 1.0, fresh);
         match decision.map_err(|e| e.to_string())? {
             WaitDecision::KeepWaiting => continue,
             WaitDecision::WakeNow => {
-                let items = scope_items(core, project, &number);
+                let items = scope_items(core.events_of(project).into_iter(), &number);
                 let movable = movable_plan(core, project, plan);
                 let own = |items: &Vec<Value>| movable.units.iter().any(|u| items.contains(&json!(u.item)));
                 if items.as_array().is_some_and(|items| !items.is_empty() && !own(items)) {
@@ -78,9 +80,9 @@ pub(crate) fn sweep(
 }
 
 /// The cost of a fresh start in wakes: the tokens of the session's first turn over the context a wake reads again.
-fn fresh_cost(events: &[Recorded], number: &str) -> f64 {
+fn fresh_cost<'a>(events: impl DoubleEndedIterator<Item = &'a Recorded> + Clone, number: &str) -> f64 {
     let own = || {
-        let all = events.iter().map(Recorded::event);
+        let all = events.clone().map(Recorded::event);
         all.filter(|e| e.who.session.as_deref() == Some(number))
     };
     let value = |e: &Event, key: &str| e.data.as_ref()?.get(key)?.as_u64();
@@ -95,10 +97,10 @@ fn fresh_cost(events: &[Recorded], number: &str) -> f64 {
 }
 
 /// The items of the scope of the sub-center, null when the journal has none.
-fn scope_items(core: &Core, project: &str, number: &str) -> Value {
-    let scopes = core.events_after(0).iter().map(Recorded::event);
+fn scope_items<'a>(events: impl Iterator<Item = &'a Recorded>, number: &str) -> Value {
+    let scopes = events.map(Recorded::event);
     let mut own = scopes
-        .filter(|e| e.kind == "subcenter_scope" && e.project == project)
+        .filter(|e| e.kind == "subcenter_scope")
         .filter_map(|e| e.data.as_ref());
     let items = own.find(|data| data["owner"] == number);
     items.map_or(Value::Null, |data| data["items"].clone())
@@ -106,7 +108,7 @@ fn scope_items(core: &Core, project: &str, number: &str) -> Value {
 
 /// Records the report of the sub-center with the reason.
 fn report(core: &mut Core, project: &str, number: &str, reason: &str) -> Result<(), String> {
-    let items = scope_items(core, project, number);
+    let items = scope_items(core.events_of(project).into_iter(), number);
     let mut event = crate::recover::program_event(project, REPORT, None);
     event.data = Some(json!({"session": number, "items": items, "reason": reason}));
     core.record(event).map(drop).map_err(|e| e.to_string())
@@ -262,6 +264,27 @@ mod tests {
             core.record(event)?;
         }
         assert_eq!(cached(&core, "p"), ["S-2"]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_sweep_does_not_see_the_subcenter_events_of_another_project() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = crate::testdir::TestDir::new("subwake", "other")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for (project, owner) in [("p", "S-1"), ("q", "S-2")] {
+            let mut scope = crate::recover::program_event(project, "subcenter_scope", None);
+            scope.data = Some(json!({"owner": owner, "items": ["P-1"], "areas": []}));
+            core.record(scope)?;
+        }
+        let plan = plan_p1()?;
+        let mut waiting = HashMap::from([("S-1".to_string(), None), ("S-2".to_string(), None)]);
+        let mut sent = Vec::new();
+        for now in [1000, 4300] {
+            let send = |number: &str, _: &str| sent.push(number.to_string());
+            sweep(&mut core, "p", &plan, &mut waiting, now, send)?;
+        }
+        assert_eq!(sent, ["S-1"]);
+        assert!(waiting.contains_key("S-2"));
         Ok(())
     }
 }
