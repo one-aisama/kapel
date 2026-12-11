@@ -537,26 +537,26 @@ mod tests {
         let mut subs = super::SubDesk::default();
         subs.ready.insert("S-9".into(), None);
         // A run notes the first sight of the wait; the test takes the note back to see whether the next one runs.
-        let ran = |subs: &mut super::SubDesk, core: &mut Core| {
+        let ran = |subs: &mut super::SubDesk| {
             let noted = subs.ready.get("S-9").is_some_and(Option::is_some);
             subs.ready.insert("S-9".into(), None);
             noted
         };
         subs.advance(&mut core, &desk, &host);
-        assert!(ran(&mut subs, &mut core));
+        assert!(ran(&mut subs));
         subs.advance(&mut core, &desk, &host);
-        assert!(!ran(&mut subs, &mut core));
+        assert!(!ran(&mut subs));
         core.record_owner_command("go", &json!({}))?;
         subs.advance(&mut core, &desk, &host);
-        assert!(ran(&mut subs, &mut core));
+        assert!(ran(&mut subs));
         subs.advance(&mut core, &desk, &host);
-        assert!(!ran(&mut subs, &mut core));
+        assert!(!ran(&mut subs));
         subs.turn_ended(&mut core, &desk, "S-9", false, "ready");
         subs.advance(&mut core, &desk, &host);
-        assert!(ran(&mut subs, &mut core));
+        assert!(ran(&mut subs));
         subs.ready.insert("S-8".into(), None);
         subs.advance(&mut core, &desk, &host);
-        assert!(ran(&mut subs, &mut core));
+        assert!(ran(&mut subs));
         Ok(())
     }
 }
