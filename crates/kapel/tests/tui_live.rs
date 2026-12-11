@@ -2,9 +2,9 @@
 #![cfg(target_os = "linux")]
 
 use kapel_core::client::CoreLink;
+use kapel_model::testdir::TestDir;
 use kapel_tui::cli::source;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
@@ -20,22 +20,21 @@ roles.executor = { model = "m1", effort = "low" }
 roles.reviewer = { model = "m1", effort = "low" }
 "#;
 
-/// The temp folder and the served core; both are removed also after a failed assert.
-struct Served(PathBuf, Option<Child>);
+/// The served core, killed also after a failed assert.
+struct Served(Option<Child>);
 
 impl Drop for Served {
     fn drop(&mut self) {
-        if let Some(child) = &mut self.1 {
+        if let Some(child) = &mut self.0 {
             drop((child.kill(), child.wait()));
         }
-        drop(std::fs::remove_dir_all(&self.0));
     }
 }
 
 #[test]
 fn the_source_is_live_with_a_served_core_and_offline_without_one() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = std::env::temp_dir().join(format!("kapel-tui-live-{}", std::process::id()));
-    let mut served = Served(dir.clone(), None);
+    let dir = TestDir::new("tui-live")?;
+    let mut served = Served(None);
     let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     std::fs::write(repo.join(".kapel/project.toml"), PROJECT)?;
@@ -63,7 +62,7 @@ fn the_source_is_live_with_a_served_core_and_offline_without_one() -> Result<(),
         .stderr(Stdio::null())
         .spawn()?;
     let pid = child.id().to_string();
-    served.1 = Some(child);
+    served.0 = Some(child);
     for _ in 0..500 {
         if UnixStream::connect(&socket).is_ok() {
             break;
