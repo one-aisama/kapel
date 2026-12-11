@@ -41587,3 +41587,15 @@ files = ["crates/kapel/src/gatenotice.rs"]
 size = 60
 check = "cargo test -p kapel -- gatenotice"
 what = """Live: the owner items 'Gate red: skeleton, step Skeleton' had no options. In gatenotice.rs every item raised for a gate step carries two answer options (InboxItem options and recommended, kind stays center_question; the inbox needs 2 or 3): for the subject skeleton ["Run the step again", "Leave it as it is"] recommended 0, where the answer is an owner word that already makes the creation step be tried again; check in stepkeeper how the retry follows the word and word the second option truthfully for what the program does with that answer (if any word retries the step, name it "Close this notice and try again" or similar). For a unit's item with no result use options that only say what happens (the program tries the gate again by itself only if that is so in the code; otherwise "Seen, close this notice" and "Remind me later" is not allowed - choose two truthful ones). The other callers of raise (creation, plan) keep working. Tests: a raised gate item has 2 options and answering it by choice is accepted."""
+
+# ---------- units added by a sub-center for item P-095: SC-219: a give-up after a failed center launch (no center_called event) is silent too (center request, found by SC-220)
+
+[[unit]]
+id = "U-3762"
+item = "P-095"
+title = "A give-up of a center that failed to launch is listed as silent"
+deps = ["U-3716"]
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 50
+check = "cargo test -p kapel-wire centercase"
+what = """In crates/kapel-wire/src/centercase.rs, silent_give_ups: the closure `silent` reads the case kind from the center_called event with the give-up's cause and returns nothing when there is none; a center session that failed to launch records center_gave_up with no center_called event, so its unit gets no owner item and waits in silence. When no center_called event with that cause exists, take the kind from the unit's current status: Stuck gives CaseKind::Stuck, RolledBack gives CaseKind::RolledBack, Running or AtGate gives CaseKind::RunFailed, any other status is not silent. Everything else stays (listed, not reopened, not ended, nothing followed, the cause is needed for the case seq). Test in the same file with the launch-failed order: a stuck unit, a center_gave_up with a cause and no center_called; silent_give_ups lists it, and after an inbox_item_added for the unit it lists nothing."""
