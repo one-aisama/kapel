@@ -16,6 +16,7 @@ use kapel_runs::local::Limiter;
 use kapel_wire::versions::channels_from_journal;
 use kapel_word::Verdict;
 
+use crate::quiet::Quiet;
 use crate::recover::program_event;
 use crate::wire_versions::{LIMITER_BUSY, answer_kept, release_red, stable_kept};
 
@@ -37,10 +38,12 @@ type Job = Result<Option<Kept>, String>;
 /// release that waits for a run slot: that is tried again, at most every 30 s.
 #[derive(Default)]
 pub(crate) struct ReleaseJobs {
-    running: Option<(Version, String, JoinHandle<Job>)>,
+    pub(crate) running: Option<(Version, String, JoinHandle<Job>)>,
     used: HashSet<String>,
     /// Words whose release met a busy limiter, with the time from which it is tried again.
     retry_at: HashMap<String, Instant>,
+    /// The journal state of the last fold: a quiet journal has no new version or word to carry out.
+    quiet: Quiet,
 }
 
 impl ReleaseJobs {
@@ -66,6 +69,10 @@ impl ReleaseJobs {
             }
         }
         if self.running.is_some() {
+            return;
+        }
+        // A waiting release is tried again by the clock; otherwise a journal that did not grow has nothing new.
+        if self.retry_at.is_empty() && !self.quiet.due(core, 0, Duration::MAX) {
             return;
         }
         let channels = channels_from_journal(core.events_after(0), &project.name).unwrap_or_default();
@@ -101,6 +108,7 @@ impl ReleaseJobs {
                 let again = self.retry_at.get(&key).is_some_and(|at| *at <= Instant::now());
                 (self.used.insert(key.clone()) || again).then_some((*v, key))
             });
+        self.quiet.done(core, 0);
         let Some((version, key)) = due else { return };
         let (events, name, repo, limiter) = (events.to_vec(), project.name.clone(), repo.to_owned(), limiter.clone());
         let beside = core.path().parent().unwrap_or(Path::new("")).to_owned();
@@ -159,6 +167,40 @@ mod tests {
         }
         let stable = channels_from_journal(core.events_after(0), "p").map(|c| c.stable);
         assert_eq!(stable.map_err(|e| format!("{e:?}"))?, [version]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_quiet_journal_is_not_folded_and_a_new_event_folds_it() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("releasejob", "quiet")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        with_system(&mut core, "p", "stable", "#kapel step: release\ntrue")?;
+        let version = publish_version_noted(&mut core, "p", "abc", &[], &[])?;
+        let subject = Subject {
+            project: "p".into(),
+            target: version.to_string(),
+        };
+        let word = OwnerWord::new(
+            WordKind::Version,
+            "yes".into(),
+            subject,
+            1,
+            Some(Verdict::Yes),
+            None,
+            None,
+        );
+        record_word(&mut core, &word.map_err(|e| format!("{e:?}"))?)?;
+        let file = "name = 'p'\nmain_branch = 'main'\nplan = 'plan.toml'\nrequirements = 'r.md'\n\
+            env_version = '1'\nunits_folder = 'u'\nrequired_systems = ['linux']\n[roles.executor]\nmodel = 'm'\neffort = 'low'\n\
+            [roles.reviewer]\nmodel = 'm'\neffort = 'low'\n";
+        let project = kapel_project::localproject::parse_project(file)?;
+        let (mut jobs, limiter, repo) = (ReleaseJobs::default(), Limiter::default(), dir.join("repo"));
+        jobs.quiet.done(&core, 0);
+        jobs.step(&mut core, &project, &repo, &limiter);
+        assert!(jobs.running.is_none());
+        core.record_owner_command("go", &json!({}))?;
+        jobs.step(&mut core, &project, &repo, &limiter);
+        assert!(jobs.running.is_some());
         Ok(())
     }
 
