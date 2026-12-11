@@ -965,7 +965,7 @@ mod tests {
         called.cause = Some(seq);
         core.record(called)?;
         let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
-        let part = "{\"title\": \"t\", \"what\": \"w\", \"files\": [\"a.rs\"], \"size\": 1, \"check\": \"true\"}";
+        let part = "{\"title\": \"t\", \"what\": \"w\", \"files\": [\"a.rs\"], \"size\": 1, \"check\": \"cargo test\"}";
         let text = format!("DECISION: cut\n{{\"reason\": \"r\", \"parts\": [{part}, {part}]}}");
         let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, &text);
         assert!(
