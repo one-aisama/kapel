@@ -41290,3 +41290,32 @@ files = ["crates/kapel-wire/src/centercase.rs"]
 size = 90
 check = "cargo test -p kapel-wire"
 what = """Decision 'Fifth live check, path B: a case kind starved by others' (1)-(2) in docs/requirements-decisions.md. In crates/kapel-wire/src/centercase.rs pass the result of cases_given_up through caseorder::call_order with the plan view that has the cuts applied, so open_cases (center desk and sub-center desk both take the first case that is theirs) gives passed-over cases first and a safety_net case before the run_failed cases of the units that wait for it; update the doc comment of open_cases to say so. Test in centercase.rs: a plan with several units whose runs keep failing (more run_failed cases than calls) and one held spot; play the desk: take the first open case, record center_called for it and its center_decision, add a fresh failed run, repeat; the safety_net case is called within 4 calls, and the same for another late kind (an edit proposal)."""
+
+# Item added by a sub-center for the center: SC-224: the owner's yes on a failed structure review must hold (live check path B)
+[[item]]
+id = "P-125"
+title = "The owner's yes on a failed structure review ends the review of that step"
+parent = ["R-109", "R-124"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-125: SC-224: the owner's yes on a failed structure review must hold (live check path B)
+
+[[unit]]
+id = "U-3737"
+item = "P-125"
+title = "The owner's yes ends the structure review whatever the file holds"
+deps = []
+files = ["crates/kapel/src/structureheld.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/structurerun.rs", "crates/kapel/src/wire_projectcli.rs", "crates/kapel/src/stepkeeper.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Decision: docs/requirements-decisions.md, 'Fifth live check, path B: the owner's yes on a failed structure review' (1)-(3). Today the question's subject is structure/<digest of the file>; the creation session rewrites .kapel/template/structure.toml one second after the yes, the digest changes, a new review runs and the same question comes back. New small module crates/kapel/src/structureheld.rs: from the events and the project, the digests (structure_sha256) of the structure_review_failed events since the step last passed (the same reset rule as basereviewrounds::structure_failed_rounds, which also resets on structure_updated); 'accepted' = the owner said yes (View word) on structure/<any of those digests>; at the round limit and not accepted the question is bound to the LAST failed digest, whatever the file holds now. Use it: (a) waits_for_word, Step::Structure in wire_steps.rs: None when accepted; when at the limit, target structure/<last failed digest>, even if the file changed (the old 'a file changed since the last failure goes to a new review' rule is gone while the question is unanswered); (b) the owner's latest word on that target is No: None only once the file differs from that digest (the session rewrote it, so the next round runs); while the file is unchanged keep it waiting (no new review of the same text), and raise_item must not raise the answered question again (check the owner words before adding the item); (c) the accepted check in the Step::Structure arm of record_step_journaled and in structurerun::rerun_reviewed uses 'accepted' instead of the current file's digest; (d) withdraw_stale in wire_projectcli.rs keeps the open structure item whose subject is the last failed digest; (e) keep_structure in stepkeeper.rs: its asked key must still change on the yes so the held structure update goes on. Tests: update structure_failures_up_to_the_limit_raise_one_item_and_a_yes_passes so that after the item is raised the file is changed, the item stays open with no new review, the yes on the item's target followed by another change of the file still passes the step to skeleton with no further round."""
+
+[[unit]]
+id = "U-3738"
+item = "P-125"
+title = "No findings to the creation session while the structure question is open; a no goes to it with the reason"
+deps = ["U-3737"]
+files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/structureheld.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Decision: docs/requirements-decisions.md, 'Fifth live check, path B: the owner's yes on a failed structure review' (1)-(3). In crates/kapel/src/stepkeeper.rs, using structureheld from the unit before: (a) while the owner question on the structure is open (at the round limit, unanswered) the creation sessions get no review findings and no rewrite request: in returned(), the ReviewFailed outcome of Step::Structure that opens the question records the round and raises the item but does not push the review text (call Creation::waits instead of refused, and forget the last refusal so again() does not resend an earlier one); structure_returned does not push the text either; keep_structure does not send the new-baseline notice while the question is open; (b) a No with a reason on the question's target is told once to the creation session (take_latest if none is known, like tell_refused) with the last review findings and the reason, as the input of the next round: rewrite .kapel/template/structure.toml, the program reviews it again; not told when the file already differs from the reviewed digest. Tests with the stand-in reviewer: at the limit the session's outbox has no review text; a No with a reason puts the reason in the outbox once and no review runs until the file changes, then one review runs; the order owner yes, then a commit of a rewritten structure.toml in the project repository, then a turn end: the step goes on, no new review, no new item."""
