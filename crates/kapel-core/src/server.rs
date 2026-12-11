@@ -713,8 +713,8 @@ mod tests {
         Ok(lines[1].clone())
     }
 
-    /// Starts a server whose tick is two parts of 400 ms, with a yield between them if `yields` (then the first part ends when a request waits); returns the time a
-    /// `state` request sent at the start of the tick takes.
+    /// Starts a server whose tick is two parts of 400 ms, with a yield between them if `yields` (then the first part
+    /// ends when a request waits); returns the time a `state` request sent at the start of the tick takes.
     fn request_during_tick(name: &str, yields: bool) -> Result<Duration, Box<dyn std::error::Error>> {
         let (entered, in_tick) = queue();
         let (done, ended) = queue();
