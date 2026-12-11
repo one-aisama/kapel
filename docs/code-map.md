@@ -592,6 +592,7 @@
 | `crates/kapel-wire/src/envlife.rs` | Connect and disconnect of an environment, written to the journal (R-138, R-130, R-099). |
 | `crates/kapel-wire/src/envsessions.rs` | Open sessions of the journal, as holders of an environment (R-138, R-130). |
 | `crates/kapel-wire/src/failure.rs` | Wiring of failure records to the journal. |
+| `crates/kapel-wire/src/findingask.rs` | Finds an earlier owner question about the same finding of a system check (P-126, R-111). |
 | `crates/kapel-wire/src/findings.rs` | A reviewer's non-blocking findings become edit proposals of their own, never part of a unit's task (R-051). |
 | `crates/kapel-wire/src/fixplan.rs` | The plan with the fix units of rolled-back units added: a view of the plan from the journal (R-079, R-041). |
 | `crates/kapel-wire/src/freshrun.rs` | A newer program build gives a unit stopped by a start refusal one fresh run (R-014, R-091). |
