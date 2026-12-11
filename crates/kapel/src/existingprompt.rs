@@ -85,8 +85,7 @@ mod tests {
             .split("```bash\n")
             .nth(1)
             .and_then(|rest| rest.split("\n```").next());
-        let dir = std::env::temp_dir().join(format!("kapel-pytest-stub-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = kapel_model::testdir::TestDir::new("pytest-stub")?;
         let stub = dir.join("python3");
         std::fs::write(
             &stub,
@@ -108,7 +107,6 @@ exit 1
             .args(["-c", example.ok_or("no example")?])
             .env("PATH", format!("{}:{path}", dir.display()))
             .output();
-        std::fs::remove_dir_all(&dir)?;
         let output = output?;
         let printed = String::from_utf8(output.stdout)?;
         assert_eq!(

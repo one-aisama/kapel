@@ -126,25 +126,16 @@ pub fn create(remote: &RemoteRepo, repo: &Path, unit: &str, base: &str) -> Resul
 pub(crate) mod tests {
     use super::*;
     use kapel_device::{DeviceId, Kind, SshTarget};
+    use kapel_model::testdir::TestDir;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     /// A temp folder with a stand-in ssh.
-    pub(crate) struct Fixture(pub(crate) PathBuf);
+    pub(crate) struct Fixture(pub(crate) TestDir);
 
     impl Fixture {
         /// `script` is the body of the stand-in ssh.
         pub(crate) fn new(name: &str, script: &str) -> Self {
-            static COUNTER: AtomicUsize = AtomicUsize::new(0);
-            let count = COUNTER.fetch_add(1, Ordering::SeqCst);
-            let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-            let folder = std::env::temp_dir().join(format!(
-                "kapel-remoteclone-{}-{count}-{nanos}-{name}",
-                std::process::id()
-            ));
-            // A stale folder of a killed run with the same process number.
-            drop(std::fs::remove_dir_all(&folder));
+            let folder = TestDir::new(&format!("remoteclone-{name}")).unwrap();
             std::fs::create_dir_all(folder.join("repo")).unwrap();
             // A child sh writes the script, so this process never holds it open for writing.
             let write = r#"printf '#!/bin/sh\n%s\n' "$2" > "$1" && chmod +x "$1""#;
@@ -184,12 +175,6 @@ pub(crate) mod tests {
             core_git(&repo, &[&identity[..], &commit[..]].concat()).unwrap();
             let id = core_git(&repo, &["rev-parse", "HEAD"]).unwrap();
             String::from_utf8(id).unwrap().trim().to_string()
-        }
-    }
-
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
         }
     }
 

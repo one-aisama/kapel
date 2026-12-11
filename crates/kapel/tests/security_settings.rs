@@ -8,6 +8,7 @@ use kapel_env::declaredchange::Refusal;
 use kapel_journal::Who;
 use kapel_link::{DeclaredRow, SettingLevel};
 use kapel_model::Role;
+use kapel_model::testdir::TestDir;
 use kapel_pages::declared::{page, set};
 use kapel_project::card::ProjectKind;
 use kapel_wire::declaredlog::{DeclaredLogError, override_setting};
@@ -32,8 +33,7 @@ fn row(core: &Core, name: &str) -> Result<DeclaredRow, Box<dyn std::error::Error
 
 #[test]
 fn only_the_owner_switches_secret_search_off_and_the_card_shows_why() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-security-settings-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = TestDir::new("security-settings")?;
     let mut core = Core::open(&dir.join("j.jsonl"))?;
     kapel::firststart::prepare(&mut core)?;
     let registered = register_event(core.events_after(0), "demo", ProjectKind::New, owner())?;
@@ -93,6 +93,5 @@ fn only_the_owner_switches_secret_search_off_and_the_card_shows_why() -> R {
     assert_eq!(change.why, "test fixtures hold fake keys");
     assert_eq!(change.level, SettingLevel::Project);
     assert_eq!(change.who, "owner");
-    drop(std::fs::remove_dir_all(&dir));
     Ok(())
 }

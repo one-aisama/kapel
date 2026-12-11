@@ -241,8 +241,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     mod fresh_clone {
         use super::*;
-        use crate::testdir::TestDir;
         use kapel_model::RunOutcome;
+        use kapel_model::testdir::TestDir;
         use std::io;
         use std::path::Path;
         use std::process::Command;
@@ -290,7 +290,7 @@ mod tests {
 
         #[test]
         fn all_steps_run_in_order_in_a_clone_that_is_removed() -> io::Result<()> {
-            let dir = TestDir::new("kapel-fastjob", "green")?;
+            let dir = TestDir::new("green")?;
             let run = fast(&repo_ask(&dir)?)?;
             let names = ["lint", "build", "unit check"];
             assert_eq!(exits(&run), names.map(|name| (name, Some(0))));
@@ -302,7 +302,7 @@ mod tests {
 
         #[test]
         fn a_red_after_edit_step_stops_the_rest_and_gives_its_output() -> io::Result<()> {
-            let dir = TestDir::new("kapel-fastjob", "lint")?;
+            let dir = TestDir::new("lint")?;
             let mut ask = repo_ask(&dir)?;
             ask.checks.after_edit = vec![running("lint", "echo broken >&2; exit 2")];
             let run = fast(&ask)?;
@@ -314,7 +314,7 @@ mod tests {
 
         #[test]
         fn a_red_unit_check_is_red() -> io::Result<()> {
-            let dir = TestDir::new("kapel-fastjob", "check")?;
+            let dir = TestDir::new("check")?;
             let mut ask = repo_ask(&dir)?;
             ask.unit_check = "exit 3".to_owned();
             let run = fast(&ask)?;
@@ -325,7 +325,7 @@ mod tests {
 
         #[test]
         fn an_empty_selection_runs_the_wider_command() -> io::Result<()> {
-            let dir = TestDir::new("kapel-fastjob", "wider")?;
+            let dir = TestDir::new("wider")?;
             let mut ask = repo_ask(&dir)?;
             ask.base = "HEAD".to_owned();
             ask.checks.select = Some(running("select", "true"));
@@ -338,7 +338,7 @@ mod tests {
 
         #[test]
         fn a_failing_rebuild_of_the_code_map_is_red() -> io::Result<()> {
-            let dir = TestDir::new("kapel-fastjob", "map")?;
+            let dir = TestDir::new("map")?;
             let mut ask = repo_ask(&dir)?;
             // A folder cannot be replaced by the map; the other path leaves the clone.
             for (map, exit) in [("map.md", 0), (".git", 1), ("../map.md", 1)] {
@@ -353,7 +353,7 @@ mod tests {
 
         #[test]
         fn a_busy_limiter_or_an_unknown_commit_is_no_result() -> io::Result<()> {
-            let dir = TestDir::new("kapel-fastjob", "none")?;
+            let dir = TestDir::new("none")?;
             let mut ask = repo_ask(&dir)?;
             ask.limiter.prefix = ["sh", "-c", "exit 78"].map(str::to_owned).to_vec();
             for (commit, busy) in [("HEAD", true), ("no-such-commit", false)] {

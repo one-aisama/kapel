@@ -11,7 +11,9 @@ use crate::outcomeview::with_outcomes;
 use crate::outlinecheck;
 use crate::safetynet::SAFETY_NET;
 use crate::settingslog::settings_from_events;
+use crate::sizegate::SIZE_STEP;
 use crate::subcentercase::escalation;
+use crate::unitcounter::counter_settings;
 use crate::viewchange::view_record;
 use kapel_env::class::Class;
 use kapel_env::declared::{Domain, Value as Declared};
@@ -207,6 +209,9 @@ fn safety_net_part(events: &[Recorded], case: &Case) -> String {
 }
 
 /// Said in the cases that cut or compose work, where a check is written.
+/// Said where an item changes what users see: the unit that users see carries a change line (R-151).
+const CHANGE_LINE: &str = "The item changes what users see, so a change line is due on the unit that users see (field change, with optional change_group).\n";
+
 const OWN_RUNNER: &str = "A check you write runs through the project's own test runner (the test step of its gate); never name a tool the project does not have. A gate step that ends without an exit gives no result, and the reason is in the journal; when only the owner can fix it (a missing tool), an owner item is raised, and the owner is asked only through an owner item.";
 
 /// The runner sentence for a safety net, an uncomposed item and a stuck or failed unit.
@@ -239,7 +244,7 @@ fn declined_part(events: &[Recorded], case: &Case) -> String {
         "Version {}\nThe owner's reason: {}\n\
          The owner said no to this version; decide whether something is to be corrected.\n\
          To correct it, DECISION: compose the units of the correction (a 'Correct version' unit with the version as parent);\n\
-         if nothing is to be changed, DECISION: answer, then {{\"text\":\"why nothing is changed\"}}.\n",
+         if nothing is to be changed, DECISION: answer, then {{\"text\":\"why nothing is changed\"}}.\n{CHANGE_LINE}",
         data["version"].as_str().unwrap_or_default(),
         data["reason"].as_str().unwrap_or_default()
     )
@@ -272,6 +277,7 @@ fn view_finished_part(events: &[Recorded], project: &str, plan: &PlanFile, case:
         let title = plan.units.iter().find(|u| u.id == unit).map(|u| u.title.as_str());
         text += &format!("{unit}: {}\n", title.unwrap_or_default());
     }
+    text += CHANGE_LINE;
     text + "Decide what of this code is to change: DECISION: compose the units, or DECISION: answer with {\"text\":\"why nothing is changed\"}.\n"
 }
 
@@ -479,6 +485,33 @@ fn counter_part(events: &[Recorded], project: &str) -> String {
     format!("Counter signals since your last call:\n{lines}")
 }
 
+/// One line when the unit's size gate is red, from its latest size excess: the limit is never raised (R-035).
+fn size_part(events: &[Recorded], project: &str, case: &Case) -> String {
+    let own = events.iter().map(Recorded::event);
+    let own = || {
+        own.clone()
+            .filter(|e| e.project == project && e.unit.as_deref() == Some(case.unit.as_str()))
+    };
+    let Some(excess) = own().rfind(|e| e.kind == "size_excess") else {
+        return String::new();
+    };
+    let green = |e: &Event| {
+        let data = e.data.as_ref().unwrap_or(&Value::Null);
+        e.kind == "code_check" && data["step"] == SIZE_STEP && data["exit"] == 0 && e.seq > excess.seq
+    };
+    if own().any(green) {
+        return String::new();
+    }
+    let cuts = counter_settings(events, project).map_or(2, |s| s.cuts_before_stuck);
+    let data = excess.data.as_ref().unwrap_or(&Value::Null);
+    format!(
+        "The unit size gate is red: {} added lines against the limit {}. A unit never gets its own raised limit \
+(R-035) and the owner cannot raise it: narrow what it builds, cut it (after the owner's answer when it comes \
+from {cuts} cuts in a row), or withdraw it. Do not offer the owner to exceed the limit.\n",
+        data["lines"], data["limit"]
+    )
+}
+
 /// The quality settings the center may change and the checks it may mark; empty when there are none (R-144, R-089).
 fn quality_part(events: &[Recorded], project: &str) -> String {
     let mut text = String::new();
@@ -560,6 +593,7 @@ pub fn case_prompt(
         text += &format!("Parent requirements: {}\n", item.parent.join(", "));
         text += &format!("Cut target: {}\n", plan.settings.cut_target_lines);
         text += "This item has no units: you must compose its units (DECISION: compose); only ask is also accepted.\n";
+        text += CHANGE_LINE;
     }
     for parent in parents {
         text += &format!("Parent {}: {}\n", parent.id, parent.text);
@@ -582,6 +616,7 @@ pub fn case_prompt(
     text += &refused_part(events, project, case);
     text += &blocked_part(events, case);
     text += &counter_part(events, project);
+    text += &size_part(events, project, case);
     text += &quality_part(events, project);
     if let Some(said) = escalation(events, project, case) {
         text += &format!("A sub-center could not decide this case and escalated it:\n{said}\n");
@@ -812,6 +847,7 @@ because each part carries its own check";
         assert!(text.contains("DECISION: compose"), "{text}");
         assert!(text.contains("DECISION: answer"), "{text}");
         assert!(!text.contains("accepts only"), "{text}");
+        assert!(text.contains(CHANGE_LINE), "{text}");
     }
 
     #[test]
@@ -842,6 +878,7 @@ because each part carries its own check";
         for part in ["a calmer start", "R-046", "U-1: the title"] {
             assert!(text.contains(part), "{part}: {text}");
         }
+        assert!(text.contains(CHANGE_LINE), "{text}");
         Ok(())
     }
 
@@ -929,6 +966,7 @@ because each part carries its own check";
                 This item has no units: you must compose its units (DECISION: compose)"
             );
             assert!(text.contains(&want), "{text}");
+            assert!(text.contains(CHANGE_LINE), "{text}");
         }
         Ok(())
     }
@@ -1361,6 +1399,49 @@ because each part carries its own check";
         )?;
         let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
         assert!(text.contains(&format!("{heading}counter c3: 1 of 1, action a\n")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_red_size_gate_says_the_limit_is_never_raised() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "size")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 1,
+        };
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        assert!(!text.contains("The unit size gate is red"), "{text}");
+        let data = json!({"lines": 301, "limit": 100, "excess": 201});
+        core.record(draft_in("mine", "size_excess", Role::Program, Some("U-1"), data))?;
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        assert!(text.contains("The unit size gate is red: 301 added lines against the limit 100. A unit never gets"));
+        assert!(text.contains("Do not offer the owner to exceed the limit.\n"), "{text}");
+        let other = Case {
+            unit: "U-2".to_string(),
+            ..case
+        };
+        let text = case_prompt(core.events_after(0), "mine", &plan, &other, &[], "/code");
+        assert!(!text.contains("The unit size gate is red"), "{text}");
+        let mut settings = kapel_metrics::settings::Settings::default();
+        crate::settingslog::change_setting(
+            &mut core,
+            &mut settings,
+            "mine",
+            "cuts_before_stuck",
+            3,
+            "owner",
+            "w",
+            1,
+        )?;
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        assert!(text.contains("from 3 cuts in a row"), "{text}");
+        let green = json!({"step": "unit size", "exit": 0, "findings": []});
+        core.record(draft_in("mine", "code_check", Role::Program, Some("U-1"), green))?;
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        assert!(!text.contains("The unit size gate is red"), "{text}");
         Ok(())
     }
 

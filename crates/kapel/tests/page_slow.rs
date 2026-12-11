@@ -6,6 +6,7 @@ use kapel::serve::{ServeOptions, build_driver, pages};
 use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_link::{Folders, Link, LinkError, Page, Query};
+use kapel_model::testdir::TestDir;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -30,7 +31,7 @@ roles.reviewer = { model = "m1", effort = "low" }
 
 #[test]
 fn another_page_is_answered_while_an_ssh_folder_query_waits() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-page-slow-{}", std::process::id()));
+    let dir = TestDir::new("page-slow")?;
     let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
@@ -102,7 +103,6 @@ fn another_page_is_answered_while_an_ssh_folder_query_waits() -> R {
     let folders = slow.join().map_err(|_| "client thread panicked")?;
     stop.store(true, SeqCst);
     server.join().map_err(|_| "server thread panicked")??;
-    std::fs::remove_dir_all(&dir)?;
     assert!(meanwhile.is_ok(), "{meanwhile:?}");
     assert!(pending, "the folder query ended before the marker");
     let expected = Folders {

@@ -102,7 +102,8 @@ mod tests {
 
     #[test]
     fn build_stamp_follows_the_file_and_is_empty_when_unreadable() -> R {
-        let path = std::env::temp_dir().join(format!("kapel-build-{}", std::process::id()));
+        let dir = kapel_model::testdir::TestDir::new("build-stamp")?;
+        let path = dir.join("build");
         std::fs::write(&path, b"a")?;
         let first = build_stamp(&path);
         assert_eq!(first, build_stamp(&path));

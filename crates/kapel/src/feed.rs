@@ -465,6 +465,8 @@ impl Feed for LocalFeed {
         self.stops.reap_installs(core);
         let mut signals = Vec::new();
         if quiet.is_none() {
+            part.next("release jobs");
+            self.releases.step(core, &parts.project, &parts.repo, &parts.limiter);
             part.next("lostfeed signals");
             signals = lostfeed::signals(core, name, host, &mut self.finished);
             part.next("resume signals");
@@ -480,9 +482,6 @@ impl Feed for LocalFeed {
                 }
             }
         }
-        part.next("release jobs");
-        self.releases
-            .step(core, &self.parts.project, &self.parts.repo, &self.parts.limiter);
         part.next("stops apply");
         self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
         if quiet.is_none() {
@@ -933,6 +932,7 @@ mod tests {
     use crate::centerlaunch::CenterParts;
     #[cfg(target_os = "linux")]
     use kapel_journal::state::STATUS_KIND;
+    use kapel_model::testdir::TestDir;
     use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, SystemRef};
     use std::process::Command;
 
@@ -955,15 +955,6 @@ mod tests {
         "\n"
     );
 
-    /// A temp folder that is removed when dropped, also when an assert fails.
-    struct Dir(PathBuf);
-
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
-
     fn picked(value: &str) -> MutantPick {
         MutantPick {
             value: value.to_owned(),
@@ -975,29 +966,27 @@ mod tests {
     #[test]
     fn a_project_without_a_table_gets_the_default_commands_unless_the_setting_is_none()
     -> Result<(), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-mutants-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        assert_eq!(mutants_of(None, &dir.0, &picked("sensitive_paths")), None);
-        std::fs::write(dir.0.join("Cargo.toml"), "")?;
-        let given = mutants_of(None, &dir.0, &picked("sensitive_paths"));
-        assert_eq!(given, default_mutants(&dir.0));
+        let dir = TestDir::new("feed-mutants")?;
+        assert_eq!(mutants_of(None, &dir, &picked("sensitive_paths")), None);
+        std::fs::write(dir.join("Cargo.toml"), "")?;
+        let given = mutants_of(None, &dir, &picked("sensitive_paths"));
+        assert_eq!(given, default_mutants(&dir));
         assert!(given.is_some());
-        assert_eq!(mutants_of(None, &dir.0, &picked("none")), None);
-        assert_eq!(mutants_of(None, &dir.0, &MutantPick::default()), None);
+        assert_eq!(mutants_of(None, &dir, &picked("none")), None);
+        assert_eq!(mutants_of(None, &dir, &MutantPick::default()), None);
         let own = Mutants {
             coverage: "c".to_owned(),
             candidates: "l".to_owned(),
             run: "r".to_owned(),
             timeout: 5,
         };
-        assert_eq!(mutants_of(Some(&own), &dir.0, &picked("none")), Some(own));
+        assert_eq!(mutants_of(Some(&own), &dir, &picked("none")), Some(own));
         Ok(())
     }
 
     #[test]
     fn merges_starts_nothing_while_a_red_is_open() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-red-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
+        let dir = TestDir::new("feed-red")?;
         let project = r#"
             name = "demo"
             plan = "plan.toml"
@@ -1012,15 +1001,15 @@ mod tests {
         let plan =
             "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
         let mut feed = LocalFeed::new(FeedParts {
-            repo: dir.0.clone(),
-            units: dir.0.join("units"),
+            repo: dir.to_path_buf(),
+            units: dir.join("units"),
             project: kapel_project::localproject::parse_project(project)?,
             plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
             host: Arc::new(Host::new()?),
             limiter: toml::from_str("")?,
             assumed: None,
         });
-        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let entered = json!({"status": kapel_model::UnitStatus::InMergeQueue});
         write(&mut core, program_event(&feed.parts, "status", "U-1", entered));
         let handed = json!({"commit": "abc"});
@@ -1201,8 +1190,7 @@ mod tests {
 
     #[test]
     fn a_rejected_executor_is_journaled_with_its_unit_and_gives_no_hand_in() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-rejected-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
+        let dir = TestDir::new("feed-rejected")?;
         let project = r#"
             name = "demo"
             plan = "plan.toml"
@@ -1215,15 +1203,15 @@ mod tests {
             roles.reviewer = { model = "model-b", effort = "high" }
         "#;
         let mut feed = LocalFeed::new(FeedParts {
-            repo: dir.0.clone(),
-            units: dir.0.join("units"),
+            repo: dir.to_path_buf(),
+            units: dir.join("units"),
             project: kapel_project::localproject::parse_project(project)?,
             plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
             host: Arc::new(Host::new()?),
             limiter: toml::from_str("")?,
             assumed: None,
         });
-        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let mut launching = crate::sessiontask::tests::launching_script(ANSWERING)?;
         launching.pin = Some(crate::sessiontask::Pin {
             version: Some("9.9".into()),
@@ -1251,8 +1239,7 @@ mod tests {
 
     #[test]
     fn a_rejected_reviewer_fails_the_review_with_the_true_reason() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-refused-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
+        let dir = TestDir::new("feed-refused")?;
         let project = r#"
             name = "demo"
             plan = "plan.toml"
@@ -1265,15 +1252,15 @@ mod tests {
             roles.reviewer = { model = "model-b", effort = "high" }
         "#;
         let mut feed = LocalFeed::new(FeedParts {
-            repo: dir.0.clone(),
-            units: dir.0.join("units"),
+            repo: dir.to_path_buf(),
+            units: dir.join("units"),
             project: kapel_project::localproject::parse_project(project)?,
             plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
             host: Arc::new(Host::new()?),
             limiter: toml::from_str("")?,
             assumed: None,
         });
-        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         // The first call recovers a restart: it comes before the hand-in of this run.
         feed.signals(&mut core);
         feed.reviews.handed_in("U-001", "c1", "b0");
@@ -1302,8 +1289,7 @@ mod tests {
     #[test]
     fn a_session_of_no_unit_is_journaled_without_a_unit_and_gives_no_signal() -> Result<(), Box<dyn std::error::Error>>
     {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-nounit-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
+        let dir = TestDir::new("feed-nounit")?;
         let project = r#"
             name = "demo"
             plan = "plan.toml"
@@ -1325,15 +1311,15 @@ mod tests {
         ];
         for (index, (role, version, end)) in cases.into_iter().enumerate() {
             let mut feed = LocalFeed::new(FeedParts {
-                repo: dir.0.clone(),
-                units: dir.0.join("units"),
+                repo: dir.to_path_buf(),
+                units: dir.join("units"),
                 project: kapel_project::localproject::parse_project(project)?,
                 plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
                 host: Arc::new(Host::new()?),
                 limiter: toml::from_str("")?,
                 assumed: None,
             });
-            let mut core = Core::open(&dir.0.join(format!("journal-{index}.jsonl")))?;
+            let mut core = Core::open(&dir.join(format!("journal-{index}.jsonl")))?;
             // The first call recovers a restart: it comes before any session of this run exists.
             feed.signals(&mut core);
             let mut launching = crate::sessiontask::tests::launching_script(ANSWERING)?;
@@ -1378,8 +1364,7 @@ mod tests {
 
     #[test]
     fn only_a_request_its_rule_answered_is_journaled_as_answered() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-answered-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
+        let dir = TestDir::new("feed-answered")?;
         let project = r#"
             name = "demo"
             plan = "plan.toml"
@@ -1393,8 +1378,8 @@ mod tests {
         "#;
         for answers in [true, false] {
             let mut feed = LocalFeed::new(FeedParts {
-                repo: dir.0.clone(),
-                units: dir.0.join("units"),
+                repo: dir.to_path_buf(),
+                units: dir.join("units"),
                 project: kapel_project::localproject::parse_project(project)?,
                 plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
                 host: Arc::new(Host::new()?),
@@ -1403,7 +1388,7 @@ mod tests {
             });
             // The end of the turn is handled elsewhere: no nudge starts a second turn here.
             feed.finished.insert("7".into());
-            let mut core = Core::open(&dir.0.join(format!("journal-{answers}.jsonl")))?;
+            let mut core = Core::open(&dir.join(format!("journal-{answers}.jsonl")))?;
             // The first call recovers a restart: it comes before any session of this run exists.
             feed.signals(&mut core);
             let mut launching = crate::sessiontask::tests::launching_script(ASKING)?;
@@ -1444,8 +1429,7 @@ mod tests {
             r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}"#,
             "\n"
         );
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-batch-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
+        let dir = TestDir::new("feed-batch")?;
         let project = r#"
             name = "demo"
             plan = "plan.toml"
@@ -1458,15 +1442,15 @@ mod tests {
             roles.reviewer = { model = "model-b", effort = "high" }
         "#;
         let mut feed = LocalFeed::new(FeedParts {
-            repo: dir.0.clone(),
-            units: dir.0.join("units"),
+            repo: dir.to_path_buf(),
+            units: dir.join("units"),
             project: kapel_project::localproject::parse_project(project)?,
             plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
             host: Arc::new(Host::new()?),
             limiter: toml::from_str("")?,
             assumed: None,
         });
-        let journal = dir.0.join("journal.jsonl");
+        let journal = dir.join("journal.jsonl");
         let mut core = Core::open(&journal)?;
         // The first call recovers a restart: it comes before any session of this run exists.
         feed.signals(&mut core);
@@ -1509,12 +1493,11 @@ mod tests {
 
     #[test]
     fn an_idle_feed_gives_no_signal_the_tip_of_main_and_the_assumed_usage() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
+        let dir = TestDir::new("feed")?;
         let git = |args: &[&str]| {
             let mut git = Command::new("git");
             git.arg("-C")
-                .arg(&dir.0)
+                .arg(&*dir)
                 .args(["-c", "user.name=t", "-c", "user.email=t@localhost"]);
             git.args(args).output()
         };
@@ -1536,15 +1519,15 @@ mod tests {
             roles.reviewer = { model = "model-b", effort = "high" }
         "#;
         let mut feed = LocalFeed::new(FeedParts {
-            repo: dir.0.clone(),
-            units: dir.0.join("units"),
+            repo: dir.to_path_buf(),
+            units: dir.join("units"),
             project: kapel_project::localproject::parse_project(project)?,
             plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
             host: Arc::new(Host::new()?),
             limiter: toml::from_str("")?,
             assumed: Some(42),
         });
-        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let outer = kapel_core::turnmark::part("idle-feed-test");
         assert!(feed.signals(&mut core).is_empty());
         let stand = kapel_core::turnmark::Marker::global().stand();
@@ -1564,6 +1547,56 @@ mod tests {
         core.record_owner_command("go", &serde_json::json!({}))?;
         assert_eq!(feed.reading(&mut core), Some(UsageReading { percent: 42 }));
         assert_eq!(feed.folds, folds + 1);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_pending_yes_of_an_archived_project_is_not_released() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::wire_versions::tests::with_system;
+        use kapel_journal::Who;
+        use kapel_model::Role;
+        use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
+        let dir = TestDir::new("feed")?;
+        let project = "name = 'p'\nmain_branch = 'main'\nplan = 'plan.toml'\nrequirements = 'r.md'\n\
+            env_version = '1'\nunits_folder = 'u'\nrequired_systems = ['linux']\n[roles.executor]\nmodel = 'm'\neffort = 'low'\n\
+            [roles.reviewer]\nmodel = 'm'\neffort = 'low'\n";
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: dir.join("repo"),
+            units: dir.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        with_system(&mut core, "p", "stable", "#kapel step: release\ntrue")?;
+        let version = kapel_wire::versions::publish_version_noted(&mut core, "p", "abc", &[], &[])?;
+        let subject = Subject {
+            project: "p".into(),
+            target: version.to_string(),
+        };
+        let word = OwnerWord::new(
+            WordKind::Version,
+            "yes".into(),
+            subject,
+            1,
+            Some(Verdict::Yes),
+            None,
+            None,
+        );
+        kapel_wire::word::record_word(&mut core, &word.map_err(|e| format!("{e:?}"))?)?;
+        let owner = Who {
+            role: Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        };
+        let archive = kapel_project::archive::archive_project("p", core.events_after(0), owner);
+        core.record(archive.map_err(|e| format!("{e:?}"))?)?;
+        assert!(feed.signals(&mut core).is_empty());
+        assert!(feed.releases.running.is_none());
         Ok(())
     }
 
@@ -1741,9 +1774,8 @@ mod tests {
         use kapel_system::{record::Author, system::System};
         use kapel_wire::systemword::{Asked, create_system};
 
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-ui-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let dir = TestDir::new("feed-ui")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let element = json!({"id": "ui", "kind": ElementKind::Check, "class": Class::Quality, "topic": Topic::Other,
             "enabled": true, "text": "#kapel when: user_interface\ntrue"});
         let who = json!({"role": "center", "session": "s7"});
@@ -1775,7 +1807,7 @@ mod tests {
         core.record(serde_json::from_value(given)?)?;
         let git = |args: &[&str]| {
             let mut git = std::process::Command::new("git");
-            git.arg("-C").arg(&dir.0);
+            git.arg("-C").arg(&*dir);
             git.args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args);
             let done = git.output()?;
             let text = String::from_utf8_lossy(&done.stdout).trim().to_owned();
@@ -1785,8 +1817,8 @@ mod tests {
                 .ok_or_else(|| std::io::Error::other("git failed"))
         };
         git(&["init", "-q"])?;
-        std::fs::create_dir_all(dir.0.join(".kapel"))?;
-        std::fs::create_dir_all(dir.0.join("units"))?;
+        std::fs::create_dir_all(dir.join(".kapel"))?;
+        std::fs::create_dir_all(dir.join("units"))?;
         // The loaded project, the file at the recorded base if there is one, and whether the check runs.
         let cases = [
             (false, None, false),
@@ -1797,10 +1829,10 @@ mod tests {
         for (has, at_base, want) in cases {
             if let Some(there) = at_base {
                 let text = format!("user_interface = {there}\n");
-                std::fs::write(dir.0.join(".kapel/project.toml"), text)?;
+                std::fs::write(dir.join(".kapel/project.toml"), text)?;
                 git(&["add", ".kapel"])?;
                 git(&["commit", "-qm", "p"])?;
-                std::fs::write(dir.0.join("units/U-1.base"), git(&["rev-parse", "HEAD"])?)?;
+                std::fs::write(dir.join("units/U-1.base"), git(&["rev-parse", "HEAD"])?)?;
             }
             let project = format!(
                 r#"
@@ -1817,8 +1849,8 @@ mod tests {
             "#
             );
             let parts = FeedParts {
-                repo: dir.0.clone(),
-                units: dir.0.join("units"),
+                repo: dir.to_path_buf(),
+                units: dir.join("units"),
                 project: kapel_project::localproject::parse_project(&project)?,
                 plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
                 host: Arc::new(Host::new()?),
@@ -1834,9 +1866,8 @@ mod tests {
     #[test]
     fn a_fix_unit_gets_the_red_steps_of_its_snapshot_once_and_a_plain_unit_does_not()
     -> Result<(), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-red-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let dir = TestDir::new("feed-red")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let project = r#"
             name = "demo"
             plan = "plan.toml"
@@ -1850,8 +1881,8 @@ mod tests {
             roles.reviewer = { model = "model-b", effort = "high" }
         "#;
         let parts = FeedParts {
-            repo: dir.0.clone(),
-            units: dir.0.join("units"),
+            repo: dir.to_path_buf(),
+            units: dir.join("units"),
             project: kapel_project::localproject::parse_project(project)?,
             plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
             host: Arc::new(Host::new()?),
@@ -1891,12 +1922,12 @@ mod tests {
     #[test]
     fn a_plan_change_is_sent_back_to_an_open_session_and_ends_the_round_of_a_closed_one()
     -> Result<(), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-plan-{}", std::process::id())));
-        std::fs::create_dir_all(dir.0.join("units"))?;
+        let dir = TestDir::new("feed-plan")?;
+        std::fs::create_dir_all(dir.join("units"))?;
         let git = |args: &[&str]| {
             let mut git = Command::new("git");
             git.arg("-C")
-                .arg(&dir.0)
+                .arg(&*dir)
                 .args(["-c", "user.name=t", "-c", "user.email=t@localhost"]);
             let done = git.args(args).output()?;
             let text = String::from_utf8_lossy(&done.stdout).trim().to_owned();
@@ -1906,11 +1937,11 @@ mod tests {
                 .ok_or_else(|| std::io::Error::other("git failed"))
         };
         git(&["init", "-q", "-b", "main"])?;
-        std::fs::write(dir.0.join("plan.toml"), "wave = 1\n")?;
+        std::fs::write(dir.join("plan.toml"), "wave = 1\n")?;
         git(&["add", "-A"])?;
         git(&["commit", "-q", "--no-gpg-sign", "-m", "base"])?;
-        std::fs::write(dir.0.join("units/U-001.base"), git(&["rev-parse", "HEAD"])?)?;
-        std::fs::write(dir.0.join("plan.toml"), "wave = 2\n")?;
+        std::fs::write(dir.join("units/U-001.base"), git(&["rev-parse", "HEAD"])?)?;
+        std::fs::write(dir.join("plan.toml"), "wave = 2\n")?;
         git(&["commit", "-qa", "--no-gpg-sign", "-m", "plan"])?;
         let tip = git(&["rev-parse", "HEAD"])?;
         let project = r#"
@@ -1925,17 +1956,17 @@ mod tests {
             roles.reviewer = { model = "model-b", effort = "high" }
         "#;
         for open in [true, false] {
-            let heard = dir.0.join(format!("heard-{open}"));
+            let heard = dir.join(format!("heard-{open}"));
             let mut feed = LocalFeed::new(FeedParts {
-                repo: dir.0.clone(),
-                units: dir.0.join("units"),
+                repo: dir.to_path_buf(),
+                units: dir.join("units"),
                 project: kapel_project::localproject::parse_project(project)?,
                 plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
                 host: Arc::new(Host::new()?),
                 limiter: toml::from_str("")?,
                 assumed: None,
             });
-            let mut core = Core::open(&dir.0.join(format!("journal-{open}.jsonl")))?;
+            let mut core = Core::open(&dir.join(format!("journal-{open}.jsonl")))?;
             let script = format!("serve\non\trestore it\tsave-line\t{}\n", heard.display());
             let launching = crate::sessiontask::tests::launching_script(&script)?;
             let mut turn = EndedTurn::new(&launching.tag, "done", false);

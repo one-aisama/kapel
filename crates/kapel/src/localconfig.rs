@@ -57,24 +57,14 @@ mod tests {
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
-    /// A temp folder that is removed when dropped, also when an assert fails.
-    struct Dir(PathBuf);
-
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
-
     #[test]
     fn the_local_config_is_the_xdg_file_or_empty() -> Outcome {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-localconfig-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let root = dir.0.to_string_lossy().into_owned();
+        let dir = kapel_model::testdir::TestDir::new("localconfig")?;
+        let root = dir.to_string_lossy().into_owned();
         let env = |name: &str| (name == "XDG_CONFIG_HOME").then(|| root.clone());
         assert_eq!(local_config_text(&env)?, "");
-        std::fs::create_dir_all(dir.0.join("kapel"))?;
-        std::fs::write(dir.0.join("kapel/config.toml"), "limiter = []")?;
+        std::fs::create_dir_all(dir.join("kapel"))?;
+        std::fs::write(dir.join("kapel/config.toml"), "limiter = []")?;
         assert_eq!(local_config_text(&env)?, "limiter = []");
         assert_eq!(local_config_text(&|_| None)?, "");
         Ok(())

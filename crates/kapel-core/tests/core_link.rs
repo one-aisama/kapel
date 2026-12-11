@@ -53,7 +53,7 @@ fn served<T>(dir: &Path, pages: Box<dyn Pages>, calls: impl FnOnce(&mut CoreLink
 
 #[test]
 fn the_link_maps_each_reply_of_the_core() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-core-{}-core-link", std::process::id()));
+    let dir = kapel_model::testdir::TestDir::new("core-link")?;
     let archive = Action::ArchiveProject { project: "p".into() };
     let withdraw = Action::WithdrawDevice { device: "d".into() };
     let (page, done, refused) = served(&dir, Box::new(StandIn), |link| {

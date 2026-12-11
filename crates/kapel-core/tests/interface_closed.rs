@@ -4,6 +4,7 @@ use kapel_core::channel;
 use kapel_core::core::Core;
 use kapel_core::protocol::{PROTOCOL_VERSION, Response, UnitView};
 use kapel_core::server::{request, serve};
+use kapel_model::testdir::TestDir;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,18 +19,9 @@ const WAIT: Duration = Duration::from_secs(10);
 const SETTLE: Duration = Duration::from_millis(200);
 const STATE: &str = "{\"type\":\"state\"}";
 
-/// The temp folder of one test, removed on drop.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// A served core with two running units; `units` is what the first client saw.
 struct Live {
-    dir: Dir,
+    dir: TestDir,
     socket: PathBuf,
     stop: Arc<AtomicBool>,
     server: JoinHandle<io::Result<()>>,
@@ -37,15 +29,14 @@ struct Live {
 }
 
 fn start(name: &str) -> R<Live> {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-core-{}-{name}", std::process::id())));
-    std::fs::create_dir_all(&dir.0)?;
-    let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+    let dir = TestDir::new(name)?;
+    let mut core = Core::open(&dir.join("j.jsonl"))?;
     for unit in ["U-1", "U-2"] {
         let event = serde_json::json!({"seq": core.next_seq()?, "kind": "status", "project": "kapel",
             "who": {"role": "program"}, "unit": unit, "data": {"status": "running"}});
         core.append(serde_json::from_value(event)?)?;
     }
-    let (socket, stop) = (dir.0.join("s.sock"), Arc::new(AtomicBool::new(false)));
+    let (socket, stop) = (dir.join("s.sock"), Arc::new(AtomicBool::new(false)));
     let (s, t) = (socket.clone(), stop.clone());
     let server = std::thread::spawn(move || serve(core, &s, t));
     let started = Instant::now();
@@ -134,7 +125,7 @@ fn finish(live: Live) -> R {
     }
     assert!(live.server.is_finished(), "stop did not end the server");
     live.server.join().map_err(|_| "server panicked")??;
-    let events = kapel_journal::read_all(&live.dir.0.join("j.jsonl"))?.events;
+    let events = kapel_journal::read_all(&live.dir.join("j.jsonl"))?.events;
     let stops = events.iter().filter(|r| r.event().kind == "core_stopped").count();
     assert_eq!(stops, 1);
     assert_eq!(events.last().map(|r| r.event().kind.as_str()), Some("core_stopped"));

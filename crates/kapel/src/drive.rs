@@ -19,7 +19,7 @@ use crate::serving::Serving;
 use crate::wire_health::{HealthWatch, health_tick};
 use kapel_core::core::Core;
 use kapel_core::pages::Pages;
-use kapel_core::server::serve_pages;
+use kapel_core::server::{Held, serve_pages};
 use kapel_core::turnmark;
 use kapel_device::SshDevice;
 use kapel_journal::{Event, State};
@@ -78,19 +78,23 @@ pub fn serve_loop_serving(
     let mut drivers: Vec<Driver> = drivers.into_iter().collect();
     let mut newcomers = Newcomers::new(&core);
     let mut watch = HealthWatch::default();
-    let tick = move |core: &mut Core| {
+    let tick = move |core: &mut Held| {
         let mut part = turnmark::part("health_tick");
         health_tick(core, &mut watch, !drivers.is_empty());
+        core.yield_to_requests();
         part.next("local watch");
         if let Some(local) = &mut local {
             local.tick(core);
         }
+        core.yield_to_requests();
         part.next("serving drain");
         serving.drain(&mut drivers);
+        core.yield_to_requests();
         part.next("newcomers");
         let added = newcomers.tick(core, &drivers);
         drivers.extend(added);
         for driver in &mut drivers {
+            core.yield_to_requests();
             part.next(&format!("driver {}", driver.project));
             report(&driver.turn(core));
         }
@@ -1020,8 +1024,7 @@ mod tests {
 
     #[test]
     fn a_refresh_gives_the_executor_the_parents_of_the_journal() {
-        let dir = std::env::temp_dir().join(format!("kapel-drive-parents-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-parents").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         kapel_wire::viewchange::record_request(&mut core, "demo", "new view").unwrap();
         kapel_wire::viewchange::record_retelling(&mut core, "demo", "view-1", "retold", &[46]).unwrap();
@@ -1043,14 +1046,12 @@ mod tests {
         driver.turn(&mut core);
         let ids: Vec<String> = seen.lock().unwrap().iter().map(|(id, _)| id.clone()).collect();
         assert_eq!(ids, ["view:view-1"]);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_new_view_or_declined_version_after_a_cached_refresh_reaches_the_executor() {
         for declined in [false, true] {
-            let dir = std::env::temp_dir().join(format!("kapel-drive-late-{declined}-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = kapel_model::testdir::TestDir::new(&format!("drive-late-{declined}")).unwrap();
             let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
             let inputs = GiveOutInputs {
                 base_tip: None,
@@ -1084,7 +1085,6 @@ mod tests {
             assert!(driver.folds > folds);
             let ids: Vec<String> = seen.lock().unwrap().iter().map(|(id, _)| id.clone()).collect();
             assert_eq!(ids, [want]);
-            std::fs::remove_dir_all(&dir).unwrap();
         }
     }
 
@@ -1149,8 +1149,7 @@ mod tests {
 
     #[test]
     fn the_feed_sees_the_accepted_plan_and_the_recorded_intake() {
-        let dir = std::env::temp_dir().join(format!("kapel-drive-intake-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-intake").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let inputs = GiveOutInputs {
             base_tip: None,
@@ -1172,7 +1171,6 @@ mod tests {
         driver.turn(&mut core);
         // At the signals the rejected item is out of the feed's plan and the journal holds its rejection.
         assert_eq!(*seen.lock().unwrap(), Some((false, true)));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// An event of the project "demo" about U-2 or another unit.
@@ -1210,8 +1208,7 @@ mod tests {
 
     #[test]
     fn a_cut_answered_in_the_turn_keeps_the_wave_open() {
-        let dir = std::env::temp_dir().join(format!("kapel-drive-answered-cut-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-answered-cut").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let second = PLAN.to_string() + &PLAN[PLAN.find("[[unit]]").unwrap()..].replace("U-1", "U-2");
         let plan = kapel_plan::parse_plan(&second).unwrap();
@@ -1244,12 +1241,11 @@ mod tests {
         driver.turn(&mut core);
         // U-2 is cut into parts nobody built yet: no wave_ended may be recorded.
         assert!(core.events_after(0).iter().all(|r| r.event().kind != "wave_ended"));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn refresh_plan_folds_once_while_the_journal_and_base_stay() {
-        let dir = crate::testdir::TestDir::new("kapel-drive", "refresh").unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-refresh").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let inputs = GiveOutInputs {
             base_tip: None,
@@ -1281,7 +1277,7 @@ mod tests {
 
     #[test]
     fn the_record_passes_skip_while_the_journal_is_quiet() {
-        let dir = crate::testdir::TestDir::new("kapel-drive", "passes").unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-passes").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let inputs = GiveOutInputs {
             base_tip: None,
@@ -1320,8 +1316,7 @@ mod tests {
 
     #[test]
     fn a_silent_unit_is_stuck_though_the_journal_stays_quiet() {
-        let dir = std::env::temp_dir().join(format!("kapel-drive-idle-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-idle").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let inputs = GiveOutInputs {
             base_tip: None,
@@ -1347,14 +1342,12 @@ mod tests {
         later.store(61 * 60, Ordering::SeqCst);
         driver.turn(&mut core);
         assert_eq!(status(&core), Some(UnitStatus::Stuck));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_turn_gives_a_fresh_run_to_a_unit_stopped_by_a_refusal_and_withdraws_its_ask() {
         use kapel_model::Role;
-        let dir = std::env::temp_dir().join(format!("kapel-drive-fresh-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-fresh").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let proof = kapel_plan::MoveProof {
             merged: false,
@@ -1415,13 +1408,11 @@ mod tests {
         let status = State::from_events(core.events_after(0)).status_in("demo", "U-1");
         assert_eq!(status, Some(UnitStatus::InList));
         assert!(waiting_from_events(core.events_after(0)).is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn the_give_out_sees_the_tip_the_feed_gives() {
-        let dir = std::env::temp_dir().join(format!("kapel-drive-tip-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-tip").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         // The tip given here is replaced by the one of the feed.
         let inputs = GiveOutInputs {
@@ -1445,13 +1436,11 @@ mod tests {
         assert_eq!(turn(), "[]");
         let started = turn();
         assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#), "{started}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_unit_added_to_the_plan_file_of_a_running_driver_is_given_out() {
-        let dir = std::env::temp_dir().join(format!("kapel-drive-watch-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-watch").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let path = dir.join("plan.toml");
         let mut empty = kapel_plan::parse_plan(PLAN).unwrap();
@@ -1478,14 +1467,11 @@ mod tests {
         let started = format!("{:?}", driver.turn(&mut core));
         assert!(started.contains(r#"Started { unit: "U-1""#), "{started}");
         assert_eq!(plan_changes(&core), ["P-1", "U-1"]);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn each_broken_content_of_the_plan_file_is_told_once_and_the_old_plan_stays() {
-        let dir = std::env::temp_dir().join(format!("kapel-drive-broken-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let _ = std::fs::remove_file(dir.join("journal.jsonl"));
+        let dir = kapel_model::testdir::TestDir::new("drive-broken").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let path = dir.join("plan.toml");
         std::fs::write(&path, PLAN).unwrap();
@@ -1541,7 +1527,6 @@ mod tests {
         let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
         let ids: Vec<&str> = waiting.iter().map(|item| item.id.as_str()).collect();
         assert_eq!(ids, ["plan/other/1"]);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The ids of the recorded plan_change events, in journal order.
@@ -1553,8 +1538,7 @@ mod tests {
 
     #[test]
     fn a_changed_plan_whose_record_failed_is_recorded_on_a_later_turn() {
-        let dir = std::env::temp_dir().join(format!("kapel-drive-retry-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-retry").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let path = dir.join("plan.toml");
         std::fs::write(&path, "wave = 1").unwrap();
@@ -1581,13 +1565,11 @@ mod tests {
         assert_eq!(plan_changes(&core), ["P-1", "U-1"]);
         driver.turn(&mut core);
         assert_eq!(plan_changes(&core), ["P-1", "U-1"]);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_withheld_environment_is_recorded_once_and_the_unit_starts_when_it_passes() {
-        let dir = std::env::temp_dir().join(format!("kapel-drive-env-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-env").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let inputs = GiveOutInputs {
             base_tip: None,
@@ -1614,13 +1596,11 @@ mod tests {
         assert_eq!(events.filter(|r| r.event().kind == "unit_withheld").count(), 1);
         let started = format!("{:?}", driver.turn(&mut core));
         assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#), "{started}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_reload_with_a_changed_env_version_makes_the_next_check_use_it() {
-        let dir = std::env::temp_dir().join(format!("kapel-drive-reload-env-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-reload-env").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let inputs = || GiveOutInputs {
             base_tip: None,
@@ -1650,13 +1630,11 @@ mod tests {
         driver.take_over(make(Box::new(|| None)));
         let started = format!("{:?}", driver.turn(&mut core));
         assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#), "{started}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_package_only_the_owner_can_repair_waits_in_the_inbox_until_the_check_passes() {
-        let dir = std::env::temp_dir().join(format!("kapel-drive-owner-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-owner").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let plain = serde_json::json!({"seq": 0, "kind": "unit_withheld", "project": "demo",
             "who": {"role": "program"}, "device": "dev-a", "package_version": "3", "data": {"expected": 2}});
@@ -1698,13 +1676,11 @@ mod tests {
         assert_eq!(events().filter(|k| *k == "inbox_item_added").count(), 3);
         assert_eq!(events().filter(|k| *k == "inbox_item_withdrawn").count(), 1);
         assert_eq!(waiting_from_events(core.events_after(0))[0].id, id);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn each_project_gets_its_own_package_item_and_withdraws_only_that() {
-        let dir = std::env::temp_dir().join(format!("kapel-drive-two-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-two").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let newer = serde_json::json!({"seq": 0, "kind": "unit_withheld", "project": "demo",
             "who": {"role": "program"}, "device": "dev-a", "package_version": "3",
@@ -1730,13 +1706,11 @@ mod tests {
         assert_eq!(waiting(&core), ["demo", "other"]);
         assert!(first.pass(&mut core, "demo"));
         assert_eq!(waiting(&core), ["other"]);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_cut_of_the_center_starts_its_first_part() {
-        let dir = std::env::temp_dir().join(format!("kapel-drive-cut-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-cut").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let part = |id: &str| serde_json::json!({"title": id, "what": "w", "files": ["a.rs"], "size": 5, "check": "cargo test"});
         let data = serde_json::json!({"outcome": "cut", "ids": ["U-1a", "U-1b"], "parts": [part("a"), part("b")]});
@@ -1759,14 +1733,12 @@ mod tests {
         );
         let started = format!("{:?}", driver.turn(&mut core));
         assert!(started.starts_with(r#"[Ok([Started { unit: "U-1a""#), "{started}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_waiting_desk_holds_back_next_and_a_free_one_starts_the_line() {
         for busy in [true, false] {
-            let dir = std::env::temp_dir().join(format!("kapel-drive-desk-{busy}-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = kapel_model::testdir::TestDir::new(&format!("drive-desk-{busy}")).unwrap();
             let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
             let id = DeviceId::new("local").unwrap();
             let card = serde_json::json!({
@@ -1812,7 +1784,6 @@ mod tests {
             assert_eq!(turn.contains(r#"Started { unit: "U-1""#), !busy, "{turn}");
             assert!(driver.unchanged.is_none());
             assert_eq!(placer.can_take("demo", &Requirements::default()), !busy);
-            std::fs::remove_dir_all(&dir).unwrap();
         }
     }
 
@@ -1843,7 +1814,7 @@ mod tests {
 
     #[test]
     fn a_run_that_must_still_wait_is_passed_over_and_only_the_next_one_starts() {
-        let dir = crate::testdir::TestDir::new("kapel-drive", "passed-over").unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-passed-over").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         join(&mut core, "lin", "linux");
         for (run, unit) in [(1, "U-9"), (2, "U-8"), (3, "U-7")] {
@@ -1878,7 +1849,7 @@ mod tests {
 
     #[test]
     fn a_unit_held_back_for_memory_waits_for_a_place_until_the_memory_is_free() {
-        let dir = crate::testdir::TestDir::new("kapel-drive", "memory").unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-memory").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         join(&mut core, "local", "linux");
         record_run_queued(&mut core, "demo", RunId(1), "U-9").unwrap();
@@ -1919,7 +1890,7 @@ mod tests {
 
     #[test]
     fn waiting_runs_start_one_per_turn_when_a_device_fits_and_hold_back_no_new_line() {
-        let dir = crate::testdir::TestDir::new("kapel-drive", "waiting").unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-waiting").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         join(&mut core, "lin", "linux");
         let windows = Requirements {
@@ -1967,8 +1938,7 @@ mod tests {
 
     #[test]
     fn signals_wait_for_a_reading_and_a_usage_stop_is_recorded_once() {
-        let dir = std::env::temp_dir().join(format!("kapel-drive-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-signals").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let inputs = GiveOutInputs {
             base_tip: Some("abc".into()),
@@ -2004,13 +1974,11 @@ mod tests {
         assert_eq!(turn(), ("[]".to_string(), 0));
         let events = core.events_after(0).iter();
         assert_eq!(events.filter(|r| r.event().kind == "usage_stop").count(), 1);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn the_serve_loop_turns_the_driver_with_no_client_connected() {
-        let dir = std::env::temp_dir().join(format!("kapel-drive-loop-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-loop").unwrap();
         let journal = dir.join("journal.jsonl");
         let core = Core::open(&journal).unwrap();
         let inputs = GiveOutInputs {
@@ -2042,13 +2010,11 @@ mod tests {
         let units = Core::open(&journal).unwrap().units();
         let unit = units.iter().find(|u| u.id == "U-1").unwrap();
         assert_eq!(serde_json::to_value(unit.status).unwrap(), "running");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_driver_turn_leaves_no_part_standing() {
-        let dir = std::env::temp_dir().join(format!("kapel-drive-parts-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-parts").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let inputs = GiveOutInputs {
             base_tip: Some("abc".into()),
@@ -2065,18 +2031,12 @@ mod tests {
             Box::new(Script([Some(10)].into(), Vec::new())),
         );
         driver.turn(&mut core);
-        // Turns of other tests run on their own threads at the same time: wait until they are over.
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !turnmark::Marker::global().stand().is_empty() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(turnmark::Marker::global().stand().is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(turnmark::Marker::global().stand_here().is_empty());
     }
 
     #[test]
     fn a_driver_added_while_the_loop_runs_is_turned_and_gets_the_shared_stops() {
-        let dir = crate::testdir::TestDir::new("kapel-drive", "serving").unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-serving").unwrap();
         let journal = dir.join("journal.jsonl");
         let core = Core::open(&journal).unwrap();
         let inputs = GiveOutInputs {
@@ -2131,7 +2091,7 @@ mod tests {
         use crate::pageslive::HostLive;
         use crate::recover::program_event;
         use kapel_pages::live::Live;
-        let dir = crate::testdir::TestDir::new("kapel-drive", "installs").unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-installs").unwrap();
         std::fs::write(dir.join("U-1.base"), "b0").unwrap();
         let project = r#"
             name = "demo"
@@ -2265,8 +2225,7 @@ mod tests {
 
     #[test]
     fn two_drivers_of_one_loop_each_give_out_a_unit_of_their_own_project() {
-        let dir = std::env::temp_dir().join(format!("kapel-drive-two-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = kapel_model::testdir::TestDir::new("drive-two-loop").unwrap();
         let journal = dir.join("journal.jsonl");
         let core = Core::open(&journal).unwrap();
         let drivers = [("demo", "U-1"), ("other", "U-2")].map(|(project, unit)| {
@@ -2308,6 +2267,5 @@ mod tests {
         server.join().unwrap().unwrap();
         let own = [(r#""demo""#, r#""U-1""#), (r#""other""#, r#""U-2""#)];
         assert_eq!(running(), own.map(|(p, u)| (p.to_string(), u.to_string())));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

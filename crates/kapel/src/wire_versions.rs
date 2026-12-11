@@ -13,7 +13,7 @@ use kapel_project::localproject::LocalProject;
 use kapel_reqs::releaselog::latest_version_word;
 use kapel_runs::local::{Limiter, Step};
 use kapel_runs::sandbox::Sandbox;
-use kapel_wire::inbox::{record_withdrawal, waiting_from_events};
+use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
 use kapel_wire::releasekeepwire::{record, wanted};
 use kapel_wire::releaserun::{ReleaseError, run_release};
 use kapel_wire::skeletonchecks::step_checks;
@@ -21,7 +21,7 @@ use kapel_wire::systemchecks::SystemCheck;
 use kapel_wire::unitclone::create_unit_folder;
 use kapel_wire::versionanswer::{Answered, answer_version as apply_answer};
 use kapel_wire::versions::{VersionsError, publish_version_noted};
-use kapel_word::Verdict;
+use kapel_word::{InboxItem, InboxKind, Verdict};
 use serde_json::json;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -325,6 +325,11 @@ pub fn answer_version(
         .map_err(|e| format!("{version:?} is not a version number: {e}"))?;
     let said_yes = latest_version_word(core.events_after(0), &project.name, version)
         .is_some_and(|w| w.verdict == Some(Verdict::Yes));
+    if !said_yes && declined_since_yes(core.events_after(0), &project.name, version) {
+        return Ok(format!(
+            "Version {version} is kept; your no is recorded and the center decides on a correction."
+        ));
+    }
     let kept = if said_yes {
         let beside = core.path().parent().unwrap_or(Path::new(""));
         stable_kept(core.events_after(0), beside, &project.name, repo, version, limiter)?
@@ -332,6 +337,35 @@ pub fn answer_version(
         None
     };
     answer_kept(core, project, version, kept)
+}
+
+/// Whether a decline of `version` by a red release check already follows the latest yes of the owner.
+fn declined_since_yes(events: &[Recorded], project: &str, version: Version) -> bool {
+    let target = version.to_string();
+    let yes = events.iter().rposition(|r| {
+        let word = r
+            .event()
+            .data
+            .clone()
+            .and_then(|d| serde_json::from_value::<kapel_word::OwnerWord>(d).ok());
+        r.event().kind == "owner_word"
+            && word.is_some_and(|w| {
+                w.subject.project == project && w.subject.target == target && w.verdict == Some(Verdict::Yes)
+            })
+    });
+    let named = |e: &kapel_journal::Event| {
+        let data = e.data.as_ref();
+        let red = data
+            .and_then(|d| d["reason"].as_str())
+            .is_some_and(|r| r.starts_with("release check "));
+        red && data.and_then(|d| d["version"].as_str()) == Some(&target)
+    };
+    yes.is_some_and(|at| {
+        events[at..]
+            .iter()
+            .map(Recorded::event)
+            .any(|e| e.kind == "version_declined" && e.project == project && named(e))
+    })
 }
 
 /// What the stable release of `version` keeps, from the events and the folder of the journal: it runs the release
@@ -348,6 +382,41 @@ pub fn stable_kept(
         NotKept::Busy => format!("{LIMITER_BUSY}, so version {version} is not released yet; answer again later."),
         NotKept::Red(why) | NotKept::Passing(why) | NotKept::Why(why) => why,
     })
+}
+
+/// Tells the owner that the release check named in `why`, the answer of [`stable_kept`], is red after the yes of
+/// the word `key` (`<version>/<time>`): a yes on the item tries again, a no declines the version. The version stays
+/// in the fast channel, and a decline record opens the fix case of the center. False when `why` is no red check.
+pub(crate) fn release_red(core: &mut Core, project: &str, version: Version, key: &str, why: &str) -> bool {
+    let named = why.strip_prefix("release check ");
+    let Some((check, output)) = named.and_then(|named| named.split_once(" is not green: ")) else {
+        return false;
+    };
+    let lines: Vec<&str> = output.trim_end().lines().rev().take(8).collect();
+    let tail = lines.into_iter().rev().collect::<Vec<_>>().join("\n");
+    let title =
+        format!("Release check {check} failed for {version}: {tail}\nYes: Try again. No: Decline this version.");
+    let item = InboxItem::new(
+        &format!("release/{project}/{key}"),
+        project,
+        InboxKind::VersionRelease,
+        &title,
+        &version.to_string(),
+    );
+    if let Err(error) = item
+        .map_err(|error| format!("{error:?}"))
+        .and_then(|item| record_item(core, &item).map_err(|error| error.to_string()))
+    {
+        eprintln!("kapel: the owner is not told about the release check of {version}: {error}");
+    }
+    let reason = format!("release check {check} failed: {tail}");
+    note(
+        core,
+        project,
+        "version_declined",
+        json!({"project": project, "version": version.to_string(), "reason": reason}),
+    );
+    true
 }
 
 /// Applies the answer on `version` with the files its release `kept`.
@@ -669,6 +738,48 @@ pub(crate) mod tests {
     }
 
     /// Gives `project` a system with the release check `check` and release_files defaulting to `value`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_no_on_a_stable_version_still_asks_the_rollback_once_the_setting_is_there() -> R {
+        let dir = TestDir::new("kapel-wire-versions", "stable-no")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let file = "name = 'p'\nmain_branch = 'main'\nplan = 'plan.toml'\nrequirements = 'r.md'\n\
+            env_version = '1'\nunits_folder = 'u'\nrequired_systems = ['linux']\n[roles.executor]\nmodel = 'm'\neffort = 'low'\n\
+            [roles.reviewer]\nmodel = 'm'\neffort = 'low'\n";
+        let mut project = kapel_project::localproject::parse_project(file)?;
+        let say = |core: &mut Core, v: Version, verdict, at| {
+            let subject = Subject {
+                project: "p".into(),
+                target: v.to_string(),
+            };
+            let word = OwnerWord::new(
+                WordKind::Version,
+                "w".into(),
+                subject,
+                at,
+                Some(verdict),
+                Some("bad".into()),
+                None,
+            );
+            record_word(core, &word.map_err(|e| format!("{e:?}"))?).map_err(|e| format!("{e:?}"))
+        };
+        let first = publish_version_noted(&mut core, "p", "aaa", &[], &[])?;
+        let second = publish_version_noted(&mut core, "p", "bbb", &[], &[])?;
+        for (at, v) in [(1, first), (2, second)] {
+            say(&mut core, v, Verdict::Yes, at)?;
+            apply_answer(&mut core, "p", v, None).map_err(|e| format!("{e:?}"))?;
+        }
+        say(&mut core, second, Verdict::No, 3)?;
+        let (repo, limiter) = (dir.join("repo"), Limiter::default());
+        let told = answer_version(&mut core, &project, &repo, &second.to_string(), &limiter)?;
+        assert!(told.contains("no on_stable_no setting"), "{told}");
+        project.on_stable_no = Some("rollback".into());
+        say(&mut core, second, Verdict::No, 4)?;
+        let told = answer_version(&mut core, &project, &repo, &second.to_string(), &limiter)?;
+        assert!(told.contains("rollback"), "{told}");
+        Ok(())
+    }
+
     #[cfg(target_os = "linux")]
     pub(crate) fn with_system(core: &mut Core, project: &str, value: &str, check: &str) -> R {
         let setting = format!(

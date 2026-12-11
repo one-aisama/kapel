@@ -152,7 +152,7 @@ pub fn exhausted_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> V
 }
 
 /// Whether the center's give-ups reopen the case: a safety-net or refused give-out case, a stuck unit held after it,
-/// or an answered or unclear case of a unit that still waits for an answer.
+/// or an answered or unclear case of a unit that waits for an answer or runs again after it.
 fn reopens(events: &[Recorded], state: &State, project: &str, case: &Case) -> bool {
     let held_after = || {
         let held = events.iter().map(Recorded::event);
@@ -165,7 +165,10 @@ fn reopens(events: &[Recorded], state: &State, project: &str, case: &Case) -> bo
     match case.kind {
         CaseKind::SafetyNet | CaseKind::GiveOutRefused => true,
         CaseKind::Stuck => held_after(),
-        CaseKind::Answered | CaseKind::Unclear => state.status_in(project, &case.unit) == Some(UnitStatus::WaitsAnswer),
+        CaseKind::Answered | CaseKind::Unclear => matches!(
+            state.status_in(project, &case.unit),
+            Some(UnitStatus::WaitsAnswer | UnitStatus::Running)
+        ),
         _ => false,
     }
 }
@@ -195,6 +198,7 @@ pub struct SilentGiveUp {
 pub fn silent_give_ups(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<SilentGiveUp> {
     let state = State::shared(events);
     let all = || events.iter().map(Recorded::event).filter(|e| e.project == project);
+    let waiting = crate::inbox::waiting_from_events(events);
     let silent = |g: &Event| {
         let unit = g.unit.as_deref().filter(|id| plan.units.iter().any(|u| u.id == *id))?;
         let mut called =
@@ -217,6 +221,11 @@ pub fn silent_give_ups(events: &[Recorded], project: &str, plan: &PlanFile) -> V
             all().any(|e| e.seq > g.seq && e.unit.as_deref() == Some(unit) && followed.contains(&e.kind.as_str()));
         let listed = [CaseKind::Stuck, CaseKind::RunFailed, CaseKind::RolledBack];
         let listed = listed.contains(&kind) || matches!(kind, CaseKind::DependencyDropped | CaseKind::StartRefused);
+        // Any other kind counts while the unit is stuck and no owner item waits for it.
+        let asked = waiting
+            .iter()
+            .any(|i| i.project == project && i.waits_unit.as_deref() == Some(unit));
+        let listed = listed || (!asked && state.status_in(project, unit) == Some(UnitStatus::Stuck));
         let ended = state.status_in(project, unit).is_some_and(|s| answered.contains(&s));
         let silent = listed && !reopens(events, &state, project, &case) && !ended && !followed;
         silent.then(|| SilentGiveUp {
@@ -232,9 +241,12 @@ pub fn silent_give_ups(events: &[Recorded], project: &str, plan: &PlanFile) -> V
                 .to_string(),
         })
     };
+    // One per unit: the item for the first covers the later ones.
+    let mut units = HashSet::new();
     all()
         .filter(|e| e.kind == "center_gave_up" && !gave_up_for_busy(e))
         .filter_map(silent)
+        .filter(|g| units.insert(g.unit.clone()))
         .collect()
 }
 
@@ -372,7 +384,16 @@ fn cases_given_up(events: &[Recorded], project: &str, plan: &PlanFile, limit: us
     let noes = noes.filter(|e| e.kind == "version_declined" && e.project == project);
     let declined = noes.filter_map(|e| {
         let version = e.data.as_ref()?.get("version")?.as_str()?;
-        Some(Case {
+        // A version released after its red check has nothing left to fix.
+        let released = events.iter().map(Recorded::event).any(|r| {
+            let named = r
+                .data
+                .as_ref()
+                .and_then(|data| data.get("version"))
+                .and_then(|v| v.as_str());
+            r.kind == "version_released" && r.project == project && r.seq > e.seq && named == Some(version)
+        });
+        (!released).then(|| Case {
             unit: format!("version:{version}"),
             kind: CaseKind::DeclinedVersion,
             seq: e.seq,
@@ -1356,6 +1377,49 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
     }
 
     #[test]
+    fn a_version_released_after_its_decline_opens_no_case_and_a_decided_one_stays_out() -> R {
+        let (_dir, mut core) = journal("declined-released")?;
+        let data = json!({"version": "1.2.0"});
+        note(&mut core, "version_declined", "kapel", "", data.clone())?;
+        note(&mut core, "version_released", "kapel", "", data.clone())?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        let again = note(&mut core, "version_declined", "kapel", "", data.clone())?;
+        assert_eq!(
+            cases(&core, "kapel")?,
+            [format!("version:1.2.0 declined_version {again}")]
+        );
+        let other = note(&mut core, "version_declined", "kapel", "", json!({"version": "1.3.0"}))?;
+        note(&mut core, "version_released", "other", "", json!({"version": "1.3.0"}))?;
+        let mut event = draft_in(
+            "kapel",
+            "center_decision",
+            Role::Program,
+            Some("version:1.3.0"),
+            json!({}),
+        );
+        event.cause = Some(other);
+        core.record(event)?;
+        note(&mut core, "version_released", "kapel", "", data)?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_release_of_the_same_project_and_version_closes_a_declined_case() -> R {
+        let (_dir, mut core) = journal("declined-same-release")?;
+        let data = json!({"version": "1.3.0"});
+        let declined = note(&mut core, "version_declined", "kapel", "", data.clone())?;
+        let open = [format!("version:1.3.0 declined_version {declined}")];
+        note(&mut core, "version_released", "other", "", data.clone())?;
+        assert_eq!(cases(&core, "kapel")?, open);
+        note(&mut core, "version_released", "kapel", "", json!({"version": "1.4.0"}))?;
+        assert_eq!(cases(&core, "kapel")?, open);
+        note(&mut core, "version_released", "kapel", "", data)?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn finished_code_of_a_view_impact_is_a_case_until_the_center_decides() -> R {
         let (_dir, mut core) = journal("view_finished")?;
         let none = json!({"id": "view-1", "finished_code": []});
@@ -1883,6 +1947,99 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-9']},\
             after(what, &mut core)?;
             assert!(silent(&core)?.is_empty(), "{what}");
         }
+        Ok(())
+    }
+
+    /// The unit's answered case ends in a refused decision and a give-up; gives the give-up's cause.
+    fn refused_answer(core: &mut Core, path: &[UnitStatus]) -> R<u64> {
+        moves(core, "U-1", path)?;
+        let answer = note(core, "inbox_item_answered", "kapel", "U-1", json!({}))?;
+        let mut call = draft_in(
+            "kapel",
+            "center_called",
+            Role::Program,
+            Some("U-1"),
+            json!({"case": "answered"}),
+        );
+        call.cause = Some(answer);
+        core.record(call)?;
+        let mut refused = draft_in(
+            "kapel",
+            "center_decision_refused",
+            Role::Program,
+            Some("U-1"),
+            json!({}),
+        );
+        refused.cause = Some(answer);
+        core.record(refused)?;
+        gave_up_on(core, "U-1", answer, "the decision was refused")?;
+        Ok(answer)
+    }
+
+    #[test]
+    fn a_give_up_of_an_answered_case_that_left_the_unit_stuck_is_silent_until_an_item_is_added() -> R {
+        let (_dir, mut core) = journal("answered-stuck")?;
+        let answer = refused_answer(&mut core, &[InList, Running, Stuck])?;
+        gave_up_on(&mut core, "U-1", answer, "a second give-up")?;
+        assert_eq!(
+            silent(&core)?,
+            [(CaseKind::Answered, "the decision was refused".to_string())]
+        );
+        note(&mut core, "inbox_item_added", "kapel", "U-1", json!({}))?;
+        assert!(silent(&core)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_give_up_of_an_answered_case_whose_unit_runs_again_is_not_silent() -> R {
+        let (_dir, mut core) = journal("answered-running")?;
+        refused_answer(&mut core, &[InList, Running])?;
+        assert!(silent(&core)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_apply_module_records_a_give_up() -> R {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut recorders = Vec::new();
+        let mut folders = Vec::new();
+        for krate in std::fs::read_dir(&root)? {
+            folders.push(krate?.path().join("src"));
+        }
+        while let Some(folder) = folders.pop() {
+            let Ok(files) = std::fs::read_dir(folder) else {
+                continue;
+            };
+            for file in files {
+                let path = file?.path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|e| e != "rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path)?;
+                let code = text.split("#[cfg(test)]").next().unwrap_or("");
+                let name = "\"center_gave_up\"";
+                let drafted = code.match_indices(name).any(|(at, _)| {
+                    let mut from = at.saturating_sub(80);
+                    while !code.is_char_boundary(from) {
+                        from += 1;
+                    }
+                    let before = &code[from..at];
+                    before.contains("draft_in(") || before.contains("draft(")
+                });
+                if drafted {
+                    recorders.push(
+                        path.file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    );
+                }
+            }
+        }
+        assert_eq!(recorders, ["centerapply.rs"]);
         Ok(())
     }
 }

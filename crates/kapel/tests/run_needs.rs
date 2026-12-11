@@ -7,10 +7,10 @@ use kapel::serve::{ServeOptions, build_driver, with_local_desk};
 use kapel_core::core::Core;
 use kapel_device::DeviceId;
 use kapel_journal::Event;
+use kapel_model::testdir::TestDir;
 use kapel_wire::device::device_event;
 use kapel_wire::inbox::waiting_from_events;
 use serde_json::json;
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -73,15 +73,6 @@ printf '### R-001 One\n- What: a thing\n' > reqs.md && git init -q -b main && gi
 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 fn events<'a>(core: &'a Core, kind: &'a str) -> impl Iterator<Item = &'a Event> {
     let all = core.events_after(0).iter().map(|r| r.event());
     all.filter(move |e| e.kind == kind)
@@ -108,22 +99,22 @@ fn turn_until_started(core: &mut Core, driver: &mut Driver, unit: &str) {
 #[test]
 fn a_unit_needing_windows_waits_and_starts_when_a_windows_device_is_connected() -> R {
     // Declared first: it is removed after the drivers have killed their sessions.
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-run-needs-{}", std::process::id())));
+    let dir = TestDir::new("run-needs")?;
     let mut sh = Command::new("sh");
     sh.args(["-c", SETUP, "sh"])
-        .arg(&dir.0)
+        .arg(&*dir)
         .args([PROJECT, PLAN, SSH, CLAUDE]);
     assert!(sh.status()?.success());
     let config = format!(
         "usage_assumed_percent = 10\n[[ssh_device]]\nid = 'win-a'\nuser = 'builder'\naddress = 'host.example'\n\
          key = '{0}/test-key'\nssh = '{0}/ssh'\nroot = '{0}/root'\nprojects = ['sample']\nenv_version = '0.1'\n",
-        dir.0.display()
+        dir.display()
     );
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let options = || ServeOptions {
-        project: dir.0.join("repo"),
+        project: dir.join("repo"),
         config_text: config.clone(),
-        claude: dir.0.join("claude").to_string_lossy().into_owned(),
+        claude: dir.join("claude").to_string_lossy().into_owned(),
     };
     let driver = build_driver(&mut core, options())?;
     // The build only adds the local device; the test stands in for its check. The desk measures the real load of

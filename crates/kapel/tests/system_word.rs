@@ -7,11 +7,11 @@ use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_journal::{Event, Recorded};
 use kapel_link::{Action, Link, NotificationKind, Page, Query, Reply};
+use kapel_model::testdir::TestDir;
 use kapel_wire::systemauthored::session_number;
 use kapel_wire::systemword::systems_from_journal;
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::{Duration, Instant};
@@ -41,15 +41,6 @@ while read -r line; do
     printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
 done
 "#;
-
-/// A temp folder that is removed on drop, also after a failed assert.
-struct TestDir(PathBuf);
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
 
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) -> R {
     let started = Instant::now();
@@ -99,8 +90,7 @@ fn asked_and_answered(link: &mut CoreLink, system: &str, reply: Reply) -> R<Stri
 
 #[test]
 fn a_session_loosens_a_security_element_only_by_the_owners_word() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-system-word-{}", std::process::id()));
-    let _removed = TestDir(dir.clone());
+    let dir = TestDir::new("system-word")?;
     let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [

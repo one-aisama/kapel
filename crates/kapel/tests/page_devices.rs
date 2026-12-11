@@ -7,11 +7,11 @@ use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_device::DeviceId;
 use kapel_link::{Action, Link, LinkError, Machine, Page, Query};
+use kapel_model::testdir::TestDir;
 use kapel_runs::run::RunId;
 use kapel_wire::device::device_event;
 use kapel_wire::runevents::{record_run_queued, record_run_started};
 use serde_json::json;
-use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -35,9 +35,8 @@ roles.executor = { model = "m1", effort = "low" }
 roles.reviewer = { model = "m1", effort = "low" }
 "#;
 
-/// The serving thread and its temp folder; both go away also after a failed assert.
+/// The serving thread, which is stopped also after a failed assert.
 struct Served {
-    dir: PathBuf,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<std::io::Result<()>>>,
 }
@@ -56,7 +55,6 @@ impl Drop for Served {
     fn drop(&mut self) {
         // A failed test already reports its own error.
         drop(self.end());
-        drop(std::fs::remove_dir_all(&self.dir));
     }
 }
 
@@ -72,9 +70,8 @@ fn far(link: &mut CoreLink) -> R<Machine> {
 
 #[test]
 fn a_device_of_the_processes_page_is_withdrawn_and_reconnected_through_the_socket() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-page-devices-{}", std::process::id()));
+    let dir = TestDir::new("page-devices")?;
     let mut served = Served {
-        dir: dir.clone(),
         stop: Arc::new(AtomicBool::new(false)),
         thread: None,
     };

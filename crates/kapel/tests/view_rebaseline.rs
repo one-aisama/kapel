@@ -8,6 +8,7 @@ use kapel::wire_register::register_event;
 use kapel_core::core::Core;
 use kapel_journal::{Event, Who};
 use kapel_model::Role;
+use kapel_model::testdir::TestDir;
 use kapel_plan::parse_plan;
 use kapel_project::baselinelog::entries;
 use kapel_project::card::ProjectKind;
@@ -20,7 +21,6 @@ use kapel_wire::word::record_word;
 use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 use sha2::{Digest, Sha256};
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -42,8 +42,8 @@ fn who() -> Who {
 
 /// A project with all template steps done (baseline 1 of the old text), the requirements changed, the keeper and a
 /// creation session open on the stand-in claude.
-fn start(tag: &str, origin: &str) -> Result<(PathBuf, Core, StepKeeper, Host), Box<dyn std::error::Error>> {
-    let dir = std::env::temp_dir().join(format!("kapel-view-rebaseline-{tag}-{}", std::process::id()));
+fn start(tag: &str, origin: &str) -> Result<(TestDir, Core, StepKeeper, Host), Box<dyn std::error::Error>> {
+    let dir = TestDir::new(&format!("view-rebaseline-{tag}"))?;
     std::fs::create_dir_all(dir.join("proj/.kapel"))?;
     let claude = dir.join("claude");
     std::fs::write(&claude, CLAUDE)?;
@@ -116,7 +116,7 @@ fn count(core: &Core, kind: &str) -> usize {
 
 #[test]
 fn a_view_change_without_the_owners_yes_makes_no_baseline_and_one_inbox_item() -> R {
-    let (dir, mut core, mut keeper, host) = start("no", "owner's view")?;
+    let (_dir, mut core, mut keeper, host) = start("no", "owner's view")?;
     let id = record_request(&mut core, "demo", "text").map_err(|e| format!("{e:?}"))?;
     record_retelling(&mut core, "demo", &id, "told", &[1]).map_err(|e| format!("{e:?}"))?;
     let data = Some(serde_json::json!({ "id": id }));
@@ -142,7 +142,6 @@ fn a_view_change_without_the_owners_yes_makes_no_baseline_and_one_inbox_item() -
         (1, 2)
     );
     drop(host);
-    drop(std::fs::remove_dir_all(&dir));
     Ok(())
 }
 
@@ -183,6 +182,5 @@ fn a_confirmed_view_makes_baseline_two_and_the_structure_follows_it() -> R {
     let said = |_: &Core| std::fs::read_to_string(dir.join("said")).is_ok_and(|said| said.contains("changed: R-001"));
     drive(&mut keeper, &mut core, &host, said)?;
     drop(host);
-    drop(std::fs::remove_dir_all(&dir));
     Ok(())
 }

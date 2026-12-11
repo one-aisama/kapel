@@ -4,7 +4,8 @@
 use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
 use kapel_model::UnitStatus;
-use std::path::{Path, PathBuf};
+use kapel_model::testdir::TestDir;
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -52,15 +53,6 @@ while read -r line; do
 done
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// Runs git in `repo`, which must succeed; gives what it printed.
 fn git(repo: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
     let identity = "-c user.name=t -c user.email=t@localhost -c commit.gpgsign=false";
@@ -78,8 +70,8 @@ fn git(repo: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>>
 /// touched) is seen, drops the driver and the core, and drives a new pair on the same journal to Done.
 /// `markers` are the stand-in markers already set, so that those stand-ins work at once. A held merge is let go by `ok.txt`.
 fn killed_run(name: &str, markers: &[&str], restart_at: (&str, &str, &str), executors: usize) -> R {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-restart-{name}-{}", std::process::id())));
-    let repo = dir.0.join("repo");
+    let dir = TestDir::new(&format!("restart-{name}"))?;
+    let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
         (".kapel/project.toml", PROJECT),
@@ -97,11 +89,11 @@ fn killed_run(name: &str, markers: &[&str], restart_at: (&str, &str, &str), exec
     git(&repo, &["add", "-A"])?;
     git(&repo, &["commit", "-q", "-m", "start"])?;
     for marker in markers {
-        std::fs::write(dir.0.join(marker), "")?;
+        std::fs::write(dir.join(marker), "")?;
     }
-    let claude = dir.0.join("claude");
-    let script = CLAUDE.replace("EXEC", &dir.0.join("EXEC").to_string_lossy());
-    let script = script.replace("REVIEW", &dir.0.join("REVIEW").to_string_lossy());
+    let claude = dir.join("claude");
+    let script = CLAUDE.replace("EXEC", &dir.join("EXEC").to_string_lossy());
+    let script = script.replace("REVIEW", &dir.join("REVIEW").to_string_lossy());
     // A child writes the script: no handle of this process can keep it busy when it is run.
     let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
     let mut sh = Command::new("sh");
@@ -113,7 +105,7 @@ fn killed_run(name: &str, markers: &[&str], restart_at: (&str, &str, &str), exec
         config_text: "usage_assumed_percent = 10".into(),
         claude: claude.to_string_lossy().into_owned(),
     };
-    let journal = dir.0.join("journal.jsonl");
+    let journal = dir.join("journal.jsonl");
     let seen = |core: &Core, kind: &str, role: &str| {
         (core.events_after(0).iter().map(|r| r.event()))
             .any(|e| e.kind == kind && e.data.as_ref().is_none_or(|d| role.is_empty() || d["role"] == role))
@@ -122,7 +114,7 @@ fn killed_run(name: &str, markers: &[&str], restart_at: (&str, &str, &str), exec
     let mut core = Core::open(&journal)?;
     let mut driver = build_driver(&mut core, options())?;
     let deadline = Instant::now() + WAIT;
-    let reached = |core: &Core| seen(core, kind, role) && dir.0.join(marker).exists();
+    let reached = |core: &Core| seen(core, kind, role) && dir.join(marker).exists();
     while !reached(&core) && Instant::now() < deadline {
         driver.turn(&mut core);
         std::thread::sleep(Duration::from_millis(50));

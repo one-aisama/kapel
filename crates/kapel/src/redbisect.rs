@@ -124,10 +124,7 @@ mod tests {
     }
 
     fn bisect(first_check: &str, spoil_last: bool) -> Outcome2 {
-        let temp = std::env::temp_dir().join(format!(
-            "kapel-bisect-{}-{first_check}-{spoil_last}",
-            std::process::id()
-        ));
+        let temp = kapel_model::testdir::TestDir::new(&format!("bisect-{first_check}-{spoil_last}"))?;
         let repo = temp.join("repo");
         std::fs::create_dir_all(&repo)?;
         let git = |args: &[&str]| -> Result<String, Box<dyn std::error::Error>> {
@@ -180,7 +177,6 @@ mod tests {
             None,
         );
         let result = thread.join().map_err(|_| "the thread panicked")?;
-        drop(std::fs::remove_dir_all(&temp));
         Ok(result)
     }
 

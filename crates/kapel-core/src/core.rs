@@ -106,6 +106,25 @@ struct EventIndex {
     by_kind: HashMap<(String, String), Vec<u32>>,
 }
 
+/// Kinds no case fold reads; `folded_events` leaves them out so the folds scan far fewer events.
+pub const BULK_KINDS: [&str; 6] = [
+    "test_outcome",
+    "tool_call",
+    "hook_callback",
+    "assistant_text",
+    "code_check",
+    "gate_test_started",
+];
+
+/// The events whose kind is not in `BULK_KINDS`, in journal order.
+fn without_bulk(events: &[Recorded]) -> Vec<Recorded> {
+    events
+        .iter()
+        .filter(|r| !BULK_KINDS.contains(&r.event().kind.as_str()))
+        .cloned()
+        .collect()
+}
+
 /// The core: the open journal and everything recorded in it.
 #[derive(Debug)]
 pub struct Core {
@@ -113,6 +132,8 @@ pub struct Core {
     journal_fault: Option<String>,
     path: PathBuf,
     events: Vec<Recorded>,
+    /// `events` without `BULK_KINDS`; rebuilt wherever `events` is truncated or replaced.
+    folded: Vec<Recorded>,
     /// The (project, unit) keys of the first `.1` events; reset wherever events are truncated or replaced.
     unit_keys: RefCell<(BTreeSet<(String, String)>, usize)>,
     /// Events covered, positions in `events` by project and by (project, kind); reset like `unit_keys`.
@@ -200,6 +221,7 @@ impl Core {
             journal: make(path)?,
             journal_fault: None,
             path: path.to_path_buf(),
+            folded: without_bulk(&outcome.events),
             events: outcome.events,
             unit_keys: RefCell::default(),
             event_index: RefCell::default(),
@@ -224,6 +246,11 @@ impl Core {
             .last()
             .map_or(Some(1), |r| r.event().seq.checked_add(1))
             .ok_or(CoreError::SeqExhausted)
+    }
+
+    /// Events of every kind outside `BULK_KINDS`, in journal order; the input of the case folds.
+    pub fn folded_events(&self) -> &[Recorded] {
+        &self.folded
     }
 
     /// Events with seq greater than `seq`, in journal order.
@@ -281,6 +308,9 @@ impl Core {
             .journal
             .append(event)
             .inspect_err(|e| self.journal_fault = Some(e.to_string()))?;
+        if !BULK_KINDS.contains(&rec.event().kind.as_str()) {
+            self.folded.push(rec.clone());
+        }
         self.events.push(rec);
         Ok(&self.events[self.events.len() - 1])
     }
@@ -314,6 +344,7 @@ impl Core {
         if result.is_err() {
             self.journal.rollback_batch();
             self.events.truncate(start);
+            self.folded = without_bulk(&self.events);
             self.unit_keys.take();
             self.event_index.take();
             kapel_journal::epoch::bump();
@@ -409,6 +440,7 @@ impl Core {
         }
         self.journal.reopen(&self.path)?;
         self.events = read_all(&self.path)?.events;
+        self.folded = without_bulk(&self.events);
         self.unit_keys.take();
         self.event_index.take();
         let event = self.new_event("journal_recovered", Role::Program, None, json!({}))?;
@@ -452,16 +484,13 @@ impl Core {
 
 /// A temp folder for one test; the guard deletes it on drop, even after a failed assert.
 #[cfg(test)]
-pub(crate) struct TmpDir(PathBuf);
+pub(crate) struct TmpDir(kapel_model::testdir::TestDir);
 
 #[cfg(test)]
 impl TmpDir {
-    /// Makes `<temp>/kapel-<prefix>-<pid>-<name>`, emptied first so a stale run cannot leak in.
+    /// Makes a fresh empty folder named from `prefix` and `name`.
     pub(crate) fn new(prefix: &str, name: &str) -> Result<Self, std::io::Error> {
-        let dir = std::env::temp_dir().join(format!("kapel-{prefix}-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)?;
-        Ok(Self(dir))
+        kapel_model::testdir::TestDir::new(&format!("{prefix}-{name}")).map(Self)
     }
 }
 
@@ -471,13 +500,6 @@ impl std::ops::Deref for TmpDir {
 
     fn deref(&self) -> &Path {
         &self.0
-    }
-}
-
-#[cfg(test)]
-impl Drop for TmpDir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
     }
 }
 
@@ -1083,6 +1105,50 @@ mod tests {
         let before = std::fs::read(&path)?;
         assert!(matches!(Core::open_quiet(&path), Err(CoreError::SeqExhausted)));
         assert_eq!(std::fs::read(&path)?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn folded_events_skip_bulk_kinds_and_agree_after_reopen() -> R {
+        let dir = tmp("folded")?;
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open_quiet(&path)?;
+        for (seq, kind) in [
+            (1, "status"),
+            (2, "tool_call"),
+            (3, "note"),
+            (4, "code_check"),
+            (5, "status"),
+        ] {
+            core.append(unit_ev(seq, kind, "U-1", None)?)?;
+        }
+        let kinds = |evs: &[Recorded]| evs.iter().map(|r| r.event().kind.clone()).collect::<Vec<_>>();
+        assert_eq!(kinds(core.folded_events()), ["status", "note", "status"]);
+        assert_eq!(kinds(core.events_after(0)).len(), 5);
+        assert!(core.events_after(0).iter().any(|r| r.event().kind == "tool_call"));
+        let reopened = Core::open_quiet(&path)?;
+        assert_eq!(reopened.folded_events(), core.folded_events());
+        assert_eq!(reopened.folded_events(), without_bulk(&reopened.events));
+        Ok(())
+    }
+
+    #[test]
+    fn failed_batch_keeps_folded_events_in_step_with_events() -> R {
+        let dir = tmp("foldedfail")?;
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open_quiet(&path)?;
+        core.append(unit_ev(1, "status", "U-1", None)?)?;
+        core.append(unit_ev(2, "hook_callback", "U-1", None)?)?;
+        let result = core.batch(|c| {
+            c.append(unit_ev(3, "note", "U-1", None)?)?;
+            c.append(unit_ev(4, "test_outcome", "U-1", None)?)?;
+            assert_eq!(c.folded_events().len(), 2);
+            Err::<(), Box<dyn std::error::Error>>("stop".into())
+        });
+        assert!(result.is_err());
+        assert_eq!(core.events.len(), 2);
+        assert_eq!(core.folded_events(), without_bulk(&core.events));
+        assert_eq!(core.folded_events().len(), 1);
         Ok(())
     }
 }

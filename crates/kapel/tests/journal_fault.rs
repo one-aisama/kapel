@@ -4,9 +4,10 @@
 use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
 use kapel_model::UnitStatus;
+use kapel_model::testdir::TestDir;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -47,15 +48,6 @@ while read -r line; do
 done
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// Runs git in `repo`, which must succeed; gives what it printed.
 fn git(repo: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
     let mut git = Command::new("git");
@@ -78,8 +70,8 @@ fn turn_until(driver: &mut kapel::drive::Driver, core: &mut Core, until: impl Fn
 
 #[test]
 fn a_faulted_journal_stops_the_turn_and_the_gate_works_after_recovery() -> R {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-journal-fault-{}", std::process::id())));
-    let repo = dir.0.join("repo");
+    let dir = TestDir::new("journal-fault")?;
+    let repo = dir.join("repo");
     fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
         (".kapel/project.toml", PROJECT),
@@ -92,11 +84,11 @@ fn a_faulted_journal_stops_the_turn_and_the_gate_works_after_recovery() -> R {
     git(&repo, &["init", "-q", "-b", "main"])?;
     git(&repo, &["add", "-A"])?;
     git(&repo, &["commit", "-q", "-m", "start"])?;
-    let claude = dir.0.join("claude");
+    let claude = dir.join("claude");
     fs::write(&claude, CLAUDE)?;
     fs::set_permissions(&claude, Permissions::from_mode(0o755))?;
 
-    let journal = dir.0.join("journal.jsonl");
+    let journal = dir.join("journal.jsonl");
     let mut core = Core::open(&journal)?;
     let options = ServeOptions {
         project: repo.clone(),

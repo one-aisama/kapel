@@ -5,7 +5,8 @@ use kapel::drive::Driver;
 use kapel::serve::{ServeOptions, build_driver, pages};
 use kapel_core::core::Core;
 use kapel_link::{Page, Query, Structure};
-use std::path::{Path, PathBuf};
+use kapel_model::testdir::TestDir;
+use std::path::Path;
 use std::process::Command;
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -27,15 +28,6 @@ wave = 1
 item = [{ id = "P-1", title = "Part", parent = ["R-001"], wave = 1 }]
 unit = [{ id = "U-1", item = "P-1", title = "Work", files = ["a.rs"], size = 50, check = "cargo test", what = "w" }]
 "#;
-
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
 
 fn build(core: &mut Core, repo: &Path) -> Result<Driver, String> {
     let options = ServeOptions {
@@ -63,8 +55,8 @@ fn plan_records(core: &Core) -> usize {
 
 #[test]
 fn a_deleted_plan_file_is_served_from_the_journal() -> R {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-plan-rebuild-{}", std::process::id())));
-    let repo = dir.0.join("repo");
+    let dir = TestDir::new("plan-rebuild")?;
+    let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
         (".kapel/project.toml", PROJECT),
@@ -74,7 +66,7 @@ fn a_deleted_plan_file_is_served_from_the_journal() -> R {
         std::fs::write(repo.join(file), text)?;
     }
     assert!(Command::new("git").args(["init", "-q"]).arg(&repo).status()?.success());
-    let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+    let mut core = Core::open(&dir.join("j.jsonl"))?;
     let driver = build(&mut core, &repo)?;
     let before = structure(&mut core, &driver)?;
     assert_eq!(before.parts.first().map(|part| part.works.len()), Some(1));

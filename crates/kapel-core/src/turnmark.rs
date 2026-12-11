@@ -164,6 +164,20 @@ impl Marker {
             .collect()
     }
 
+    /// Like `stand`, but only the calling thread's open stack; empty when it has none.
+    pub fn stand_here(&self) -> Vec<(String, Duration)> {
+        let now = Instant::now();
+        let stacks = self.lock();
+        let Some(s) = stacks.get(&thread::current().id()) else {
+            return Vec::new();
+        };
+        let Some(first) = s.first() else {
+            return Vec::new();
+        };
+        let names: Vec<&str> = s.iter().map(|o| o.name.as_str()).collect();
+        vec![(names.join(" > "), now.duration_since(first.start))]
+    }
+
     /// The largest `top` parts by own time summed over all parts that ended, largest first; clears the sums.
     pub fn take_sums(&self, top: usize) -> Vec<(String, Duration)> {
         let mut all: Vec<(String, Duration)> = self.sums.lock().unwrap_or_else(|e| e.into_inner()).drain().collect();
@@ -347,6 +361,28 @@ mod tests {
         let stand = m.stand();
         assert_eq!(stand.len(), 1);
         assert_eq!(stand[0].0, "main");
+    }
+
+    #[test]
+    fn stand_here_shows_only_the_calling_threads_part() {
+        let (m, _) = collecting(10_000);
+        assert!(m.stand_here().is_empty());
+        let a = m.part("mine");
+        thread::scope(|s| {
+            s.spawn(|| {
+                let _b = m.part("other");
+                assert_eq!(m.stand_here()[0].0, "other");
+            });
+        });
+        let here = m.stand_here();
+        assert_eq!(here.len(), 1);
+        assert_eq!(here[0].0, "mine");
+        drop(a);
+        assert!(m.stand_here().is_empty());
+        let _held = m.part("held");
+        thread::scope(|s| {
+            s.spawn(|| assert!(m.stand_here().is_empty()));
+        });
     }
 
     #[test]

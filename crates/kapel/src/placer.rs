@@ -314,9 +314,8 @@ mod tests {
 
     #[test]
     fn returns_are_avoided_per_unit_until_the_device_is_confirmed_again() -> R {
-        let path = std::env::temp_dir().join(format!("kapel-placer-{}.jsonl", std::process::id()));
-        let _gone = std::fs::remove_file(&path);
-        let mut core = Core::open(&path)?;
+        let dir = kapel_model::testdir::TestDir::new("placer")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         record_run_queued(&mut core, "p", RunId(1), "U-1")?;
         record_run_queued(&mut core, "other", RunId(2), "U-2")?;
         let a = DeviceId::new("a").map_err(|e| e.to_string())?;
@@ -333,7 +332,6 @@ mod tests {
         assert_eq!(avoided(core.events_after(0), "p"), unit(&["b"]));
         core.record(device_event(kind::RUN_RETURNED, &a, json!({"run": 1})))?;
         assert_eq!(avoided(core.events_after(0), "p"), unit(&["b", "a"]));
-        std::fs::remove_file(&path)?;
         Ok(())
     }
 }

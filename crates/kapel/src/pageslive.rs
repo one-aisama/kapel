@@ -1873,7 +1873,7 @@ mod tests {
             let mut live = HostLive::new(host).with_driver_list(list.clone());
             live.window = Some(WindowDevices {
                 file: stand.0.join("config.toml"),
-                home: stand.0.clone(),
+                home: stand.0.to_path_buf(),
                 ssh: stand.0.join("ssh").to_str().map(String::from),
             });
             let draft = DeviceDraft {

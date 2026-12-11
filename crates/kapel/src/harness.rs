@@ -470,7 +470,8 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
     }
 
     fn temp(name: &str) -> Dir {
-        Dir(std::env::temp_dir().join(format!("kapel-harness-{}-{name}", std::process::id())))
+        let fresh = kapel_model::testdir::TestDir::new(&format!("harness-{name}")).unwrap();
+        Dir(fresh.to_path_buf())
     }
 
     pub(crate) fn harness(dir: &Dir, claude: &str) -> Result<LocalHarness, Box<dyn std::error::Error>> {

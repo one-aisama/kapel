@@ -87,6 +87,7 @@ pub fn known_requirements(requirements: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -102,23 +103,16 @@ roles.executor = { model = "model-a", effort = "medium" }
 roles.reviewer = { model = "model-b", effort = "high" }
 "#;
 
-    /// A temp folder that is removed when dropped, also when an assert fails.
-    struct Dir(PathBuf);
+    struct Dir(TestDir);
 
     impl Dir {
         /// A project folder with a plan and requirements, without .kapel/project.toml.
         fn new(tag: &str) -> std::io::Result<Self> {
-            let dir = Self(std::env::temp_dir().join(format!("kapel-projectfiles-{tag}-{}", std::process::id())));
+            let dir = Self(TestDir::new(&format!("projectfiles-{tag}"))?);
             std::fs::create_dir_all(dir.0.join(".kapel"))?;
             std::fs::write(dir.0.join("plan.toml"), "wave = 1")?;
             std::fs::write(dir.0.join("requirements.md"), "### R-001 First\n- What: a thing\n")?;
             Ok(dir)
-        }
-    }
-
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
         }
     }
 
