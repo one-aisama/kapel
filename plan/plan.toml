@@ -40235,3 +40235,25 @@ files = ["crates/kapel-wire/src/centerfacts.rs"]
 size = 50
 check = "cargo test -p kapel-wire --lib centerfacts"
 what = """R-035. In case_prompt (centerfacts.rs) add a size part beside counter_part. When the unit has a red unit size code_check or a size_excess event, add one line: `The unit size gate is red: <lines> added lines against the limit <limit>. A unit never gets its own raised limit (R-035) and the owner cannot raise it: narrow what it builds, cut it (after the owner's answer when it comes from <n> cuts in a row), or withdraw it. Do not offer the owner to exceed the limit.` taking lines and limit from the event data. Tests first: a unit with a size_excess event of 301 lines against 100 gets the line with those numbers; a unit without one does not."""
+
+# ---------- units added by a sub-center for item P-066: SC-212: review notes and planner check points on the release job (R-051)
+
+[[unit]]
+id = "U-3642"
+item = "P-066"
+title = "A red release outcome survives a core restart"
+deps = ["U-3625"]
+files = ["crates/kapel/src/releasejob.rs"]
+size = 60
+check = "cargo test -p kapel --lib releasejob"
+what = """The release job's used and retry state live only in memory, so after a restart every yes with no stable release runs its check again and a red check would raise a second item. Key the red outcome in the journal: skip a yes word that has an open red item or a recorded red outcome for that word. Test first: a red release, reopen the core, step again: no second item, no second run. Decision: planning pass 27 (5), one item."""
+
+[[unit]]
+id = "U-3643"
+item = "P-066"
+title = "The release job skips quiet journals and archived projects"
+deps = ["U-3642"]
+files = ["crates/kapel/src/releasejob.rs", "crates/kapel/src/feed.rs"]
+size = 60
+check = "cargo test -p kapel --lib releasejob"
+what = """step() folds the whole journal twice on every feed turn of every project: do the work only when a version or word event was added since the last turn (as the other feed parts skip quiet journals), and move the call inside the feed's not-archived block so an archived project's pending yes is not released. Test first: no version event, no fold; archived project, no release. Decision: journal growth."""
