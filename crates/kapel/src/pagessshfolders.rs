@@ -85,7 +85,6 @@ pub fn create(device: &SshDevice, path: &str) -> Result<(), Refusal> {
 mod tests {
     use crate::host::Host;
     use crate::pageslive::HostLive;
-    use crate::serve::tests::Dir;
     use kapel_core::pages::Refusal;
     use kapel_device::parse_ssh_devices;
     use kapel_pages::live::Live;
@@ -99,11 +98,11 @@ exec sh -c "$last""#;
 
     #[test]
     fn folders_of_an_ssh_device_are_listed_and_created() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-sshfolders-{}", std::process::id())));
-        let root = dir.0.join("root");
+        let dir = kapel_model::testdir::TestDir::new("sshfolders")?;
+        let root = dir.join("root");
         std::fs::create_dir_all(root.join(".hidden"))?;
         std::fs::write(root.join("file"), "text")?;
-        let (ssh, root) = (dir.0.join("ssh"), root.display().to_string());
+        let (ssh, root) = (dir.join("ssh"), root.display().to_string());
         // A child sh writes the script, so this process never holds it open for writing.
         let write = r#"printf '%s\n' "$2" > "$1" && chmod +x "$1""#;
         let mut sh = std::process::Command::new("sh");

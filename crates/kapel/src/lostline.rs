@@ -138,27 +138,28 @@ mod tests {
     use kapel_wire::active::record_active_started;
     use kapel_wire::runevents::{record_run_queued, record_run_started};
 
+    use kapel_model::testdir::TestDir;
+
     type R = Result<(), Box<dyn std::error::Error>>;
 
     /// A fresh journal where run 1 of running unit U-1 has a line on device `a`.
-    fn running(name: &str) -> Result<Core, Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-lostline-{}-{name}.jsonl", std::process::id()));
-        let _gone = std::fs::remove_file(&path);
-        let mut core = Core::open(&path)?;
+    fn running(name: &str) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
+        let dir = TestDir::new(&format!("lostline-{name}"))?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let mut status = program_event("p", "status", Some("U-1"));
         status.data = Some(json!({"status": "running"}));
         core.record(status)?;
         record_run_queued(&mut core, "p", RunId(1), "U-1")?;
         record_run_started(&mut core, "p", RunId(1), "U-1", "a")?;
         record_active_started(&mut core, "p", ActiveKind::Line, "1", Some("U-1"), "1")?;
-        Ok(core)
+        Ok((dir, core))
     }
 
     /// The journal of `running` where run 1 was returned as lost.
-    fn setup(name: &str) -> Result<Core, Box<dyn std::error::Error>> {
-        let mut core = running(name)?;
+    fn setup(name: &str) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
+        let (dir, mut core) = running(name)?;
         lose(&mut core)?;
-        Ok(core)
+        Ok((dir, core))
     }
 
     /// Returns run 1 as lost with device `a`.
@@ -172,7 +173,7 @@ mod tests {
 
     #[test]
     fn a_lost_line_is_retried_once_with_no_result() -> R {
-        let mut core = setup("retry")?;
+        let (_dir, mut core) = setup("retry")?;
         let (unit, device) = ("U-1".to_string(), "a".to_string());
         assert_eq!(settle_lost(&mut core, "p", 1)?, [LostLine::Retry { unit, device }]);
         let finished = (core.events_after(0).iter().map(Recorded::event))
@@ -194,7 +195,7 @@ mod tests {
 
     #[test]
     fn a_broken_connection_is_returned_once_and_retried() -> R {
-        let mut core = running("broken")?;
+        let (_dir, mut core) = running("broken")?;
         let count = core.events_after(0).len();
         assert!(!broken_connection(&mut core, "p", "U-1", "b")?);
         assert_eq!(core.events_after(0).len(), count);
@@ -216,7 +217,7 @@ mod tests {
 
     #[test]
     fn over_the_limit_gives_up_and_writes_nothing() -> R {
-        let mut core = setup("giveup")?;
+        let (_dir, mut core) = setup("giveup")?;
         let count = core.events_after(0).len();
         let (unit, device) = ("U-1".to_string(), "a".to_string());
         assert_eq!(settle_lost(&mut core, "p", 0)?, [LostLine::GiveUp { unit, device }]);
@@ -226,7 +227,7 @@ mod tests {
 
     #[test]
     fn a_failed_local_start_counts_toward_the_retries() -> R {
-        let mut core = running("startfailed")?;
+        let (_dir, mut core) = running("startfailed")?;
         let mut failed = program_event("p", "start_failed", Some("U-1"));
         failed.device = Some("local".into());
         core.record(failed)?;
@@ -238,7 +239,7 @@ mod tests {
 
     #[test]
     fn without_a_failed_start_one_lost_run_is_retried() -> R {
-        let mut core = running("nostartfailed")?;
+        let (_dir, mut core) = running("nostartfailed")?;
         lose(&mut core)?;
         let (unit, device) = ("U-1".to_string(), "a".to_string());
         assert_eq!(settle_lost(&mut core, "p", 1)?, [LostLine::Retry { unit, device }]);
@@ -247,7 +248,7 @@ mod tests {
 
     #[test]
     fn a_handed_in_run_is_left_alone() -> R {
-        let mut core = setup("handed")?;
+        let (_dir, mut core) = setup("handed")?;
         core.record(program_event("p", "result_handed_in", Some("U-1")))?;
         let count = core.events_after(0).len();
         assert!(settle_lost(&mut core, "p", 1)?.is_empty());
@@ -257,7 +258,7 @@ mod tests {
 
     #[test]
     fn several_lost_runs_settle_only_the_open_running_one() -> R {
-        let mut core = running("several")?;
+        let (_dir, mut core) = running("several")?;
         for (run, unit) in [(2, "U-2"), (3, "U-3")] {
             record_run_queued(&mut core, "p", RunId(run), unit)?;
             record_run_started(&mut core, "p", RunId(run), unit, "b")?;

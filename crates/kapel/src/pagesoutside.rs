@@ -145,12 +145,13 @@ mod tests {
     use std::error::Error;
     use std::fs;
 
+    use kapel_model::testdir::TestDir;
+
     type R = Result<(), Box<dyn Error>>;
 
     /// A stand-in harness in its own folder that notes each run and then does `body`.
-    fn stand_in(name: &str, body: &str) -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pagesoutside-{name}-{}", std::process::id()));
-        fs::create_dir_all(&dir)?;
+    fn stand_in(name: &str, body: &str) -> Result<(TestDir, PathBuf, PathBuf), Box<dyn Error>> {
+        let dir = TestDir::new(&format!("pagesoutside-{name}"))?;
         let (program, runs) = (dir.join("claude"), dir.join("runs"));
         let script = format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", runs.display());
         // A child writes the program: a file this process wrote may be busy while other tests fork.
@@ -162,7 +163,7 @@ mod tests {
             .status()?;
         assert!(status.success());
         drop(fs::remove_file(&runs));
-        Ok((program, runs))
+        Ok((dir, program, runs))
     }
 
     /// The journal of one Kapel session whose harness id is "h-own".
@@ -202,7 +203,7 @@ mod tests {
             {"sessionId":"h-b","cwd":"/work/p/sub","kind":"background","startedAt":3,"pid":12},
             {"sessionId":"h-c","cwd":"/work/pq","kind":"interactive","startedAt":4,"pid":13}
         ]"#;
-        let (program, runs) = stand_in("listed", &format!("echo '{listing}'"))?;
+        let (_program_dir, program, runs) = stand_in("listed", &format!("echo '{listing}'"))?;
         let own = Registry::from_events(&own_events(program.parent().ok_or("no folder")?)?);
         let outside = OutsideListing::new(program);
         let expected = ["fix in /work/p", "background in /work/p/sub"];
@@ -215,7 +216,7 @@ mod tests {
     #[test]
     fn a_failing_program_gives_nothing() -> R {
         let body = r#"echo '[{"cwd":"/work/p","kind":"interactive","startedAt":1,"pid":10}]'; exit 1"#;
-        let (program, runs) = stand_in("failing", body)?;
+        let (_program_dir, program, runs) = stand_in("failing", body)?;
         let outside = OutsideListing::new(program);
         assert!(outside.lines(Path::new("/work/p"), &Registry::default()).is_empty());
         assert_eq!(fs::read_to_string(runs)?, "agents --json\n");
@@ -276,13 +277,13 @@ mod tests {
             {"cwd":"C:\\work\\p","kind":"background","startedAt":2,"pid":11},
             {"cwd":"/work/pq","kind":"interactive","startedAt":3,"pid":12}
         ]"#;
-        let (claude, runs) = stand_in("farclaude", &format!("cat <<'EOF'\n{listing}\nEOF"))?;
+        let (_claude_dir, claude, runs) = stand_in("farclaude", &format!("cat <<'EOF'\n{listing}\nEOF"))?;
         let home = claude.parent().ok_or("no folder")?.display().to_string();
         let body = format!(
             "for last; do :; done\ncase \"$*\" in *@gone*) echo \"$*\" >&2; exit 255 ;; esac\n\
              HOME='{home}' PATH='{home}':\"$PATH\" exec sh -c \"$last\""
         );
-        let (ssh, calls) = stand_in("farssh", &body)?;
+        let (_ssh_dir, ssh, calls) = stand_in("farssh", &body)?;
         let table = |(id, address): (&str, &str)| {
             format!(
                 "[[ssh_device]]\nid = '{id}'\nuser = 'someone'\naddress = '{address}'\nkey = '/test-key'\n\
