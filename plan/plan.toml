@@ -41353,7 +41353,7 @@ what = """R-111/R-023, decision of the center (live: the owner answered every po
 id = "U-3741"
 item = "P-126"
 title = "The next retelling waits for the written answers; the item carries the open point"
-deps = ["U-3739", "U-3740", "U-3658"]
+deps = ["U-3739", "U-3769", "U-3658"]
 files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs"]
 size = 90
 check = "cargo test -p kapel"
@@ -41363,7 +41363,7 @@ what = """R-111, decision of the center. Use crate::retellshown and Retelling::p
 id = "U-3742"
 item = "P-126"
 title = "A requirement the owner already answered is not asked again as a Yes/No item"
-deps = ["U-3740"]
+deps = ["U-3769"]
 files = ["crates/kapel/src/wire_rebaseline.rs"]
 size = 60
 check = "cargo test -p kapel"
@@ -41645,3 +41645,35 @@ files = ["crates/kapel-runs/src/envrunners.rs", "crates/kapel-runs/src/pytestdep
 size = 6
 check = "cargo test -p kapel-runs -- envrunners pytestdeps"
 what = """The tests want_refuses_another_name_and_a_link (envrunners.rs, brought by U-3754) and a_link_gives_nothing (pytestdeps.rs, brought by U-3750) call std::os::unix::fs::symlink, so the test build of kapel-runs fails on Windows. Put #[cfg(unix)] on both test functions, as other crates of the repository do for link tests. The refusal of links stays covered on Unix; the program code is unchanged."""
+
+# ---------- cut of U-3740 by the center: over the size limit: three rules and their tests in one file. U-3740 dropped; its draft is on unit/U-3740.
+
+[[unit]]
+id = "U-3767"
+item = "P-126"
+title = "Shown retellings are journaled with their requirement views"
+deps = []
+files = ["crates/kapel/src/retellshown.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-111/R-023. New module crates/kapel/src/retellshown.rs (declare it in lib.rs; add its row to docs/code-map.md): `shown_event(project, target, requirements: &str) -> Event` of kind `retelling_shown`, data {target, requirements_sha256, views} (views = kapel_reqs::view::target of every requirement block of the text, via kapel_reqs::doc::parse; who the program), and the private helpers that later parts use to read these events back and to find the latest View word of a target. Test: the event holds the target, the sha and the views."""
+
+[[unit]]
+id = "U-3768"
+item = "P-126"
+title = "The next retelling is refused while the requirements are unchanged after a No"
+deps = ["U-3767"]
+files = ["crates/kapel/src/retellshown.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-111. In crates/kapel/src/retellshown.rs add `unchanged_since_no(events, project, requirements: &str) -> Option<String>`: take the latest retelling_shown of the project whose target's latest View word says No; if no later retelling got a Yes and the sha of `requirements` equals the recorded one, give `write the owner's answers into the requirements file before the next retelling: <the reason of the No>`; else None. Test: the message appears until the text changes or a Yes comes."""
+
+[[unit]]
+id = "U-3769"
+item = "P-126"
+title = "Requirements the owner already answered are not asked again"
+deps = ["U-3768"]
+files = ["crates/kapel/src/retellshown.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-111/R-026. In crates/kapel/src/retellshown.rs add `unanswered(events, project, requirements: &str, waiting: Vec<u16>) -> Vec<u16>`: removes from the waiting numbers those the owner already answered: (1) the block's current view target is among the views of a retelling_shown whose retelling target has the latest View word Yes; (2) the latest View word on any target `R-NNN@...` of that number is a No with a reason other than `No` (case-insensitive) or blank, given after the latest baseline_made event of the project (compare at_ms), and its target differs from the current one. A No on the unchanged text stays waiting. Tests: a retelling Yes covers the texts shown with it but not a later changed text; a reasoned No then a rewrite is not asked again."""
