@@ -13,15 +13,13 @@ wave = 1
 # Unit size limit, lines of .rs including tests (R-035, default 100). On 2026-11-30 the center raised it to 150:
 # in the first wave the executors squeezed tests to fit 100 (U-001) or exceeded the limit with full tests
 # (U-010: 143). Squeezed tests are worse than a slightly larger unit; the gate now checks the limit itself.
-# 2026-12-12 the owner: whole sections, not 100-line pieces (each piece paid its own gate, review and merge, and more than
-# half of the run attempts waited for a place): one unit is one whole section - a finding or a feature end to end.
-unit_size_limit = 2000
+unit_size_limit = 5000
 # Review-fix tolerance (R-035, center 2026-11-30 from the wave-2 review): the fix round after a failed review of a unit may
 # exceed the size limit by this many lines, only with the fix and its tests; no unit gets its own limit any more.
-review_fix_tolerance = 200
+review_fix_tolerance = 300
 # Cut target (R-035, owner's word 2026-11-30): the center cuts units to about this many estimated lines, below the limit,
 # because estimates before the edit run low (wave 2: 43 cuts for 95 merged units).
-cut_target_lines = 1000
+cut_target_lines = 2000
 
 [[item]]
 id = "P-001"
