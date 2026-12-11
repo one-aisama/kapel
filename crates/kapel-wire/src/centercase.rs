@@ -1941,12 +1941,20 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-9']},\
     fn only_the_apply_module_records_a_give_up() -> R {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let mut recorders = Vec::new();
+        let mut folders = Vec::new();
         for krate in std::fs::read_dir(&root)? {
-            let Ok(files) = std::fs::read_dir(krate?.path().join("src")) else {
+            folders.push(krate?.path().join("src"));
+        }
+        while let Some(folder) = folders.pop() {
+            let Ok(files) = std::fs::read_dir(folder) else {
                 continue;
             };
             for file in files {
                 let path = file?.path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
                 if path.extension().is_none_or(|e| e != "rs") {
                     continue;
                 }
