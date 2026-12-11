@@ -4,7 +4,7 @@ use crate::basereviewrounds::{STRUCTURE_FAILED, structure_failed_rounds};
 use crate::wire_steps::structure_target;
 use kapel_journal::Recorded;
 use kapel_wire::word::words_from_events;
-use kapel_word::{Verdict, WordKind};
+use kapel_word::{OwnerWord, Verdict, WordKind};
 
 /// The digests of the structure texts of the failed rounds that still count, the last one first.
 pub fn failed_digests<'a>(events: &'a [Recorded], project: &str) -> Vec<&'a str> {
@@ -32,13 +32,18 @@ pub fn accepted(events: &[Recorded], project: &str) -> bool {
     })
 }
 
-/// Whether the owner's latest word on `target` since the last failed round is a no.
-pub fn refused(events: &[Recorded], project: &str, target: &str) -> bool {
+/// The owner's latest word on `target` since the last failed round when it is a no.
+pub fn refusal(events: &[Recorded], project: &str, target: &str) -> Option<OwnerWord> {
     let failed = |r: &Recorded| r.event().project == project && r.event().kind == STRUCTURE_FAILED;
     let since = events.iter().rposition(failed).unwrap_or(0);
     words_from_events(&events[since..])
-        .iter()
+        .into_iter()
         .rev()
         .find(|w| w.kind == WordKind::View && w.subject.project == project && w.subject.target == target)
-        .is_some_and(|w| w.verdict == Some(Verdict::No))
+        .filter(|w| w.verdict == Some(Verdict::No))
+}
+
+/// Whether the owner's latest word on `target` since the last failed round is a no.
+pub fn refused(events: &[Recorded], project: &str, target: &str) -> bool {
+    refusal(events, project, target).is_some()
 }
