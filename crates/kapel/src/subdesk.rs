@@ -36,8 +36,13 @@ impl SubDesk {
     /// Sends every waiting sub-center the task text of the first open case that is its own; wakes or ends those
     /// that have none before their cache expires.
     pub fn advance(&mut self, core: &mut Core, desk: &CenterDesk, host: &Host) {
+        self.advance_within(core, desk, host, Duration::from_secs(30));
+    }
+
+    /// `advance` that runs again at the latest after `cap` on a quiet journal.
+    fn advance_within(&mut self, core: &mut Core, desk: &CenterDesk, host: &Host, cap: Duration) {
         let key = self.ready.len() as u64;
-        if !self.advance_quiet.due(core, key, Duration::from_secs(30)) {
+        if !self.advance_quiet.due(core, key, cap) {
             return;
         }
         let (project, plan) = desk.scope();
@@ -556,6 +561,11 @@ mod tests {
         assert!(ran(&mut subs));
         subs.ready.insert("S-8".into(), None);
         subs.advance(&mut core, &desk, &host);
+        assert!(ran(&mut subs));
+        subs.advance(&mut core, &desk, &host);
+        assert!(!ran(&mut subs));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        subs.advance_within(&mut core, &desk, &host, std::time::Duration::from_millis(1));
         assert!(ran(&mut subs));
         Ok(())
     }
