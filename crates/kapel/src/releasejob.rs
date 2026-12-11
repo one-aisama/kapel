@@ -70,8 +70,18 @@ impl ReleaseJobs {
         }
         let channels = channels_from_journal(core.events_after(0), &project.name).unwrap_or_default();
         let events = core.events_after(0);
-        let word =
-            |v: &Version| latest_version_word(events, &project.name, *v).filter(|w| w.verdict == Some(Verdict::Yes));
+        // A yes counts as used when a release or decline of the version follows it (as `unused_word` in the wire).
+        let word = |v: &Version| {
+            let target = v.to_string();
+            let ended = events.iter().rposition(|r| {
+                let e = r.event();
+                (e.kind == "version_released" || e.kind == "version_declined")
+                    && e.project == project.name
+                    && e.data.as_ref().and_then(|d| d.get("version")).and_then(|x| x.as_str()) == Some(&target)
+            });
+            let unused = &events[ended.map_or(0, |at| at + 1)..];
+            latest_version_word(unused, &project.name, *v).filter(|w| w.verdict == Some(Verdict::Yes))
+        };
         let due = channels
             .fast
             .iter()
@@ -285,6 +295,20 @@ echo boom; exit 1",
         pump(&mut core, &|core| items(core).len() == 2);
         assert_eq!(items(&core).len(), 2);
         assert!(stable(&core).map_err(|e| format!("{e:?}"))?.is_empty());
+        // A restart (a fresh job list) on the same journal adds no second item and no second decline.
+        let declines = |core: &Core| {
+            core.events_after(0)
+                .iter()
+                .filter(|r| r.event().kind == "version_declined")
+                .count()
+        };
+        let before = (items(&core).len(), declines(&core));
+        let mut restarted = ReleaseJobs::default();
+        for _ in 0..20 {
+            restarted.step(&mut core, &project, &repo, &limiter);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!((items(&core).len(), declines(&core)), before);
         Ok(())
     }
 }
