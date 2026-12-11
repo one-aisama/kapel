@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 const POLL: Duration = Duration::from_millis(20);
 /// Longest wait for a client to take a write.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long no request may wait before a yield that let one in takes the core back.
+const QUIET: Duration = Duration::from_millis(10);
 
 fn busy(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
@@ -165,13 +167,22 @@ pub struct Held<'a> {
 }
 
 impl Held<'_> {
-    /// Lets the requests that wait for the core run, then takes it again. The lock is not fair, so it waits for the
-    /// counter of waiting requests to fall to zero, at most 2 s so that a stuck client cannot stop the tick.
+    /// Lets the requests that wait for the core run, then takes it again: at once if none waits. The lock is not fair,
+    /// and a client locks it once for each of its lines, so after a request waited the counter of waiting requests must
+    /// stay zero for `QUIET`; the whole wait is at most 2 s so that a stuck client cannot stop the tick.
     pub fn yield_to_requests(&mut self) {
         self.guard = None;
         let start = Instant::now();
-        while self.waiting.load(Ordering::SeqCst) > 0 && start.elapsed() < Duration::from_secs(2) {
-            std::thread::sleep(Duration::from_millis(1));
+        if self.waiting.load(Ordering::SeqCst) > 0 {
+            let mut quiet_since = None;
+            while start.elapsed() < Duration::from_secs(2) {
+                if self.waiting.load(Ordering::SeqCst) > 0 {
+                    quiet_since = None;
+                } else if quiet_since.get_or_insert_with(Instant::now).elapsed() >= QUIET {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
         self.guard = Some(self.mutex.lock().unwrap_or_else(|e| e.into_inner()));
     }
@@ -299,7 +310,9 @@ pub fn request(socket: &Path, line: &str, timeout: Duration) -> io::Result<Vec<S
     let mut stream = channel::connect(socket)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
-    writeln!(stream, "{{\"type\":\"hello\",\"version\":{PROTOCOL_VERSION}}}\n{line}")?;
+    // One write: the server must not see the hello line and wait for the request line (R-125).
+    let text = format!("{{\"type\":\"hello\",\"version\":{PROTOCOL_VERSION}}}\n{line}\n");
+    stream.write_all(text.as_bytes())?;
     stream.shutdown(std::net::Shutdown::Write)?;
     BufReader::new(stream).lines().collect()
 }
@@ -767,6 +780,33 @@ mod tests {
     fn a_request_is_answered_between_the_parts_of_a_tick() -> R {
         let took = request_during_tick("yields", true)?;
         assert!(took < Duration::from_millis(500), "{took:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_yield_that_found_a_request_waiting_returns_only_after_a_quiet_window() -> R {
+        let dir = TmpDir::new("server", "quiet")?;
+        let core = Mutex::new(Core::open_quiet(&dir.join("j.jsonl"))?);
+        let waiting = AtomicUsize::new(1);
+        let mut held = Held {
+            mutex: &core,
+            guard: Some(core.lock().map_err(|_| "poisoned")?),
+            waiting: &waiting,
+        };
+        let (zeroed, back) = std::thread::scope(|scope| {
+            let request = scope.spawn(|| {
+                // Locked only once the yield has let the core go; the sleep lets it see the waiting request.
+                drop(core.lock());
+                std::thread::sleep(Duration::from_millis(100));
+                let zeroed = Instant::now();
+                waiting.store(0, Ordering::SeqCst);
+                zeroed
+            });
+            held.yield_to_requests();
+            (request.join(), Instant::now())
+        });
+        let quiet = back.duration_since(zeroed.map_err(|_| "request panicked")?);
+        assert!(quiet >= QUIET, "{quiet:?}");
         Ok(())
     }
 
