@@ -77,9 +77,23 @@ fn resolved(parts: &[Part], unit_check: &str, folder: Option<&Path>) -> Result<V
     Ok(out)
 }
 
-/// How many of the project's cuts in a row led to the unit.
+/// How many of the project's cuts in a row led to the unit, since the owner's latest answer releasing it or a unit it was cut from.
 pub(crate) fn cuts_in_a_row(events: &[Recorded], project: &str, unit: &str) -> usize {
-    cut_lineage(events, project, unit).len() - 1
+    let line = cut_lineage(events, project, unit);
+    // The answer is recorded outside the project, so it counts through the item of the project it answers.
+    let mut items = Vec::new();
+    let mut after = 0;
+    for (at, event) in events.iter().map(Recorded::event).enumerate() {
+        let data = event.data.clone().unwrap_or_default();
+        if event.project == project && event.kind == "inbox_item_added" {
+            items.push(data["id"].clone());
+        }
+        let freed = line.iter().any(|u| data["unit_to_release"] == *u);
+        if event.kind == "inbox_item_answered" && freed && items.contains(&data["item_id"]) {
+            after = at + 1;
+        }
+    }
+    cut_lineage(&events[after..], project, unit).len() - 1
 }
 
 /// The unit itself and every unit of the project it was cut from, nearest first.
@@ -124,12 +138,14 @@ pub(crate) fn breach_lineage<'a>(events: &'a [Recorded], project: &str, mut unit
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::draft_in;
     use crate::centeranswer::{Decision, parse_decision};
     use crate::centercase::CaseKind;
     use crate::centerplan::with_cuts;
     use crate::settingslog::change_setting;
     use crate::testdir::TestDir;
     use UnitStatus::{Dropped, InList, Running, Stuck};
+    use kapel_journal::KAPEL_WIDE;
     use kapel_metrics::settings::Settings;
     use kapel_plan::parse_plan;
 
@@ -327,6 +343,29 @@ mod tests {
         assert_eq!(cut(&mut core, &plan, "U-1", 1), Ok(()));
         make_stuck(&mut core, "U-1-1")?;
         refused(&mut core, &plan, "U-1-1", 1, "comes from 1 cuts in a row");
+        Ok(())
+    }
+
+    #[test]
+    fn an_answer_releasing_the_unit_restarts_its_count_of_cuts_in_a_row() -> R {
+        let (_dir, mut core, plan) = journal("answer")?;
+        let item = json!({"id": "I-1"});
+        core.record(draft_in("web", "inbox_item_added", Role::Program, None, item))?;
+        assert_eq!(cut(&mut core, &plan, "U-1", 1), Ok(()));
+        make_stuck(&mut core, "U-1-1")?;
+        assert_eq!(cut(&mut core, &plan, "U-1-1", 1), Ok(()));
+        make_stuck(&mut core, "U-1-1-1")?;
+        refused(&mut core, &plan, "U-1-1-1", 1, "ask the owner or withdraw");
+        let other = json!({"item_id": "I-1", "unit_to_release": "U-9"});
+        core.record(draft_in(KAPEL_WIDE, "inbox_item_answered", Role::Owner, None, other))?;
+        refused(&mut core, &plan, "U-1-1-1", 1, "ask the owner or withdraw");
+        let answer = json!({"item_id": "I-1", "unit_to_release": "U-1-1-1"});
+        core.record(draft_in(KAPEL_WIDE, "inbox_item_answered", Role::Owner, None, answer))?;
+        assert_eq!(cut(&mut core, &plan, "U-1-1-1", 1), Ok(()));
+        make_stuck(&mut core, "U-1-1-1-1")?;
+        assert_eq!(cut(&mut core, &plan, "U-1-1-1-1", 1), Ok(()));
+        make_stuck(&mut core, "U-1-1-1-1-1")?;
+        refused(&mut core, &plan, "U-1-1-1-1-1", 1, "ask the owner or withdraw");
         Ok(())
     }
 }
