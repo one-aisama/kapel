@@ -1,5 +1,4 @@
 //! One baseline run of the gate checks on the main tip, recorded as known red (R-112).
-#![allow(dead_code, reason = "the reader is wired into the serve loop in a later unit")]
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
