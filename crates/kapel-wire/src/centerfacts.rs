@@ -479,6 +479,21 @@ fn counter_part(events: &[Recorded], project: &str) -> String {
     format!("Counter signals since your last call:\n{lines}")
 }
 
+/// One line when the unit's latest size excess says its size gate is red: the limit is never raised (R-035).
+fn size_part(events: &[Recorded], project: &str, case: &Case) -> String {
+    let own = events.iter().map(Recorded::event);
+    let mut own = own.filter(|e| e.project == project && e.unit.as_deref() == Some(case.unit.as_str()));
+    let Some(data) = own.rfind(|e| e.kind == "size_excess").and_then(|e| e.data.as_ref()) else {
+        return String::new();
+    };
+    format!(
+        "The unit size gate is red: {} added lines against the limit {}. A unit never gets its own raised limit \
+(R-035) and the owner cannot raise it: narrow what it builds, cut it (after the owner's answer when it comes \
+from two cuts in a row), or withdraw it. Do not offer the owner to exceed the limit.\n",
+        data["lines"], data["limit"]
+    )
+}
+
 /// The quality settings the center may change and the checks it may mark; empty when there are none (R-144, R-089).
 fn quality_part(events: &[Recorded], project: &str) -> String {
     let mut text = String::new();
@@ -582,6 +597,7 @@ pub fn case_prompt(
     text += &refused_part(events, project, case);
     text += &blocked_part(events, case);
     text += &counter_part(events, project);
+    text += &size_part(events, project, case);
     text += &quality_part(events, project);
     if let Some(said) = escalation(events, project, case) {
         text += &format!("A sub-center could not decide this case and escalated it:\n{said}\n");
@@ -1361,6 +1377,32 @@ because each part carries its own check";
         )?;
         let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
         assert!(text.contains(&format!("{heading}counter c3: 1 of 1, action a\n")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_red_size_gate_says_the_limit_is_never_raised() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "size")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 1,
+        };
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        assert!(!text.contains("The unit size gate is red"), "{text}");
+        let data = json!({"lines": 301, "limit": 100, "excess": 201});
+        core.record(draft_in("mine", "size_excess", Role::Program, Some("U-1"), data))?;
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        assert!(text.contains("The unit size gate is red: 301 added lines against the limit 100. A unit never gets"));
+        assert!(text.contains("Do not offer the owner to exceed the limit.\n"), "{text}");
+        let other = Case {
+            unit: "U-2".to_string(),
+            ..case
+        };
+        let text = case_prompt(core.events_after(0), "mine", &plan, &other, &[], "/code");
+        assert!(!text.contains("The unit size gate is red"), "{text}");
         Ok(())
     }
 
