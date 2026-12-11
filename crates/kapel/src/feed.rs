@@ -50,6 +50,7 @@ use crate::pagescreation::continue_lost;
 use crate::placer::Placer;
 use crate::planguard::refusal;
 use crate::quiet::Quiet;
+use crate::releasejob::ReleaseJobs;
 use crate::remoteclone::RemoteRepo;
 use crate::remotefeed::{read_unit, source};
 use crate::researchdesk::ResearchDesk;
@@ -108,6 +109,7 @@ pub struct LocalFeed {
     /// What the red system checks of the gates of handed-in units found (R-145).
     findings: FindingsJournal,
     rollbacks: Rollbacks,
+    releases: ReleaseJobs,
     center: Option<CenterDesk>,
     subcenters: SubDesk,
     research: ResearchDesk,
@@ -146,6 +148,7 @@ impl LocalFeed {
             full: FullRunner::default(),
             findings: FindingsJournal::default(),
             rollbacks: Rollbacks::default(),
+            releases: ReleaseJobs::default(),
             center: None,
             subcenters: SubDesk::default(),
             research: ResearchDesk::default(),
@@ -477,6 +480,9 @@ impl Feed for LocalFeed {
                 }
             }
         }
+        part.next("release jobs");
+        self.releases
+            .step(core, &self.parts.project, &self.parts.repo, &self.parts.limiter);
         part.next("stops apply");
         self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
         if quiet.is_none() {
