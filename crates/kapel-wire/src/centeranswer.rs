@@ -393,7 +393,12 @@ fn object<T: DeserializeOwned>(rest: &str) -> Result<T, String> {
     if !body.starts_with('{') {
         return Err("the decision body must be one JSON object".to_string());
     }
-    serde_json::from_str(body).map_err(|e| format!("bad decision JSON: {e}"))
+    // Only the first complete object counts; any text after it is ignored.
+    match serde_json::Deserializer::from_str(body).into_iter::<T>().next() {
+        Some(Ok(value)) => Ok(value),
+        Some(Err(e)) => Err(format!("bad decision JSON: {e}")),
+        None => Err("bad decision JSON: empty".to_string()),
+    }
 }
 
 fn filled(field: &str, value: String) -> Result<String, String> {
@@ -435,6 +440,31 @@ mod tests {
         for (text, want) in cases {
             assert_eq!(parse_decision(text).as_ref(), Ok(want), "{text:?}");
         }
+    }
+
+    #[test]
+    fn text_after_the_first_object_is_ignored() {
+        let cut = cut_text("too big", &[part("one", 1), part("two", 1)]);
+        let cases = [
+            "DECISION: rework\n{\"note\":\"split it\"}",
+            "DECISION: withdraw\n{\"reason\":\"not needed\"}",
+            &cut,
+        ];
+        for text in cases {
+            let want = parse_decision(text);
+            assert!(want.is_ok(), "{text:?}: {want:?}");
+            let tails = [
+                "\n\nVIOLATION: {\"rule\":\"r\"}",
+                "\nthat is all, thanks",
+                "\n{\"note\":\"second\"}",
+            ];
+            for tail in tails {
+                assert_eq!(parse_decision(&format!("{text}{tail}")), want, "{text:?} {tail:?}");
+            }
+        }
+        refused(&["DECISION: rework\n{\"note\":\"split"], "bad decision JSON");
+        refused(&["DECISION: rework\n"], "one JSON object");
+        refused(&["DECISION: rework\n[{\"note\":\"x\"}]"], "one JSON object");
     }
 
     type Spoil = fn(&mut Part);
@@ -699,8 +729,6 @@ mod tests {
                 "DECISION: withdraw\n{\"note\":\"x\"}",
                 "DECISION: withdraw\n{\"reason\":\"x\",\"note\":\"y\"}",
                 "DECISION: rework\n{\"note\":\"x\",\"note\":\"y\"}",
-                "DECISION: rework\n{\"note\":\"x\"} {\"note\":\"y\"}",
-                "DECISION: rework\n{\"note\":\"x\"}\nThanks.",
             ],
             "bad decision JSON",
         );
