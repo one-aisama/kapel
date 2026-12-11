@@ -116,6 +116,7 @@ mod tests {
         assert_eq!(declared("cfg", &[("setup.cfg", cfg)]), ["nose", "pytest", "black"]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_link_gives_nothing() {
         let dir = std::env::temp_dir().join(format!("kapel-pytestdeps-{}-link", std::process::id()));
