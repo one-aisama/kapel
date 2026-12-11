@@ -1,7 +1,7 @@
 //! A tool a gate run reported as missing is journaled and told to the owner once per owner answer.
 
 use kapel_core::core::{Core, CoreError};
-use kapel_env::toolneed::{INSTALL_FAILED, install_note, nothing_to_install, off_value, tool_setting};
+use kapel_env::toolneed::{INSTALL_FAILED, gate_runner, install_note, nothing_to_install, off_value, tool_setting};
 use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
@@ -194,6 +194,9 @@ fn tell(core: &mut Core, project: &str, tool: &String, device: Option<&str>) -> 
                      or switch this check off for the project: set {setting} to {off} with your reason",
                     off = off_value(setting)
                 ),
+                None if gate_runner(tool) => {
+                    "Either install it into the gate environment, or leave the unit red".to_owned()
+                }
                 None => format!("To go on, {note} (the device card names the tool)"),
             };
             match failed_install_line(core.events_after(0), project, tool) {
@@ -343,6 +346,21 @@ mod tests {
             .ok_or("no item")?;
         assert!(item.title.contains("could not install cargo-mutants"), "{}", item.title);
         assert!(item.title.contains("set mutants to none"), "{}", item.title);
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_gate_runner_offers_install_or_leave_red_and_no_mutants() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-toolmiss", "runner")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for tool in ["pytest", "ruff"] {
+            record_missing_tools(&mut core, "p", &[tool.to_owned()]);
+            let waiting = waiting_from_events(core.events_after(0));
+            let item = waiting.iter().find(|item| item.id.ends_with(tool)).ok_or("no item")?;
+            let answers = "Either install it into the gate environment, or leave the unit red";
+            assert!(item.title.contains(answers), "{}", item.title);
+            assert!(!item.title.contains("mutants"), "{}", item.title);
+        }
         Ok(())
     }
 

@@ -31,13 +31,19 @@ pub fn nothing_to_install(tool: &str) -> bool {
     )
 }
 
-/// The project setting that switches off the shipped check reporting `tool`, None for an unknown tool.
+/// Whether `tool` is a gate runner: the program installs it into the gate environment itself.
+pub fn gate_runner(tool: &str) -> bool {
+    install_command(tool).is_some_and(<[&str]>::is_empty)
+}
+
+/// The project setting that switches off the shipped check reporting `tool`, None for an unknown tool
+/// and for a gate runner.
 pub fn tool_setting(tool: &str) -> Option<&'static str> {
     match tool {
         "bandit" | "eslint" | "cargo-clippy" | "nothing-to-analyse-static" => Some("static_analysis"),
         "advisory-list" | "registry-list" | "nothing-to-analyse-dependencies" => Some("dependency_audit"),
         "cargo-metadata" | "npm-licence-data" | "python-licence-data" => Some("licence_check"),
-        "cargo-mutants" | "cargo-llvm-cov" | "coverage" | "c8" | "pytest" => Some("mutants"),
+        "cargo-mutants" | "cargo-llvm-cov" | "coverage" | "c8" => Some("mutants"),
         _ => None,
     }
 }
@@ -142,7 +148,6 @@ mod tests {
         assert_eq!(tool_setting("cargo-mutants"), Some("mutants"));
         assert_eq!(tool_setting("cargo-llvm-cov"), Some("mutants"));
         assert_eq!(tool_setting("coverage"), Some("mutants"));
-        assert_eq!(tool_setting("pytest"), Some("mutants"));
         assert_eq!(tool_setting("c8"), Some("mutants"));
         assert_eq!((off_value("mutants"), off_value("licence_check")), ("none", "off"));
     }
@@ -173,6 +178,15 @@ mod tests {
         for tool in ["pytest", "mypy", "nose2", "ruff"] {
             assert_eq!(install_command(tool), Some(&[][..]), "{tool}");
         }
+    }
+
+    #[test]
+    fn a_gate_runner_has_no_setting_and_other_tools_are_no_gate_runner() {
+        for tool in ["pytest", "mypy", "nose2", "ruff"] {
+            assert!(gate_runner(tool), "{tool}");
+            assert_eq!(tool_setting(tool), None, "{tool}");
+        }
+        assert!(!gate_runner("cargo-mutants") && !gate_runner("zip"));
     }
 
     #[test]

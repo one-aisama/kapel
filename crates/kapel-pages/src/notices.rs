@@ -1,6 +1,6 @@
 //! The notifications window: items that wait for the owner, folded from the journal (R-124, R-139).
 
-use kapel_env::toolneed::{install_command, install_failed, nothing_to_install, tool_setting};
+use kapel_env::toolneed::{gate_runner, install_command, install_failed, nothing_to_install, tool_setting};
 use kapel_journal::Recorded;
 use kapel_link::{Notification, NotificationKind};
 use kapel_project::archive::archived;
@@ -72,6 +72,8 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
                 }
                 if subject.and_then(tool_setting).is_some() {
                     listed.push("Switch the check off".into());
+                } else if subject.is_some_and(gate_runner) {
+                    listed.push("Leave the unit red".into());
                 }
             }
             let seen = listed.is_empty() && acknowledged(&item.kind);

@@ -60,14 +60,25 @@ fn run_by(segment: &str) -> Option<&str> {
     Some(first)
 }
 
-/// The first runner the step script runs itself that `venv/bin` does not hold as a file.
-pub fn missing_runner(script: &str, venv: &Path) -> Option<&'static str> {
+fn runners_run_by(script: &str) -> impl Iterator<Item = &'static str> {
     script
         .split([';', '&', '|', '(', ')', '\n'])
         .filter_map(run_by)
         .filter_map(|word| RUNNERS.iter().find(|runner| **runner == word))
-        .find(|runner| !venv.join("bin").join(runner).is_file())
         .copied()
+}
+
+/// The first runner the step script runs itself that `venv/bin` does not hold as a file.
+pub fn missing_runner(script: &str, venv: &Path) -> Option<&'static str> {
+    runners_run_by(script).find(|runner| !venv.join("bin").join(runner).is_file())
+}
+
+/// The runners of `RUNNERS` that the step scripts run themselves: sorted, unique.
+pub fn named_by<'a>(scripts: impl IntoIterator<Item = &'a str>) -> Vec<&'static str> {
+    let mut named: Vec<_> = scripts.into_iter().flat_map(runners_run_by).collect();
+    named.sort_unstable();
+    named.dedup();
+    named
 }
 
 #[cfg(test)]
@@ -147,6 +158,15 @@ mod tests {
         assert_eq!(missing_runner("grep pytest x", venv), None);
         assert_eq!(missing_runner("python pytest.py", venv), None);
         assert_eq!(missing_runner("echo a; ls mypy", venv), None);
+    }
+
+    #[test]
+    fn the_runners_the_scripts_run_are_named() {
+        assert_eq!(
+            named_by(["python3 -m pytest", "ruff check .", "mypy src"]),
+            ["mypy", "pytest", "ruff"]
+        );
+        assert!(named_by(["grep pytest x", "python pytest.py"]).is_empty());
     }
 
     #[test]
