@@ -810,8 +810,8 @@ impl Live for HostLive {
             return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
         };
         // A yes is carried out by the feed of the project (releasejob): the release checks may take long.
-        let word = |v| kapel_reqs::releaselog::latest_version_word(core.events_after(0), project, v);
-        let yes = version.parse().ok().and_then(word);
+        let yes = version.parse().ok();
+        let yes = yes.and_then(|v| kapel_reqs::releaselog::latest_version_word(core.events_after(0), project, v));
         if yes.is_some_and(|w| w.verdict == Some(kapel_word::Verdict::Yes)) {
             return Ok(());
         }

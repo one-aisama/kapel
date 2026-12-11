@@ -348,16 +348,6 @@ pub fn stable_kept(
     })
 }
 
-/// Journals that the release of `version` did not happen, as the feed does not try the same word again.
-pub fn release_failed(core: &mut Core, project: &str, version: Version, why: &str) {
-    note(
-        core,
-        project,
-        "version_release_failed",
-        json!({"version": version.to_string(), "reason": why}),
-    );
-}
-
 /// Applies the answer on `version` with the files its release `kept`.
 pub fn answer_kept(
     core: &mut Core,

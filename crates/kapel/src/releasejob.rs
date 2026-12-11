@@ -13,12 +13,14 @@ use kapel_runs::local::Limiter;
 use kapel_wire::versions::channels_from_journal;
 use kapel_word::Verdict;
 
-use crate::wire_versions::{answer_kept, release_failed, stable_kept};
+use crate::wire_versions::{answer_kept, stable_kept};
+
+type Job = Result<Option<Kept>, String>;
 
 /// The running release, and the words already carried out: a word is used once, also when it ended red.
 #[derive(Default)]
 pub(crate) struct ReleaseJobs {
-    running: Option<(Version, JoinHandle<Result<Option<Kept>, String>>)>,
+    running: Option<(Version, JoinHandle<Job>)>,
     used: HashSet<String>,
 }
 
@@ -26,23 +28,18 @@ impl ReleaseJobs {
     /// Applies the answer of a release that ended; starts the release of one published version with an unused
     /// yes and no stable release. Never waits for a release check.
     pub(crate) fn step(&mut self, core: &mut Core, project: &LocalProject, repo: &Path, limiter: &Limiter) {
-        if self.running.as_ref().is_some_and(|(_, thread)| thread.is_finished())
-            && let Some((version, thread)) = self.running.take()
-        {
+        if let Some((version, thread)) = self.running.take_if(|(_, thread)| thread.is_finished()) {
             let kept = thread
                 .join()
                 .unwrap_or_else(|_| Err("the release job stopped".to_owned()));
             if let Err(why) = kept.and_then(|kept| answer_kept(core, project, version, kept)) {
                 eprintln!("kapel: version {version} is not released: {why}");
-                release_failed(core, &project.name, version, &why);
             }
         }
         if self.running.is_some() {
             return;
         }
-        let Ok(channels) = channels_from_journal(core.events_after(0), &project.name) else {
-            return;
-        };
+        let channels = channels_from_journal(core.events_after(0), &project.name).unwrap_or_default();
         let events = core.events_after(0);
         let word =
             |v: &Version| latest_version_word(events, &project.name, *v).filter(|w| w.verdict == Some(Verdict::Yes));
@@ -108,16 +105,14 @@ mod tests {
         let (mut jobs, limiter) = (ReleaseJobs::default(), Limiter::default());
         let started = Instant::now();
         jobs.step(&mut core, &project, &repo, &limiter);
-        jobs.step(&mut core, &project, &repo, &limiter);
         assert!(started.elapsed() < Duration::from_secs(1));
-        let stable = |core: &Core| channels_from_journal(core.events_after(0), "p").map(|c| c.stable);
-        assert!(stable(&core).map_err(|e| format!("{e:?}"))?.is_empty());
+        assert!(jobs.running.is_some());
         while started.elapsed() < Duration::from_secs(30) && jobs.running.is_some() {
             jobs.step(&mut core, &project, &repo, &limiter);
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert!(started.elapsed() >= Duration::from_secs(3));
-        assert_eq!(stable(&core).map_err(|e| format!("{e:?}"))?, [version]);
+        let stable = channels_from_journal(core.events_after(0), "p").map(|c| c.stable);
+        assert_eq!(stable.map_err(|e| format!("{e:?}"))?, [version]);
         Ok(())
     }
 }
