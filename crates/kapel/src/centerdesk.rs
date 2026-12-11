@@ -212,8 +212,8 @@ impl CenterDesk {
         if let Err(e) = count_system_counters(core, &project, now_ms) {
             eprintln!("kapel: cannot count the system counters of {project}: {e}");
         }
-        // The pass is skipped while the journal and the plan are as they were when it found nothing.
-        let last = core.events_after(0).last().map_or(0, |r| r.event().seq);
+        // The pass is skipped while the plan and the events it reads are as they were when it found nothing.
+        let last = core.folded_events().last().map_or(0, |r| r.event().seq);
         let seen = (last, self.parts.plan.units.len());
         if self.checked != Some(seen) {
             match record_exhausted_items(core, &project, &self.parts.plan) {
@@ -2013,6 +2013,26 @@ mod tests {
         desk.advance(&mut core, UsageReading { percent: 10 });
         let at = core.events_after(0).last().map(|r| r.event().seq);
         assert_eq!(desk.checked, at.map(|at| (at, 0)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_bulk_event_leaves_the_exhausted_key_and_a_status_event_changes_it() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core, mut desk) = exhausted_desk("exhausted-bulk")?;
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        let kept = desk.checked;
+        assert!(kept.is_some());
+        core.record(event("demo", "tool_call", Role::Executor, Some("U-1"), json!({})))?;
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!(desk.checked, kept);
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        record_move_in(&mut core, "demo", "U-1", InList, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_ne!(desk.checked, kept);
         Ok(())
     }
 
