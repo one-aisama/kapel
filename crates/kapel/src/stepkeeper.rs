@@ -14,8 +14,6 @@ use kapel_project::steplog::progress;
 use kapel_project::template::Step;
 use kapel_runs::local::{LIMITER_BUSY, Limiter};
 use kapel_sessions::{NewEvent, Registry};
-use kapel_wire::word::words_from_events;
-use kapel_word::Verdict;
 use sha2::{Digest, Sha256};
 
 use crate::basereviewrounds::STRUCTURE_FAILED;
@@ -34,11 +32,12 @@ use crate::skeletonrun;
 use crate::stepattempt::Attempt;
 use crate::stepmail::{Creation, owner_words};
 use crate::steprun::{Mirror, Running};
+use crate::structureheld;
 use crate::structurerun::{notice, rerun_reviewed};
 use crate::structurestale::stale;
 use crate::viewrebase::ViewRebase;
 use crate::wire_projectcli::raise_item;
-use crate::wire_steps::{REVIEW_FAILED, StepEnv, structure_target, waits_for_word};
+use crate::wire_steps::{REVIEW_FAILED, StepEnv, waits_for_word};
 use crate::wire_toolmiss::record_missing_tools;
 
 /// How long a failed reviewer run waits before the keeper tries it again.
@@ -336,11 +335,7 @@ impl StepKeeper {
             return Ok(());
         };
         let hash = format!("{:x}", Sha256::digest(text));
-        let target = structure_target(&hash);
-        let yes = words_from_events(core.events_after(0))
-            .iter()
-            .any(|w| w.subject.project == project && w.subject.target == target && w.verdict == Some(Verdict::Yes));
-        let key = (hash.clone(), yes);
+        let key = (hash.clone(), structureheld::accepted(core.events_after(0), project));
         if self.asked.replace(key.clone()) == Some(key) {
             return Ok(());
         }
@@ -1173,10 +1168,16 @@ mod tests {
             }
         }
         let (target, _) = waits_for_word(&dir.0, core.events_after(0), Step::Structure).ok_or("no item waits")?;
-        let text = std::fs::read_to_string(&file)?;
-        std::fs::write(&file, format!("{text}\n"))?;
-        assert!(waits_for_word(&dir.0, core.events_after(0), Step::Structure).is_none());
-        std::fs::write(&file, text)?;
+        let rewrite = || std::fs::read_to_string(&file).and_then(|text| std::fs::write(&file, format!("{text}\n")));
+        rewrite()?;
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::Structure));
+        assert_eq!(
+            (structure_failed_rounds(core.events_after(0), "demo"), items(&core)),
+            (2, 1)
+        );
+        assert_eq!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).len(), 1);
+        let held = waits_for_word(&dir.0, core.events_after(0), Step::Structure);
+        assert_eq!(held.map(|(held, _)| held).as_ref(), Some(&target));
         let subject = Subject {
             project: "demo".into(),
             target,
@@ -1184,6 +1185,7 @@ mod tests {
         let yes = OwnerWord::new(WordKind::View, "yes".into(), subject, 2, Some(Verdict::Yes), None, None)
             .map_err(|e| format!("{e:?}"))?;
         kapel_wire::word::record_word(&mut core, &yes)?;
+        rewrite()?;
         assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::Skeleton));
         assert_eq!(structure_failed_rounds(core.events_after(0), "demo"), 0);
         Ok(())

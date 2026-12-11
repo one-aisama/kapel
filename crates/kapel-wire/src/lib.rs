@@ -6,6 +6,7 @@ pub mod batchstart;
 pub mod buildloop;
 #[cfg(test)]
 mod buildloop_faults;
+pub mod caseorder;
 pub mod centeracts;
 pub mod centeranswer;
 pub mod centerapply;
@@ -32,6 +33,7 @@ pub mod centerwait;
 pub mod centerwithdraw;
 pub mod checkcmd;
 pub mod codegate;
+pub mod confirmgate;
 pub mod connectionchoice;
 pub mod connectionlife;
 pub mod connlimit;

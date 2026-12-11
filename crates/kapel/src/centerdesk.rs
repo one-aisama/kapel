@@ -988,7 +988,7 @@ mod tests {
     fn a_dropped_center_leaves_no_executor_waiting() -> Result<(), Box<dyn std::error::Error>> {
         asked(
             "silent",
-            Some("read\n"),
+            Some("until\t\"type\":\"user\"\n"),
             "The center answers: the center gave no answer",
         )
     }

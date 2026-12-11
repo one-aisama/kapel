@@ -9,7 +9,8 @@ use kapel_model::Role;
 use kapel_project::card::ProjectKind;
 use kapel_project::registry::registry;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 const KIND: &str = "known_red_recorded";
 const FINDINGS_KIND: &str = "known_findings_recorded";
@@ -27,13 +28,32 @@ pub fn known_red(events: &[Recorded], project: &str) -> KnownRed {
     KnownRed::from_names(&names)
 }
 
-/// The known findings of the project: those of its latest event; empty when none was recorded.
+/// The known findings of the project, kept per check: its events are replayed oldest first, and each
+/// replaces the entries of the checks it names; empty when none was recorded.
 pub fn known_findings(events: &[Recorded], project: &str) -> KnownFindings {
-    let latest = events.iter().rev().map(Recorded::event);
-    let mut own = latest.filter(|e| e.kind == FINDINGS_KIND && e.project == project);
-    let entries = own.find_map(|e| e.data.as_ref()?.get("entries")?.as_array().cloned());
-    let entries = entries.iter().flatten();
-    KnownFindings::from_entries(entries.filter_map(|v| Entry::deserialize(v).ok()))
+    let mut kept: Vec<Entry> = Vec::new();
+    for data in findings_data(events, project) {
+        let entries = data.get("entries").and_then(Value::as_array);
+        let entries = entries.into_iter().flatten();
+        let entries: Vec<Entry> = entries.filter_map(|v| Entry::deserialize(v).ok()).collect();
+        let listed = data.get("checks").and_then(Value::as_array);
+        let listed = listed.into_iter().flatten().filter_map(Value::as_str);
+        let named: BTreeSet<&str> = listed.chain(entries.iter().map(|e| e.check.as_str())).collect();
+        kept.retain(|old| !named.contains(old.check.as_str()));
+        kept.extend(entries);
+    }
+    KnownFindings::from_entries(kept)
+}
+
+/// Whether a baseline of the project was recorded: one of its events lists the checks it covers.
+pub fn baseline_recorded(events: &[Recorded], project: &str) -> bool {
+    findings_data(events, project).any(|data| data.get("checks").is_some_and(Value::is_array))
+}
+
+fn findings_data<'a>(events: &'a [Recorded], project: &'a str) -> impl Iterator<Item = &'a Value> {
+    let all = events.iter().map(Recorded::event);
+    let own = all.filter(move |e| e.kind == FINDINGS_KIND && e.project == project);
+    own.filter_map(|e| e.data.as_ref())
 }
 
 /// Journals the failing names of an existing project at a commit; a project that is not registered
@@ -52,6 +72,20 @@ pub fn record_known_findings(
     known: &KnownFindings,
 ) -> Result<(), CoreError> {
     record(core, commit, findings_draft(project, known))
+}
+
+/// Journals the baseline of the checks of an existing project at a commit, also when they have no
+/// findings; a project that is not registered as existing is refused.
+pub fn record_baseline_findings(
+    core: &mut Core,
+    project: &str,
+    commit: &str,
+    checks: &[String],
+    known: &KnownFindings,
+) -> Result<(), CoreError> {
+    let data = json!({"entries": known.entries(), "checks": checks});
+    let event = draft_in(project, FINDINGS_KIND, Role::Program, None, data);
+    record(core, commit, event)
 }
 
 /// The event of the known findings, not yet recorded.
@@ -210,6 +244,42 @@ mod tests {
         let mut core = open("findings-draft", &[("p", ProjectKind::Existing)])?;
         core.record(draft)?;
         assert_eq!(known_findings(core.events_after(0), "p"), found("a.py"));
+        Ok(())
+    }
+
+    fn found_by(check: &str, path: &str) -> KnownFindings {
+        let output = format!("finding: {path}:3 | B101 assert used\n");
+        KnownFindings::from_outputs([(check, output.as_str())])
+    }
+
+    #[test]
+    fn findings_are_kept_per_check() -> Result<(), Box<dyn std::error::Error>> {
+        let mut core = open("findings-per-check", &[("p", ProjectKind::Existing)])?;
+        record_known_findings(&mut core, "p", "c1", &found_by("lint", "a.py"))?;
+        record_known_findings(&mut core, "p", "c2", &found_by("types", "t.py"))?;
+        let mut both = found_by("lint", "a.py").entries();
+        both.extend(found_by("types", "t.py").entries());
+        let known = known_findings(core.events_after(0), "p");
+        assert_eq!(known, KnownFindings::from_entries(both));
+        record_known_findings(&mut core, "p", "c3", &found_by("lint", "b.py"))?;
+        let mut replaced = found_by("lint", "b.py").entries();
+        replaced.extend(found_by("types", "t.py").entries());
+        let known = known_findings(core.events_after(0), "p");
+        assert_eq!(known, KnownFindings::from_entries(replaced));
+        assert!(!baseline_recorded(core.events_after(0), "p"));
+        Ok(())
+    }
+
+    #[test]
+    fn an_empty_baseline_counts_as_recorded() -> Result<(), Box<dyn std::error::Error>> {
+        let both = [("p", ProjectKind::Existing), ("q", ProjectKind::Existing)];
+        let mut core = open("findings-baseline", &both)?;
+        record_known_findings(&mut core, "p", "c1", &found_by("lint", "a.py"))?;
+        let none = KnownFindings::default();
+        record_baseline_findings(&mut core, "p", "c2", &names(&["lint"]), &none)?;
+        assert!(baseline_recorded(core.events_after(0), "p"));
+        assert!(!baseline_recorded(core.events_after(0), "q"));
+        assert_eq!(known_findings(core.events_after(0), "p"), none);
         Ok(())
     }
 }
