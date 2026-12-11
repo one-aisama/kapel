@@ -697,10 +697,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_folder_of_the_old_name_with_a_committed_start_file_does_not_break_forked() -> Outcome {
-        let stale = Temp::forked("stale-old", "unit.rs")?;
-        let fresh = Temp::forked("stale-old", "unit.rs")?;
-        assert_ne!(*fresh.0, *stale.0);
+    fn two_forked_folders_of_one_label_are_apart() -> Outcome {
+        let first = Temp::forked("twice", "unit.rs")?;
+        let second = Temp::forked("twice", "unit.rs")?;
+        assert_ne!(*second.0, *first.0);
         Ok(())
     }
 
