@@ -119,8 +119,11 @@ fn apply(units: &mut Vec<Unit>, event: &Event) {
             .chain(named)
             .max_by_key(strength);
         let mut made = chain(subject, Vec::new(), &ids, parts, &[]);
-        for unit in &mut made {
-            unit.kind = unit.kind.or(strongest);
+        // The strongest kind counts once among the units made here; the others of them are fixes (R-151).
+        let mut carried: Vec<ChangeKind> = made.iter().filter_map(|u| u.kind).collect();
+        for unit in made.iter_mut().filter(|u| u.kind.is_none()) {
+            unit.kind = strongest.map(|s| if carried.contains(&s) { ChangeKind::Fix } else { s });
+            carried.extend(unit.kind);
         }
         units.splice(at.., made);
         return;
@@ -135,11 +138,12 @@ fn apply(units: &mut Vec<Unit>, event: &Event) {
         }
     }
     let mut made = chain(&old.item, old.deps, &ids, parts, &old.requirements);
+    // The kind and the line of the cut unit count once, when its last part is done (R-151).
     for unit in &mut made {
-        unit.kind = old.kind;
+        unit.kind = old.kind.map(|_| ChangeKind::Fix);
     }
-    // The list of changes has the line of the cut unit once, when its last part is done (R-151).
     if let Some(end) = made.last_mut() {
+        end.kind = old.kind;
         end.change = old.change;
         end.change_group = old.change_group;
     }
@@ -240,6 +244,8 @@ mod tests {
     use crate::planview;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
+    use kapel_merge::growth::{Kind, Rule, next};
+    use kapel_merge::version::Version;
     use kapel_metrics::settings::Settings;
     use kapel_model::{Role, UnitStatus};
     use kapel_plan::{ChangeGroup, UsageReading, parse_plan};
@@ -351,7 +357,7 @@ mod tests {
     }
 
     #[test]
-    fn parts_keep_the_kind_and_only_the_last_one_the_change_line() -> R {
+    fn only_the_last_part_keeps_the_kind_and_the_change_line() -> R {
         let dir = TestDir::new("centerplan", "kind")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let part = json!({"title": "t", "what": "do", "files": ["a.rs"], "size": 5, "check": "c"});
@@ -368,13 +374,13 @@ mod tests {
             .iter()
             .map(|u| (u.id.as_str(), u.kind, u.change.as_deref(), u.change_group))
             .collect();
-        let kind = Some(ChangeKind::Breaking);
+        let (fix, breaking) = (Some(ChangeKind::Fix), Some(ChangeKind::Breaking));
         assert_eq!(
             got,
             [
-                ("B1", kind, None, None),
-                ("B3", kind, None, None),
-                ("B4", kind, Some("Dropped x"), Some(ChangeGroup::Removed)),
+                ("B1", fix, None, None),
+                ("B3", fix, None, None),
+                ("B4", breaking, Some("Dropped x"), Some(ChangeGroup::Removed)),
             ]
         );
         Ok(())
@@ -420,7 +426,54 @@ mod tests {
         let view = with_cuts(&base, core.events_after(0), "kapel");
         let kinds: Vec<_> = view.units[3..].iter().map(|u| u.kind).collect();
         let (fix, breaking) = (Some(ChangeKind::Fix), Some(ChangeKind::Breaking));
-        assert_eq!(kinds, [breaking, fix, fix, fix, breaking, breaking, None, None]);
+        assert_eq!(kinds, [breaking, fix, fix, fix, breaking, fix, None, None]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_breaking_unit_cut_in_three_gives_fix_fix_breaking() -> R {
+        let dir = TestDir::new("centerplan", "threeparts")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let part = json!({"title": "t", "what": "do", "files": ["a.rs"], "size": 5, "check": "c"});
+        let data = json!({"outcome": "cut", "ids": ["B1", "B2", "B3"], "parts": [part, part, part]});
+        core.record(draft_in("kapel", "center_decision", Role::Center, Some("B"), data))?;
+        let mut base = plan()?;
+        base.units[1].kind = Some(ChangeKind::Breaking);
+        let view = with_cuts(&base, core.events_after(0), "kapel");
+        let kinds: Vec<_> = view.units[1..4].iter().map(|u| u.kind).collect();
+        let (fix, breaking) = (Some(ChangeKind::Fix), Some(ChangeKind::Breaking));
+        assert_eq!(kinds, [fix, fix, breaking]);
+        // One snapshot per part after 0.21.0 grows 0.21.1, 0.21.2, 1.0.0.
+        let mut version = Version {
+            major: 0,
+            minor: 21,
+            patch: 0,
+        };
+        let grown: Vec<_> = [Kind::Fix, Kind::Fix, Kind::Breaking]
+            .iter()
+            .map(|kind| {
+                version = next(version, Rule::ByKind, &[*kind]);
+                version.to_string()
+            })
+            .collect();
+        assert_eq!(grown, ["0.21.1", "0.21.2", "1.0.0"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_compose_without_kinds_gives_the_strongest_kind_once() -> R {
+        let dir = TestDir::new("centerplan", "composeonce")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let part = json!({"title": "t", "what": "do", "files": ["a.rs"], "size": 5, "check": "c"});
+        let data =
+            json!({"outcome": "compose", "item": "P", "ids": ["P-1", "P-2", "P-3"], "parts": [part, part, part]});
+        core.record(draft_in("kapel", "center_decision", Role::Center, Some("A"), data))?;
+        let mut base = plan()?;
+        base.units[1].kind = Some(ChangeKind::Feature);
+        let view = with_cuts(&base, core.events_after(0), "kapel");
+        let kinds: Vec<_> = view.units[3..].iter().map(|u| u.kind).collect();
+        let (fix, feature) = (Some(ChangeKind::Fix), Some(ChangeKind::Feature));
+        assert_eq!(kinds, [feature, fix, fix]);
         Ok(())
     }
 
