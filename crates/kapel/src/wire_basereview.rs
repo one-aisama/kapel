@@ -10,7 +10,6 @@ use kapel_model::Role;
 use kapel_project::card::ProjectKind;
 use kapel_project::registry::registry;
 use kapel_project::retelling::Retelling;
-use kapel_project::steplog::baseline;
 use kapel_reqs::recovered::{check, parse};
 use kapel_sessions::{Effort, NewEvent, NewSession, Permissions, SessionRecord, SystemRef, created_event};
 use kapel_wire::connectionlife::connection_dirs;
@@ -34,8 +33,8 @@ pub fn recovered_target(repo: &Path) -> Option<String> {
 }
 
 /// For a project of kind Existing: the recovered requirements file must be sound and the owner must have
-/// said a view word on it that is not No; other projects pass. Before the first baseline such a word on the
-/// current retelling counts too (R-111).
+/// said a view word on it that is not No; other projects pass. Such a word on the current retelling counts
+/// too, before and after the first baseline (R-111).
 pub fn recovered_view_word(events: &[Recorded], project: &str, repo: &Path) -> Result<(), String> {
     let existing = registry(events)
         .iter()
@@ -63,14 +62,14 @@ pub fn recovered_view_word(events: &[Recorded], project: &str, repo: &Path) -> R
             })
             .is_some_and(|word| word.verdict != Some(Verdict::No))
     };
-    // Nothing asks the owner for the recovered@ word, so the first baseline takes the yes on the retelling.
+    // Nothing asks the owner for the recovered@ word, so a baseline takes the yes on the retelling.
     let retold = || {
         std::fs::read_to_string(repo.join(".kapel/template/retelling.toml"))
             .ok()
             .and_then(|text| toml::from_str::<Retelling>(&text).ok())
             .is_some_and(|retelling| accepted(&retelling.target()))
     };
-    if accepted(&target) || (baseline(project, events).is_none() && retold()) {
+    if accepted(&target) || retold() {
         return Ok(());
     }
     Err(format!("no word of the owner on the recovered view {target}"))
@@ -371,7 +370,7 @@ done
     }
 
     #[test]
-    fn the_retelling_word_counts_only_before_the_first_baseline() -> Result<(), Box<dyn std::error::Error>> {
+    fn the_retelling_word_still_counts_after_the_first_baseline() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("basereview-retelling")?;
         std::fs::create_dir_all(dir.join(".kapel/template"))?;
         let sound = "[[req]]\nid = \"A\"\ntext = \"t\"\nmark = \"assumed\"\ncode = [\"a.rs:1\"]\n";
@@ -412,7 +411,7 @@ done
                 break;
             }
         }
-        assert!(check(&core).is_err());
+        assert_eq!(check(&core), Ok(()));
         Ok(())
     }
 
