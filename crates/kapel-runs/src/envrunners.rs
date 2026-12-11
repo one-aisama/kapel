@@ -113,6 +113,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn want_refuses_another_name_and_a_link() -> io::Result<()> {
         let temp = Temp::new("refuse")?;
