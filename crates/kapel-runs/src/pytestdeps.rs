@@ -117,6 +117,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_link_gives_nothing() {
         let dir = std::env::temp_dir().join(format!("kapel-pytestdeps-{}-link", std::process::id()));
         fs::create_dir_all(&dir).unwrap();

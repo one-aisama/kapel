@@ -114,6 +114,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn want_refuses_another_name_and_a_link() -> io::Result<()> {
         let temp = Temp::new("refuse")?;
         assert!(want(&temp.0, "rm").is_err());
