@@ -783,6 +783,7 @@ what = "w"
 "#;
 
     /// A temp folder of the shared test folder type; it is removed when dropped.
+    #[allow(dead_code, reason = "the second field only removes the folder when dropped")]
     pub(crate) struct Dir(pub(crate) PathBuf, kapel_model::testdir::TestDir);
 
     impl Dir {
