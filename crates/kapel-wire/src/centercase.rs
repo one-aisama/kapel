@@ -198,6 +198,7 @@ pub struct SilentGiveUp {
 pub fn silent_give_ups(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<SilentGiveUp> {
     let state = State::shared(events);
     let all = || events.iter().map(Recorded::event).filter(|e| e.project == project);
+    let waiting = crate::inbox::waiting_from_events(events);
     let silent = |g: &Event| {
         let unit = g.unit.as_deref().filter(|id| plan.units.iter().any(|u| u.id == *id))?;
         let mut called =
@@ -220,7 +221,11 @@ pub fn silent_give_ups(events: &[Recorded], project: &str, plan: &PlanFile) -> V
             all().any(|e| e.seq > g.seq && e.unit.as_deref() == Some(unit) && followed.contains(&e.kind.as_str()));
         let listed = [CaseKind::Stuck, CaseKind::RunFailed, CaseKind::RolledBack];
         let listed = listed.contains(&kind) || matches!(kind, CaseKind::DependencyDropped | CaseKind::StartRefused);
-        let listed = listed || state.status_in(project, unit) == Some(UnitStatus::Stuck);
+        // Any other kind counts while the unit is stuck and no owner item waits for it.
+        let asked = waiting
+            .iter()
+            .any(|i| i.project == project && i.waits_unit.as_deref() == Some(unit));
+        let listed = listed || (!asked && state.status_in(project, unit) == Some(UnitStatus::Stuck));
         let ended = state.status_in(project, unit).is_some_and(|s| answered.contains(&s));
         let silent = listed && !reopens(events, &state, project, &case) && !ended && !followed;
         silent.then(|| SilentGiveUp {
