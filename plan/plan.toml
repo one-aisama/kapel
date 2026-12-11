@@ -41516,3 +41516,35 @@ files = ["crates/kapel-env/src/toolneed.rs"]
 size = 30
 check = "cargo test -p kapel-env -- toolneed"
 what = """install_command("pytest"), ("mypy") and ("nose2") return Some(&[]) : the program installs these itself by adding them to the project's gate environment, with no external command (say so in the doc comment: an empty command means the gate environment). This makes the notification offer "Install the tool" for them. tool_setting stays as it is. Keep the shell-metacharacter test true; add a test of the three."""
+
+# ---------- units added by a sub-center for item P-128: SC-223: a gate step's own runner missing from the gate environment is installed by the program (SC-L8 decision on the gate's test tools, part 2)
+
+[[unit]]
+id = "U-3756"
+item = "P-128"
+title = "The environment build installs the wanted runners"
+deps = ["U-3753", "U-3754"]
+files = ["crates/kapel-runs/src/pylist.rs", "crates/kapel-runs/src/pyuv.rs", "crates/kapel-runs/src/local.rs"]
+size = 90
+check = "cargo test -p kapel-runs -- pyuv pylist runners"
+what = """crate::envrunners::wanted(deps) lists runners the project's gate environment must hold. Make both install routes put them into the environment: the venv folder name from pyuv::claim also covers the wanted names (so a new want builds a new environment), a project that declares no dependencies but wants a runner still gets an environment, the pip route appends the names to its requirements list, the uv route adds them to the extra `uv pip install` list. In local.rs with_dependencies the Python environment is also made when the project declares nothing and the deps folder wants a runner. Do not add a second reading of the file; no behaviour change when nothing is wanted. Test: with a wanted runner and a stand-in run closure the install command's list names it and the folder name differs."""
+
+[[unit]]
+id = "U-3757"
+item = "P-128"
+title = "A missing runner is a missing tool, not a red step"
+deps = ["U-3756"]
+files = ["crates/kapel-runs/src/local.rs"]
+size = 60
+check = "cargo test -p kapel-runs -- missing_runner"
+what = """Live: a unit check `python3 -m pytest ...` was red with 'No module named pytest' and went to the center, who asked the owner to install into the gate environment. In the gate run (local.rs, where each step is executed with the sandbox that holds the venv): before running a step, when the sandbox has a Python venv and crate::envrunners::missing_runner(step.run, venv) names a runner, do not run the step: it has no result (exit None), the runner goes to missing_tools and to unstarted with the text '<name> is not in the gate environment', and later steps still run, exactly like the other missing stack tools. Name the test with missing_runner."""
+
+[[unit]]
+id = "U-3758"
+item = "P-128"
+title = "An owner's yes installs a runner into the gate environment"
+deps = ["U-3754", "U-3755"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/toolrun.rs"]
+size = 70
+check = "cargo test -p kapel -- toolrun"
+what = """In pageslive tool_answered, when install_command(tool) is Some of an empty list, no command is run: a function in toolrun.rs adds the tool to the project's gate environment with kapel_runs::envrunners::want(deps, tool), deps being the `deps` folder of the project's ProjectStore (kapel_runs::store::ProjectStore::new(data_home, project name), the same store the gate uses - take data_home from the host the core already builds), and journals tool_install_started then tool_install_ended (ok true, or ok false with the error as output), so that the existing re-queue of the gate and the failed-install item work unchanged. Test in toolrun.rs: after the call the journal has both events and wanted() names the tool."""
