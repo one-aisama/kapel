@@ -149,6 +149,7 @@ pub mod remover;
 mod reportcheck;
 pub mod researchdesk;
 pub mod resume;
+pub mod retellshown;
 pub mod retryfit;
 pub mod retryplace;
 pub mod reviewanswers;
