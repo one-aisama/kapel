@@ -941,9 +941,21 @@ mod tests {
         launching.rule = session_rule_with(Vec::new(), Asker::Executor, None, crate::localos::local_os(), extras);
         kapel_wire::session::record_created(&mut core, &launching.tag.record, "demo")?;
         host.launch(launching)?;
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         let kept = || std::fs::read_to_string(&got).is_ok_and(|said| said.ends_with('\n'));
-        while (called(&core, "permission_answered") == 0 || !kept()) && Instant::now() < deadline {
+        // The owner item of a silent give-up is recorded by a later pass than the one that keeps the answer.
+        let owed = usize::from(center.is_some());
+        while (called(&core, "permission_answered") == 0
+            || !kept()
+            || kapel_wire::inbox::waiting_from_events(core.events_after(0)).len() < owed)
+            && Instant::now() < deadline
+        {
+            feed.reading(&mut core);
+            feed.signals(&mut core);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // A few more passes, so that a second owner item is still caught.
+        for _ in 0..5 {
             feed.reading(&mut core);
             feed.signals(&mut core);
             std::thread::sleep(Duration::from_millis(10));
@@ -953,7 +965,7 @@ mod tests {
         assert_eq!(called(&core, "permission_answered"), 1);
         // A center that gave no decision on the stuck unit's case leaves one item for that unit; nothing else reaches the owner.
         let items = kapel_wire::inbox::waiting_from_events(core.events_after(0));
-        assert_eq!(items.len(), usize::from(center.is_some()));
+        assert_eq!(items.len(), owed);
         assert!(
             items
                 .iter()
