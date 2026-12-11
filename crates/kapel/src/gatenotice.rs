@@ -53,20 +53,30 @@ fn tell_at(core: &mut Core, (project, subject, step): (&str, &str, &str), exit: 
     };
     let id = format!("gate/{project}/{subject}/{step}/{mark}");
     let title = format!("{ended}: {subject}, step {step}\n{}", last(tail));
-    raise(core, project, &id, &title, subject);
+    if last_of(core, &id).is_none() {
+        // Every answer is an owner word, and any owner word makes the keeper try the Skeleton step again.
+        let options = match subject {
+            "skeleton" => ["Run the step again", "Close this notice and try again"],
+            _ => [
+                "Close this notice, I will look at the unit",
+                "Close this notice, nothing to do",
+            ],
+        };
+        add(core, project, (&id, &title, subject), &options);
+    }
 }
 
 /// Raises the owner item `id` about `subject`, unless the journal ever held it; a failure is only printed.
 pub(crate) fn raise(core: &mut Core, project: &str, id: &str, title: &str, subject: &str) {
     if last_of(core, id).is_none() {
-        add(core, project, id, title, subject);
+        add(core, project, (id, title, subject), &[]);
     }
 }
 
 /// [`raise`], but an item the journal holds as withdrawn is raised again.
 pub(crate) fn raise_again(core: &mut Core, project: &str, id: &str, title: &str, subject: &str) {
     if last_of(core, id).is_none_or(|kind| kind == "inbox_item_withdrawn") {
-        add(core, project, id, title, subject);
+        add(core, project, (id, title, subject), &[]);
     }
 }
 
@@ -122,9 +132,14 @@ pub(crate) fn withdraw_cleared(core: &mut Core, project: &str) {
     }
 }
 
-fn add(core: &mut Core, project: &str, id: &str, title: &str, subject: &str) {
+fn add(core: &mut Core, project: &str, (id, title, subject): (&str, &str, &str), options: &[&str]) {
     let item = InboxItem::new(id, project, InboxKind::CenterQuestion, title, subject);
     if let Err(error) = item
+        .map(|mut item| {
+            item.options = options.iter().map(|option| (*option).to_owned()).collect();
+            item.recommended = (!options.is_empty()).then_some(0);
+            item
+        })
         .map_err(|error| format!("{error:?}"))
         .and_then(|item| record_item(core, &item).map_err(|error| error.to_string()))
     {
@@ -272,6 +287,57 @@ mod tests {
             &format!("{NOT_STARTED}tool missing"),
         );
         assert_eq!(waiting(&core), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_raised_gate_item_has_two_options_and_a_choice_answers_it() -> R {
+        use kapel_word::{Origin, WordRecorder};
+        let dir = TestDir::new("kapel-gatenotice", "options")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        tell(&mut core, "demo", "skeleton", "Skeleton", Some(1), "boom");
+        tell(
+            &mut core,
+            "demo",
+            "U-1",
+            "test",
+            None,
+            &format!("{NOT_STARTED}tool missing"),
+        );
+        let added = core
+            .events_after(0)
+            .iter()
+            .map(|r| r.event())
+            .filter(|e| e.kind == "inbox_item_added");
+        let data: Vec<_> = added.filter_map(|e| e.data.clone()).collect();
+        assert_eq!(data.len(), 2);
+        assert!(
+            data.iter()
+                .all(|d| d["options"].as_array().is_some_and(|o| o.len() == 2) && d["recommended"] == 0)
+        );
+        let mut inbox = kapel_word::Inbox::default();
+        let item =
+            InboxItem::new("g", "demo", InboxKind::CenterQuestion, "t", "skeleton").map_err(|e| format!("{e:?}"))?;
+        let options = vec!["a".to_owned(), "b".to_owned()];
+        inbox
+            .add(InboxItem {
+                options,
+                recommended: Some(0),
+                ..item
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        let panel = Origin::OwnerPanel { panel: "main".into() };
+        let answer = inbox.answer(
+            "g",
+            panel,
+            Some(0),
+            String::new(),
+            1,
+            None,
+            None,
+            &mut WordRecorder::new(),
+        );
+        assert!(answer.is_ok());
         Ok(())
     }
 
