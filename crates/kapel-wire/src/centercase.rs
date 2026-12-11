@@ -694,10 +694,29 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
     if let Some(asked) = asked {
         let answer = last_seq(events, |e| {
             e.seq > asked && e.kind == "inbox_item_answered" && says(e, "unit_to_release", unit)
-        })?;
-        let read = last_seq(events, |e| e.seq > answer && ours(e, "center_decision")).is_some();
-        if !read && !closed {
-            return case(CaseKind::Answered, answer);
+        });
+        if let Some(answer) = answer {
+            if undecided(&answer) && !closed {
+                return case(CaseKind::Answered, answer);
+            }
+        } else {
+            // With no answer the unit waits, unless the question was withdrawn: then it is the center's again.
+            let ask = events.iter().map(Recorded::event).find(|e| e.seq == asked)?;
+            let item = ask.data.as_ref()?.get("item_id")?.as_str()?;
+            let back = last_seq(events, |e| {
+                let withdrawn = e.kind == "inbox_item_withdrawn" && e.project == project;
+                e.seq > asked && withdrawn && says(e, "item_id", item)
+            })?;
+            if undecided(&back) {
+                let kind = if status == UnitStatus::Stuck {
+                    CaseKind::Stuck
+                } else {
+                    let mut calls = events.iter().rev().map(Recorded::event);
+                    let call = calls.find(|e| ours(e, "center_called") && e.cause == ask.cause)?;
+                    CaseKind::from_name(call.data.as_ref()?.get("case")?.as_str()?)?
+                };
+                return case(kind, back).filter(|_| !closed);
+            }
         }
     }
     let latest = |kind: &str| {
@@ -1329,6 +1348,36 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
         note(&mut core, "inbox_item_answered", "kapel", "U-1", release("U-1"))?;
         moves(&mut core, "U-1", &[InList, Running, AtGate, InMergeQueue, Merged])?;
         assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_withdrawn_question_gives_the_unit_back_until_the_next_decision() -> R {
+        let (_dir, mut core) = journal("withdrawn")?;
+        let stuck = moves(&mut core, "U-1", &[InList, Running, Stuck])?;
+        let ask = json!({"outcome": "ask", "item_id": "center-1"});
+        note(&mut core, "center_decision", "kapel", "U-1", ask.clone())?;
+        let item = |id: &str| json!({"item_id": id});
+        note(&mut core, "inbox_item_withdrawn", "kapel", "U-1", item("center-2"))?;
+        note(&mut core, "inbox_item_withdrawn", "other", "U-1", item("center-1"))?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        let back = note(&mut core, "inbox_item_withdrawn", "kapel", "U-1", item("center-1"))?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 stuck {back}")]);
+        let rework = json!({"outcome": "rework"});
+        note(&mut core, "center_decision", "kapel", "U-1", rework)?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 stuck {stuck}")]);
+
+        // A unit that is not stuck gets the kind of the case that asked.
+        let case = called(&mut core, "U-2", "run_failed")?;
+        let ask = json!({"outcome": "ask", "item_id": "center-3"});
+        let mut asked = draft_in("kapel", "center_decision", Role::Center, Some("U-2"), ask);
+        asked.cause = Some(case);
+        core.record(asked)?;
+        let back = note(&mut core, "inbox_item_withdrawn", "kapel", "U-2", item("center-3"))?;
+        let open = cases(&core, "kapel")?;
+        assert_eq!(open[0], format!("U-2 run_failed {back}"));
+        moves(&mut core, "U-2", &[AtGate, InMergeQueue, Merged])?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 stuck {stuck}")]);
         Ok(())
     }
 
