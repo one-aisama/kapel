@@ -67,14 +67,13 @@ mod tests {
 
     #[test]
     fn peer_of_a_client_in_this_process_is_this_process() -> std::io::Result<()> {
-        let path = std::env::temp_dir().join(format!("kapel-peer-{}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let dir = kapel_model::testdir::TestDir::new("peer-sock")?;
+        let path = dir.join("peer.sock");
         let listener = UnixListener::bind(&path)?;
         let _client = UnixStream::connect(&path)?;
         let (accepted, _) = listener.accept()?;
         assert_eq!(peer_pid(&accepted), Some(std::process::id()));
         drop(listener);
-        let _ = std::fs::remove_file(&path);
         Ok(())
     }
 

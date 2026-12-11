@@ -3,6 +3,7 @@
 pub mod outcome;
 pub mod role;
 pub mod status;
+pub mod testdir;
 
 pub use outcome::RunOutcome;
 pub use role::{EnvValue, Role};

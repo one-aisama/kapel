@@ -111,7 +111,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::devpool::DevicePool;
     use kapel_device::parse_probe;
-    use std::path::PathBuf;
+    use kapel_model::testdir::TestDir;
     use std::process::Command;
 
     /// Canned answers of a Linux device; `CLAUDE` stands for the claude line.
@@ -127,12 +127,11 @@ esac"#;
     pub(crate) const CLAUDE_LINE: &str = "echo 'claude_version=2.1.334 (Claude Code)'";
 
     /// A stand-in ssh and a journal in a temp folder, removed on drop.
-    pub(crate) struct Stand(pub(crate) PathBuf);
+    pub(crate) struct Stand(pub(crate) TestDir);
 
     impl Stand {
         pub(crate) fn new(name: &str, claude: &str) -> Self {
-            let folder = std::env::temp_dir().join(format!("kapel-connect-{}-{name}", std::process::id()));
-            std::fs::create_dir_all(&folder).unwrap();
+            let folder = TestDir::new(&format!("connect-{name}")).unwrap();
             // A child sh writes the script, so this process never holds it open for writing.
             let body = CANNED.replace("CLAUDE", claude);
             let script = format!("#!/bin/sh\nfor last; do :; done\n{body}");
@@ -158,12 +157,6 @@ esac"#;
 
         pub(crate) fn journal(&self) -> Core {
             Core::open(&self.0.join("j.jsonl")).unwrap()
-        }
-    }
-
-    impl Drop for Stand {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 

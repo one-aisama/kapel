@@ -45,7 +45,6 @@ fn kind_name(kind: Kind) -> &'static str {
 #[cfg(unix)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
     use std::process::Command;
 
     /// A stand-in ssh answering like a Linux device; `CLAUDE` stands for the claude line.
@@ -58,12 +57,11 @@ mod tests {
 esac"#;
 
     /// A stand-in ssh and a journal in a temp folder, removed on drop.
-    struct Stand(PathBuf);
+    struct Stand(kapel_model::testdir::TestDir);
 
     impl Stand {
         fn new(name: &str, claude: &str) -> Self {
-            let folder = std::env::temp_dir().join(format!("kapel-localdevices-{}-{name}", std::process::id()));
-            std::fs::create_dir_all(&folder).unwrap();
+            let folder = kapel_model::testdir::TestDir::new(&format!("localdevices-{name}")).unwrap();
             let script = format!("#!/bin/sh\nfor last; do :; done\n{}", CANNED.replace("CLAUDE", claude));
             let write = r#"printf '%s\n' "$2" > "$1" && chmod +x "$1""#;
             let status = Command::new("sh")
@@ -89,12 +87,6 @@ esac"#;
 
         fn journal(&self) -> Core {
             Core::open(&self.0.join("j.jsonl")).unwrap()
-        }
-    }
-
-    impl Drop for Stand {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 

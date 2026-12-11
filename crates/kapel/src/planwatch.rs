@@ -166,7 +166,8 @@ mod tests {
     use super::*;
     #[test]
     fn only_a_changed_content_that_parses_is_given() -> std::io::Result<()> {
-        let path = std::env::temp_dir().join(format!("kapel-planwatch-{}.toml", std::process::id()));
+        let dir = kapel_model::testdir::TestDir::new("planwatch")?;
+        let path = dir.join("plan.toml");
         fs::write(&path, "wave = 1")?;
         let mut watch = PlanWatch::new(path.clone());
         assert!(watch.poll().is_none());

@@ -39,10 +39,12 @@ mod tests {
     type R = Result<(), Box<dyn std::error::Error>>;
 
     /// A journal with run 1 going on device `a`, a mirror rebuilt from it, and a pool with `a` (seen at 10) and `b`.
-    fn setup(name: &str, withdraw: bool) -> Result<(Core, Pool, RunMirror), Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-devloss-{}-{name}.jsonl", std::process::id()));
-        let _gone = std::fs::remove_file(&path);
-        let mut core = Core::open(&path)?;
+    fn setup(
+        name: &str,
+        withdraw: bool,
+    ) -> Result<(Core, Pool, RunMirror, kapel_model::testdir::TestDir), Box<dyn std::error::Error>> {
+        let dir = kapel_model::testdir::TestDir::new(&format!("devloss-{name}"))?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         record_run_queued(&mut core, "p", RunId(1), "U-1")?;
         record_run_started(&mut core, "p", RunId(1), "U-1", "a")?;
         let card = |id: &str| {
@@ -63,7 +65,7 @@ mod tests {
             pool.retire(&cards[0].id).map_err(|e| format!("{e:?}"))?;
         }
         let mirror = RunMirror::from_events(core.events_after(0), "p");
-        Ok((core, pool, mirror))
+        Ok((core, pool, mirror, dir))
     }
 
     fn lost_kinds(core: &Core, from: u64) -> Vec<String> {
@@ -72,7 +74,7 @@ mod tests {
 
     #[test]
     fn a_silent_pool_device_vanishes_and_its_run_waits_elsewhere() -> R {
-        let (mut core, mut pool, mut mirror) = setup("pool", false)?;
+        let (mut core, mut pool, mut mirror, _dir) = setup("pool", false)?;
         let before = core.events_after(0).last().map_or(0, |r| r.event().seq);
         let lost = sweep(&mut core, &mut pool, &mut mirror, 1000, 100)?;
         assert_eq!((lost.devices, lost.returned), (vec!["a".to_owned()], vec![RunId(1)]));
@@ -87,7 +89,7 @@ mod tests {
 
     #[test]
     fn a_silent_withdrawn_device_loses_its_run_after_a_rebuilt_mirror() -> R {
-        let (mut core, mut pool, mut mirror) = setup("withdrawn", true)?;
+        let (mut core, mut pool, mut mirror, _dir) = setup("withdrawn", true)?;
         let before = core.events_after(0).last().map_or(0, |r| r.event().seq);
         let lost = sweep(&mut core, &mut pool, &mut mirror, 1000, 100)?;
         assert_eq!((lost.devices, lost.returned), (vec!["a".to_owned()], vec![RunId(1)]));
@@ -99,7 +101,7 @@ mod tests {
 
     #[test]
     fn a_device_that_is_not_silent_changes_nothing() -> R {
-        let (mut core, mut pool, mut mirror) = setup("fresh", false)?;
+        let (mut core, mut pool, mut mirror, _dir) = setup("fresh", false)?;
         let before = core.events_after(0).len();
         let lost = sweep(&mut core, &mut pool, &mut mirror, 50, 100)?;
         assert!(lost.devices.is_empty() && lost.returned.is_empty());

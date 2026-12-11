@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn a_blocked_check_is_journaled_on_a_later_round_unless_the_device_is_retired() -> R {
         for retired in [false, true] {
-            let (mut core, mut pool, card) = setup(&format!("blocked-{retired}"), true)?;
+            let (mut core, mut pool, card, _dir) = setup(&format!("blocked-{retired}"), true)?;
             let (release, wait) = mpsc::channel();
             let mut check = Blocks(Some(wait), 0);
             let (mut returns, ids) = (Returns::default(), ["a".to_owned()]);
@@ -187,10 +187,12 @@ mod tests {
     }
 
     /// A journal and a live pool where device `a` vanished and, if `answered`, answered the probe.
-    fn setup(name: &str, answered: bool) -> Result<(Core, Pool, DeviceCard), Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-devreturn-{}-{name}.jsonl", std::process::id()));
-        let _gone = std::fs::remove_file(&path);
-        let mut core = Core::open(&path)?;
+    fn setup(
+        name: &str,
+        answered: bool,
+    ) -> Result<(Core, Pool, DeviceCard, kapel_model::testdir::TestDir), Box<dyn std::error::Error>> {
+        let dir = kapel_model::testdir::TestDir::new(&format!("devreturn-{name}"))?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let text = "[[device]]\nid = \"a\"\nos = \"linux\"\nos_version = \"1.0\"\nmemory_mib = 1024\n\
                     env_version = \"0.1\"\nprojects = [\"p\"]\nkind = \"own\"\n\
                     [device.processor]\ncores = 2\nmodel = \"x\"\n[device.programs]\n";
@@ -207,7 +209,7 @@ mod tests {
         if answered {
             heartbeat(&mut pool, &card.id, 2).map_err(|e| format!("{e:?}"))?;
         }
-        Ok((core, pool, card))
+        Ok((core, pool, card, dir))
     }
 
     /// The events recorded after the loss of the device.
@@ -219,7 +221,7 @@ mod tests {
 
     #[test]
     fn a_device_that_passes_the_check_is_taken_back() -> R {
-        let (mut core, pool, card) = setup("back", true)?;
+        let (mut core, pool, card, _dir) = setup("back", true)?;
         let mut check = Says(Some(Ok(card_data(&card))), 0);
         let back = Returns::default().bring_back(&mut core, &pool, &["a".to_owned()], &mut check)?;
         assert_eq!(back, ["a"]);
@@ -234,7 +236,7 @@ mod tests {
 
     #[test]
     fn the_same_reason_is_rejected_once_until_the_device_is_taken_back() -> R {
-        let (mut core, pool, card) = setup("rejected", true)?;
+        let (mut core, pool, card, _dir) = setup("rejected", true)?;
         let mut returns = Returns::default();
         let ids = ["a".to_owned()];
         let mut check = Says(Some(Err("memory_overstated".to_owned())), 0);
@@ -251,7 +253,7 @@ mod tests {
 
     #[test]
     fn no_answer_records_nothing() -> R {
-        let (mut core, pool, _) = setup("silent", true)?;
+        let (mut core, pool, _, _dir) = setup("silent", true)?;
         let mut check = Says(None, 0);
         let back = Returns::default().bring_back(&mut core, &pool, &["a".to_owned()], &mut check)?;
         assert!(back.is_empty() && new_events(&core).is_empty());
@@ -261,7 +263,7 @@ mod tests {
 
     #[test]
     fn a_device_that_did_not_answer_the_probe_is_not_asked() -> R {
-        let (mut core, pool, _) = setup("vanished", false)?;
+        let (mut core, pool, _, _dir) = setup("vanished", false)?;
         let mut check = Says(Some(Err("x".to_owned())), 0);
         let back = Returns::default().bring_back(&mut core, &pool, &["a".to_owned()], &mut check)?;
         assert!(back.is_empty() && new_events(&core).is_empty());

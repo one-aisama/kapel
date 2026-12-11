@@ -865,8 +865,8 @@ mod tests {
         core.events_after(0).iter().filter(|r| r.event().kind == kind).count()
     }
 
-    fn stuck_unit(tag: &str) -> Result<(std::path::PathBuf, Core, CenterParts), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-centerdesk-{tag}-{}", std::process::id()));
+    fn stuck_unit(tag: &str) -> Result<(kapel_model::testdir::TestDir, Core, CenterParts), Box<dyn std::error::Error>> {
+        let dir = kapel_model::testdir::TestDir::new(&format!("centerdesk-{tag}"))?;
         std::fs::create_dir_all(dir.join("units/U-1"))?;
         // The stand-in keeps every line it is sent in `claude.in`.
         let script = format!("serve\non\t\tsave-line\t{}\n", dir.join("claude.in").display());
@@ -951,11 +951,17 @@ mod tests {
         let said = std::fs::read_to_string(&got)?;
         assert!(said.contains("deny") && said.contains(want), "{said}");
         assert_eq!(called(&core, "permission_answered"), 1);
-        assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        // A center that gave no decision on the stuck unit's case leaves one item for that unit; nothing else reaches the owner.
+        let items = kapel_wire::inbox::waiting_from_events(core.events_after(0));
+        assert_eq!(items.len(), usize::from(center.is_some()));
+        assert!(
+            items
+                .iter()
+                .all(|i| i.id.starts_with("gave-up-demo-") && i.waits_unit.as_deref() == Some("U-1"))
+        );
         let mut events = core.events_after(0).iter().map(|r| r.event());
         assert!(!events.any(|e| (e.kind.contains("inbox") || e.kind.contains("notif"))
             && format!("{:?}", e.data).contains("which colour?")));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
@@ -984,7 +990,7 @@ mod tests {
 
     #[test]
     fn one_center_session_runs_and_its_decision_frees_the_desk() -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, parts) = stuck_unit("desk")?;
+        let (_dir, mut core, parts) = stuck_unit("desk")?;
         let mut desk = CenterDesk::new(parts, 80);
         desk.advance(&mut core, UsageReading { percent: 80 });
         assert_eq!(called(&core, "center_called"), 0);
@@ -995,14 +1001,13 @@ mod tests {
         assert!(desk.turn_ended(&mut core, "other", false, "x").is_empty() && desk.open.is_some());
         desk.turn_ended(&mut core, &number, false, "DECISION: rework\n{\"note\":\"try again\"}");
         assert_eq!((called(&core, "center_decision"), desk.open.is_none()), (1, true));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn the_first_pass_withdraws_stale_owner_items_and_a_second_records_nothing()
     -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, parts) = stuck_unit("sweep")?;
+        let (_dir, mut core, parts) = stuck_unit("sweep")?;
         let item = |id: &str, kind: &str, subject: &str| {
             let data = json!({"id": id, "project": "demo", "kind": kind, "subject": subject});
             Event {
@@ -1021,14 +1026,13 @@ mod tests {
         desk.quiet.reset();
         desk.advance(&mut core, UsageReading { percent: 80 });
         assert_eq!(called(&core, "inbox_item_withdrawn"), 2);
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn four_calls_in_a_short_time_pause_the_project_with_one_owner_item_and_resume_ends_it()
     -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, parts) = stuck_unit("breaker")?;
+        let (_dir, mut core, parts) = stuck_unit("breaker")?;
         let mut desk = CenterDesk::new(parts, 80);
         for _ in 0..4 {
             let call = Event {
@@ -1069,13 +1073,12 @@ mod tests {
         core.record(answer)?;
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!((called(&core, "center_called"), desk.open.is_some()), (5, true));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn a_core_start_on_a_newer_build_ends_the_pause_and_withdraws_its_item() -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, parts) = stuck_unit("breaker-build")?;
+        let (_dir, mut core, parts) = stuck_unit("breaker-build")?;
         let mut desk = CenterDesk::new(parts, 80);
         let start = |build: &str| Event {
             data: Some(json!({"build": build})),
@@ -1132,13 +1135,12 @@ mod tests {
             ),
             (2, 1)
         );
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn four_calls_after_a_resume_pause_again_with_a_second_item() -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, parts) = stuck_unit("breaker-again")?;
+        let (_dir, mut core, parts) = stuck_unit("breaker-again")?;
         let mut desk = CenterDesk::new(parts, 80);
         for round in 0..2 {
             for _ in 0..4 {
@@ -1160,14 +1162,13 @@ mod tests {
                 ..core_started(false)
             })?;
         }
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn an_answer_that_is_not_a_resume_keeps_the_pause_and_raises_one_resume_item()
     -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, parts) = stuck_unit("breaker-leave")?;
+        let (_dir, mut core, parts) = stuck_unit("breaker-leave")?;
         let mut desk = CenterDesk::new(parts, 80);
         for _ in 0..4 {
             let call = Event {
@@ -1208,13 +1209,12 @@ mod tests {
         })?;
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!((called(&core, "center_called"), desk.open.is_some()), (5, true));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn calls_and_a_pause_of_another_project_do_not_pause_this_one() -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, parts) = stuck_unit("breaker-other")?;
+        let (_dir, mut core, parts) = stuck_unit("breaker-other")?;
         let mut desk = CenterDesk::new(parts, 80);
         for kind in ["center_called"; 4].into_iter().chain(["center_paused"]) {
             let other = Event {
@@ -1237,14 +1237,13 @@ mod tests {
             (called(&core, "center_called") > before, desk.open.is_some()),
             (true, true)
         );
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn a_refused_counter_gets_one_center_session_whose_answer_closes_the_case() -> Result<(), Box<dyn std::error::Error>>
     {
-        let (dir, mut core, mut parts) = stuck_unit("refused-counter")?;
+        let (_dir, mut core, mut parts) = stuck_unit("refused-counter")?;
         parts.plan = kapel_plan::parse_plan("wave=1\n").map_err(|e| format!("{e:?}"))?;
         let data = json!({"counter": "c1", "result": "refused: no rule"});
         let (kind, project) = ("counter_reached".into(), "demo".into());
@@ -1269,13 +1268,12 @@ mod tests {
         assert_eq!((called(&core, "center_decision"), desk.open.is_none()), (1, true));
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!((called(&core, "center_called"), desk.open.is_none()), (1, true));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn a_system_counter_at_its_threshold_is_recorded_and_called_as_a_case() -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, mut parts) = stuck_unit("system-counter")?;
+        let (_dir, mut core, mut parts) = stuck_unit("system-counter")?;
         parts.plan = kapel_plan::parse_plan("wave=1\n").map_err(|e| format!("{e:?}"))?;
         let body = "threshold = 2\naction = 'cut'\nevent = 'gate'\nwindow_days = 1\n[filter]\nresult = 'red'";
         let file = json!({
@@ -1298,14 +1296,13 @@ mod tests {
             (called(&core, "counter_reached"), called(&core, "center_called")),
             (1, 1)
         );
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn a_feed_with_a_desk_calls_the_center_for_a_stuck_unit_on_its_second_look()
     -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, parts) = stuck_unit("feed")?;
+        let (_dir, mut core, parts) = stuck_unit("feed")?;
         let feed_parts = FeedParts {
             repo: parts.repo.clone(),
             units: parts.units.clone(),
@@ -1321,14 +1318,13 @@ mod tests {
             feed.signals(&mut core);
             assert_eq!(called(&core, "center_called"), 1);
         }
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn an_ended_wave_is_reviewed_after_the_cases_and_given_up_on_each_failure() -> Result<(), Box<dyn std::error::Error>>
     {
-        let (dir, mut core, mut parts) = stuck_unit("wave")?;
+        let (_dir, mut core, mut parts) = stuck_unit("wave")?;
         let item = "[[item]]\nid='P'\ntitle='t'\nwave=1\n";
         parts.plan = kapel_plan::parse_plan(&PLAN.replace("wave=1\n", &format!("wave=2\n{item}")))
             .map_err(|e| format!("{e:?}"))?;
@@ -1390,13 +1386,12 @@ mod tests {
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!(called(&core, "wave_review_gave_up"), 4);
         assert_eq!(called(&core, "center_called"), calls);
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn repeated_failed_reviews_of_an_ended_wave_are_counted_and_end_stuck() -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, parts) = stuck_unit("counter")?;
+        let (_dir, mut core, parts) = stuck_unit("counter")?;
         let plan = PLAN.replace("wave=1\n", "wave=2\n[[item]]\nid='P'\ntitle='t'\nwave=1\n");
         let mut desk = CenterDesk::new(parts, 80);
         desk.parts.plan = kapel_plan::parse_plan(&plan).map_err(|e| format!("{e:?}"))?;
@@ -1442,15 +1437,15 @@ mod tests {
                 .iter()
                 .any(|item| item.id == format!("wave-review-stuck-demo-{seq}"))
         );
-        assert_eq!(items.len(), gave_up + 1);
-        drop(std::fs::remove_dir_all(&dir));
+        // The silent give-up of the stuck unit's own case adds one item for the unit.
+        assert_eq!(items.len(), gave_up + 2);
         Ok(())
     }
 
     #[test]
     fn a_pending_view_gets_one_center_session_after_the_cases_and_a_twice_bad_one_no_more()
     -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, parts) = stuck_unit("view")?;
+        let (_dir, mut core, parts) = stuck_unit("view")?;
         let mut desk = CenterDesk::new(parts, 80);
         desk.advance(&mut core, UsageReading { percent: 10 });
         let case = desk.open.as_ref().map(|call| call.0.clone()).ok_or("no case call")?;
@@ -1480,7 +1475,6 @@ mod tests {
         assert_eq!(called(&core, "session_created"), 3);
         let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
         assert!(waiting.iter().any(|item| item.id == "view-1-confirm"));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
@@ -1503,7 +1497,7 @@ mod tests {
     #[test]
     fn a_view_older_than_its_setting_is_retold_before_an_open_case_and_a_younger_one_waits()
     -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, parts) = stuck_unit("viewfirst")?;
+        let (_dir, mut core, parts) = stuck_unit("viewfirst")?;
         record_request(&mut core, "demo", "make it blue").map_err(|e| format!("{e:?}"))?;
         std::thread::sleep(Duration::from_millis(5));
         let mut desk = CenterDesk::new(parts, 80);
@@ -1515,13 +1509,12 @@ mod tests {
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!((desk.open.is_some(), desk.view.is_some()), (false, true));
         assert_eq!(called(&core, "session_created"), 2);
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn a_change_of_view_wait_minutes_moves_the_limit() -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, _) = view_only("viewlimit")?;
+        let (_dir, mut core, _) = view_only("viewlimit")?;
         std::thread::sleep(Duration::from_millis(5));
         let now = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
         let due = |core: &Core, at: u64| overdue_view(core.events_after(0), "demo", at).is_some();
@@ -1533,7 +1526,6 @@ mod tests {
         );
         set_view_wait(&mut core, 0)?;
         assert!(due(&core, now));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
@@ -1623,7 +1615,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(seen().contains(&wanted), "{}", seen());
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
@@ -1659,14 +1650,13 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(seen().contains(&wanted), "{}", seen());
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn a_case_waits_while_another_central_session_is_open() -> Result<(), Box<dyn std::error::Error>> {
         use kapel_sessions::{Effort, Permissions, RoleVariant, SystemRef};
-        let (dir, mut core, parts) = stuck_unit("busy")?;
+        let (_dir, mut core, parts) = stuck_unit("busy")?;
         list_connections(&mut core)?;
         let rec = |number: &str| SessionRecord {
             number: number.into(),
@@ -1711,12 +1701,11 @@ mod tests {
             (called(&core, "center_gave_up"), called(&core, "center_called")),
             (0, 1)
         );
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     /// A desk whose only waiting work is one pending view request: its plan has no unit, so no case comes first.
-    fn view_only(tag: &str) -> Result<(std::path::PathBuf, Core, CenterParts), Box<dyn std::error::Error>> {
+    fn view_only(tag: &str) -> Result<(kapel_model::testdir::TestDir, Core, CenterParts), Box<dyn std::error::Error>> {
         let (dir, mut core, mut parts) = stuck_unit(tag)?;
         parts.plan = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
         record_request(&mut core, "demo", "make it blue").map_err(|e| format!("{e:?}"))?;
@@ -1726,7 +1715,7 @@ mod tests {
     #[test]
     fn a_view_waits_while_another_central_session_is_open() -> Result<(), Box<dyn std::error::Error>> {
         use kapel_sessions::{Effort, Permissions, RoleVariant, SystemRef};
-        let (dir, mut core, parts) = view_only("viewbusy")?;
+        let (_dir, mut core, parts) = view_only("viewbusy")?;
         list_connections(&mut core)?;
         let rec = |number: &str| SessionRecord {
             number: number.into(),
@@ -1765,7 +1754,6 @@ mod tests {
         end(&mut core, "c1", "session_dropped")?;
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!((called(&core, "view_gave_up"), desk.view.is_none()), (0, false));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
@@ -1784,7 +1772,6 @@ mod tests {
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!((called(&core, "view_gave_up"), desk.view.is_none()), (1, true));
         assert_eq!(called(&core, "session_created"), 0);
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
@@ -1821,14 +1808,13 @@ mod tests {
         let text = seen();
         let line = text.lines().find(|line| line.contains(&wanted)).ok_or(text.clone())?;
         assert!(line.contains("changed a view. Retell"), "{line}");
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn a_view_call_on_a_limited_connection_is_ended_and_its_request_stays_pending()
     -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, parts) = view_only("viewlimit")?;
+        let (_dir, mut core, parts) = view_only("viewlimit")?;
         list_connections(&mut core)?;
         let mut desk = CenterDesk::new(parts, 80);
         desk.advance(&mut core, UsageReading { percent: 100 });
@@ -1854,13 +1840,12 @@ mod tests {
         let registry = kapel_wire::session::registry_of(&core);
         let connection = registry.get(&next.number).and_then(|e| e.record.connection.clone());
         assert_eq!(connection.as_deref(), Some("b"));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn an_exhausted_held_case_gets_its_item_and_no_fourth_center_session() -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, mut parts) = stuck_unit("exhausted")?;
+        let (_dir, mut core, mut parts) = stuck_unit("exhausted")?;
         parts.plan = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
         let held = event(
             "demo",
@@ -1884,12 +1869,13 @@ mod tests {
             (1, 0)
         );
         assert!(desk.open.is_none());
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     /// A desk over a journal with an exhausted held case whose item is not yet recorded.
-    fn exhausted_desk(tag: &str) -> Result<(std::path::PathBuf, Core, CenterDesk), Box<dyn std::error::Error>> {
+    fn exhausted_desk(
+        tag: &str,
+    ) -> Result<(kapel_model::testdir::TestDir, Core, CenterDesk), Box<dyn std::error::Error>> {
         let (dir, mut core, mut parts) = stuck_unit(tag)?;
         parts.plan = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
         let held = event(
@@ -1912,7 +1898,7 @@ mod tests {
     #[test]
     fn the_cases_are_folded_once_over_an_unchanged_journal_and_again_when_the_plan_changes()
     -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, mut parts) = stuck_unit("fold-once")?;
+        let (_dir, mut core, mut parts) = stuck_unit("fold-once")?;
         parts.plan = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
         let mut desk = CenterDesk::new(parts, 80);
         desk.advance(&mut core, UsageReading { percent: 10 });
@@ -1927,13 +1913,12 @@ mod tests {
             (2, true),
             "a case that appeared is found"
         );
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn a_quiet_journal_skips_the_pass_until_an_event_is_recorded() -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, mut parts) = stuck_unit("quiet-pass")?;
+        let (_dir, mut core, mut parts) = stuck_unit("quiet-pass")?;
         parts.plan = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
         let mut desk = CenterDesk::new(parts, 80);
         for _ in 0..3 {
@@ -1947,14 +1932,13 @@ mod tests {
         core.record(report)?;
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!((desk.passes, desk.folds), (first + 1, 2));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn a_new_journal_event_folds_the_cases_again_and_a_report_that_appeared_is_found()
     -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, mut parts) = stuck_unit("fold-event")?;
+        let (_dir, mut core, mut parts) = stuck_unit("fold-event")?;
         parts.plan = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
         let mut desk = CenterDesk::new(parts, 80);
         desk.advance(&mut core, UsageReading { percent: 10 });
@@ -1962,14 +1946,13 @@ mod tests {
         core.record(report)?;
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!((desk.folds, desk.open.is_some()), (2, true));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn the_exhausted_pass_runs_once_while_the_journal_and_the_plan_stay_and_again_when_either_changes()
     -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, mut desk) = exhausted_desk("exhausted-skip")?;
+        let (_dir, mut core, mut desk) = exhausted_desk("exhausted-skip")?;
         let last = |core: &Core| core.events_after(0).last().map_or(0, |r| r.event().seq);
         // The desk believes the pass found nothing at this seq: the pass is skipped and records no item.
         desk.checked = Some((last(&core), 0));
@@ -1982,14 +1965,13 @@ mod tests {
         desk.checked = Some((last(&core), 0));
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!(called(&core, "inbox_item_added"), 1);
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn a_new_journal_event_runs_the_exhausted_pass_again_and_a_pass_that_found_nothing_is_remembered()
     -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, mut desk) = exhausted_desk("exhausted-seq")?;
+        let (_dir, mut core, mut desk) = exhausted_desk("exhausted-seq")?;
         desk.checked = Some((0, 0));
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!(called(&core, "inbox_item_added"), 1);
@@ -1997,14 +1979,13 @@ mod tests {
         desk.advance(&mut core, UsageReading { percent: 10 });
         let at = core.events_after(0).last().map(|r| r.event().seq);
         assert_eq!(desk.checked, at.map(|at| (at, 0)));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn the_oldest_unread_report_wakes_a_fresh_center_whose_gap_is_applied_and_a_failed_turn_marks_it_read()
     -> Result<(), Box<dyn std::error::Error>> {
-        let (dir, mut core, mut parts) = stuck_unit("report")?;
+        let (_dir, mut core, mut parts) = stuck_unit("report")?;
         parts.plan = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
         let report = |kind, text| event("demo", kind, Role::Program, None, json!({"text": text}));
         core.record(report("research_report", "first"))?;
@@ -2033,7 +2014,6 @@ mod tests {
         assert_eq!((reads.len(), reason), (2, Some("the center's turn failed: boom")));
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert!(desk.open.is_none());
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
@@ -2073,7 +2053,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(seen().contains("Sub-center S-9 leads L-1") && !seen().contains("Report of sub-center"));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 }

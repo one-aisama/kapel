@@ -2065,12 +2065,7 @@ mod tests {
             Box::new(Script([Some(10)].into(), Vec::new())),
         );
         driver.turn(&mut core);
-        // Turns of other tests run on their own threads at the same time: wait until they are over.
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !turnmark::Marker::global().stand().is_empty() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(turnmark::Marker::global().stand().is_empty());
+        assert!(turnmark::Marker::global().stand_here().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -13,7 +13,7 @@ use kapel_project::localproject::LocalProject;
 use kapel_reqs::releaselog::latest_version_word;
 use kapel_runs::local::{Limiter, Step};
 use kapel_runs::sandbox::Sandbox;
-use kapel_wire::inbox::{record_withdrawal, waiting_from_events};
+use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
 use kapel_wire::releasekeepwire::{record, wanted};
 use kapel_wire::releaserun::{ReleaseError, run_release};
 use kapel_wire::skeletonchecks::step_checks;
@@ -21,7 +21,7 @@ use kapel_wire::systemchecks::SystemCheck;
 use kapel_wire::unitclone::create_unit_folder;
 use kapel_wire::versionanswer::{Answered, answer_version as apply_answer};
 use kapel_wire::versions::{VersionsError, publish_version_noted};
-use kapel_word::Verdict;
+use kapel_word::{InboxItem, InboxKind, Verdict};
 use serde_json::json;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -30,6 +30,8 @@ use crate::gatenotice::{fingerprint, raise};
 use crate::recover::program_event;
 use crate::stepoutput::run_step;
 
+/// What the answer of a release starts with when the limiter said it was busy.
+pub(crate) const LIMITER_BUSY: &str = "The limiter is busy";
 const DEFERRED: &str = "release_files_deferred";
 const FAILED: &str = "release_files_failed";
 
@@ -343,9 +345,44 @@ pub fn stable_kept(
     limiter: &Limiter,
 ) -> Result<Option<Kept>, String> {
     kept_from(events, beside, project, repo, version, "stable", limiter).map_err(|not| match not {
-        NotKept::Busy => format!("The limiter is busy, so version {version} is not released yet; answer again later."),
+        NotKept::Busy => format!("{LIMITER_BUSY}, so version {version} is not released yet; answer again later."),
         NotKept::Red(why) | NotKept::Passing(why) | NotKept::Why(why) => why,
     })
+}
+
+/// Tells the owner that the release check named in `why`, the answer of [`stable_kept`], is red after the yes of
+/// the word `key` (`<version>/<time>`): a yes on the item tries again, a no declines the version. The version stays
+/// in the fast channel, and a decline record opens the fix case of the center. False when `why` is no red check.
+pub(crate) fn release_red(core: &mut Core, project: &str, version: Version, key: &str, why: &str) -> bool {
+    let named = why.strip_prefix("release check ");
+    let Some((check, output)) = named.and_then(|named| named.split_once(" is not green: ")) else {
+        return false;
+    };
+    let lines: Vec<&str> = output.trim_end().lines().rev().take(8).collect();
+    let tail = lines.into_iter().rev().collect::<Vec<_>>().join("\n");
+    let title =
+        format!("Release check {check} failed for {version}: {tail}\nYes: Try again. No: Decline this version.");
+    let item = InboxItem::new(
+        &format!("release/{project}/{key}"),
+        project,
+        InboxKind::VersionRelease,
+        &title,
+        &version.to_string(),
+    );
+    if let Err(error) = item
+        .map_err(|error| format!("{error:?}"))
+        .and_then(|item| record_item(core, &item).map_err(|error| error.to_string()))
+    {
+        eprintln!("kapel: the owner is not told about the release check of {version}: {error}");
+    }
+    let reason = format!("release check {check} failed: {tail}");
+    note(
+        core,
+        project,
+        "version_declined",
+        json!({"project": project, "version": version.to_string(), "reason": reason}),
+    );
+    true
 }
 
 /// Applies the answer on `version` with the files its release `kept`.

@@ -16,7 +16,6 @@ use kapel_wire::buildloop::{Signal, StepOutcome, step};
 use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::linestart::{Executor, ExecutorStart};
 use kapel_wire::pick::LoopContext;
-use std::path::PathBuf;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -28,15 +27,6 @@ const PLAN: &str = r#"
         { id = "U-2", item = "P-1", title = "t", files = ["b.rs"], size = 50, check = "cargo test", what = "w", deps = ["U-1"] },
     ]
 "#;
-
-/// A temp folder that is removed when dropped.
-struct Folder(PathBuf);
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 struct StandIn;
 
@@ -95,9 +85,8 @@ fn statuses(core: &Core) -> Vec<(String, Option<UnitStatus>)> {
 
 #[test]
 fn two_dependent_units_go_from_give_out_to_done_without_the_center() -> R {
-    let dir = Folder(std::env::temp_dir().join(format!("kapel-wire-loop-{}", std::process::id())));
-    std::fs::create_dir_all(&dir.0)?;
-    let journal = dir.0.join("journal.jsonl");
+    let dir = kapel_model::testdir::TestDir::new("wire-loop-two-dependent-units")?;
+    let journal = dir.join("journal.jsonl");
     let mut core = Core::open(&journal)?;
     let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
     let inputs = GiveOutInputs {

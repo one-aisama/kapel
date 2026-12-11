@@ -181,6 +181,7 @@
 | `crates/kapel-model/src/outcome.rs` | Run outcome: green, red or no result (R-064), and whether it counts as an attempt. |
 | `crates/kapel-model/src/role.rs` | Role of a step author (center, executor, reviewer, program, owner) and an environment value or explicit "no data" (R-131). |
 | `crates/kapel-model/src/status.rs` | Unit and plan item statuses: the closed lists of R-040 with machine names and English labels. |
+| `crates/kapel-model/src/testdir.rs` | Test helper: a fresh, empty, unique temp folder removed on drop. |
 | `crates/kapel-pages/src/answer.rs` | The owner's answer to a session permission notification (R-124, R-139). |
 | `crates/kapel-pages/src/attemptfold.rs` | The steps and tests of an attempt of a unit, folded from journal events (R-104). |
 | `crates/kapel-pages/src/attemptpage.rs` | The Attempt page of a unit: its steps, tests, runs and status, from the journal (R-104). |

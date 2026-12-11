@@ -235,7 +235,7 @@ mod tests {
         let mut sh = Command::new("sh");
         assert!(sh.args(["-c", write, "sh", script]).arg(&claude).status()?.success());
         // The fixture removes the folder; the borrowed Dir must not.
-        let dir = std::mem::ManuallyDrop::new(Dir(fixture.0.clone()));
+        let dir = std::mem::ManuallyDrop::new(Dir(fixture.0.to_path_buf()));
         let local = harness(&dir, &claude.to_string_lossy())?;
         let placer = Placer::default();
         if let Some(id) = offered {

@@ -209,6 +209,9 @@ fn safety_net_part(events: &[Recorded], case: &Case) -> String {
 }
 
 /// Said in the cases that cut or compose work, where a check is written.
+/// Said where an item changes what users see: the unit that users see carries a change line (R-151).
+const CHANGE_LINE: &str = "The item changes what users see, so a change line is due on the unit that users see (field change, with optional change_group).\n";
+
 const OWN_RUNNER: &str = "A check you write runs through the project's own test runner (the test step of its gate); never name a tool the project does not have. A gate step that ends without an exit gives no result, and the reason is in the journal; when only the owner can fix it (a missing tool), an owner item is raised, and the owner is asked only through an owner item.";
 
 /// The runner sentence for a safety net, an uncomposed item and a stuck or failed unit.
@@ -241,7 +244,7 @@ fn declined_part(events: &[Recorded], case: &Case) -> String {
         "Version {}\nThe owner's reason: {}\n\
          The owner said no to this version; decide whether something is to be corrected.\n\
          To correct it, DECISION: compose the units of the correction (a 'Correct version' unit with the version as parent);\n\
-         if nothing is to be changed, DECISION: answer, then {{\"text\":\"why nothing is changed\"}}.\n",
+         if nothing is to be changed, DECISION: answer, then {{\"text\":\"why nothing is changed\"}}.\n{CHANGE_LINE}",
         data["version"].as_str().unwrap_or_default(),
         data["reason"].as_str().unwrap_or_default()
     )
@@ -274,6 +277,7 @@ fn view_finished_part(events: &[Recorded], project: &str, plan: &PlanFile, case:
         let title = plan.units.iter().find(|u| u.id == unit).map(|u| u.title.as_str());
         text += &format!("{unit}: {}\n", title.unwrap_or_default());
     }
+    text += CHANGE_LINE;
     text + "Decide what of this code is to change: DECISION: compose the units, or DECISION: answer with {\"text\":\"why nothing is changed\"}.\n"
 }
 
@@ -589,6 +593,7 @@ pub fn case_prompt(
         text += &format!("Parent requirements: {}\n", item.parent.join(", "));
         text += &format!("Cut target: {}\n", plan.settings.cut_target_lines);
         text += "This item has no units: you must compose its units (DECISION: compose); only ask is also accepted.\n";
+        text += CHANGE_LINE;
     }
     for parent in parents {
         text += &format!("Parent {}: {}\n", parent.id, parent.text);
@@ -842,6 +847,7 @@ because each part carries its own check";
         assert!(text.contains("DECISION: compose"), "{text}");
         assert!(text.contains("DECISION: answer"), "{text}");
         assert!(!text.contains("accepts only"), "{text}");
+        assert!(text.contains(CHANGE_LINE), "{text}");
     }
 
     #[test]
@@ -872,6 +878,7 @@ because each part carries its own check";
         for part in ["a calmer start", "R-046", "U-1: the title"] {
             assert!(text.contains(part), "{part}: {text}");
         }
+        assert!(text.contains(CHANGE_LINE), "{text}");
         Ok(())
     }
 
@@ -959,6 +966,7 @@ because each part carries its own check";
                 This item has no units: you must compose its units (DECISION: compose)"
             );
             assert!(text.contains(&want), "{text}");
+            assert!(text.contains(CHANGE_LINE), "{text}");
         }
         Ok(())
     }

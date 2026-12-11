@@ -71,6 +71,8 @@ mod tests {
             check: "cargo test".to_string(),
             needs: None,
             kind: None,
+            change: None,
+            change_group: None,
             requirements: None,
         };
         let mut case = Case {

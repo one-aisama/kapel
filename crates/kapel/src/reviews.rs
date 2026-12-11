@@ -686,6 +686,7 @@ mod tests {
     use super::*;
     use crate::runmirror::RunMirror;
     use kapel_gate::steps::StepResult;
+    use kapel_model::testdir::TestDir;
     use kapel_wire::settingslog::change_list_setting;
     use serde_json::{Value, json};
     use std::error::Error;
@@ -694,12 +695,11 @@ mod tests {
     type R = Result<(), Box<dyn Error>>;
 
     /// A core on a journal in a temp folder, which is removed on drop.
-    struct Temp(PathBuf, Core);
+    struct Temp(TestDir, Core);
 
     impl Temp {
         fn new(label: &str) -> Result<Self, Box<dyn Error>> {
-            let dir = std::env::temp_dir().join(format!("kapel-reviews-{}-{label}", std::process::id()));
-            std::fs::create_dir_all(&dir)?;
+            let dir = TestDir::new(&format!("reviews-{label}"))?;
             real_repo(&dir)?;
             let core = Core::open(&dir.join("j.jsonl"))?;
             Ok(Self(dir, core))
@@ -714,12 +714,6 @@ mod tests {
         fn hand_in(&mut self) -> R {
             let data = json!({"unit": "U-1", "commit": "c1", "session": "1"});
             self.write("result_handed_in", "executor", data)
-        }
-    }
-
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
         }
     }
 
@@ -769,7 +763,7 @@ mod tests {
     #[test]
     fn the_gate_starts_after_the_journalled_hand_in_and_joins_a_pass() -> R {
         let (mut temp, mut reviews) = (Temp::new("pass")?, handed_in());
-        let dir = temp.0.clone();
+        let dir = temp.0.to_path_buf();
         let ctx = ReviewCtx { repo: &dir, ..ctx() };
         let mut spawned = Vec::new();
         let mut spawn = |_: &[Recorded], unit: &str, commit: &str, _: Arc<AtomicBool>| {
@@ -1069,7 +1063,7 @@ mod tests {
     #[test]
     fn a_busy_limiter_is_a_wait_and_the_gate_is_retried() -> R {
         let (mut temp, mut reviews) = (Temp::new("busy")?, handed_in());
-        let dir = temp.0.clone();
+        let dir = temp.0.to_path_buf();
         let ctx = ReviewCtx { repo: &dir, ..ctx() };
         temp.hand_in()?;
         let started = json!({"seq": 0, "kind": "run_started", "project": "p", "unit": "U-1", "run": "7",
@@ -1170,7 +1164,7 @@ mod tests {
     fn a_gate_without_a_result_is_started_again_up_to_the_limit() -> R {
         for (label, lost, starts) in [("lost-once", 1, 2), ("lost-always", usize::MAX, 3)] {
             let (mut temp, mut reviews) = (Temp::new(label)?, handed_in());
-            let dir = temp.0.clone();
+            let dir = temp.0.to_path_buf();
             let ctx = ReviewCtx { repo: &dir, ..ctx() };
             temp.hand_in()?;
             let reviewer = json!({"number": "2", "role": "reviewer"});
@@ -1482,7 +1476,7 @@ mod tests {
     /// A unit that deletes its only test, passed by reviewer 2, and the second reviewer 3 started.
     fn asked(label: &str) -> Result<(Temp, Reviews), Box<dyn Error>> {
         let mut temp = Temp::new(label)?;
-        let dir = temp.0.clone();
+        let dir = temp.0.to_path_buf();
         git(&dir, &["init", "-q"])?;
         std::fs::write(dir.join("a.rs"), "#[test]\nfn a() {\n    assert!(x);\n}\n")?;
         git(&dir, &["add", "-A"])?;
@@ -1691,7 +1685,7 @@ mod tests {
             "reviewer",
             json!({"number": "2", "role": "reviewer"}),
         )?;
-        let dir = temp.0.clone();
+        let dir = temp.0.to_path_buf();
         let mut spawned = 0;
         let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>, _| {
             spawned += 1;
@@ -1827,7 +1821,7 @@ mod tests {
                     run
                 })
             };
-            let dir = temp.0.clone();
+            let dir = temp.0.to_path_buf();
             let ctx = ReviewCtx { repo: &dir, ..ctx() };
             let mut signals = reviews.advance(&mut temp.1, &ctx, &mut spawn);
             while reviews.pending.get("U-1").is_some_and(|review| review.gate.is_none()) {

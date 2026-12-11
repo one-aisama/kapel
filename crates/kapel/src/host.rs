@@ -563,8 +563,8 @@ mod tests {
 
     #[test]
     fn a_second_host_over_the_folder_shows_the_closed_conversation() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-host-kept-{}", std::process::id()));
-        let host = Host::with_transcript_folder(&dir)?;
+        let dir = kapel_model::testdir::TestDir::new("host-kept")?;
+        let host = Host::with_transcript_folder(&*dir)?;
         let mut l = launching("sh")?;
         l.args = vec!["-c".into(), ASKING.into(), "AskUserQuestion".into()];
         l.tag.record.number = "owner-7".into();
@@ -574,11 +574,10 @@ mod tests {
         host.close("owner-7");
         assert!(matches!(polled(&host, 1).as_slice(), [Seen::Closed(None)]));
         let before = host.talk("owner-7").ok_or("no conversation")?;
-        let later = Host::with_transcript_folder(&dir)?;
+        let later = Host::with_transcript_folder(&*dir)?;
         let after = later.talk("owner-7").ok_or("nothing kept")?;
         assert!(!before.entries.is_empty() && !after.open);
         assert_eq!(after.entries, before.entries);
-        let _ = std::fs::remove_dir_all(dir);
         Ok(())
     }
 }

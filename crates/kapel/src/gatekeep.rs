@@ -46,8 +46,7 @@ mod tests {
 
     #[test]
     fn old_gate_folders_go_and_the_rest_stays() {
-        let units = std::env::temp_dir().join(format!("kapel-gatekeep-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&units);
+        let units = kapel_model::testdir::TestDir::new("gatekeep").unwrap();
         let now = SystemTime::now();
         folder(&units, "gate-old", 25, now).unwrap();
         folder(&units, "gate-young", 23, now).unwrap();
@@ -60,6 +59,5 @@ mod tests {
             assert!(units.join(kept).is_dir(), "{kept}");
         }
         assert!(units.join("gate-link").is_symlink());
-        fs::remove_dir_all(&units).unwrap();
     }
 }

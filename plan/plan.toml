@@ -40134,7 +40134,7 @@ what = """R-014, R-018, R-048. Uses silent_give_ups of the previous unit. In cen
 id = "U-3632"
 item = "P-095"
 title = "A unit whose case was given up three times waits for the owner"
-deps = ["U-3631"]
+deps = ["U-3649"]
 files = ["crates/kapel-wire/src/centerheld.rs"]
 size = 50
 check = "cargo test -p kapel-wire centerheld"
@@ -40144,7 +40144,7 @@ what = """R-014, R-048. In record_exhausted_items (centerheld.rs), after the ite
 id = "U-3633"
 item = "P-095"
 title = "A give-up of the live shape reaches the owner through the answer handler"
-deps = ["U-3631"]
+deps = ["U-3649"]
 files = ["crates/kapel-wire/src/centerreply.rs"]
 size = 90
 check = "cargo test -p kapel-wire centerreply"
@@ -40235,3 +40235,594 @@ files = ["crates/kapel-wire/src/centerfacts.rs"]
 size = 50
 check = "cargo test -p kapel-wire --lib centerfacts"
 what = """R-035. In case_prompt (centerfacts.rs) add a size part beside counter_part. When the unit has a red unit size code_check or a size_excess event, add one line: `The unit size gate is red: <lines> added lines against the limit <limit>. A unit never gets its own raised limit (R-035) and the owner cannot raise it: narrow what it builds, cut it (after the owner's answer when it comes from <n> cuts in a row), or withdraw it. Do not offer the owner to exceed the limit.` taking lines and limit from the event data. Tests first: a unit with a size_excess event of 301 lines against 100 gets the line with those numbers; a unit without one does not."""
+
+# ---------- units added by a sub-center for item P-066: SC-212: review notes and planner check points on the release job (R-051)
+
+[[unit]]
+id = "U-3642"
+item = "P-066"
+title = "A red release outcome survives a core restart"
+deps = ["U-3625"]
+files = ["crates/kapel/src/releasejob.rs"]
+size = 60
+check = "cargo test -p kapel --lib releasejob"
+what = """The release job's used and retry state live only in memory, so after a restart every yes with no stable release runs its check again and a red check would raise a second item. Key the red outcome in the journal: skip a yes word that has an open red item or a recorded red outcome for that word. Test first: a red release, reopen the core, step again: no second item, no second run. Decision: planning pass 27 (5), one item."""
+
+[[unit]]
+id = "U-3643"
+item = "P-066"
+title = "The release job skips quiet journals and archived projects"
+deps = ["U-3642"]
+files = ["crates/kapel/src/releasejob.rs", "crates/kapel/src/feed.rs"]
+size = 60
+check = "cargo test -p kapel --lib releasejob"
+what = """step() folds the whole journal twice on every feed turn of every project: do the work only when a version or word event was added since the last turn (as the other feed parts skip quiet journals), and move the call inside the feed's not-archived block so an archived project's pending yes is not released. Test first: no version event, no fold; archived project, no release. Decision: journal growth."""
+
+# ---------- units added by a sub-center for item P-066: SC-215: decision of planning pass 28 points (3) and (4): kind of a cut unit counts once; center-made units carry a change line; the center is asked for it (R-151)
+
+[[unit]]
+id = "U-3644"
+item = "P-066"
+title = "A cut unit's kind counts once, on its last part, like its change line"
+deps = []
+files = ["crates/kapel-wire/src/centerplan.rs"]
+size = 60
+check = "cargo test -p kapel-wire --lib -- centerplan"
+what = """R-151. In crates/kapel-wire/src/centerplan.rs: in apply(), a cut gives the kind of the cut unit only to the LAST part (together with the change line, as now); the other parts get kind fix. In the compose branch, a unit without a kind takes the strongest kind of its item (as now, from the item's units and the named parts) only when no other unit made by this compose (named, or assigned earlier in order) carries that kind; otherwise it gets fix; with no strongest kind it stays without a kind. Update the existing tests parts_keep_the_kind_and_only_the_last_one_the_change_line and a_composed_unit_takes_its_own_kind_or_the_strongest_of_its_item to the new rule. New tests: a breaking unit cut into 3 parts gives kinds fix, fix, breaking; a compose whose units lack kinds gives the strongest kind once. Also a test with kapel_merge growth (or the existing version growth function the crate can reach; if kapel-wire cannot reach it, put this one test in the crate that can): after 0.21.0 three snapshots of one part each (fix, fix, breaking) give 0.21.1, 0.21.2, 1.0.0."""
+
+[[unit]]
+id = "U-3645"
+item = "P-066"
+title = "Center-made units carry a line for the list of changes"
+deps = ["U-3644"]
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerplan.rs"]
+size = 80
+check = "cargo test -p kapel-wire --lib -- centeranswer centerplan"
+what = """R-151. In crates/kapel-wire/src/centeranswer.rs add to Part optional fields change: Option<String> and change_group: Option<ChangeGroup> (serde default, skip when none; ChangeGroup from kapel_plan, same names as the plan: added, changed, deprecated, removed, fixed, security); a blank change is refused where the part is validated. In crates/kapel-wire/src/centerplan.rs chain() copies them to the unit (compose and cut). A cut keeps the line of the cut unit on its last part unless that part gives its own line. In the decision format text of centeranswer.rs (the compose paragraph) say: a unit whose change users see gives one change line (field change) and optionally its group (field change_group), in the Keep a Changelog groups; a unit that users do not see gives none. Tests: a part with the fields reads, a blank change is refused, a compose with a change line gives a unit in the plan view with the line and group; a cut without own lines keeps the old line on the last part, with own lines the part's win."""
+
+[[unit]]
+id = "U-3646"
+item = "P-066"
+title = "The center is asked for a change line when users see the change"
+deps = ["U-3645"]
+files = ["crates/kapel-wire/src/centerfacts.rs"]
+size = 40
+check = "cargo test -p kapel-wire --lib -- centerfacts"
+what = """R-151. In crates/kapel-wire/src/centerfacts.rs the case facts of an uncomposed (compose) case, of view_finished and of declined_version say: the item changes what users see (the parent requirement, or the owner's view) and a change line is due on the unit that users see (field change, with optional change_group). Keep the text for a case where the item is not user-visible unchanged if the facts can tell; otherwise state it for every such case. Test on the case text: each of the three cases contains the sentence about the change line."""
+
+# ---------- units added by a sub-center for item P-109: Windows check of main is red: a resume test keeps its journal file under a name made from the process number, and Windows reuses process numbers, so a file left by an earlier run adds events
+
+[[unit]]
+id = "U-3647"
+item = "P-109"
+title = "The resume lost-install test starts from an empty journal"
+deps = []
+files = ["crates/kapel/src/resume.rs"]
+size = 8
+check = "cargo test -p kapel resume"
+what = """In crates/kapel/src/resume.rs the test only_the_first_signals_end_the_installs_a_stop_lost opens a journal named from the process id in the temp folder and never removes it. Windows reuses process ids, so a file left by an earlier run holds old install events and the first assertion sees 3 ended installs instead of 1. Remove the file before Core::open, and again at the end of the test (as the sibling tests in the same module do at the end), ignoring a missing file. Change nothing else."""
+
+# ---------- cut of U-3631 by the center: the gate is red on four tests of the kapel crate that hold a silent give-up; the wiring needs their files. U-3631 dropped; its draft is on unit/U-3631.
+
+[[unit]]
+id = "U-3648"
+item = "P-095"
+title = "A silent center give-up raises one owner item and holds the unit"
+deps = ["U-3636"]
+files = ["crates/kapel-wire/src/centerheld.rs"]
+size = 100
+check = "cargo test -p kapel-wire centerheld"
+what = """R-014, R-018, R-048. In centerheld.rs add `pub fn record_silent_items(core, project, plan) -> Result<usize, CoreError>` as in the draft (an inbox item of kind CenterQuestion with id `gave-up-<project>-<seq>`, title naming the kind, the unit and the reason cut to 200 characters, options withdraw it / release it with a note / cut it differently, waits_unit the unit; a unit_held event with reason center_gave_up; a running unit moves to waits_answer; one core batch; a second call records nothing) with its tests. Do NOT call it from record_exhausted_items yet: the next part wires it. Draft: the dropped unit's code is on branch unit/U-3631 (`git show unit/U-3631:crates/kapel-wire/src/centerheld.rs`); take only this part."""
+
+[[unit]]
+id = "U-3649"
+item = "P-095"
+title = "The held-case pass raises the silent give-up items and the desk tests follow"
+deps = ["U-3648"]
+files = ["crates/kapel-wire/src/centerheld.rs", "crates/kapel/src/centerdesk.rs", "crates/kapel/src/centerlaunch.rs"]
+size = 90
+check = "cargo test -p kapel centerdesk"
+what = """R-014, R-018. Call record_silent_items first inside record_exhausted_items (centerheld.rs) and add its count to the returned count. The gate then fails four existing tests of the kapel crate that contain a silent center give-up and assumed no owner item or an exact session id: centerdesk tests a_dropped_center_leaves_no_executor_waiting, repeated_failed_reviews_of_an_ended_wave_are_counted_and_end_stuck, the_centers_answer_reaches_the_asking_executor, and the centerlaunch test a_center_starts_under_the_switched_system_and_its_center_model. Change those tests to the new fact (a silent give-up of a unit case now gives one owner item for the unit and the unit waits for the answer; make the fixture's case outcome a decision or an item raised on purpose where the test is about something else, so the test keeps its own point); change no production code in them."""
+
+# Item added by a sub-center for the center: one shared test folder helper instead of pid-named temp paths
+[[item]]
+id = "P-118"
+title = "Tests get fresh unique temp paths from one shared helper"
+parent = ["R-021", "R-133"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-118: one shared test folder helper instead of pid-named temp paths
+
+[[unit]]
+id = "U-3650"
+item = "P-118"
+title = "Shared test folder helper in the model crate"
+deps = []
+files = ["crates/kapel-model/src/testdir.rs", "crates/kapel-model/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-model"
+what = """Add a public module testdir to the model crate: TestDir::new(name) makes an empty folder named from the temp folder, the process id, a per-process counter, the start time in nanoseconds and the test name; it derefs to Path, and removes the folder when dropped. A leftover at an old name never leaks in (the name is unique per call and per run, and the new folder is emptied first). Tests: two calls in one process give different, empty paths; a leftover folder with a file at the old pid-and-name path does not appear in a new folder; the folder is removed on drop. Product code is not changed."""
+
+[[unit]]
+id = "U-3651"
+item = "P-118"
+title = "Tests of kapel-wire use the shared test folder (1/1)"
+deps = ["U-3650"]
+files = ["crates/kapel-wire/src/rollbackbranch.rs", "crates/kapel-wire/src/testdir.rs", "crates/kapel-wire/src/unitclone.rs", "crates/kapel-wire/tests/loop.rs"]
+size = 30
+check = "cargo test -p kapel-wire"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 4 uses in this part."""
+
+[[unit]]
+id = "U-3652"
+item = "P-118"
+title = "Tests of kapel-core use the shared test folder (1/1)"
+deps = ["U-3650"]
+files = ["crates/kapel-core/src/core.rs", "crates/kapel-core/src/failures.rs", "crates/kapel-core/tests/core_link.rs", "crates/kapel-core/tests/interface_closed.rs", "crates/kapel-core/tests/pages_socket.rs", "crates/kapel-core/src/peer_macos.rs", "crates/kapel-core/src/peer.rs", "crates/kapel-core/src/peer_windows.rs"]
+size = 60
+check = "cargo test -p kapel-core"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 15 uses in this part."""
+
+[[unit]]
+id = "U-3653"
+item = "P-118"
+title = "Tests of kapel-journal use the shared test folder (1/1)"
+deps = ["U-3650"]
+files = ["crates/kapel-journal/src/testdir.rs"]
+size = 30
+check = "cargo test -p kapel-journal"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 1 uses in this part."""
+
+[[unit]]
+id = "U-3654"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (1/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/centerdesk.rs", "crates/kapel/src/cleaning.rs", "crates/kapel/src/defaultlicence.rs", "crates/kapel/src/devjournal.rs", "crates/kapel/src/devloss.rs", "crates/kapel/src/devpool.rs", "crates/kapel/src/devreturn.rs", "crates/kapel/src/envcheck.rs", "crates/kapel/src/existingprompt.rs", "crates/kapel/src/fastjob.rs", "crates/kapel/src/gatekeep.rs"]
+size = 88
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 22 uses in this part."""
+
+[[unit]]
+id = "U-3655"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (2/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/src/gaterun.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/host.rs", "crates/kapel/src/journalgate.rs", "crates/kapel/src/localconfig.rs", "crates/kapel/src/localdevices.rs", "crates/kapel/src/lostline.rs", "crates/kapel/src/mergestack.rs", "crates/kapel/src/mutantstore.rs", "crates/kapel/src/pagesoutside.rs", "crates/kapel/src/pagessshfolders.rs", "crates/kapel/src/placer.rs"]
+size = 48
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 12 uses in this part."""
+
+[[unit]]
+id = "U-3656"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (3/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/src/planwatch.rs", "crates/kapel/src/poolcheck.rs", "crates/kapel/src/projectfiles.rs", "crates/kapel/src/queued.rs", "crates/kapel/src/recheck.rs", "crates/kapel/src/redbisect.rs", "crates/kapel/src/remoteclone.rs", "crates/kapel/src/remoteconnect.rs", "crates/kapel/src/remotelists.rs", "crates/kapel/src/remotetools.rs", "crates/kapel/src/reviewjournal.rs", "crates/kapel/src/reviews.rs"]
+size = 48
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 12 uses in this part."""
+
+[[unit]]
+id = "U-3657"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (4/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/src/runmirror.rs", "crates/kapel/src/sessionenv.rs", "crates/kapel/src/skeletonrun.rs", "crates/kapel/src/stop.rs", "crates/kapel/src/suitetimes.rs", "crates/kapel/src/systemsgate.rs", "crates/kapel/src/testdir.rs", "crates/kapel/src/transcript.rs", "crates/kapel/src/unitdirs.rs", "crates/kapel/src/usage.rs", "crates/kapel/src/winfiles.rs", "crates/kapel/src/wire_help.rs"]
+size = 48
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 12 uses in this part."""
+
+[[unit]]
+id = "U-3658"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (5/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_versions.rs", "crates/kapel/tests/center_rotation.rs", "crates/kapel/tests/check_command.rs", "crates/kapel/tests/compose.rs", "crates/kapel/tests/core_log_start.rs", "crates/kapel/tests/creation_walk.rs", "crates/kapel/tests/detach.rs", "crates/kapel/tests/device_beat.rs", "crates/kapel/tests/device_confirm.rs", "crates/kapel/tests/device_desk.rs", "crates/kapel/tests/device_load.rs"]
+size = 48
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 12 uses in this part."""
+
+[[unit]]
+id = "U-3659"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (6/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/tests/device_recheck_pool.rs", "crates/kapel/tests/device_retry.rs", "crates/kapel/tests/device_return.rs", "crates/kapel/tests/device_slow.rs", "crates/kapel/tests/diff_handin.rs", "crates/kapel/tests/edit_converge.rs", "crates/kapel/tests/edit_fork.rs", "crates/kapel/tests/env_notice.rs", "crates/kapel/tests/env_version.rs", "crates/kapel/tests/existing_rules.rs", "crates/kapel/tests/existing_template.rs", "crates/kapel/tests/fast_checks.rs"]
+size = 48
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 12 uses in this part."""
+
+[[unit]]
+id = "U-3660"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (7/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/tests/fleet_package.rs", "crates/kapel/tests/gate_mutants_serve.rs", "crates/kapel/tests/guard_crash.rs", "crates/kapel/tests/handin_slow.rs", "crates/kapel/tests/health_page.rs", "crates/kapel/tests/health_retry.rs", "crates/kapel/tests/health_status.rs", "crates/kapel/tests/item_status.rs", "crates/kapel/tests/journal_fault.rs", "crates/kapel/tests/line_slow.rs", "crates/kapel/tests/local_center.rs", "crates/kapel/tests/local_run.rs"]
+size = 48
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 12 uses in this part."""
+
+[[unit]]
+id = "U-3661"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (8/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/tests/log_secrets.rs", "crates/kapel/tests/main_write.rs", "crates/kapel/tests/owner_answer.rs", "crates/kapel/tests/owner_authority.rs", "crates/kapel/tests/owner_remark.rs", "crates/kapel/tests/owner_withdraw.rs", "crates/kapel/tests/package_slow.rs", "crates/kapel/tests/page_archive.rs", "crates/kapel/tests/page_attempt.rs", "crates/kapel/tests/page_connection.rs", "crates/kapel/tests/page_conversation.rs", "crates/kapel/tests/page_create.rs"]
+size = 48
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 12 uses in this part."""
+
+[[unit]]
+id = "U-3662"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (9/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/tests/page_devices.rs", "crates/kapel/tests/page_folders.rs", "crates/kapel/tests/page_journal.rs", "crates/kapel/tests/page_limits.rs", "crates/kapel/tests/page_metrics.rs", "crates/kapel/tests/page_outside.rs", "crates/kapel/tests/page_project_connections.rs", "crates/kapel/tests/page_sections.rs", "crates/kapel/tests/page_session.rs", "crates/kapel/tests/page_slow_actions.rs", "crates/kapel/tests/page_slow.rs", "crates/kapel/tests/page_ssh.rs"]
+size = 48
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 12 uses in this part."""
+
+[[unit]]
+id = "U-3663"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (10/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/tests/plan_guard.rs", "crates/kapel/tests/plan_intake.rs", "crates/kapel/tests/plan_rebuild.rs", "crates/kapel/tests/project_steps.rs", "crates/kapel/tests/rebaseline.rs", "crates/kapel/tests/red_full_run.rs", "crates/kapel/tests/release_files.rs", "crates/kapel/tests/restart.rs", "crates/kapel/tests/run_needs.rs", "crates/kapel/tests/safety_net.rs", "crates/kapel/tests/security_settings.rs", "crates/kapel/tests/serve_device.rs"]
+size = 48
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 12 uses in this part."""
+
+[[unit]]
+id = "U-3664"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (11/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/tests/serve_fleet.rs", "crates/kapel/tests/serve_projects.rs", "crates/kapel/tests/serve_systems.rs", "crates/kapel/tests/session_code_calls.rs", "crates/kapel/tests/session_cut.rs", "crates/kapel/tests/session_gift.rs", "crates/kapel/tests/settings_live.rs", "crates/kapel/tests/silent_session.rs", "crates/kapel/tests/ssh_confirm.rs", "crates/kapel/tests/standin_limit.rs", "crates/kapel/tests/subcenters.rs", "crates/kapel/tests/system_session.rs"]
+size = 48
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 12 uses in this part."""
+
+[[unit]]
+id = "U-3665"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (12/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/tests/system_switch.rs", "crates/kapel/tests/system_word.rs", "crates/kapel/tests/tui_live.rs", "crates/kapel/tests/type_signs.rs", "crates/kapel/tests/unattended.rs", "crates/kapel/tests/unit_cleanup.rs", "crates/kapel/tests/usage_threshold.rs", "crates/kapel/tests/view_change.rs", "crates/kapel/tests/view_rebaseline.rs", "crates/kapel/tests/wave_review.rs", "crates/kapel/tests/weakening.rs"]
+size = 44
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 11 uses in this part."""
+
+[[unit]]
+id = "U-3666"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (13/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/src/basereviewrounds.rs"]
+size = 88
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 22 uses in this part."""
+
+[[unit]]
+id = "U-3667"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (14/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/src/detach.rs", "crates/kapel/src/devcard.rs", "crates/kapel/src/devcheck.rs", "crates/kapel/src/gatejob.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/ownerstops.rs", "crates/kapel/src/remoterun.rs", "crates/kapel/src/tuicore.rs", "crates/kapel/src/wire_basereview.rs", "crates/kapel/src/wire_health.rs", "crates/kapel/src/wire_rules.rs"]
+size = 88
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 22 uses in this part."""
+
+[[unit]]
+id = "U-3668"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (15/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/src/wire_weakening.rs", "crates/kapel/tests/rules_run.rs", "crates/kapel/tests/secrets.rs", "crates/kapel/tests/skeleton_gate.rs", "crates/kapel/tests/unclear_view/main.rs", "crates/kapel/src/fullrunner.rs", "crates/kapel/src/lostfeed.rs", "crates/kapel/src/main.rs", "crates/kapel/src/sessiontask.rs"]
+size = 88
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 22 uses in this part."""
+
+[[unit]]
+id = "U-3669"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (16/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/src/wire_devices.rs", "crates/kapel/tests/tui_core_start.rs", "crates/kapel/src/defaultrel.rs", "crates/kapel/src/devdesk.rs", "crates/kapel/src/fullrunjob.rs", "crates/kapel/src/pagesdevices.rs"]
+size = 88
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 22 uses in this part."""
+
+[[unit]]
+id = "U-3670"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (17/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/src/wire_rollback.rs", "crates/kapel/src/defaultmutants.rs", "crates/kapel/src/recover.rs", "crates/kapel/src/remotedeps.rs"]
+size = 76
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 19 uses in this part."""
+
+[[unit]]
+id = "U-3671"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (18/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/src/resume.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/standin.rs"]
+size = 68
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 17 uses in this part."""
+
+[[unit]]
+id = "U-3672"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (19/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/src/defaultsystem.rs", "crates/kapel/src/centerlaunch.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 15 uses in this part."""
+
+[[unit]]
+id = "U-3673"
+item = "P-118"
+title = "Tests of kapel use the shared test folder (20/20)"
+deps = ["U-3650"]
+files = ["crates/kapel/src/remotelaunch.rs"]
+size = 32
+check = "cargo test -p kapel"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 8 uses in this part."""
+
+[[unit]]
+id = "U-3674"
+item = "P-118"
+title = "Tests of kapel-pages use the shared test folder (1/8)"
+deps = ["U-3650"]
+files = ["crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/conversationpage.rs", "crates/kapel-pages/src/declared.rs", "crates/kapel-pages/src/deviceactions.rs", "crates/kapel-pages/src/helpaction.rs", "crates/kapel-pages/src/limits.rs", "crates/kapel-pages/src/networked.rs"]
+size = 88
+check = "cargo test -p kapel-pages"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 22 uses in this part."""
+
+[[unit]]
+id = "U-3675"
+item = "P-118"
+title = "Tests of kapel-pages use the shared test folder (2/8)"
+deps = ["U-3650"]
+files = ["crates/kapel-pages/src/newdefaults.rs", "crates/kapel-pages/src/ownerword.rs", "crates/kapel-pages/src/planoutcome.rs", "crates/kapel-pages/src/projects.rs", "crates/kapel-pages/src/releasefiles.rs", "crates/kapel-pages/src/runpage.rs", "crates/kapel-pages/src/sessionactions.rs", "crates/kapel-pages/src/stepword.rs", "crates/kapel-pages/src/tuisettings.rs", "crates/kapel-pages/src/usageaction.rs", "crates/kapel-pages/src/violationaction.rs", "crates/kapel-pages/src/withdrawunit.rs"]
+size = 48
+check = "cargo test -p kapel-pages"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 12 uses in this part."""
+
+[[unit]]
+id = "U-3676"
+item = "P-118"
+title = "Tests of kapel-pages use the shared test folder (3/8)"
+deps = ["U-3650"]
+files = ["crates/kapel-pages/tests/link_socket.rs"]
+size = 30
+check = "cargo test -p kapel-pages"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 1 uses in this part."""
+
+[[unit]]
+id = "U-3677"
+item = "P-118"
+title = "Tests of kapel-pages use the shared test folder (4/8)"
+deps = ["U-3650"]
+files = ["crates/kapel-pages/src/backend.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 28 uses in this part."""
+
+[[unit]]
+id = "U-3678"
+item = "P-118"
+title = "Tests of kapel-pages use the shared test folder (5/8)"
+deps = ["U-3650"]
+files = ["crates/kapel-pages/src/envpage.rs", "crates/kapel-pages/src/lifecycle.rs", "crates/kapel-pages/src/remarkaction.rs", "crates/kapel-pages/src/systemactions.rs", "crates/kapel-pages/src/tree.rs", "crates/kapel-pages/src/viewaction.rs", "crates/kapel-pages/src/mergepage.rs", "crates/kapel-pages/src/stall.rs", "crates/kapel-pages/src/systempage.rs"]
+size = 84
+check = "cargo test -p kapel-pages"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 21 uses in this part."""
+
+[[unit]]
+id = "U-3679"
+item = "P-118"
+title = "Tests of kapel-pages use the shared test folder (6/8)"
+deps = ["U-3650"]
+files = ["crates/kapel-pages/src/versions.rs", "crates/kapel-pages/src/card.rs", "crates/kapel-pages/src/journalpage.rs", "crates/kapel-pages/src/connectionactions.rs", "crates/kapel-pages/src/notices.rs"]
+size = 84
+check = "cargo test -p kapel-pages"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 21 uses in this part."""
+
+[[unit]]
+id = "U-3680"
+item = "P-118"
+title = "Tests of kapel-pages use the shared test folder (7/8)"
+deps = ["U-3650"]
+files = ["crates/kapel-pages/src/structure.rs", "crates/kapel-pages/src/connect.rs", "crates/kapel-pages/src/jobs.rs"]
+size = 68
+check = "cargo test -p kapel-pages"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 17 uses in this part."""
+
+[[unit]]
+id = "U-3681"
+item = "P-118"
+title = "Tests of kapel-pages use the shared test folder (8/8)"
+deps = ["U-3650"]
+files = ["crates/kapel-pages/src/create.rs"]
+size = 30
+check = "cargo test -p kapel-pages"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 7 uses in this part."""
+
+[[unit]]
+id = "U-3682"
+item = "P-118"
+title = "Tests of kapel-runs use the shared test folder (1/3)"
+deps = ["U-3650"]
+files = ["crates/kapel-runs/src/cleanup.rs", "crates/kapel-runs/src/failures.rs", "crates/kapel-runs/src/host.rs", "crates/kapel-runs/src/listcollect.rs", "crates/kapel-runs/src/listfetch.rs", "crates/kapel-runs/src/pyreqs.rs", "crates/kapel-runs/src/pyuv.rs", "crates/kapel-runs/src/sandbox.rs", "crates/kapel-runs/src/stacktools.rs", "crates/kapel-runs/src/store.rs", "crates/kapel-runs/src/storeuse.rs", "crates/kapel-runs/src/toolinstall.rs"]
+size = 48
+check = "cargo test -p kapel-runs"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 12 uses in this part."""
+
+[[unit]]
+id = "U-3683"
+item = "P-118"
+title = "Tests of kapel-runs use the shared test folder (2/3)"
+deps = ["U-3650"]
+files = ["crates/kapel-runs/src/toolmiss.rs", "crates/kapel-runs/src/winconfig.rs", "crates/kapel-runs/src/wingrant.rs", "crates/kapel-runs/src/winowner.rs", "crates/kapel-runs/src/winprepare.rs", "crates/kapel-runs/src/winrunner.rs", "crates/kapel-runs/src/listkeep.rs", "crates/kapel-runs/src/prepare.rs", "crates/kapel-runs/src/pydeps.rs", "crates/kapel-runs/src/pylist.rs", "crates/kapel-runs/src/sessiondeps.rs", "crates/kapel-runs/src/toolchain.rs"]
+size = 72
+check = "cargo test -p kapel-runs"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 18 uses in this part."""
+
+[[unit]]
+id = "U-3684"
+item = "P-118"
+title = "Tests of kapel-runs use the shared test folder (3/3)"
+deps = ["U-3650"]
+files = ["crates/kapel-runs/src/winparts.rs", "crates/kapel-runs/src/winstep.rs", "crates/kapel-runs/tests/clean_runs.rs", "crates/kapel-runs/src/npmdeps.rs", "crates/kapel-runs/src/local.rs"]
+size = 52
+check = "cargo test -p kapel-runs"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 13 uses in this part."""
+
+[[unit]]
+id = "U-3685"
+item = "P-118"
+title = "Tests of kapel-project use the shared test folder (1/1)"
+deps = ["U-3650"]
+files = ["crates/kapel-project/src/archiveeffects.rs", "crates/kapel-project/src/archive.rs", "crates/kapel-project/src/baselinelog.rs", "crates/kapel-project/src/connections.rs", "crates/kapel-project/src/corecheck.rs", "crates/kapel-project/src/folders.rs", "crates/kapel-project/src/projectfolders.rs", "crates/kapel-project/src/projectsystem.rs", "crates/kapel-project/src/registry.rs", "crates/kapel-project/src/steplog.rs", "crates/kapel-project/src/systemuse.rs"]
+size = 56
+check = "cargo test -p kapel-project"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 14 uses in this part."""
+
+[[unit]]
+id = "U-3686"
+item = "P-118"
+title = "Tests of kapel-sessions use the shared test folder (1/1)"
+deps = ["U-3650"]
+files = ["crates/kapel-sessions/examples/fake_asking.rs", "crates/kapel-sessions/examples/fake_hooked.rs", "crates/kapel-sessions/src/codetools.rs", "crates/kapel-sessions/src/hardguard.rs", "crates/kapel-sessions/src/oldestopen.rs", "crates/kapel-sessions/src/outside.rs", "crates/kapel-sessions/src/overview.rs", "crates/kapel-sessions/src/registry.rs", "crates/kapel-sessions/src/stream.rs"]
+size = 36
+check = "cargo test -p kapel-sessions"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 9 uses in this part."""
+
+[[unit]]
+id = "U-3687"
+item = "P-118"
+title = "Tests of kapel-claude use the shared test folder (1/1)"
+deps = ["U-3650"]
+files = ["crates/kapel-claude/examples/fake_claude.rs", "crates/kapel-claude/src/process.rs", "crates/kapel-claude/tests/process.rs", "crates/kapel-claude/tests/session.rs", "crates/kapel-claude/Cargo.toml"]
+size = 32
+check = "cargo test -p kapel-claude"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. Add kapel-model as a path dev-dependency of this crate. About 8 uses in this part."""
+
+[[unit]]
+id = "U-3688"
+item = "P-118"
+title = "Tests of kapel-code use the shared test folder (1/1)"
+deps = ["U-3650"]
+files = ["crates/kapel-code/src/hotspots.rs", "crates/kapel-code/src/mapfs.rs", "crates/kapel-code/Cargo.toml"]
+size = 30
+check = "cargo test -p kapel-code"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. Add kapel-model as a path dev-dependency of this crate. About 4 uses in this part."""
+
+[[unit]]
+id = "U-3689"
+item = "P-118"
+title = "Tests of kapel-device use the shared test folder (1/1)"
+deps = ["U-3650"]
+files = ["crates/kapel-device/src/sshprobe.rs", "crates/kapel-device/src/sshrun.rs", "crates/kapel-device/Cargo.toml"]
+size = 30
+check = "cargo test -p kapel-device"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. Add kapel-model as a path dev-dependency of this crate. About 2 uses in this part."""
+
+[[unit]]
+id = "U-3690"
+item = "P-118"
+title = "Tests of kapel-merge use the shared test folder (1/1)"
+deps = ["U-3650"]
+files = ["crates/kapel-merge/src/releasekeep.rs"]
+size = 30
+check = "cargo test -p kapel-merge"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 5 uses in this part."""
+
+[[unit]]
+id = "U-3691"
+item = "P-118"
+title = "Tests of kapel-metrics use the shared test folder (1/1)"
+deps = ["U-3650"]
+files = ["crates/kapel-metrics/src/testjournal.rs", "crates/kapel-metrics/src/waiting.rs"]
+size = 30
+check = "cargo test -p kapel-metrics"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 2 uses in this part."""
+
+[[unit]]
+id = "U-3692"
+item = "P-118"
+title = "Tests of kapel-reqs use the shared test folder (1/1)"
+deps = ["U-3650"]
+files = ["crates/kapel-reqs/src/freshness.rs", "crates/kapel-reqs/src/releaselog.rs"]
+size = 30
+check = "cargo test -p kapel-reqs"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 2 uses in this part."""
+
+[[unit]]
+id = "U-3693"
+item = "P-118"
+title = "Tests of kapel-system use the shared test folder (1/1)"
+deps = ["U-3650"]
+files = ["crates/kapel-system/src/connection.rs", "crates/kapel-system/src/envlink.rs"]
+size = 30
+check = "cargo test -p kapel-system"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. About 2 uses in this part."""
+
+[[unit]]
+id = "U-3694"
+item = "P-118"
+title = "Tests of kapel-winsandbox use the shared test folder (1/1)"
+deps = ["U-3650"]
+files = ["crates/kapel-winsandbox/src/attrs.rs", "crates/kapel-winsandbox/src/desktop.rs", "crates/kapel-winsandbox/src/spawn.rs", "crates/kapel-winsandbox/Cargo.toml"]
+size = 30
+check = "cargo test -p kapel-winsandbox"
+what = """Replace every test temp path named by std::process::id() in the listed files (temp_dir joined with a format! holding the process id, local Dir or TestDir guards built from it, and similar) with kapel_model::testdir::TestDir, one folder per test, named by the test. Keep the tests' meaning and the product code unchanged; a pid use that is not a temp path (a liveness or peer check) stays. If a local guard type becomes unused, delete it. Add kapel-model as a path dev-dependency of this crate. About 3 uses in this part."""
+
+[[unit]]
+id = "U-3695"
+item = "P-118"
+title = "Check that refuses a new process-id-named temp path in a test"
+deps = ["U-3650", "U-3651", "U-3652", "U-3653", "U-3654", "U-3655", "U-3656", "U-3657", "U-3658", "U-3659", "U-3660", "U-3661", "U-3662", "U-3663", "U-3664", "U-3665", "U-3666", "U-3667", "U-3668", "U-3669", "U-3670", "U-3671", "U-3672", "U-3673", "U-3674", "U-3675", "U-3676", "U-3677", "U-3678", "U-3679", "U-3680", "U-3681", "U-3682", "U-3683", "U-3684", "U-3685", "U-3686", "U-3687", "U-3688", "U-3689", "U-3690", "U-3691", "U-3692", "U-3693", "U-3694"]
+files = ["crates/kapel-model/tests/no_pid_temp_paths.rs"]
+size = 90
+check = "cargo test -p kapel-model"
+what = """Add a test in the model crate that walks every crates/*/ Rust file and fails when a test temp path is named by std::process::id() (the pid in a format! or next to temp_dir) outside the shared testdir module; uses of the pid that are not paths (liveness, peer checks, fake agent examples) and the product-code uses already reviewed are listed in a short allow-list with the reason. The test message names file, line and the helper to use. Tests: the scanner flags a sample line and passes a sample with TestDir."""
+
+# ---------- units added by a sub-center for item P-114: Windows check of main red: a driver turn test waits on the process-wide part marker that turns of other tests keep open
+
+[[unit]]
+id = "U-3696"
+item = "P-114"
+title = "The driver turn test checks only its own thread's parts"
+deps = []
+files = ["crates/kapel-core/src/turnmark.rs", "crates/kapel/src/drive.rs"]
+size = 40
+check = "cargo test -p kapel-core turnmark"
+what = """In crates/kapel-core/src/turnmark.rs add `Marker::stand_here(&self) -> Vec<(String, Duration)>`: like stand() but only the calling thread's open stack (empty when none). In crates/kapel/src/drive.rs the test a_driver_turn_leaves_no_part_standing drops the wait loop and asserts `turnmark::Marker::global().stand_here().is_empty()` after driver.turn: turns of other tests on their own threads run at the same time and on a slow system keep the global stand non-empty past the wait. Test in turnmark.rs: a part open on the calling thread shows in stand_here and not after drop; a part open on another thread does not show."""
+
+# ---------- units added by a sub-center for item P-066: SC-212: planner points on one red release check giving several fix cases (pass 27 (5))
+
+[[unit]]
+id = "U-3697"
+item = "P-066"
+title = "The owner's No on a red release-check item adds no second decline"
+deps = ["U-3643"]
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/releasejob.rs"]
+size = 50
+check = "cargo test -p kapel --lib releasejob"
+what = """Where the No of an item whose id starts with release/<project>/ is carried out (wire_versions.rs answer path or release.rs), no version_declined is recorded when a version_declined of that version already follows the latest yes; the item is answered as before. Test first: red after a yes, then the No through the item gives exactly one version_declined and one declined_version case; fix the existing test a_red_release_check_tells_the_owner_and_both_answers_work if it expects more. Decision: planning pass 27 (5), one fix case."""
+
+[[unit]]
+id = "U-3698"
+item = "P-066"
+title = "A version released after its red check has no open fix case"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 40
+check = "cargo test -p kapel-wire --lib centercase"
+what = """In centercase.rs a version_declined followed by a version_released of the same project and version, with no center_decision on that case yet, opens no case; a decided case stays as it is. Test first: decline then release gives no case; decline, decision, release keeps the decided case out as before. Keep the intent of each_declined_version_is_a_case_until_decided_or_given_up for two declines with no release between them, or change it with a reason. Decision: planning pass 27 (5)."""

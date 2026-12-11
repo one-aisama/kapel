@@ -53,7 +53,7 @@ mod tests {
         files: &[(&str, &str)],
         exit: i32,
     ) -> Result<(i32, String), String> {
-        let dir = std::env::temp_dir().join(format!("kapel-licence-{}-{name}", std::process::id()));
+        let dir = kapel_model::testdir::TestDir::new(&format!("licence-{name}")).map_err(|x| x.to_string())?;
         std::fs::create_dir_all(dir.join("bin")).map_err(|x| x.to_string())?;
         std::fs::create_dir_all(dir.join(".kapel")).map_err(|x| x.to_string())?;
         for (file, text) in files {
@@ -70,14 +70,13 @@ mod tests {
         crate::testdir::write_exec(&dir.join("bin/cargo"), &cargo).map_err(|x| x.to_string())?;
         let out = std::process::Command::new("/bin/bash")
             .args(["-c", SCRIPT])
-            .current_dir(&dir)
+            .current_dir(&*dir)
             .env("PATH", format!("{}:/usr/bin:/bin", dir.join("bin").display()))
             .env("KAPEL_SETTING_LICENCE_CHECK", mode)
             .env("KAPEL_TOOL_REPORT", dir.join("report"))
             .output()
             .map_err(|x| x.to_string())?;
         let report = std::fs::read_to_string(dir.join("report")).unwrap_or_default();
-        let _ = std::fs::remove_dir_all(&dir);
         let text = String::from_utf8_lossy(&out.stdout).into_owned() + &report;
         Ok((out.status.code().unwrap_or(-1), text))
     }
