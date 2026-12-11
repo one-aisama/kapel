@@ -41035,3 +41035,15 @@ files = ["crates/kapel-wire/src/centercase.rs"]
 size = 70
 check = "cargo test -p kapel-wire centercase"
 what = """In crates/kapel-wire/src/centercase.rs, case_of, the asked branch returns no case at all when no answer follows the ask, even if the item of the ask was withdrawn, so the unit is left in silence. When the latest ask's item (item_id in that center_decision data) has an inbox_item_withdrawn event after the ask, and no answer came, and no center_decision follows the withdrawal, and the unit is not closed: the unit has an open case with seq of the withdrawal, of the status kind (Stuck for a stuck unit; otherwise fall through to the status rules in a way that yields a case with that seq, using the kind of the case that asked, read from the center_called event that caused the ask). A center_decision after the withdrawal closes it. Test: stuck unit, ask with an item, item withdrawn: open_cases lists the unit at the withdrawal seq; after a later center decision it does not list it for that seq."""
+
+# ---------- units added by a sub-center for item P-095: SC-219: the withdraw choice on a held unit's item allows the withdrawal (planner gap scan)
+
+[[unit]]
+id = "U-3717"
+item = "P-095"
+title = "The owner's withdraw choice on a silent give-up item allows the center to withdraw"
+deps = ["U-3707"]
+files = ["crates/kapel-wire/src/centerwithdraw.rs", "crates/kapel-wire/src/centerheld.rs"]
+size = 70
+check = "cargo test -p kapel-wire centerwithdraw"
+what = """In crates/kapel-wire/src/centerwithdraw.rs, apply_center_withdraw refuses an item with the owner's view unless owner_allows finds a PlanItem Withdraw word, so after the owner picks 'withdraw the item' on a silent give-up item (record_silent_items in centerheld.rs, a CenterQuestion whose subject is the unit and whose id starts with gave-up-) the center's withdraw is refused and the owner is asked again, in a loop. Make the check also allow the withdrawal of unit U when the journal holds the owner's answer (inbox_item_answered recorded for the owner, read the event data the answer path writes to find the item id and the chosen option or its text) to a gave-up- item of this project whose subject is U and whose chosen option is exactly 'withdraw the item'. Any other choice, another unit's item, or an item that is not a gave-up- item allows nothing. Put the option text in one constant shared with centerheld.rs. Tests in centerwithdraw.rs with a view item, going through the real item (record_item) and the real answer path used by the other tests of this crate: choice 0 withdraws with no refusal; choice 1 is refused as before."""
