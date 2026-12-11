@@ -264,6 +264,8 @@ pub struct Newcomers {
     known_red: Vec<crate::knownredstart::Started>,
     /// The history reads for the hot spots of existing projects (R-111).
     hot_spots: crate::hotspotsstart::Reader,
+    /// The baseline runs of the known findings of existing projects (R-112).
+    known_findings: crate::knownfindingsstart::Reader,
 }
 
 impl Newcomers {
@@ -277,6 +279,7 @@ impl Newcomers {
             config: None,
             known_red: Vec::new(),
             hot_spots: Default::default(),
+            known_findings: Default::default(),
         }
     }
 
@@ -287,6 +290,7 @@ impl Newcomers {
         crate::wire_register::apply_requests(core, &mut self.handled, config, &mut self.known_red);
         self.hot_spots.config.clone_from(&self.config);
         self.hot_spots.tick(core);
+        self.known_findings.tick(core);
         let count = registered(core.events_after(0));
         if count == std::mem::replace(&mut self.projects, count) {
             return Vec::new();
@@ -1432,6 +1436,25 @@ unclear = []
         assert_eq!(said.ok_or("no core")??, "sent to the running core, which records it");
         let served = folders.lock().map_err(|e| e.to_string())?.clone();
         Ok((served, count()))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tick_of_newcomers_records_the_baseline_of_an_existing_project() -> Outcome {
+        let dir = crate::wire_steps::tests::Dir::new("newcomers-baseline")?;
+        crate::wire_skeleton::tests::commit_skeleton(&dir.0, ["true", "true", "true"])?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        crate::wire_register::register_in(&mut core, &dir.0, kapel_project::card::ProjectKind::Existing)?;
+        let mut newcomers = Newcomers::new(&core);
+        let recorded = |core: &Core| kapel_wire::knownredlog::baseline_recorded(core.events_after(0), "demo");
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while !recorded(&core) && Instant::now() < deadline {
+            newcomers.tick(&mut core, &[]);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(recorded(&core));
+        Ok(())
     }
 
     #[test]

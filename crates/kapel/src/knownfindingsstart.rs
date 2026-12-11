@@ -1,5 +1,4 @@
 //! One baseline run of the gate checks on the main tip, recorded as known red (R-112).
-#![allow(dead_code, reason = "the reader is wired into the serve loop in a later unit")]
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -11,7 +10,9 @@ use kapel_gate::knownfindings::KnownFindings;
 use kapel_journal::Recorded;
 use kapel_project::card::ProjectKind;
 use kapel_project::projectfolders::project_folders;
+use kapel_project::projectsystem::current_system;
 use kapel_project::registry::registry;
+use kapel_project::systemuse::{given_out_event, system_of_unit};
 use kapel_runs::local::Limiter;
 use kapel_wire::knownredlog::{baseline_recorded, record_baseline_findings};
 use kapel_wire::projectflag::project_flag;
@@ -72,7 +73,13 @@ impl Reader {
                 continue;
             };
             self.seen.insert(name.clone());
-            let (folder, events, project) = (primary.folder, events.to_vec(), name.clone());
+            let given = given_out_event(&name, UNIT, events);
+            if let Some(given) = given.filter(|_| needs_give_out(events, &name))
+                && let Err(error) = core.record(given)
+            {
+                eprintln!("kapel serve: no known findings of {name}: {error:?}");
+            }
+            let (folder, events, project) = (primary.folder, core.events_after(0).to_vec(), name.clone());
             let thread = std::thread::spawn(move || run(Path::new(&folder), &project, &events, SECS));
             self.running.push((name, thread));
         }
@@ -91,6 +98,11 @@ impl Reader {
             }
         }
     }
+}
+
+/// Whether the current system of `name` is not yet the one the baseline unit was given out under.
+fn needs_give_out(events: &[Recorded], name: &str) -> bool {
+    system_of_unit(name, UNIT, events) != current_system(name, events)
 }
 
 /// Runs the gate checks of the system of `name` on the tip of main in `folder`.
@@ -140,7 +152,6 @@ mod tests {
     use kapel_model::Role;
     use kapel_project::card::ProjectKind;
     use kapel_project::projectfolders::project_folders;
-    use kapel_project::systemuse::given_out_event;
     use kapel_system::record::Author;
     use kapel_wire::knownredlog::known_findings;
     use kapel_wire::projectlife::switch_project_system;
@@ -163,10 +174,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
             reader.tick_at(&mut core, now);
         }
-        assert!(!baseline_recorded(core.events_after(0), "demo"));
-        let known = KnownFindings::from_outputs(Vec::new());
-        record_baseline_findings(&mut core, "demo", "abc", &["check".to_owned()], &known)
-            .map_err(|e| format!("{e:?}"))?;
+        assert!(baseline_recorded(core.events_after(0), "demo"));
         reader.tick_at(&mut core, now + RETRY);
         assert!(reader.running.is_empty());
         Ok(())
