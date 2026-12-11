@@ -1855,13 +1855,6 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-9']},\
             match what {
                 "status" => drop(moves(core, "U-1", &[Stuck])?),
                 "inbox" => drop(note(core, "inbox_item_added", "kapel", "U-1", json!({}))?),
-                "dropped" => drop(note(
-                    core,
-                    "status",
-                    "kapel",
-                    "U-1",
-                    json!({"status": UnitStatus::Dropped}),
-                )?),
                 _ => {}
             }
             Ok(())
@@ -1876,6 +1869,10 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-9']},\
             let case = called(&mut core, "U-1", kind)?;
             if what == "held" {
                 note(&mut core, "unit_held", "kapel", "U-1", json!({}))?;
+            }
+            if what == "dropped" {
+                let gone = json!({"status": UnitStatus::Dropped});
+                note(&mut core, "status", "kapel", "U-1", gone)?;
             }
             let reason = if what == "busy" {
                 "central session 7 is still open"
