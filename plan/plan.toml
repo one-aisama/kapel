@@ -41069,3 +41069,45 @@ files = ["crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/notices.rs"
 size = 90
 check = "cargo test -p kapel-pages answer"
 what = """In crates/kapel-pages/src/answer.rs: after the owner's answer on an inbox item is recorded, every other open inbox item that is one with it by notices::same_ask (same project, kind, subject, options, plan_change, and title when without options) gets the same answer: same choice, text, verdict and reason, recorded as its own word and inbox_item_answered with its own unit_to_release, in the same core batch. Only for the kinds same_ask groups; items that are not twins stay open. Test: two twins waiting on different units with the same options and different titles; answering the shown one leaves no open item of them and both units carry the answer; an item with other options stays open."""
+
+# ---------- units added by a sub-center for item P-114: SC-217: non-blocking review notes of the folded-events units (R-051)
+
+[[unit]]
+id = "U-3720"
+item = "P-114"
+title = "The shared state fold keeps one cache entry per journal slice (R-125)"
+deps = []
+files = ["crates/kapel-journal/src/state.rs"]
+size = 60
+check = "cargo test -p kapel-journal state"
+what = """R-125, R-051. State::shared in crates/kapel-journal/src/state.rs keeps one process-wide fold keyed by buffer address. Since the center case folds pass Core::folded_events and other callers pass the full event list, the two slices alternate and the state is folded whole on every switch. Keep a small list of cached folds (at most 4, least recently used dropped), each matched as the one entry is now (same address, epoch and sampled events; extend when the slice went on). No change to what the fold gives. Test first: alternate calls on two live slices and show each keeps its fold (a repeated call returns the same Arc, Arc::ptr_eq); the existing tests stay green."""
+
+[[unit]]
+id = "U-3721"
+item = "P-114"
+title = "The desk pass does not rerun the exhausted records after bulk-only growth (R-125)"
+deps = []
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 40
+check = "cargo test -p kapel centerdesk"
+what = """R-125, R-051. In crates/kapel/src/centerdesk.rs pass, the `seen` key that guards the block with record_exhausted_items and the stale-item withdrawal uses the last seq of all events, so the block runs again after every tool_call or test_outcome. Everything it reads is in Core::folded_events or in unit statuses (status events are not of a bulk kind): take the last seq from folded_events there. Do not change other keys or readers. Test first: after a pass, a journal that grew only by a bulk event leaves the block's key unchanged, and a status event changes it."""
+
+[[unit]]
+id = "U-3722"
+item = "P-114"
+title = "The folded events stay in step through a journal reopen and a failed batch (R-125)"
+deps = []
+files = ["crates/kapel-core/src/core.rs"]
+size = 60
+check = "cargo test -p kapel-core core"
+what = """R-125, R-051. In crates/kapel-core/src/core.rs: (1) add a test that drives Core::retry_journal after a journal fault and checks that folded_events equals events_after(0) without BULK_KINDS (use the fault setup of the existing journal fault tests); (2) when a batch fails, cut folded back to its length at the start of the batch instead of copying every remaining event, with the same result; the existing test of a failed batch stays."""
+
+[[unit]]
+id = "U-3723"
+item = "P-114"
+title = "The folded-events case test uses bulk events of the cases' own units (R-125)"
+deps = []
+files = ["crates/kapel-wire/src/centerheld.rs"]
+size = 20
+check = "cargo test -p kapel-wire centerheld"
+what = """R-125, R-051. In crates/kapel-wire/src/centerheld.rs the test bulk_events_after_a_case_change_neither_the_open_nor_the_exhausted_cases appends bulk events of a unit unrelated to the two cases, so it guards weakly. Append bulk events (test_outcome, tool_call, code_check) carrying the unit of the open case and of the exhausted case; keep the assertions. Test only."""
