@@ -41701,3 +41701,15 @@ files = ["crates/kapel/src/knownfindingsstart.rs"]
 size = 90
 check = "cargo test -p kapel"
 what = """R-112. In crates/kapel/src/knownfindingsstart.rs add `pub(crate) struct Reader` shaped like crates/kapel/src/hotspotsstart.rs (read it, do not edit it) with tick(core): records ended runs and starts one thread per registered existing project that has no kapel_wire::knownredlog::baseline_recorded and whose primary folder is local (remote skipped); a failed run is tried again after 60 s; a project already seen or running starts nothing. Test: a second tick starts nothing after the baseline is recorded."""
+
+# ---------- units added by a sub-center for item P-095: SC-219: one section unit (owner rule 2026-12-12): launch-failed give-up listed + answer settles open twins; joins U-3719 and U-3762
+
+[[unit]]
+id = "U-3772"
+item = "P-095"
+title = "A failed-launch give-up is listed as silent and an answer settles its open twins"
+deps = ["U-3716", "U-3718"]
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/notices.rs"]
+size = 140
+check = "cargo test -p kapel-wire centercase && cargo test -p kapel-pages answer"
+what = """Two parts, one unit. PART 1: In crates/kapel-wire/src/centercase.rs, silent_give_ups: the closure `silent` reads the case kind from the center_called event with the give-up's cause and returns nothing when there is none; a center session that failed to launch records center_gave_up with no center_called event, so its unit gets no owner item and waits in silence. When no center_called event with that cause exists, take the kind from the unit's current status: Stuck gives CaseKind::Stuck, RolledBack gives CaseKind::RolledBack, Running or AtGate gives CaseKind::RunFailed, any other status is not silent. Everything else stays (listed, not reopened, not ended, nothing followed, the cause is needed for the case seq). Test in the same file with the launch-failed order: a stuck unit, a center_gave_up with a cause and no center_called; silent_give_ups lists it, and after an inbox_item_added for the unit it lists nothing. PART 2: In crates/kapel-pages/src/answer.rs: after the owner's answer on an inbox item is recorded, every other open inbox item that is one with it by notices::same_ask (same project, kind, subject, options, plan_change, and title when without options) gets the same answer: same choice, text, verdict and reason, recorded as its own word and inbox_item_answered with its own unit_to_release, in the same core batch. Only for the kinds same_ask groups; items that are not twins stay open. Test: two twins waiting on different units with the same options and different titles; answering the shown one leaves no open item of them and both units carry the answer; an item with other options stays open. Keep each part's code in small modules; never grow a file over 1000 lines (put new code in a new module beside it)."""
