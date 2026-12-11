@@ -18,7 +18,7 @@ use kapel_word::{
 };
 use serde_json::Value;
 
-fn refused(text: impl Into<String>) -> Refusal {
+pub(crate) fn refused(text: impl Into<String>) -> Refusal {
     Refusal::Refused(text.into())
 }
 
@@ -163,6 +163,9 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
         state: ItemState::Open,
     };
     let mut reply = reply.clone();
+    if crate::openpoint::is_open_point(id, &item.subject, &item.options) {
+        reply = crate::openpoint::verdict(&item.options, reply)?;
+    }
     if kind == InboxKind::PlanItemChange {
         let change = data.get("plan_change").cloned().unwrap_or_default();
         let change: PlanChange = serde_json::from_value(change)

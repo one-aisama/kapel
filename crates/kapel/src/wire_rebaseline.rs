@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::basereviewrounds::rebaseline_failed_rounds;
 use crate::projectfiles::load_project_or;
+use crate::retellshown;
 use crate::reviewevents::review_events;
 use crate::wire_basereview::{
     ask_reviewer, rebaseline_ask, recovered_target, recovered_view_word, requirements_ask, review_record_on,
@@ -83,6 +84,7 @@ fn raise_recovered(core: &mut Core, project: &str, target: &str) -> Result<(), S
 pub(crate) fn view_waiting(events: &[Recorded], project: &str, requirements: &str) -> (Vec<u16>, Vec<String>) {
     let words = words_from_events(events);
     let waiting = view::waiting(requirements, project, &words);
+    let waiting = retellshown::unanswered(events, project, requirements, waiting);
     let (mut unasked, mut refused) = (Vec::new(), Vec::new());
     for block in doc::parse(requirements) {
         let Heading::Requirement { number, .. } = block.heading else {
@@ -214,6 +216,7 @@ pub fn make_rebaseline(
         return Err(refused("the requirements are unchanged".into()));
     }
     let waiting = view::waiting(&files.requirements, project, &words_from_events(events));
+    let waiting = retellshown::unanswered(events, project, &files.requirements, waiting);
     if !waiting.is_empty() {
         return Err(Stop::Waiting(waiting));
     }

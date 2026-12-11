@@ -1080,10 +1080,8 @@ mod tests {
             dir.0.join("requirements.md"),
             format!("{}{derived}", view.replace("is added", "is noted")),
         )?;
-        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::BaseVersion));
-        assert_eq!(reviews(&core), 0);
-        let yes = Reply::Yes { text: "yes".into() };
-        assert_eq!(reply(&mut keeper, &mut core, yes)?, Some(Step::Skeleton));
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::Skeleton));
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
         assert_eq!(reviews(&core), 2);
         Ok(())
     }

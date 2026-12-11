@@ -24,6 +24,7 @@ pub mod networked;
 pub mod newdefaults;
 pub mod norms;
 pub mod notices;
+pub mod openpoint;
 pub mod ownerword;
 pub mod planoutcome;
 pub mod projects;
