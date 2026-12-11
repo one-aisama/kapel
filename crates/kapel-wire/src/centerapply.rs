@@ -868,6 +868,8 @@ mod tests {
             check: "./run_tests.sh".into(),
             needs: None,
             kind: None,
+            change: None,
+            change_group: None,
             requirements: None,
         };
         for (name, exists) in [("absent", false), ("present", true)] {
