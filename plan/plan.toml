@@ -41438,3 +41438,52 @@ files = ["crates/kapel-wire/src/centerask.rs", "crates/kapel-wire/src/inbox.rs"]
 size = 90
 check = "cargo test -p kapel-wire"
 what = """Decision of the center: one question per finding per project. In crates/kapel-wire/src/centerask.rs apply_ask use findingask::earlier_ask: with an answer, refuse the ask (ApplyError::Refused) saying the owner already answered this finding, with the answer, and that it applies to this unit too; with an open item, record the decision with that item_id, raise no new item and move the running unit to waits-answer. In crates/kapel-wire/src/inbox.rs record_answer: after the answered event, record one more inbox_item_answered with the same item_id and unit_to_release for every other unit whose center_decision named that item_id, so every waiting unit is released. Tests for both paths."""
+
+# Item added by a sub-center for the center: SC-223: live check path B, the gate environment lacks the declared test tools and nothing installs them (SC-L8 decision on the gate's test tools)
+[[item]]
+id = "P-127"
+title = "Live check path B: the gate's test tools are installed by the program"
+parent = ["R-077", "R-110", "R-125"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-127: SC-223: live check path B, the gate environment lacks the declared test tools and nothing installs them (SC-L8 decision on the gate's test tools)
+
+[[unit]]
+id = "U-3750"
+item = "P-127"
+title = "Test dependencies of tox.ini and setup.cfg are read"
+deps = []
+files = ["crates/kapel-runs/src/pytestdeps.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-runs -- pytestdeps"
+what = """New module pytestdeps in kapel-runs: `pub fn test_requirements(folder: &Path) -> Vec<String>` gives the requirement specs of the declared test dependencies, read as data (never executing project code; a missing, linked, non-regular or over 4 MiB file gives nothing). Sources in this unit: tox.ini `deps` of [testenv] first and then of every [testenv:NAME] (INI multi-line value: indented continuation lines); setup.cfg `[options] tests_require` and `[options.extras_require]` keys test, tests, testing, dev. A line that cannot be a plain requirement is skipped, not an error: options (starting with '-'), substitutions ('{' or '$'), tox factor conditions ('py27: mock'), URLs and paths, comments. Of two specs with the same package name (PEP 503 normalised) the first is kept. Tests: a tox.ini like 'deps = pytest' followed by indented 'mock' and 'mypy' lines in testenv and a testenv:coverage with pytest-cov; skipped lines; setup.cfg groups."""
+
+[[unit]]
+id = "U-3751"
+item = "P-127"
+title = "Test dependencies of Pipfile and setup.py literals are read"
+deps = ["U-3750"]
+files = ["crates/kapel-runs/src/pytestdeps.rs"]
+size = 90
+check = "cargo test -p kapel-runs -- pytestdeps"
+what = """Add two sources to test_requirements in pytestdeps.rs, after the existing ones, with the same skip and dedupe rules: Pipfile `[dev-packages]` (a TOML table: "*" gives the name, a version string starting with a comparison operator gives name+version, a table with a version string likewise plus its extras, anything else such as git or path entries is skipped); setup.py, read as text only and never run: the string literals of a `tests_require=[...]` list and of the lists under the keys test, tests, testing, dev inside a literal `extras_require={...}`; anything computed is skipped. Tests for both, including a computed setup.py value giving nothing."""
+
+[[unit]]
+id = "U-3752"
+item = "P-127"
+title = "The declared test dependencies join the pip list and the dependency fingerprint"
+deps = ["U-3751"]
+files = ["crates/kapel-runs/src/pyreqs.rs", "crates/kapel-runs/src/pydeps.rs"]
+size = 90
+check = "cargo test -p kapel-runs -- pyreqs pydeps"
+what = """pyreqs::list appends crate::pytestdeps::test_requirements(folder) (each through the same `entry` check; an unusable one is skipped; a package already listed by the same line is not repeated). Add `pub fn beside_pyproject(folder) -> Result<String, String>`: only the lines of the requirements*.txt files and of the test requirements (what `uv sync` of a pyproject.toml does not install); here an unusable requirements line is skipped, not refused, so a project that worked before still works. pydeps::fingerprint also hashes tox.ini, setup.cfg, setup.py and Pipfile (same symlink and size rules as the others for a file that is present), and the project declares dependencies when test_requirements is not empty even if no other file declares any. Tests: a folder with only tox.ini deps has a fingerprint and its list names pytest; a change of tox.ini changes the fingerprint."""
+
+[[unit]]
+id = "U-3753"
+item = "P-127"
+title = "The uv route installs what uv sync leaves out"
+deps = ["U-3752"]
+files = ["crates/kapel-runs/src/pyuv.rs"]
+size = 80
+check = "cargo test -p kapel-runs -- pyuv"
+what = """Live: a project whose pyproject.toml holds only tool settings, with requirements.txt and tox.ini deps naming pytest, got an environment with nothing installed, because the uv route runs only `uv sync`. In pyuv::sync, after `uv sync` and before the environment is marked done, when crate::pyreqs::beside_pyproject(folder) is not empty, write it to a requirements file beside the venv (removed first, create_new, as pylist does) and run `uv --no-config pip install --only-binary :all: --link-mode copy --python <venv>/bin/python -r <file>` through the same `step` helper, with the same UV_CACHE_DIR and isolated command and the same log appended. Test with a stand-in run closure: the two commands and their order; nothing extra when the list is empty."""
