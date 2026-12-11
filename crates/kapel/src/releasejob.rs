@@ -88,15 +88,8 @@ mod tests {
             project: "p".into(),
             target: version.to_string(),
         };
-        let word = OwnerWord::new(
-            WordKind::Version,
-            "yes".into(),
-            subject,
-            1,
-            Some(Verdict::Yes),
-            None,
-            None,
-        );
+        let yes = Some(Verdict::Yes);
+        let word = OwnerWord::new(WordKind::Version, "yes".into(), subject, 1, yes, None, None);
         record_word(&mut core, &word.map_err(|e| format!("{e:?}"))?)?;
         let file = "name = 'p'\nmain_branch = 'main'\nplan = 'plan.toml'\nrequirements = 'r.md'\n\
             env_version = '1'\nunits_folder = 'u'\nrequired_systems = ['linux']\n[roles.executor]\nmodel = 'm'\neffort = 'low'\n\
