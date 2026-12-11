@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 /// Runners a gate environment may be asked to hold.
-pub const RUNNERS: [&str; 3] = ["pytest", "mypy", "nose2"];
+pub const RUNNERS: [&str; 4] = ["pytest", "mypy", "nose2", "ruff"];
 
 const FILE: &str = "runners";
 
@@ -133,6 +133,7 @@ mod tests {
         assert_eq!(missing_runner("pytest -q", venv), Some("pytest"));
         assert_eq!(missing_runner("cd x\nmypy src", venv), Some("mypy"));
         assert_eq!(missing_runner("make && (nose2 -v)", venv), Some("nose2"));
+        assert_eq!(missing_runner("ruff check .", venv), Some("ruff"));
         assert_eq!(missing_runner("a | b; mypy x; pytest", venv), Some("mypy"));
     }
 
