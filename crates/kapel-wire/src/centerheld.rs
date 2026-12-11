@@ -461,14 +461,17 @@ mod tests {
             event.cause = Some(seq);
             core.record(event)?;
         }
-        for kind in ["tool_call", "assistant_text", "test_outcome"] {
-            core.record(draft_in("p", kind, Role::Program, Some("U-1"), json!({})))?;
+        for unit in ["a.rs", "b.rs"] {
+            for kind in ["tool_call", "assistant_text", "test_outcome", "code_check"] {
+                core.record(draft_in("p", kind, Role::Program, Some(unit), json!({})))?;
+            }
         }
         let (all, folded) = (core.events_after(0), core.folded_events());
-        assert_eq!(all.len(), folded.len() + 3);
+        assert_eq!(all.len(), folded.len() + 8);
         let open = open_cases(folded, "p", &plan);
         let exhausted = exhausted_cases(folded, "p", &plan);
         assert_eq!((open.len(), exhausted.len()), (1, 1));
+        assert_eq!((open[0].unit.as_str(), exhausted[0].unit.as_str()), ("b.rs", "a.rs"));
         assert_eq!(open, open_cases(all, "p", &plan));
         assert_eq!(exhausted, exhausted_cases(all, "p", &plan));
         Ok(())
