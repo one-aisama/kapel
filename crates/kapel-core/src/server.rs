@@ -10,9 +10,10 @@ use crate::peer::is_agent_client;
 use crate::protocol::PROTOCOL_VERSION;
 use crate::turnmark;
 use std::io::{self, BufRead, BufReader, Write};
+use std::ops::{Deref, DerefMut};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// How often a client loop and the accept loop look at the stop flag.
@@ -51,6 +52,7 @@ fn send(out: &mut UnixStream, lines: &[String]) -> io::Result<()> {
 fn serve_client(
     core: &Mutex<Core>,
     pages: &Mutex<Box<dyn Pages>>,
+    waiting: &AtomicUsize,
     mut stream: UnixStream,
     socket: &Path,
     stop: &AtomicBool,
@@ -80,7 +82,7 @@ fn serve_client(
         if complete {
             let text = std::str::from_utf8(&line).unwrap_or("invalid utf-8\n");
             // Lock order: always the core first, then the hook.
-            let mut core = core.lock().map_err(busy)?;
+            let mut core = lock_core(core, waiting)?;
             let mut pages = pages.lock().map_err(busy)?;
             let _request = turnmark::part("request");
             answer = answer_line(&mut core, &mut session, text, pages.as_mut());
@@ -93,12 +95,12 @@ fn serve_client(
             Answer::ActLater(slow) => {
                 let _part = turnmark::part("request slow part");
                 let finish = slow();
-                finish_lines(&mut *core.lock().map_err(busy)?, finish)
+                finish_lines(&mut *lock_core(core, waiting)?, finish)
             }
         };
         let events = {
             let _part = turnmark::part("request events");
-            pending_events(&*core.lock().map_err(busy)?, &mut session)
+            pending_events(&*lock_core(core, waiting)?, &mut session)
         };
         lines.extend(events.iter().filter_map(|r| encode_line(r).ok()));
         let sent = send(&mut out, &lines);
@@ -126,11 +128,64 @@ impl Drop for StopOnDrop<'_> {
     }
 }
 
+/// Locks the core for a request; while it waits, `waiting` is raised so that a tick at a yield point lets it in.
+fn lock_core<'a>(core: &'a Mutex<Core>, waiting: &AtomicUsize) -> io::Result<MutexGuard<'a, Core>> {
+    waiting.fetch_add(1, Ordering::SeqCst);
+    let locked = core.lock();
+    waiting.fetch_sub(1, Ordering::SeqCst);
+    locked.map_err(busy)
+}
+
+/// The core as a tick holds it: locked, and let go at the yield points of the tick (R-125).
+pub struct Held<'a> {
+    mutex: &'a Mutex<Core>,
+    guard: Option<MutexGuard<'a, Core>>,
+    waiting: &'a AtomicUsize,
+}
+
+impl Held<'_> {
+    /// Lets the requests that wait for the core run, then takes it again. The lock is not fair, so it waits for the
+    /// counter of waiting requests to fall to zero, at most 2 s so that a stuck client cannot stop the tick.
+    pub fn yield_to_requests(&mut self) {
+        self.guard = None;
+        let start = Instant::now();
+        while self.waiting.load(Ordering::SeqCst) > 0 && start.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.guard = Some(self.mutex.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+}
+
+impl Deref for Held<'_> {
+    type Target = Core;
+    fn deref(&self) -> &Core {
+        // The guard is only absent inside `yield_to_requests`, which holds `&mut self`.
+        self.guard.as_deref().unwrap_or_else(|| std::process::abort())
+    }
+}
+
+impl DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut Core {
+        self.guard.as_deref_mut().unwrap_or_else(|| std::process::abort())
+    }
+}
+
 /// Calls `tick` at once and then every `every` until `stop` is set or the lock is poisoned; either way `stop` ends set.
-fn run_ticks(core: &Mutex<Core>, stop: &AtomicBool, every: Duration, mut tick: impl FnMut(&mut Core)) {
+fn run_ticks(
+    core: &Mutex<Core>,
+    waiting: &AtomicUsize,
+    stop: &AtomicBool,
+    every: Duration,
+    mut tick: impl FnMut(&mut Held),
+) {
     let _stop_on_exit = StopOnDrop(stop);
     while !stop.load(Ordering::Relaxed) {
-        let Ok(mut locked) = core.lock() else { return };
+        let Ok(guard) = core.lock() else { return };
+        let mut locked = Held {
+            mutex: core,
+            guard: Some(guard),
+            waiting,
+        };
         {
             let _turn = turnmark::turn("tick");
             tick(&mut locked);
@@ -159,7 +214,7 @@ pub fn serve_ticking(
     socket: &Path,
     stop: Arc<AtomicBool>,
     every: Duration,
-    tick: impl FnMut(&mut Core) + Send,
+    tick: impl FnMut(&mut Held) + Send,
 ) -> io::Result<()> {
     serve_pages(core, socket, stop, every, tick, Box::new(NoPages))
 }
@@ -170,7 +225,7 @@ pub fn serve_pages(
     socket: &Path,
     stop: Arc<AtomicBool>,
     every: Duration,
-    tick: impl FnMut(&mut Core) + Send,
+    tick: impl FnMut(&mut Held) + Send,
     pages: Box<dyn Pages>,
 ) -> io::Result<()> {
     // Not `Path::exists`: on Windows it can fail for a socket file.
@@ -190,15 +245,17 @@ pub fn serve_pages(
     listener.set_nonblocking(true)?;
     turnmark::start_watchdog();
     let (core, pages, stop) = (Mutex::new(core), Mutex::new(pages), &*stop);
+    let waiting = AtomicUsize::new(0);
     let mut result = Ok(());
     std::thread::scope(|scope| {
         let ticked = &core;
-        scope.spawn(move || run_ticks(ticked, stop, every, tick));
+        let waiting = &waiting;
+        scope.spawn(move || run_ticks(ticked, waiting, stop, every, tick));
         while !stop.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((stream, _)) => {
-                    let (core, pages) = (&core, &pages);
-                    scope.spawn(move || drop(serve_client(core, pages, stream, socket, stop)));
+                    let (core, pages, waiting) = (&core, &pages, waiting);
+                    scope.spawn(move || drop(serve_client(core, pages, waiting, stream, socket, stop)));
                 }
                 Err(e) if timed_out(&e) || transient_accept(&e) => std::thread::sleep(POLL),
                 Err(e) => {
@@ -286,7 +343,7 @@ mod tests {
     /// Starts a server whose tick records an event and sends its seq.
     fn start_recording(name: &str, every: Duration) -> Result<(Live, Receiver<u64>), Box<dyn std::error::Error>> {
         let (sent, seqs) = queue();
-        let tick = move |core: &mut Core| {
+        let tick = move |core: &mut Held| {
             if let Ok(rec) = core.record(guard_crashed("tick", None)) {
                 // The test may have stopped listening.
                 sent.send(rec.event().seq).ok();
@@ -586,7 +643,7 @@ mod tests {
     fn served_beside(name: &str, slow: &Request) -> Result<String, Box<dyn std::error::Error>> {
         let ((running, runs), (release, released)) = (queue(), queue());
         let (sent, ticks) = queue();
-        let tick = move |_: &mut Core| {
+        let tick = move |_: &mut Held| {
             // The test may have stopped listening.
             sent.send(()).ok();
         };
@@ -609,6 +666,45 @@ mod tests {
         assert_eq!(lines.len(), 2, "{lines:?}");
         finish(live)?;
         Ok(lines[1].clone())
+    }
+
+    /// Starts a server whose tick is two parts of 400 ms, with a yield between them if `yields`; returns the time a
+    /// `state` request sent at the start of the tick takes.
+    fn request_during_tick(name: &str, yields: bool) -> Result<Duration, Box<dyn std::error::Error>> {
+        let (entered, in_tick) = queue();
+        let (done, ended) = queue();
+        let part = Duration::from_millis(400);
+        let tick = move |held: &mut Held| {
+            entered.send(()).ok();
+            std::thread::sleep(part);
+            if yields {
+                held.yield_to_requests();
+            }
+            std::thread::sleep(part);
+            done.send(()).ok();
+        };
+        let live = start_with(name, move |c, s, t| serve_ticking(c, s, t, Duration::MAX, tick))?;
+        in_tick.recv_timeout(WAIT)?;
+        let sent = Instant::now();
+        assert!(request(&live.1, STATE, WAIT)?[1].contains("U-1"));
+        let took = sent.elapsed();
+        ended.recv_timeout(WAIT)?;
+        finish(live)?;
+        Ok(took)
+    }
+
+    #[test]
+    fn a_request_is_answered_between_the_parts_of_a_tick() -> R {
+        let took = request_during_tick("yields", true)?;
+        assert!(took < Duration::from_millis(500), "{took:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_tick_that_never_yields_runs_to_the_end() -> R {
+        let took = request_during_tick("noyield", false)?;
+        assert!(took >= Duration::from_millis(500), "{took:?}");
+        Ok(())
     }
 
     #[test]
