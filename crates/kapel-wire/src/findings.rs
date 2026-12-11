@@ -41,7 +41,7 @@ pub(crate) fn record_findings(
 
 /// Withdraws the project's open `edit-notes-<project>-<root>` owner items once: findings are project notes now. The
 /// `findings_noted` fact of the root unit is recorded when none with that id exists.
-fn withdraw_notes_items(core: &mut Core, project: &str) -> Result<(), CoreError> {
+pub fn withdraw_notes_items(core: &mut Core, project: &str) -> Result<(), CoreError> {
     let prefix = format!("edit-notes-{project}-");
     let open = waiting_from_events(core.events_after(0));
     for item in open.iter().filter(|i| i.project == project) {

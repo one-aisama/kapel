@@ -49,6 +49,7 @@ use crate::pagescreation::CreationParts;
 use crate::pagescreation::continue_lost;
 use crate::placer::Placer;
 use crate::planguard::refusal;
+use crate::quiet::Quiet;
 use crate::releasejob::ReleaseJobs;
 use crate::remoteclone::RemoteRepo;
 use crate::remotefeed::{read_unit, source};
@@ -81,6 +82,9 @@ pub struct FeedParts {
     pub assumed: Option<u32>,
 }
 
+/// How long a quiet journal may go unread: the usage reading and the keeper's retries depend on the clock.
+const QUIET_CAP: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The feed of a run on this device.
 pub struct LocalFeed {
     parts: FeedParts,
@@ -110,6 +114,11 @@ pub struct LocalFeed {
     subcenters: SubDesk,
     research: ResearchDesk,
     reading: Option<UsageReading>,
+    /// The reading and the template steps skip their folds while the journal is quiet (R-010).
+    reading_quiet: Quiet,
+    steps_quiet: Quiet,
+    #[cfg(test)]
+    folds: u32,
     /// Each code rule's id and optional check, for the violations a reviewer reports.
     rules: Vec<(String, Option<String>)>,
     remote: Option<Arc<RemoteRepo>>,
@@ -144,6 +153,10 @@ impl LocalFeed {
             subcenters: SubDesk::default(),
             research: ResearchDesk::default(),
             reading: None,
+            reading_quiet: Quiet::default(),
+            steps_quiet: Quiet::default(),
+            #[cfg(test)]
+            folds: 0,
             rules: Vec::new(),
             remote: None,
             fleet: BTreeMap::new(),
@@ -409,6 +422,16 @@ impl LocalFeed {
 impl Feed for LocalFeed {
     fn reading(&mut self, core: &mut Core) -> Option<UsageReading> {
         let _part = kapel_core::turnmark::part("feed reading");
+        // The clock and the login folders can change a reading with no event, so a quiet journal is read again after 5 s.
+        if !self.reading_quiet.due(core, 0, QUIET_CAP) {
+            self.resume.reading(self.reading.as_ref());
+            return self.reading;
+        }
+        #[cfg(test)]
+        {
+            self.folds += 1;
+        }
+        let before = core.events_after(0).len();
         let connections = Connections::from_events(core.events_after(0));
         // The connections whose sessions run under the default login of this device.
         let runs_default = |name: &str| {
@@ -424,6 +447,9 @@ impl Feed for LocalFeed {
             }
         }
         self.reading = reading;
+        if core.events_after(0).len() == before {
+            self.reading_quiet.done(core, 0);
+        }
         reading
     }
 
@@ -640,9 +666,13 @@ impl Feed for LocalFeed {
         }
         part.next("steps advance");
         if let Some(keeper) = &mut self.steps
-            && let Err(error) = keeper.advance(core, &self.parts.project.name, &self.parts.host)
+            && (self.steps_quiet.due(core, 0, QUIET_CAP) || !keeper.idle())
         {
-            eprintln!("kapel: the template steps are not kept: {error}");
+            if let Err(error) = keeper.advance(core, &self.parts.project.name, &self.parts.host) {
+                eprintln!("kapel: the template steps are not kept: {error}");
+            } else if keeper.idle() {
+                self.steps_quiet.done(core, 0);
+            }
         }
         // A creation session lost by a restart is continued, so its messages reach a session (R-004).
         if let (Some(keeper), Some(desk)) = (&mut self.steps, &self.center)
@@ -1529,6 +1559,13 @@ mod tests {
         drop(outer);
         assert_eq!(feed.base_tip(), Some(tip));
         assert_eq!(feed.reading(&mut core), Some(UsageReading { percent: 42 }));
+        // A quiet journal is not folded again; a recorded event makes the next reading fold.
+        let folds = feed.folds;
+        assert_eq!(feed.reading(&mut core), Some(UsageReading { percent: 42 }));
+        assert_eq!(feed.folds, folds);
+        core.record_owner_command("go", &serde_json::json!({}))?;
+        assert_eq!(feed.reading(&mut core), Some(UsageReading { percent: 42 }));
+        assert_eq!(feed.folds, folds + 1);
         Ok(())
     }
 

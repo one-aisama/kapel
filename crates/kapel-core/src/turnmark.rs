@@ -23,8 +23,17 @@ struct Open {
 pub struct Marker {
     stacks: Mutex<HashMap<ThreadId, Stack>>,
     turns: Mutex<HashSet<ThreadId>>,
+    sums: Mutex<HashMap<String, Duration>>,
+    journal: Mutex<Option<(u64, Instant)>>,
     slow: Duration,
     sink: Sink,
+}
+
+/// The start of the current minute and the process cpu at that start; empty until the first check.
+#[derive(Default)]
+pub struct MinuteState {
+    start: Option<Instant>,
+    cpu: Option<Duration>,
 }
 
 /// Guard of the calling thread's open part; dropping it ends the part.
@@ -40,6 +49,8 @@ impl Marker {
         Marker {
             stacks: Mutex::new(HashMap::new()),
             turns: Mutex::new(HashSet::new()),
+            sums: Mutex::new(HashMap::new()),
+            journal: Mutex::new(None),
             slow,
             sink,
         }
@@ -99,12 +110,44 @@ impl Marker {
     pub fn spawn_watchdog(&'static self, interval: Duration, limit: Duration) {
         let run = move || {
             let mut last = None;
+            let mut minute = MinuteState::default();
             loop {
                 thread::sleep(interval);
                 self.watch_once(Instant::now(), limit, &mut last);
+                self.minute_check(Instant::now(), crate::cpuuse::process_cpu(), &mut minute);
             }
         };
         let _ = thread::Builder::new().name("turn-watchdog".into()).spawn(run);
+    }
+
+    /// Remembers the last journal seq seen and the time it last changed.
+    pub fn note_journal(&self, seq: u64, now: Instant) {
+        let mut seen = self.journal.lock().unwrap_or_else(|e| e.into_inner());
+        if seen.is_none_or(|(last, _)| last != seq) {
+            *seen = Some((seq, now));
+        }
+    }
+
+    /// Once per 60 s: a quiet journal and more than 30 s of cpu in the minute write the largest parts as one line.
+    /// Every minute clears the sums; a cpu of None never writes.
+    pub fn minute_check(&self, now: Instant, cpu: Option<Duration>, state: &mut MinuteState) {
+        let minute = Duration::from_secs(60);
+        let Some(start) = state.start else {
+            *state = MinuteState { start: Some(now), cpu };
+            return;
+        };
+        let span = now.saturating_duration_since(start);
+        if span < minute {
+            return;
+        }
+        let sums = self.take_sums(5);
+        let seen = *self.journal.lock().unwrap_or_else(|e| e.into_inner());
+        let quiet = seen.is_none_or(|(_, at)| now.saturating_duration_since(at) >= minute);
+        let busy = matches!((state.cpu, cpu), (Some(a), Some(b)) if b.saturating_sub(a) > minute / 2);
+        if let Some(line) = sums_line(&sums, span).filter(|_| quiet && busy) {
+            (self.sink)(line);
+        }
+        *state = MinuteState { start: Some(now), cpu };
     }
 
     /// Per thread with an open stack: its path and the time since its outermost part began.
@@ -121,6 +164,14 @@ impl Marker {
             .collect()
     }
 
+    /// The largest `top` parts by own time summed over all parts that ended, largest first; clears the sums.
+    pub fn take_sums(&self, top: usize) -> Vec<(String, Duration)> {
+        let mut all: Vec<(String, Duration)> = self.sums.lock().unwrap_or_else(|e| e.into_inner()).drain().collect();
+        all.sort_by_key(|(_, d)| std::cmp::Reverse(*d));
+        all.truncate(top);
+        all
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<ThreadId, Stack>> {
         self.stacks.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -135,7 +186,7 @@ impl Marker {
     }
 
     fn pop(&self, thread: ThreadId) {
-        let (path, took, top) = {
+        let (path, took, own, top) = {
             let mut stacks = self.lock();
             let Some(stack) = stacks.get_mut(&thread) else {
                 return;
@@ -159,8 +210,14 @@ impl Marker {
                 stacks.remove(&thread);
                 top = open.inner;
             }
-            (path, took, top)
+            (path, took, own, top)
         };
+        *self
+            .sums
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(path.clone())
+            .or_default() += own;
         if took > self.slow {
             let secs = took.as_secs_f64();
             (self.sink)(format!("kapel serve: slow part {path} took {secs:.1} s"));
@@ -195,6 +252,22 @@ impl Drop for Part<'_> {
                 .remove(&self.thread);
         }
     }
+}
+
+/// The line that names the largest parts of a busy core with a quiet journal; None for an empty list.
+pub fn sums_line(sums: &[(String, Duration)], span: Duration) -> Option<String> {
+    if sums.is_empty() {
+        return None;
+    }
+    let named: Vec<String> = sums
+        .iter()
+        .map(|(p, d)| format!("{p} {:.1} s", d.as_secs_f64()))
+        .collect();
+    Some(format!(
+        "kapel serve: busy with a quiet journal, the largest parts over the last {:.1} s: {}",
+        span.as_secs_f64(),
+        named.join(", ")
+    ))
 }
 
 /// Opens a part on the global marker.
@@ -357,5 +430,85 @@ mod tests {
             sleep_part(&m, "a", 5);
         }
         assert!(lines.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn sums_add_up_every_part_and_take_clears() {
+        let (m, lines) = collecting(10_000);
+        for _ in 0..3 {
+            sleep_part(&m, "big", 30);
+            sleep_part(&m, "small", 10);
+        }
+        assert!(lines.lock().unwrap().is_empty());
+        let top = m.take_sums(1);
+        assert_eq!(top.len(), 1);
+        assert_eq!(top[0].0, "big");
+        assert!(top[0].1 >= Duration::from_millis(90));
+        assert!(m.take_sums(5).is_empty());
+        sleep_part(&m, "small", 10);
+        sleep_part(&m, "small", 10);
+        let all = m.take_sums(5);
+        assert_eq!(all.len(), 1);
+        assert!(all[0].1 >= Duration::from_millis(20));
+    }
+
+    #[test]
+    fn sums_line_names_parts_or_is_none() {
+        let sums = vec![
+            ("a > b".to_string(), Duration::from_millis(2300)),
+            ("c".to_string(), Duration::from_millis(400)),
+        ];
+        assert_eq!(
+            sums_line(&sums, Duration::from_secs(30)).as_deref(),
+            Some(
+                "kapel serve: busy with a quiet journal, the largest parts over the last 30.0 s: a > b 2.3 s, c 0.4 s"
+            )
+        );
+        assert_eq!(sums_line(&[], Duration::from_secs(30)), None);
+    }
+
+    fn minute(change: Option<u64>, cpu_s: Option<u64>) -> (Marker, Arc<Mutex<Vec<String>>>, MinuteState, Instant) {
+        let (m, lines) = collecting(10_000);
+        let (t0, mut state) = (Instant::now(), MinuteState::default());
+        m.note_journal(1, t0);
+        m.minute_check(t0, Some(Duration::from_secs(100)), &mut state);
+        for i in 0..7 {
+            m.sums
+                .lock()
+                .unwrap()
+                .insert(format!("p{i}"), Duration::from_secs(i + 1));
+        }
+        if let Some(at) = change {
+            m.note_journal(2, t0 + Duration::from_secs(at));
+        }
+        let cpu = cpu_s.map(|s| Duration::from_secs(100 + s));
+        m.minute_check(t0 + Duration::from_secs(60), cpu, &mut state);
+        (m, lines, state, t0)
+    }
+
+    #[test]
+    fn quiet_busy_minute_names_five_largest_and_clears() {
+        let (m, lines, mut state, t0) = minute(None, Some(40));
+        let got = lines.lock().unwrap().clone();
+        assert_eq!(got.len(), 1);
+        assert!(got[0].contains("p6 7.0 s, p5 6.0 s, p4 5.0 s, p3 4.0 s, p2 3.0 s"));
+        assert!(!got[0].contains("p1"));
+        assert!(m.take_sums(5).is_empty());
+        m.minute_check(t0 + Duration::from_secs(90), Some(Duration::from_secs(200)), &mut state);
+        m.minute_check(
+            t0 + Duration::from_secs(120),
+            Some(Duration::from_secs(200)),
+            &mut state,
+        );
+        assert_eq!(lines.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn no_line_for_low_cpu_changed_journal_or_unreadable_cpu() {
+        for (change, cpu) in [(None, Some(10)), (Some(30), Some(40)), (None, None)] {
+            let (m, lines, _, _) = minute(change, cpu);
+            assert!(lines.lock().unwrap().is_empty());
+            assert!(m.take_sums(5).is_empty());
+        }
     }
 }

@@ -134,6 +134,9 @@ fn run_ticks(core: &Mutex<Core>, stop: &AtomicBool, every: Duration, mut tick: i
         {
             let _turn = turnmark::turn("tick");
             tick(&mut locked);
+            if let Some(last) = locked.events_after(0).last() {
+                turnmark::Marker::global().note_journal(last.event().seq, Instant::now());
+            }
         }
         drop(locked);
         let rest = Instant::now();

@@ -4,6 +4,7 @@ pub mod channel_acl;
 pub mod client;
 pub mod codec;
 pub mod core;
+pub mod cpuuse;
 pub mod failures;
 pub mod handler;
 pub mod pages;

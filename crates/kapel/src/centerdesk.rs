@@ -12,6 +12,7 @@ use kapel_plan::{PlanFile, UsageReading};
 use kapel_sessions::{SessionRecord, SessionState, created_event};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::centerapply::{ApplyError, give_up};
+use kapel_wire::centerask::withdraw_unplanned_questions;
 use kapel_wire::centerbreaker::tripped;
 use kapel_wire::centercase::{Case, open_cases};
 use kapel_wire::centerfacts::case_prompt;
@@ -21,8 +22,9 @@ use kapel_wire::centerreply::{Reply, handle_answer};
 use kapel_wire::centerreports::{mark_read, reports_text};
 use kapel_wire::centerturn::{CenterRef, CenterTurn, center_turn};
 use kapel_wire::connlimit::limited_connections;
+use kapel_wire::freshrun::build_of;
 use kapel_wire::handovertext::handover_text;
-use kapel_wire::inbox::{record_item, waiting_from_events};
+use kapel_wire::inbox::{record_item, waiting_from_events, withdrawn_event};
 use kapel_wire::reportcase::{self, Report};
 use kapel_wire::reviewcounter::review_counter;
 use kapel_wire::session::{record_created, registry_of};
@@ -34,6 +36,7 @@ use kapel_wire::unitcounter::counter_settings;
 use kapel_wire::viewchange::ViewRequest;
 use kapel_wire::waveanswer;
 use kapel_wire::wavereview::{self, Review};
+use kapel_wire::withdraw_notes_items;
 use kapel_word::{InboxItem, InboxKind};
 use serde_json::{Value, json};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -87,6 +90,8 @@ pub struct CenterDesk {
     passes: usize,
     /// When the journal has not moved since a pass that started and closed nothing, the pass is skipped (R-010).
     quiet: Quiet,
+    /// Whether the stale owner items of the project were withdrawn in this core run.
+    swept: bool,
 }
 
 /// What one fold of the journal found: the open cases, the pending wave review and the pending report.
@@ -112,6 +117,7 @@ impl CenterDesk {
             #[cfg(test)]
             passes: 0,
             quiet: Quiet::default(),
+            swept: false,
         }
     }
 
@@ -191,6 +197,14 @@ impl CenterDesk {
         let project = self.parts.project.name.clone();
         if self.parts.project.roles.center.is_none() {
             return;
+        }
+        if !std::mem::replace(&mut self.swept, true) {
+            if let Err(e) = withdraw_unplanned_questions(core, &project, &self.parts.plan) {
+                eprintln!("kapel: cannot withdraw the unplanned questions of {project}: {e:?}");
+            }
+            if let Err(e) = withdraw_notes_items(core, &project) {
+                eprintln!("kapel: cannot withdraw the notes items of {project}: {e:?}");
+            }
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         // A reached threshold is recorded before the events are read, so it is a case of this look (R-090).
@@ -682,30 +696,47 @@ fn paused(core: &mut Core, events: &[Recorded], project: &str, now_ms: u64) -> b
     if let Some(at) = latest.filter(|at| !events[at + 1..].iter().any(|r| mine(r, "center_decision"))) {
         let id = format!("center-paused-{project}-{}", events[at].event().seq);
         let again = format!("{id}-again");
-        let answered = |r: &Recorded, resume: bool| {
-            let e = r.event();
-            e.kind == "inbox_item_answered"
-                && e.data.as_ref().is_some_and(|d| {
-                    (d["item_id"] == id.as_str() || d["item_id"] == again.as_str()) && (d["choice"] == 0) == resume
-                })
-        };
-        let Some(resumed) = events[at + 1..].iter().find(|r| answered(r, true)) else {
-            let raised = events[at + 1..].iter().any(|r| {
-                r.event().kind == "inbox_item_added"
-                    && r.event().data.as_ref().is_some_and(|d| d["id"] == again.as_str())
-            });
-            if !raised && events[at + 1..].iter().any(|r| answered(r, false)) {
-                raise_resume_item(
-                    core,
-                    project,
-                    &again,
-                    &format!("Center calls of {project} are still paused"),
-                    project,
-                );
+        let started = |r: &&Recorded| r.event().kind == "core_started";
+        let before = events[..at].iter().rfind(started).map(|r| build_of(r.event()));
+        let newer = events[at + 1..]
+            .iter()
+            .find(|r| started(r) && Some(build_of(r.event())) != before);
+        if let Some(start) = newer {
+            for open in waiting_from_events(events)
+                .iter()
+                .filter(|i| i.id == id || i.id == again)
+            {
+                if let Err(e) = core.record(withdrawn_event(project, &open.id, "the program changed")) {
+                    eprintln!("kapel: cannot withdraw the pause item {}: {e}", open.id);
+                }
             }
-            return true;
-        };
-        after_seq = resumed.event().seq;
+            after_seq = start.event().seq;
+        } else {
+            let answered = |r: &Recorded, resume: bool| {
+                let e = r.event();
+                e.kind == "inbox_item_answered"
+                    && e.data.as_ref().is_some_and(|d| {
+                        (d["item_id"] == id.as_str() || d["item_id"] == again.as_str()) && (d["choice"] == 0) == resume
+                    })
+            };
+            let Some(resumed) = events[at + 1..].iter().find(|r| answered(r, true)) else {
+                let raised = events[at + 1..].iter().any(|r| {
+                    r.event().kind == "inbox_item_added"
+                        && r.event().data.as_ref().is_some_and(|d| d["id"] == again.as_str())
+                });
+                if !raised && events[at + 1..].iter().any(|r| answered(r, false)) {
+                    raise_resume_item(
+                        core,
+                        project,
+                        &again,
+                        &format!("Center calls of {project} are still paused"),
+                        project,
+                    );
+                }
+                return true;
+            };
+            after_seq = resumed.event().seq;
+        }
     }
     let Some(cases) = tripped(events, project, now_ms, after_seq) else {
         return false;
@@ -969,6 +1000,32 @@ mod tests {
     }
 
     #[test]
+    fn the_first_pass_withdraws_stale_owner_items_and_a_second_records_nothing()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, parts) = stuck_unit("sweep")?;
+        let item = |id: &str, kind: &str, subject: &str| {
+            let data = json!({"id": id, "project": "demo", "kind": kind, "subject": subject});
+            Event {
+                kind: "inbox_item_added".into(),
+                project: "demo".into(),
+                data: Some(data),
+                ..core_started(false)
+            }
+        };
+        core.record(item("edit-notes-demo-U-1", "question", "U-1"))?;
+        core.record(item("center-7", "center_question", "start:U-1:why"))?;
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 80 });
+        assert_eq!(called(&core, "inbox_item_withdrawn"), 2);
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
+        desk.quiet.reset();
+        desk.advance(&mut core, UsageReading { percent: 80 });
+        assert_eq!(called(&core, "inbox_item_withdrawn"), 2);
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
     fn four_calls_in_a_short_time_pause_the_project_with_one_owner_item_and_resume_ends_it()
     -> Result<(), Box<dyn std::error::Error>> {
         let (dir, mut core, parts) = stuck_unit("breaker")?;
@@ -1012,6 +1069,69 @@ mod tests {
         core.record(answer)?;
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!((called(&core, "center_called"), desk.open.is_some()), (5, true));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_core_start_on_a_newer_build_ends_the_pause_and_withdraws_its_item() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, parts) = stuck_unit("breaker-build")?;
+        let mut desk = CenterDesk::new(parts, 80);
+        let start = |build: &str| Event {
+            data: Some(json!({"build": build})),
+            ..core_started(false)
+        };
+        let calls = |core: &mut Core, desk: &mut CenterDesk| -> Result<(), Box<dyn std::error::Error>> {
+            for _ in 0..4 {
+                let call = Event {
+                    kind: "center_called".into(),
+                    project: "demo".into(),
+                    unit: Some("X-1".into()),
+                    ..core_started(false)
+                };
+                core.record(call)?;
+            }
+            desk.advance(core, UsageReading { percent: 10 });
+            Ok(())
+        };
+        core.record(start("1"))?;
+        calls(&mut core, &mut desk)?;
+        assert_eq!(
+            (
+                called(&core, "center_paused"),
+                waiting_from_events(core.events_after(0)).len()
+            ),
+            (1, 1)
+        );
+        core.record(start("1"))?;
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!(
+            (
+                called(&core, "inbox_item_withdrawn"),
+                waiting_from_events(core.events_after(0)).len()
+            ),
+            (0, 1)
+        );
+        core.record(start("2"))?;
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        let reason = core
+            .events_after(0)
+            .iter()
+            .rfind(|r| r.event().kind == "inbox_item_withdrawn");
+        let reason = reason
+            .and_then(|r| r.event().data.as_ref())
+            .map(|d| d["reason"].clone());
+        assert_eq!(reason, Some(json!("the program changed")));
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
+        desk.open = None;
+        calls(&mut core, &mut desk)?;
+        assert_eq!(
+            (
+                called(&core, "center_paused"),
+                waiting_from_events(core.events_after(0)).len()
+            ),
+            (2, 1)
+        );
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }

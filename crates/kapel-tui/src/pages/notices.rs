@@ -170,6 +170,18 @@ fn open_entry(app: &mut App, id: String, label: &str) {
     });
 }
 
+/// Keeps the cursor on the item it was on when new items came in above it: the row of that item
+/// in the current list becomes the selected one.
+pub fn follow(app: &mut App, win: &Win) -> usize {
+    let seen = app.seen_notices.borrow().get(win.sel).cloned();
+    let at = seen.and_then(|id| app.source.notices().iter().position(|n| n.id == id));
+    let sel = at.unwrap_or(win.sel);
+    if let Some(w) = app.win_mut() {
+        w.sel = sel;
+    }
+    sel
+}
+
 /// The item the owner saw at the selected row: found by its id from the last draw; when it has
 /// left the list the owner is told and nothing is answered.
 fn picked(app: &mut App, win: &Win) -> Option<Notice> {

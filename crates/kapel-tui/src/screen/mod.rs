@@ -13,7 +13,7 @@ use crate::app::App;
 use crate::draw::modal::{self, Extra, Marks};
 use crate::draw::view::fit;
 use crate::draw::widgets::{fill, hint_spans, put, put_spans};
-use crate::pages::{Win, implementation};
+use crate::pages::{Page, Win, implementation, notices};
 use crate::text::t;
 use crate::theme;
 use ratatui::Frame;
@@ -98,6 +98,11 @@ fn message(app: &App) -> Option<(String, Style)> {
 
 /// The window of the top page, with the confirm text or the toast as its message line.
 fn window(buf: &mut Buffer, area: Rect, app: &mut App, win: &Win) {
+    let sel = match win.page {
+        Page::Notices => notices::follow(app, win),
+        _ => win.sel,
+    };
+    let win = &Win { sel, ..win.clone() };
     let mut view = implementation(&win.page).view(app, win);
     fit(&mut view.rows);
     fit(&mut view.panel);

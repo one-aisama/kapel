@@ -121,6 +121,17 @@ impl StepKeeper {
         self.turn_over = true;
     }
 
+    /// True after an `advance` when no session, run or review is left to look at.
+    pub fn idle(&self) -> bool {
+        self.taken_up
+            && self.sessions.is_empty()
+            && self.running.is_none()
+            && self.structure.is_none()
+            && self.lost.is_none()
+            && !self.turn_over
+            && !self.rebase.pulling()
+    }
+
     /// Takes a returned attempt, starts a due one and sends what the idle sessions wait for; never blocks.
     pub fn advance(&mut self, core: &mut Core, project: &str, host: &Host) -> Result<(), String> {
         if !std::mem::replace(&mut self.taken_up, true) {
@@ -1623,6 +1634,18 @@ mod tests {
             data,
             ..base
         })?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_keeper_without_a_session_is_idle_and_one_with_a_session_is_not() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core) = crate::viewtell::tests::told_view("keeper-idle", false, false)?;
+        let mut keeper = StepKeeper::new(dir.join("none"), "claude".into(), Limiter::default());
+        assert!(!keeper.idle());
+        keeper.advance(&mut core, "p", &Host::new()?)?;
+        assert!(keeper.idle());
+        keeper.turn_ended("creation-1");
+        assert!(!keeper.idle());
         Ok(())
     }
 
