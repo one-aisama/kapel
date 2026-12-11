@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use kapel_code::hotspots::{from_log_of, log_command, read_log};
+use kapel_code::hotspots::{from_log_at, log_command, read_log};
 use kapel_code::signsdata::{builtin_rust, parse_signs};
 use kapel_core::core::Core;
 use kapel_env::class::ElementKind;
@@ -41,6 +41,8 @@ const ITEM_PREFIX: &str = "hot-spots-";
 struct History {
     log: String,
     commit: String,
+    /// The files of the commit, one path per line.
+    tree: String,
 }
 
 /// The history reads of a running core, each on its own thread.
@@ -162,7 +164,20 @@ fn read(folder: &Path) -> Result<History, String> {
         return Err(format!("cannot read the commit: {}", error.trim()));
     }
     let commit = String::from_utf8_lossy(&head.stdout).trim().to_owned();
-    Ok(History { log, commit })
+    let mut git = Command::new("git");
+    git.arg("-C").arg(folder).args(tree_args(&commit));
+    let listed = git.output().map_err(|e| format!("cannot run git: {e}"))?;
+    if !listed.status.success() {
+        let error = String::from_utf8_lossy(&listed.stderr);
+        return Err(format!("cannot list the files: {}", error.trim()));
+    }
+    let tree = String::from_utf8_lossy(&listed.stdout).into_owned();
+    Ok(History { log, commit, tree })
+}
+
+/// What git is given after `-C <repository>` to list the files of `commit`.
+fn tree_args(commit: &str) -> [&str; 6] {
+    ["-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", commit]
 }
 
 /// Like `read`, for a `folder` on the device of `remote`.
@@ -181,7 +196,10 @@ fn read_there(remote: &RemoteRepo, folder: &str) -> Result<History, String> {
     args.extend(command.iter().map(String::as_str));
     let log = run(&args)?;
     let commit = run(&["-C", folder, "rev-parse", "HEAD"])?.trim().to_owned();
-    Ok(History { log, commit })
+    let mut args = vec!["-C", folder];
+    args.extend(tree_args(&commit));
+    let tree = run(&args)?;
+    Ok(History { log, commit, tree })
 }
 
 /// The extensions of the enabled signs elements of the project's current system, or of Rust if it has none.
@@ -205,7 +223,7 @@ fn stack_extensions(project: &str, events: &[Recorded]) -> Vec<String> {
 /// Records the most changed stack files of `history` for the project `name`.
 fn record(core: &mut Core, name: &str, history: History) -> Result<(), String> {
     let extensions = stack_extensions(name, core.events_after(0));
-    let spots = from_log_of(&history.log, TOP, &extensions)
+    let spots = from_log_at(&history.log, TOP, &extensions, &history.tree)
         .into_iter()
         .map(|spot| Spot {
             path: spot.path,
@@ -424,6 +442,40 @@ mod tests {
         let found: HotSpotsFound = serde_json::from_value(data.ok_or("no event")?)?;
         let ranked: Vec<_> = found.spots.iter().map(|s| (s.path.as_str(), s.changes)).collect();
         assert_eq!((ranked, found.commit), (vec![("\u{e9}.rs", 1)], head));
+        Ok(())
+    }
+
+    #[test]
+    fn a_renamed_file_is_recorded_by_its_new_name_and_a_deleted_one_not() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir::new("hot-renamed")?;
+        let steps: [&[&str]; 8] = [
+            &["init", "-q", "-b", "main"],
+            &["commit", "-q", "--allow-empty", "-m", "start"],
+            &["add", "-A"],
+            &["commit", "-q", "-m", "files"],
+            &["mv", "a.rs", "c.rs"],
+            &["rm", "-q", "b.rs"],
+            &["add", "-A"],
+            &["commit", "-q", "-m", "rename and delete"],
+        ];
+        for (number, args) in steps.into_iter().enumerate() {
+            if number == 2 {
+                std::fs::write(dir.0.join("a.rs"), "a")?;
+                std::fs::write(dir.0.join("b.rs"), "b")?;
+            }
+            let mut git = Command::new("git");
+            git.arg("-C").arg(&dir.0);
+            git.args(["-c", "user.name=test", "-c", "user.email=test@example.invalid"]);
+            git.args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]);
+            assert!(git.args(args).status()?.success(), "git {args:?}");
+        }
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        record(&mut core, "demo", read(&dir.0)?)?;
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let data = events.find(|e| e.kind == HOT_SPOTS_FOUND).and_then(|e| e.data.clone());
+        let found: HotSpotsFound = serde_json::from_value(data.ok_or("no event")?)?;
+        let ranked: Vec<_> = found.spots.iter().map(|s| (s.path.as_str(), s.changes)).collect();
+        assert_eq!(ranked, [("c.rs", 2)]);
         Ok(())
     }
 
