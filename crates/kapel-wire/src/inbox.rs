@@ -45,9 +45,27 @@ pub fn record_item(core: &mut Core, item: &InboxItem) -> Result<(), CoreError> {
     core.record(item_added_event(item)).map(drop)
 }
 
-/// Appends the answer to the journal.
+/// Appends the answer to the journal, then the same answer for every other unit whose center decision named the item.
 pub fn record_answer(core: &mut Core, a: &Answer) -> Result<(), CoreError> {
-    core.record(answered_event(a)).map(drop)
+    let decisions = core.events_after(0).iter().map(Recorded::event);
+    let named = decisions.filter(|e| e.kind == "center_decision");
+    let named =
+        named.filter(|e| e.data.as_ref().and_then(|d| d.get("item_id")).and_then(Value::as_str) == Some(&a.item_id));
+    let mut others: Vec<String> = Vec::new();
+    for unit in named.filter_map(|e| e.unit.as_deref()) {
+        if a.unit_to_release.as_deref() != Some(unit) && !others.iter().any(|o| o == unit) {
+            others.push(unit.to_string());
+        }
+    }
+    core.record(answered_event(a))?;
+    for unit in others {
+        let more = Answer {
+            unit_to_release: Some(unit),
+            ..a.clone()
+        };
+        core.record(answered_event(&more))?;
+    }
+    Ok(())
 }
 
 /// Appends the withdrawal of a waiting item to the journal.
@@ -298,6 +316,60 @@ mod tests {
         let routed = raise_question(&mut core, &mut inbox, &center, "i2").map_err(|e| format!("{e:?}"))?;
         assert_eq!(routed, Route::Refused(RouteRefusal::OutsideFourOccasions));
         assert!(data_of(&core, "inbox_item_added").is_empty());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+    use crate::testdir::TestDir;
+    use kapel_word::{Origin, WordRecorder};
+
+    #[test]
+    fn an_answer_releases_every_unit_whose_decision_named_the_item() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("inbox", "release")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        for unit in ["U-1", "U-2", "U-2", "U-3"] {
+            let data = json!({"outcome": "ask", "item_id": "center-5"});
+            core.record(draft_in("p", "center_decision", Role::Center, Some(unit), data))?;
+        }
+        let other = json!({"outcome": "ask", "item_id": "center-6"});
+        core.record(draft_in("p", "center_decision", Role::Center, Some("U-4"), other))?;
+        let mut inbox = Inbox::default();
+        let options = vec!["a".to_string(), "b".to_string()];
+        let q = InboxItem::question("center-5", "p", "Which?", "U-1", options, 0, Some("U-1".into()));
+        inbox
+            .add(q.map_err(|e| format!("{e:?}"))?)
+            .map_err(|e| format!("{e:?}"))?;
+        let origin = Origin::OwnerPanel { panel: "main".into() };
+        let a = inbox.answer(
+            "center-5",
+            origin,
+            Some(0),
+            "a".into(),
+            5,
+            None,
+            None,
+            &mut WordRecorder::new(),
+        );
+        let a = a.map_err(|e| format!("{e:?}"))?;
+        record_answer(&mut core, &a)?;
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let answered = events.filter(|e| e.kind == "inbox_item_answered");
+        let got: Vec<_> = answered.filter_map(|e| e.data.as_ref()).collect();
+        let released: Vec<_> = got
+            .iter()
+            .map(|d| (d["item_id"].as_str(), d["unit_to_release"].as_str()))
+            .collect();
+        assert_eq!(
+            released,
+            [
+                (Some("center-5"), Some("U-1")),
+                (Some("center-5"), Some("U-2")),
+                (Some("center-5"), Some("U-3"))
+            ]
+        );
         Ok(())
     }
 }
