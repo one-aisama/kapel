@@ -1438,6 +1438,7 @@ unclear = []
         Ok((served, count()))
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_tick_of_newcomers_records_the_baseline_of_an_existing_project() -> Outcome {
         let dir = crate::wire_steps::tests::Dir::new("newcomers-baseline")?;
