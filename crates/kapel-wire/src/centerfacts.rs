@@ -11,7 +11,9 @@ use crate::outcomeview::with_outcomes;
 use crate::outlinecheck;
 use crate::safetynet::SAFETY_NET;
 use crate::settingslog::settings_from_events;
+use crate::sizegate::SIZE_STEP;
 use crate::subcentercase::escalation;
+use crate::unitcounter::counter_settings;
 use crate::viewchange::view_record;
 use kapel_env::class::Class;
 use kapel_env::declared::{Domain, Value as Declared};
@@ -479,17 +481,29 @@ fn counter_part(events: &[Recorded], project: &str) -> String {
     format!("Counter signals since your last call:\n{lines}")
 }
 
-/// One line when the unit's latest size excess says its size gate is red: the limit is never raised (R-035).
+/// One line when the unit's size gate is red, from its latest size excess: the limit is never raised (R-035).
 fn size_part(events: &[Recorded], project: &str, case: &Case) -> String {
     let own = events.iter().map(Recorded::event);
-    let mut own = own.filter(|e| e.project == project && e.unit.as_deref() == Some(case.unit.as_str()));
-    let Some(data) = own.rfind(|e| e.kind == "size_excess").and_then(|e| e.data.as_ref()) else {
+    let own = || {
+        own.clone()
+            .filter(|e| e.project == project && e.unit.as_deref() == Some(case.unit.as_str()))
+    };
+    let Some(excess) = own().rfind(|e| e.kind == "size_excess") else {
         return String::new();
     };
+    let green = |e: &&Event| {
+        let data = e.data.as_ref().unwrap_or(&Value::Null);
+        e.kind == "code_check" && data["step"] == SIZE_STEP && data["exit"] == 0 && e.seq > excess.seq
+    };
+    if own().any(|e| green(&&e)) {
+        return String::new();
+    }
+    let cuts = counter_settings(events, project).map_or(2, |s| s.cuts_before_stuck);
+    let data = excess.data.as_ref().unwrap_or(&Value::Null);
     format!(
         "The unit size gate is red: {} added lines against the limit {}. A unit never gets its own raised limit \
 (R-035) and the owner cannot raise it: narrow what it builds, cut it (after the owner's answer when it comes \
-from two cuts in a row), or withdraw it. Do not offer the owner to exceed the limit.\n",
+from {cuts} cuts in a row), or withdraw it. Do not offer the owner to exceed the limit.\n",
         data["lines"], data["limit"]
     )
 }
@@ -1402,6 +1416,23 @@ because each part carries its own check";
             ..case
         };
         let text = case_prompt(core.events_after(0), "mine", &plan, &other, &[], "/code");
+        assert!(!text.contains("The unit size gate is red"), "{text}");
+        let mut settings = kapel_metrics::settings::Settings::default();
+        crate::settingslog::change_setting(
+            &mut core,
+            &mut settings,
+            "mine",
+            "cuts_before_stuck",
+            3,
+            "owner",
+            "w",
+            1,
+        )?;
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        assert!(text.contains("from 3 cuts in a row"), "{text}");
+        let green = json!({"step": "unit size", "exit": 0, "findings": []});
+        core.record(draft_in("mine", "code_check", Role::Program, Some("U-1"), green))?;
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
         assert!(!text.contains("The unit size gate is red"), "{text}");
         Ok(())
     }
