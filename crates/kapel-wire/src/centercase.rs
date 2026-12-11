@@ -1,5 +1,6 @@
 //! The units that wait for the center, read from the journal (R-014, R-091, R-119).
 
+use crate::caseorder::call_order;
 use crate::centerplan::with_cuts;
 use crate::confirmgate::awaits_confirm;
 use crate::linestart::{open_run, queued_runs};
@@ -135,9 +136,12 @@ pub struct Case {
 /// then one per proposed edit and one per refused or due counter signal, in journal order,
 /// then one per held spot that the plan has no safety-net item for,
 /// then one per declined version, one per refused re-baseline and one per view impact with finished code,
-/// each in journal order.
+/// each in journal order;
+/// handed on in the call order of `call_order`: a case passed over by 3 center calls goes first,
+/// and a safety-net case goes before the run-failed cases of the units that wait for it.
 pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
-    cases_given_up(events, project, plan, REOPENED)
+    let given = cases_given_up(events, project, plan, REOPENED);
+    call_order(events, project, &with_cuts(plan, events, project), given)
 }
 
 /// A held unit's case is opened again after a give-up at most this many times (R-014).
@@ -866,6 +870,47 @@ mod tests {
         let data = json!({"reason": reason, "unit": unit});
         let event = draft_in("kapel", "session_start_rejected", Role::Program, None, data);
         Ok(core.record(event)?.event().seq)
+    }
+
+    #[test]
+    fn a_stream_of_failed_runs_does_not_starve_a_safety_net_or_an_edit_proposal() -> R {
+        let unit = |n| format!("[[unit]]\nid='U-{n}'\nitem='P'\ntitle='t'\nfiles=['a.rs']\nsize=1\nwhat='w'\n");
+        let text = format!("wave=1\n{}", (1..=5).map(unit).collect::<String>());
+        let plan = parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        for late in [CaseKind::SafetyNet, CaseKind::Edit] {
+            let (_dir, mut core) = journal(late.name())?;
+            let mut run = 0;
+            let mut fail = |core: &mut Core, unit: &str| -> R {
+                run += 1;
+                record_run_started(core, "kapel", RunId(run), unit, "d")?;
+                record_run_finished(core, "kapel", RunId(run), unit, Some("d"), RunOutcome::NoResult)?;
+                Ok(())
+            };
+            match late {
+                CaseKind::SafetyNet => note(&mut core, SAFETY_NET_HELD, "kapel", "U-1", json!({"spot": "a.rs"}))?,
+                _ => note(&mut core, "edit_proposed", "kapel", "E-1", json!({"id": "E-1"}))?,
+            };
+            for n in 1..=5 {
+                moves(&mut core, &format!("U-{n}"), &[InList, Running])?;
+                fail(&mut core, &format!("U-{n}"))?;
+            }
+            let mut called = Vec::new();
+            for _ in 0..4 {
+                let open = open_cases(core.events_after(0), "kapel", &plan);
+                let first = open.first().ok_or("no open case")?;
+                let mut call = draft_in("kapel", "center_called", Role::Program, Some(&first.unit), json!({}));
+                call.cause = Some(first.seq);
+                core.record(call)?;
+                let mut decided = draft_in("kapel", "center_decision", Role::Center, Some(&first.unit), json!({}));
+                decided.cause = Some(first.seq);
+                core.record(decided)?;
+                called.push(first.kind);
+                let unit = first.unit.clone();
+                fail(&mut core, if unit.starts_with("U-") { &unit } else { "U-1" })?;
+            }
+            assert!(called.contains(&late), "{late:?} {called:?}");
+        }
+        Ok(())
     }
 
     #[test]
