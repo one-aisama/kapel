@@ -492,8 +492,8 @@ roles.reviewer = { model = "model-b", effort = "high" }
         std::fs::create_dir_all(&dir.0)?;
         let answer_file = dir.0.join("claude.answer");
         // After both lines of the start, `initialize` and the first prompt, it asks to write and keeps the answer.
-        // No other test launches on seq 41, so the session is `center-41` and the path lies in its own folder.
-        let target = dir.0.join("units").join("center-41").join("a.rs");
+        // No other test launches on seq 9041, so the session is `center-9041` and the path lies in its own folder.
+        let target = dir.0.join("units").join("center-9041").join("a.rs");
         let write = serde_json::json!({"type": "control_request", "request_id": "w", "request": {
             "subtype": "can_use_tool", "tool_name": "Write",
             "input": {"file_path": target}}});
@@ -515,10 +515,10 @@ roles.reviewer = { model = "model-b", effort = "high" }
         let case = Case {
             unit: "U-1".into(),
             kind: CaseKind::Stuck,
-            seq: 41,
+            seq: 9041,
         };
         let record = launch_center(&parts, &[], &case, None, None)?;
-        assert_eq!(record.number, "center-41");
+        assert_eq!(record.number, "center-9041");
         assert_eq!(
             (record.system.name.as_str(), record.model.as_str()),
             ("demo", "model-a")

@@ -951,7 +951,14 @@ mod tests {
         let said = std::fs::read_to_string(&got)?;
         assert!(said.contains("deny") && said.contains(want), "{said}");
         assert_eq!(called(&core, "permission_answered"), 1);
-        assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        // A center that gave no decision on the stuck unit's case leaves one item for that unit; nothing else reaches the owner.
+        let items = kapel_wire::inbox::waiting_from_events(core.events_after(0));
+        assert_eq!(items.len(), usize::from(center.is_some()));
+        assert!(
+            items
+                .iter()
+                .all(|i| i.id.starts_with("gave-up-demo-") && i.waits_unit.as_deref() == Some("U-1"))
+        );
         let mut events = core.events_after(0).iter().map(|r| r.event());
         assert!(!events.any(|e| (e.kind.contains("inbox") || e.kind.contains("notif"))
             && format!("{:?}", e.data).contains("which colour?")));
@@ -1442,7 +1449,8 @@ mod tests {
                 .iter()
                 .any(|item| item.id == format!("wave-review-stuck-demo-{seq}"))
         );
-        assert_eq!(items.len(), gave_up + 1);
+        // The silent give-up of the stuck unit's own case adds one item for the unit.
+        assert_eq!(items.len(), gave_up + 2);
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }

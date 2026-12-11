@@ -63,7 +63,7 @@ pub fn record_silent_items(core: &mut Core, project: &str, plan: &PlanFile) -> R
 
 /// Records one inbox item for each exhausted case whose item was never recorded; gives how many it recorded.
 pub fn record_exhausted_items(core: &mut Core, project: &str, plan: &PlanFile) -> Result<usize, CoreError> {
-    let mut recorded = 0;
+    let mut recorded = record_silent_items(core, project, plan)?;
     for case in exhausted_cases(core.events_after(0), project, plan) {
         let id = format!("held-{project}-{}-given-up", case.seq);
         let known = core.events_after(0).iter().map(|r| r.event()).any(|e| {
