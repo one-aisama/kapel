@@ -7,6 +7,7 @@ use std::process::{Command, Output};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::envrunners;
 use crate::host::Host;
 use crate::prepare::isolated;
 use crate::pydeps::fingerprint;
@@ -63,7 +64,8 @@ pub fn sync(
         command.args(["--python", system]);
     }
     step("uv sync", &mut command, deadline, &venv, &mut run)?;
-    let beside = beside_pyproject(folder)?;
+    let mut beside = beside_pyproject(folder)?;
+    beside.extend(envrunners::wanted(deps).iter().map(|name| format!("{name}\n")));
     if !beside.is_empty() {
         let requirements = venv.with_extension("requirements");
         // Removed first and made anew, so that nothing is written through a link.
@@ -99,10 +101,16 @@ pub(crate) fn claim(folder: &Path, deps: &Path, deadline: Instant) -> Result<Opt
         return Err("the project or deps folder is not an absolute path".to_owned());
     }
     let unread = |error| format!("dependencies not used: {error:?}");
-    let Some(print) = fingerprint(folder).map_err(unread)? else {
-        return Ok(None);
+    let runners = envrunners::wanted(deps);
+    let print = match fingerprint(folder).map_err(unread)? {
+        Some(print) => print,
+        None if runners.is_empty() => return Ok(None),
+        None => "bare".to_owned(),
     };
-    let venv = deps.join(format!("py-{print}"));
+    let venv = deps.join(format!(
+        "py-{print}{}",
+        runners.iter().map(|name| format!("-{name}")).collect::<String>()
+    ));
     let lock = venv.with_extension("lock");
     let cache = deps.join("uv-cache");
     let kept = venv.with_extension("uv-lock");
@@ -266,6 +274,33 @@ mod tests {
         );
         assert!(seen.len() == 2 && seen[0].starts_with("uv --no-config sync") && seen[1] == pip);
         assert_eq!(fs::read_to_string(list)?, "pytest \n");
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn a_wanted_runner_goes_into_the_extra_install_and_the_name() -> std::io::Result<()> {
+        let root = temp("runner")?;
+        let plain = install(&root, |_, _| None).unwrap_or_default().unwrap_or_default();
+        envrunners::want(&root.join("deps"), "pytest").map_err(std::io::Error::other)?;
+        let mut seen = Vec::new();
+        let result = install(&root, |command, _| {
+            seen.push(
+                command
+                    .get_args()
+                    .map(|arg| arg.to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
+            Some(Output {
+                status: ExitStatus::from_raw(0),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        });
+        let venv = result.map_err(std::io::Error::other)?.unwrap_or_default();
+        assert_ne!(venv, plain);
+        assert!(seen.len() == 2 && seen[1].contains("pip install"));
+        assert_eq!(fs::read_to_string(venv.with_extension("requirements"))?, "pytest\n");
         fs::remove_dir_all(root)
     }
 
