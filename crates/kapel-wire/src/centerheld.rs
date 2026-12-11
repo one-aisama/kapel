@@ -88,10 +88,30 @@ pub fn record_exhausted_items(core: &mut Core, project: &str, plan: &PlanFile) -
         .iter()
         .map(|o| o.to_string())
         .collect();
-        if matches!(case.kind, CaseKind::Stuck | CaseKind::Answered | CaseKind::Unclear) {
+        let holds = matches!(case.kind, CaseKind::Stuck | CaseKind::Answered | CaseKind::Unclear);
+        if holds {
             item.waits_unit = Some(case.unit.clone());
         }
-        record_item(core, &item)?;
+        core.batch(|core| {
+            record_item(core, &item)?;
+            let current = State::from_events(core.events_after(0)).status_in(project, &case.unit);
+            if holds && current == Some(UnitStatus::Running) {
+                let proof = MoveProof {
+                    merged: false,
+                    full_run_green: false,
+                };
+                record_move_in(
+                    core,
+                    project,
+                    &case.unit,
+                    UnitStatus::WaitsAnswer,
+                    Role::Program,
+                    &proof,
+                )
+                .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
+            }
+            Ok::<(), CoreError>(())
+        })?;
         recorded += 1;
     }
     Ok(recorded)
@@ -278,6 +298,80 @@ mod tests {
         core.record(draft_in("p", "inbox_item_answered", Role::Owner, None, answered))?;
         let open = open_cases(core.events_after(0), "p", &plan);
         assert_eq!(open.iter().map(|c| c.kind).collect::<Vec<_>>(), [CaseKind::Answered]);
+        Ok(())
+    }
+
+    fn exhaust(core: &mut Core, to: &[UnitStatus]) -> Result<(), Box<dyn std::error::Error>> {
+        let proof = kapel_plan::MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for step in to {
+            record_move_in(core, "p", "U-1", *step, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let cause = core.events_after(0).last().map(|r| r.event().seq);
+        if to.last() == Some(&UnitStatus::Stuck) {
+            core.record(draft_in("p", "unit_held", Role::Program, Some("U-1"), json!({})))?;
+        } else {
+            let asked = json!({"outcome": "ask"});
+            core.record(draft_in("p", "center_decision", Role::Program, Some("U-1"), asked))?;
+        }
+        let cause = if to.last() == Some(&UnitStatus::Stuck) {
+            cause
+        } else {
+            let release = json!({"unit_to_release": "U-1"});
+            let answer = core.record(draft_in("p", "inbox_item_answered", Role::Program, None, release))?;
+            Some(answer.event().seq)
+        };
+        for _ in 0..3 {
+            let mut event = draft_in("p", "center_gave_up", Role::Program, Some("U-1"), json!({}));
+            event.cause = cause;
+            core.record(event)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_exhausted_answered_case_gets_the_item_and_waits_for_the_answer() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerheld", "exhausted-waits")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = kapel_plan::parse_plan(ONE_UNIT).map_err(|e| format!("{e:?}"))?;
+        exhaust(
+            &mut core,
+            &[UnitStatus::InList, UnitStatus::Running, UnitStatus::WaitsAnswer],
+        )?;
+        assert_eq!(record_exhausted_items(&mut core, "p", &plan)?, 1);
+        let state = State::from_events(core.events_after(0));
+        assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::WaitsAnswer));
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn an_exhausted_stuck_case_keeps_the_stuck_status() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerheld", "exhausted-stuck")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = kapel_plan::parse_plan(ONE_UNIT).map_err(|e| format!("{e:?}"))?;
+        exhaust(&mut core, &[UnitStatus::InList, UnitStatus::Running, UnitStatus::Stuck])?;
+        assert_eq!(record_exhausted_items(&mut core, "p", &plan)?, 1);
+        let state = State::from_events(core.events_after(0));
+        assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::Stuck));
+        Ok(())
+    }
+
+    #[test]
+    fn an_item_already_recorded_changes_no_status() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerheld", "exhausted-known")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = kapel_plan::parse_plan(ONE_UNIT).map_err(|e| format!("{e:?}"))?;
+        exhaust(
+            &mut core,
+            &[UnitStatus::InList, UnitStatus::Running, UnitStatus::WaitsAnswer],
+        )?;
+        assert_eq!(record_exhausted_items(&mut core, "p", &plan)?, 1);
+        let before = core.events_after(0).len();
+        assert_eq!(record_exhausted_items(&mut core, "p", &plan)?, 0);
+        assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }
 
