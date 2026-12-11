@@ -40107,3 +40107,55 @@ files = ["crates/kapel-core/src/turnmark.rs", "crates/kapel-core/src/server.rs"]
 size = 95
 check = "cargo test -p kapel-core turnmark"
 what = """R-010, R-116. Live (fourth live check): after each burst the journal stayed quiet for 10 minutes or more while the core used about 70 percent of a core, and core.log stayed silent because no single part was over 5 s. Add to Marker `pub fn note_journal(&self, seq: u64, now: Instant)` that remembers the last seq seen and the time it last changed, and `pub fn minute_check(&self, now: Instant, cpu: Option<Duration>, state: &mut MinuteState)` where MinuteState holds the start of the current minute and the process cpu at that start. Once per 60 s of `now`: if the journal has not changed for at least 60 s and the process cpu grew by more than 30 s over the minute (more than half a core), write one line from sums_line(take_sums(5), the minute) to the sink; in every case clear the sums and start the next minute. A cpu of None never writes the line. Call note_journal from run_ticks in server.rs after each tick with the last event seq of the core (core.events_after(0).last()), and call minute_check from the watchdog loop (spawn_watchdog) with cpuuse::process_cpu(). Tests first (a made-up clock and cpu, no real waiting): quiet 60 s and cpu 40 s gives one line naming the five largest summed parts; quiet but cpu 10 s gives none; busy cpu but the seq changed within the minute gives none; the sums are cleared after each minute; cpu None gives none. Decision: the line is written at most once per minute and never on a system whose processor time cannot be read."""
+
+# ---------- units added by a sub-center for item P-095: SC-L7d: a center give-up never leaves a unit in silence; the decision is read from its first JSON object
+
+[[unit]]
+id = "U-3630"
+item = "P-095"
+title = "A center give-up that left a unit in silence is found"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 100
+check = "cargo test -p kapel-wire centercase"
+what = """R-014, R-018. Live (fourth live check): the center gave up on a failed-review case (run_failed) of a unit and nothing followed: no owner item, no new center call, the unit stayed running with nothing running. In centercase.rs add `pub struct SilentGiveUp { pub unit: String, pub seq: u64, pub kind: CaseKind, pub reason: String }` and `pub fn silent_give_ups(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<SilentGiveUp>`, in journal order. A center_gave_up event G of the project is silent when: its unit is a unit of the plan; it is not a busy give-up (gave_up_for_busy); the case kind is read from the latest center_called event of the same project and unit whose cause equals G's cause, its data field "case" (add `CaseKind::from_name(&str) -> Option<CaseKind>` as the inverse of name()), and the kind is one of stuck, run_failed, rolled_back, dependency_dropped, start_refused; the kind does not reopen (the existing `reopens` fn, so the held-stuck, answered and unclear kinds keep their own three-give-up route); the unit's status is not done, merged or dropped; and no event of the same project and unit with seq above G has kind status, center_called, center_decision, unit_held or inbox_item_added. `reason` is G's data field "reason" (empty text when missing). In `reopens`'s held_after check ignore a unit_held whose data field "reason" is "center_gave_up" (so the marker the next unit records does not reopen a stuck case). Tests first, in the journal of a unit that a failed review sent to running: a run_failed give-up with its center_called gives one entry with the kind and reason; the same with a later status event, a later inbox_item_added of the unit, a dropped unit, a busy give-up, a question-kind give-up, and a stuck case with a unit_held before it each give none; a unit_held with reason center_gave_up after a stuck case does not make held_after true."""
+
+[[unit]]
+id = "U-3631"
+item = "P-095"
+title = "A silent center give-up raises one owner item and holds the unit"
+deps = ["U-3630"]
+files = ["crates/kapel-wire/src/centerheld.rs"]
+size = 100
+check = "cargo test -p kapel-wire centerheld"
+what = """R-014, R-018, R-048. Uses silent_give_ups of the previous unit. In centerheld.rs add `pub fn record_silent_items(core: &mut Core, project: &str, plan: &PlanFile) -> Result<usize, CoreError>` that, for each silent give-up and in one core batch: records an inbox item (kind CenterQuestion, id `gave-up-<project>-<seq>` where seq is the give-up's seq, skipped when an inbox_item_added with that id exists) whose title is `The center gave up the <kind> case of <unit>: <reason>` (reason cut to 200 characters), options ["withdraw it", "release it with a note", "cut it differently"], waits_unit the unit; records a unit_held event of the unit with data {"reason": "center_gave_up", "failures": 0} so that the owner's answer becomes an answered case for the center (the existing path: unit_held, then inbox_item_answered with unit_to_release); and, when the unit's status is running, moves it to waits_answer with record_move_in (role Program, no proof flags). It returns how many it handled. Call it first inside record_exhausted_items and add its count to the returned count (so the desk's skip-when-unchanged check works as before). Tests first: a journal of the live shape (unit running, run_failed center_called, center_gave_up) gives one item with the unit as waits_unit, three options and the status waits_answer; a second call gives 0 and no new item; after the owner's answer event (inbox_item_answered with unit_to_release the unit) open_cases holds an answered case for the unit; a stuck unit keeps the status stuck but gets the item."""
+
+[[unit]]
+id = "U-3632"
+item = "P-095"
+title = "A unit whose case was given up three times waits for the owner"
+deps = ["U-3631"]
+files = ["crates/kapel-wire/src/centerheld.rs"]
+size = 50
+check = "cargo test -p kapel-wire centerheld"
+what = """R-014, R-048. In record_exhausted_items (centerheld.rs), after the item of an exhausted stuck, answered or unclear case is recorded, a unit whose status is running moves to waits_answer (record_move_in, role Program, no proof flags) in the same batch as the item; other statuses stay. Tests first: an exhausted answered-case unit that is running gets the item and the status waits_answer; an exhausted stuck unit keeps stuck; an item already recorded changes no status."""
+
+[[unit]]
+id = "U-3633"
+item = "P-095"
+title = "A give-up of the live shape reaches the owner through the answer handler"
+deps = ["U-3631"]
+files = ["crates/kapel-wire/src/centerreply.rs"]
+size = 90
+check = "cargo test -p kapel-wire centerreply"
+what = """R-014, R-018. Test-only unit in centerreply.rs (add a test; change code only if the test shows a gap, and then only the smallest change). Test of the live shape: a unit that a failed review sent to running with an open run_failed case; the center's first answer is `DECISION: cut` with a JSON object that the rules refuse because the unit comes from two cuts in a row (settings cuts_before_stuck 2, two earlier center_decision cut events leading to the unit), handle_answer returns Retry; the second answer is refused again and returns GaveUp. Then record_exhausted_items for the project gives the owner item for the unit (waits_unit the unit) and the unit's status is waits_answer, and open_cases has no case for the unit until the owner answers; after the answer event the case is answered. Also assert that every give-up path gives one item: a give-up with is_error true, and a give-up from an applied-decision failure, each for a run_failed case, give one item each."""
+
+[[unit]]
+id = "U-3634"
+item = "P-095"
+title = "The center's decision is read from its first complete JSON object"
+deps = []
+files = ["crates/kapel-wire/src/centeranswer.rs"]
+size = 60
+check = "cargo test -p kapel-wire centeranswer"
+what = """R-043, R-091. Live: the center answered `DECISION: cut`, a JSON object, then a blank line and a `VIOLATION: {...}` line; the whole round was lost with `bad decision JSON: trailing characters`. In centeranswer.rs the private fn `object` reads the body with serde_json::Deserializer::from_str(body).into_iter::<T>() and takes the first value, ignoring any text after it; the body must still start with `{` (an array or text first is refused as before), and a first object that is incomplete or fails the shape is refused with the same `bad decision JSON: <error>` text. Tests first: a rework, a cut and a withdraw object each followed by `\n\nVIOLATION: {"rule":"r"}` parse to the same decision as without the tail; a tail of plain words and a tail holding a second object are ignored; an unfinished object, an empty body and an array body are refused as before."""
