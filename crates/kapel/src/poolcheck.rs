@@ -188,9 +188,8 @@ mod tests {
 
     /// A journal where devices `a` and `local` entered the pool, and their cards.
     fn setup(name: &str) -> Result<(Core, Vec<DeviceCard>), Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-poolcheck-{}-{name}.jsonl", std::process::id()));
-        let _gone = std::fs::remove_file(&path);
-        let mut core = Core::open(&path)?;
+        let dir = kapel_model::testdir::TestDir::new(&format!("poolcheck-{name}"))?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let card = |id: &str| {
             format!(
                 "[[device]]\nid = \"{id}\"\nos = \"linux\"\nos_version = \"1.0\"\nmemory_mib = 1024\n\

@@ -105,8 +105,7 @@ esac"#;
     /// What the check of device `a` says over the stand-in ssh when its card records `memory` MiB and the local
     /// config starts with the lines `pin`.
     fn recheck_with(name: &str, memory: u64, pin: &str, late: bool) -> Option<Result<Value, String>> {
-        let folder = std::env::temp_dir().join(format!("kapel-recheck-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = kapel_model::testdir::TestDir::new(&format!("recheck-{name}")).unwrap();
         let ssh = folder.join("ssh");
         // A child sh writes the script, so this process never holds it open for writing.
         let write = r#"printf '%s\n' "$2" > "$1" && chmod +x "$1""#;
@@ -140,9 +139,7 @@ esac"#;
         if late {
             devices.push(all[0].clone());
         }
-        let said = check.recheck(&parse_devices(&card).unwrap()[0]);
-        std::fs::remove_dir_all(&folder).unwrap();
-        said
+        check.recheck(&parse_devices(&card).unwrap()[0])
     }
 
     #[test]

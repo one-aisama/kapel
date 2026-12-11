@@ -39,19 +39,19 @@ pub(crate) fn accepted_hand_in(events: &[Recorded], project: &str, unit: &str, c
 mod tests {
     use super::*;
     use kapel_core::core::Core;
+    use kapel_model::testdir::TestDir;
     use serde_json::{Value, json};
     use std::error::Error;
-    use std::path::PathBuf;
 
     type R = Result<(), Box<dyn Error>>;
 
     /// A core on a journal in a temp folder, which is removed on drop.
-    struct Temp(PathBuf, Core);
+    #[allow(dead_code, reason = "the folder is held only so that it is removed on drop")]
+    struct Temp(TestDir, Core);
 
     impl Temp {
         fn new(label: &str) -> Result<Self, Box<dyn Error>> {
-            let dir = std::env::temp_dir().join(format!("kapel-reviewjournal-{}-{label}", std::process::id()));
-            std::fs::create_dir_all(&dir)?;
+            let dir = TestDir::new(&format!("reviewjournal-{label}"))?;
             let core = Core::open(&dir.join("j.jsonl"))?;
             Ok(Self(dir, core))
         }
@@ -69,12 +69,6 @@ mod tests {
 
         fn answer(&self) -> Result<bool, String> {
             accepted_hand_in(self.1.events_after(0), "p", "U-1", "c1")
-        }
-    }
-
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
         }
     }
 
