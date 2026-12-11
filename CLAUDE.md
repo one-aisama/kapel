@@ -8,6 +8,7 @@ Kapel is built by its own rules. Until it exists, `tools/bm` plays its roles. Ev
 - Only what passed the gate is done: `python3 <main checkout>/tools/bm gate U-NNN`, run in the unit worktree. The tools always run from the main checkout, never from a copy in a worktree. The exit code decides. Do not write "done" without a green gate.
 - Statuses are set by the program; only the center changes the plan.
 - Every `.rs` file starts with `//! <purpose in one line>`. The code map `docs/code-map.md` is built from these lines (`python3 tools/bm codemap`). Read code narrowly: the map, the needed file, the needed place.
+- No explanatory comments in code: names and tests say what code does. A comment only where code cannot say why, in one line. No history, decisions, live-check notes or quotes in code files.
 - Code rules that a machine can check live in `[workspace.lints]` and `clippy.toml`, not in this text. Disable a rule only with `#[allow(..., reason = "...")]` and a real reason.
 - Heavy runs (build, tests) go through the run limiter configured in `~/.config/kapel/config.toml` (key `limiter`); the gate does this itself.
 - Time in the journal is set by the program, never by hand.
