@@ -103,7 +103,18 @@ mod tests {
         assert_eq!(picked.unit, None);
         assert_eq!(statuses(&core, "demo").get("U-1"), Some(&UnitStatus::InList));
         assert!(uncomposed(&core).is_empty());
-        core.record(step_event("demo", Step::ViewConfirmation, who))?;
+        core.record(step_event("demo", Step::ViewConfirmation, who.clone()))?;
+        // The Skeleton step gates an added existing project too, so it is passed before the first unit.
+        for passed in Step::all()
+            .into_iter()
+            .skip_while(|s| *s != Step::ViewConfirmation)
+            .skip(1)
+        {
+            core.record(step_event("demo", passed, who.clone()))?;
+            if passed == Step::Skeleton {
+                break;
+            }
+        }
         let picked = give_out_ready(&mut core, &ctx, reading).map_err(|e| format!("{e:?}"))?;
         assert_eq!(picked.unit.as_deref(), Some("U-1"));
         assert_eq!(uncomposed(&core), ["P-2"]);
