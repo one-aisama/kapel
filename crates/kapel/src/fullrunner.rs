@@ -28,6 +28,7 @@ use kapel_wire::unitclone::create_unit_folder;
 use serde_json::json;
 
 use crate::busymove::run_over;
+use crate::checkretire::journal_retired;
 use crate::feed::{FeedParts, program_event};
 use crate::fullrunjob::{commit_reverts, full_steps, reused, spawn_judged_run};
 use crate::gatejob::{FromJournal, quarantined, tracked_files};
@@ -186,6 +187,7 @@ impl FullRunner {
         self.quiet.reset();
         let units: Vec<String> = runs.awaiting.into_iter().map(|merge| merge.0).collect();
         part.next("full steps");
+        journal_retired(core, &parts.project.name, &parts.plan, &units);
         let steps = full_steps(&parts.project, &parts.plan, &units, core.events_after(0));
         part.next("full reused");
         let commands: Vec<String> = steps.iter().map(|step| step.run.clone()).collect();
@@ -464,6 +466,7 @@ impl FullRunner {
         if outcome == RunOutcome::NoResult {
             let done = full_tries(core, &parts.project.name, &head);
             if retry(core, parts, done, json!({"snapshot": number, "head": head})) {
+                journal_retired(core, &parts.project.name, &parts.plan, &units);
                 let steps = full_steps(&parts.project, &parts.plan, &units, core.events_after(0));
                 self.going = Some(start(
                     core,

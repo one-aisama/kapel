@@ -18,6 +18,7 @@ use kapel_wire::systemchecks::{SystemCheck, system_checks_when};
 use kapel_wire::unitclone::create_unit_folder;
 
 use crate::busymove::{Candidate, run_over};
+use crate::checkretire::retired_checks;
 use crate::gatejob::{FromJournal, gate_steps, tracked_files, with_system_checks};
 use crate::gatejudge::KnownJudge;
 use crate::mergejob::{merge_sandbox, run_known};
@@ -28,6 +29,7 @@ use crate::suite::Suites;
 
 /// The gate steps of the project, the system checks of the merged units, then the plan check of
 /// every merged and every done unit (once per distinct command): a later merge may break an earlier unit's check.
+/// The check of a retired unit is no step.
 /// System checks that cannot be told stay the never-run step, so the run is not green.
 pub fn full_steps(project: &LocalProject, plan: &PlanFile, merged: &[String], events: &[Recorded]) -> Vec<Step> {
     let mut checks: Result<Vec<SystemCheck>, _> = Ok(Vec::new());
@@ -50,7 +52,9 @@ pub fn full_steps(project: &LocalProject, plan: &PlanFile, merged: &[String], ev
     let state = State::from_events(events);
     let kept =
         |id: &str| merged.iter().any(|m| m == id) || state.status_in(&project.name, id) == Some(UnitStatus::Done);
-    for unit in plan.units.iter().filter(|unit| kept(&unit.id)) {
+    let retired = retired_checks(plan, merged, events, &project.name);
+    let live = |id: &str| !retired.iter().any(|one| one.unit == id);
+    for unit in plan.units.iter().filter(|unit| kept(&unit.id) && live(&unit.id)) {
         let run = unit.check.trim();
         if !run.is_empty() && !steps.iter().any(|step| step.run == run) {
             steps.push(Step {
@@ -298,6 +302,35 @@ mod tests {
         let steps = full_steps(&project, &plan, &[], core.events_after(0));
         let runs: Vec<_> = steps.iter().map(|s| s.run.as_str()).collect();
         assert_eq!(runs, ["fmt it", "a"]);
+        drop(std::fs::remove_dir_all(&temp));
+        Ok(())
+    }
+
+    #[test]
+    fn the_check_of_a_unit_whose_file_a_merged_unit_removed_is_no_step() -> Outcome {
+        let project = parse_project(PROJECT)?;
+        let plan = parse_plan(&format!(
+            "wave = 1\n{}{}{}",
+            unit("U-001-F3", "python3 -m pytest -q tests/test_skeleton.py"),
+            unit("U-005", "cargo test"),
+            unit("U-006", "python3 -m pytest -q tests/test_other.py"),
+        ))
+        .map_err(|e| format!("{e:?}"))?;
+        let temp = std::env::temp_dir().join(format!("kapel-fullrun-retired-{}", std::process::id()));
+        std::fs::create_dir_all(&temp)?;
+        let mut core = Core::open(&temp.join("journal.jsonl"))?;
+        let who = serde_json::json!({"role": "program"});
+        let data = serde_json::json!({"removed": ["tests/test_skeleton.py"], "added": []});
+        let event = serde_json::json!({
+            "seq": 0, "kind": "merge_removed", "project": "demo", "who": who, "unit": "U-005", "data": data
+        });
+        core.record(serde_json::from_value(event)?)?;
+        let merged = ["U-001-F3".to_owned(), "U-005".to_owned(), "U-006".to_owned()];
+        let steps = full_steps(&project, &plan, &merged, core.events_after(0));
+        let names: Vec<_> = steps.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["fmt", "unit check U-005", "unit check U-006"]);
+        let without = full_steps(&project, &plan, &merged[..1], core.events_after(0));
+        assert!(without.iter().any(|s| s.name == "unit check U-001-F3"));
         drop(std::fs::remove_dir_all(&temp));
         Ok(())
     }

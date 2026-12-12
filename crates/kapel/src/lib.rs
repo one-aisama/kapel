@@ -14,6 +14,7 @@ mod busyseen;
 pub mod cardversions;
 pub mod centerdesk;
 pub mod centerlaunch;
+pub mod checkretire;
 mod claudeargs;
 pub mod cleaning;
 mod commandcreation;
