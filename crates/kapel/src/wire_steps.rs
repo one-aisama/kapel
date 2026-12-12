@@ -228,9 +228,9 @@ fn unordered_overlaps(units: &[Unit]) -> Vec<String> {
     refused
 }
 
-/// The requirement ids recovered from the code of a project of kind Existing; none for another project, and
+/// The requirements that recovered entries of a project of kind Existing name; none for another project, and
 /// none when the file cannot be read, so each requirement then needs an item (R-111, R-113).
-fn recovered_ids(events: &[Recorded], project: &str, repo: &Path) -> Vec<String> {
+fn recovered_requirements(events: &[Recorded], project: &str, repo: &Path) -> Vec<String> {
     let existing = registry(events)
         .iter()
         .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
@@ -239,7 +239,7 @@ fn recovered_ids(events: &[Recorded], project: &str, repo: &Path) -> Vec<String>
     }
     let text = std::fs::read_to_string(repo.join(".kapel/recovered.toml")).unwrap_or_default();
     let items = recovered::parse(&text).unwrap_or_default();
-    items.into_iter().map(|item| item.id).collect()
+    items.into_iter().filter_map(|item| item.requirement).collect()
 }
 
 /// A line for each requirement checked by a test that is the parent of no plan item (R-023, R-149); the
@@ -588,7 +588,7 @@ pub(crate) fn record_step_journaled(
             let mut event = record(Evidence::Plan {
                 items: files.plan.items.len(),
             })?;
-            let recovered = recovered_ids(events, project, &files.repo);
+            let recovered = recovered_requirements(events, project, &files.repo);
             let mut refused = unplanned(&files.requirements, &files.plan.items, &recovered);
             refused.extend(unnamed(&files.requirements, &files.plan));
             refused.extend(never_given_out(&files.plan, events, project, &files.requirements));
@@ -1135,7 +1135,7 @@ decision = { owner = { option = 0 } }"#,
 
     #[test]
     fn plan_step_asks_no_item_for_a_recovered_requirement_of_an_existing_project() -> Outcome {
-        let recovered = "[[req]]\nid = \"R-001\"\ntext = \"t\"\nmark = \"confirmed\"\ncode = [\"a.rs\"]\n";
+        let recovered = "[[req]]\nid = \"RC-001\"\ntext = \"t\"\nmark = \"confirmed\"\ncode = [\"a.rs\"]\nrequirement = \"R-001\"\n";
         let more = format!("{}\n### R-002 More\n- What: more\n- Check: test: two\n", FILES[2].1);
         let plan = FILES[1].1.replace("\"R-001\"", "\"R-002\"");
         let refused = |id: &str| Some(format!("step Plan refused: {id} has no plan item"));
@@ -1143,6 +1143,7 @@ decision = { owner = { option = 0 } }"#,
             (ProjectKind::Existing, &plan, None),
             (ProjectKind::New, &plan, refused("R-001")),
             (ProjectKind::Existing, &FILES[1].1.to_owned(), refused("R-002")),
+            (ProjectKind::Existing, &plan, refused("R-001")),
         ];
         for (index, (kind, plan, expected)) in cases.into_iter().enumerate() {
             let mut dir = Dir::of(&format!("recovered-{index}"), kind)?;
@@ -1152,6 +1153,8 @@ decision = { owner = { option = 0 } }"#,
             for step in Step::all().into_iter().take_while(|step| *step != Step::Plan) {
                 dir.1.append(step_event("demo", step, who()))?;
             }
+            let link = if index < 3 { "requirement" } else { "other" };
+            let recovered = recovered.replace("requirement", link);
             std::fs::write(dir.0.join(".kapel/recovered.toml"), recovered)?;
             std::fs::write(dir.0.join(FILES[2].0), &more)?;
             std::fs::write(dir.0.join(FILES[1].0), plan)?;

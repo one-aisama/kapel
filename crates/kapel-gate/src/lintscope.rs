@@ -13,7 +13,7 @@ pub fn only_old_files(output: &str, tracked: &[String], changed: &[String]) -> b
 }
 
 /// Remove terminal colour codes: ESC, `[`, numbers, `m`.
-fn without_colours(output: &str) -> String {
+pub(crate) fn without_colours(output: &str) -> String {
     let mut parts = output.split("\x1b[");
     let mut text = parts.next().unwrap_or_default().to_string();
     for part in parts {

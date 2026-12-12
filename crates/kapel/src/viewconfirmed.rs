@@ -35,24 +35,34 @@ pub(crate) struct Snapshot {
     owner_views: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     recovered: Option<BTreeMap<String, String>>,
+    /// The requirement each recovered entry names.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    links: BTreeMap<String, String>,
 }
 
 impl Snapshot {
     pub(crate) fn of(requirements: &str, repo: &Path) -> Self {
         let recovered = std::fs::read_to_string(repo.join(".kapel/recovered.toml"))
             .ok()
-            .and_then(|text| parse(&text).ok())
-            .map(entries);
+            .and_then(|text| parse(&text).ok());
         Self {
             views: doc::parse(requirements).iter().filter_map(view::target).collect(),
             owner_views: owner_views(requirements).map(|(id, _, text)| (id, text)).collect(),
-            recovered,
+            links: recovered.as_deref().map(links).unwrap_or_default(),
+            recovered: recovered.as_deref().map(entries),
         }
     }
 }
 
-fn entries(items: Vec<Recovered>) -> BTreeMap<String, String> {
-    items.into_iter().map(|item| (item.id, item.text)).collect()
+fn entries(items: &[Recovered]) -> BTreeMap<String, String> {
+    items.iter().map(|item| (item.id.clone(), item.text.clone())).collect()
+}
+
+fn links(items: &[Recovered]) -> BTreeMap<String, String> {
+    let named = items
+        .iter()
+        .filter_map(|item| Some((item.id.clone(), item.requirement.clone()?)));
+    named.collect()
 }
 
 /// The id, view target and title with What of each requirement of the owner's view.
@@ -104,19 +114,24 @@ fn line(text: &str) -> String {
 }
 
 /// One line per difference; the entries of changed requirements of the owner's view are asked on their own.
-fn differences(seen: &Snapshot, requirements: &str, now: &BTreeMap<String, String>) -> Vec<String> {
+fn differences(seen: &Snapshot, requirements: &str, items: &[Recovered]) -> Vec<String> {
     let current: Vec<_> = owner_views(requirements).collect();
     let changed: BTreeSet<&String> = current
         .iter()
         .filter(|(_, target, _)| !seen.views.contains(target))
         .map(|(id, _, _)| id)
         .collect();
+    let (now, named) = (entries(items), links(items));
+    let asked_with = |id: &String| {
+        let mut of = seen.links.get(id).into_iter().chain(named.get(id));
+        of.any(|requirement| changed.contains(requirement))
+    };
     let none = BTreeMap::new();
     let before = seen.recovered.as_ref().unwrap_or(&none);
     let ids: BTreeSet<&String> = before.keys().chain(now.keys()).collect();
     let mut lines: Vec<String> = ids
         .into_iter()
-        .filter(|id| !changed.contains(id))
+        .filter(|id| !asked_with(id))
         .filter_map(|id| match (before.get(id), now.get(id)) {
             (Some(old), Some(new)) if old != new => Some(format!("changed {id}: {} => {}", line(old), line(new))),
             (None, Some(new)) => Some(format!("added {id}: {}", line(new))),
@@ -177,7 +192,7 @@ fn judge(events: &[Recorded], project: &str, repo: &Path) -> Result<(), Refusal>
             let path = repo.join(read_local(repo)?.1.requirements);
             let requirements =
                 std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-            let lines = differences(&seen, &requirements, &entries(items)).join("\n");
+            let lines = differences(&seen, &requirements, &items).join("\n");
             if lines.is_empty() {
                 return Ok(());
             }

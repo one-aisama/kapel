@@ -21,7 +21,7 @@ use kapel_project::registry::registry;
 use kapel_runs::local::{GateRun, Limiter, Step, Unstarted, run_gate_telling};
 use kapel_runs::sandbox::{BuildDir, Sandbox};
 use kapel_wire::declaredvalue::effective_settings;
-use kapel_wire::knownredlog::{known_findings, known_red};
+use kapel_wire::knownredlog::{known_findings, known_red, linter_command};
 use kapel_wire::quarantinelog::replay;
 use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use kapel_wire::unitclone::create_unit_folder;
@@ -29,6 +29,7 @@ use kapel_wire::unitclone::create_unit_folder;
 use crate::findingsjournal::{self, CheckFindings, Told};
 use crate::gatejudge::KnownJudge;
 use crate::judgechecks;
+use crate::knownlint;
 use crate::mutantlist::BUSY;
 use crate::mutantlist::ListAsk;
 use crate::mutantlist::missing_tools_of;
@@ -156,6 +157,8 @@ pub(crate) struct FromJournal {
     pub(crate) known: Option<KnownRed>,
     /// The known findings of the checks; `None` unless the project is an existing one (R-112).
     pub(crate) findings: Option<KnownFindings>,
+    /// The command of the linter whose findings are known.
+    pub(crate) linter: Option<String>,
 }
 
 impl FromJournal {
@@ -179,6 +182,7 @@ pub(crate) fn quarantined(events: &[Recorded], project: &str) -> FromJournal {
         quarantined: on.then(|| replay(events, project).1.out_of_gate()),
         known: existing.then(|| known_red(events, project)),
         findings: existing.then(|| known_findings(events, project)),
+        linter: linter_command(events, project),
     }
 }
 
@@ -197,9 +201,15 @@ fn judge_known(
     let mut at = 0;
     while let Some(step) = run.gate.steps.get_mut(at) {
         let output = folder.join(".git").join(format!("kapel-step-output-{at}"));
-        let text = judged_tail(&output).unwrap_or_default();
+        let command = steps.get(at).map_or("", |step| step.run.as_str());
+        let linter = judge.is_linter(&step.name, command);
+        let (text, cut) = if linter {
+            knownlint::whole_output(&output)
+        } else {
+            (judged_tail(&output).unwrap_or_default(), false)
+        };
         let passed = step.exit == Some(0);
-        let Some((green, check, note)) = judge.judge(&step.name, step.exit, &text) else {
+        let Some((green, check, note)) = judge.judge_step((&step.name, command), step.exit, (&text, cut)) else {
             if passed {
                 at += 1;
                 continue;
@@ -257,6 +267,7 @@ pub(crate) fn judge_merge(
         known: from.known.clone(),
         findings: from.findings.clone(),
         lint,
+        linter: from.linter.clone(),
     };
     judge_known(run, &by, at, (None, None), None);
 }
@@ -355,6 +366,7 @@ pub(crate) fn spawn_gate_telling(
                 known: known.cloned(),
                 findings: checks.cloned(),
                 lint,
+                linter: from_journal.linter.clone(),
             };
             let at = (folder.as_path(), steps.as_slice(), &limiter, &sandbox);
             let told = findings.as_ref().map(|to| (to, unit.as_str(), commit.as_str()));
@@ -1263,6 +1275,7 @@ mod tests {
                     quarantined: given,
                     known: None,
                     findings: None,
+                    linter: None,
                 },
             );
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
@@ -1406,6 +1419,7 @@ mod tests {
                     quarantined,
                     known,
                     findings: None,
+                    linter: None,
                 },
             );
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;

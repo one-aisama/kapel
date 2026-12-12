@@ -36,7 +36,7 @@ const FILES: [(&str, &str); 5] = [
     ),
     (
         ".kapel/recovered.toml",
-        "[[req]]\nid = \"R-001\"\ntext = \"a thing\"\nmark = \"confirmed\"\ncode = [\"src/main.rs\"]\n",
+        "[[req]]\nid = \"RC-001\"\nrequirement = \"R-001\"\ntext = \"a thing\"\nmark = \"confirmed\"\ncode = [\"src/main.rs\"]\n",
     ),
     (".kapel/template/retelling.toml", RETELLING),
 ];

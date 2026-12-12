@@ -8,6 +8,7 @@ use kapel_model::RunOutcome;
 
 use crate::gatejob::{FromJournal, SYSTEM_CHECK};
 use crate::judgechecks;
+use crate::knownlint;
 
 /// What excuses the red of a step: quarantined tests (R-150), known red and known findings (R-112),
 /// and for the linter the tracked files and the files the unit changes (`None` when unknown).
@@ -17,6 +18,7 @@ pub(crate) struct KnownJudge {
     pub(crate) known: Option<KnownRed>,
     pub(crate) findings: Option<KnownFindings>,
     pub(crate) lint: Option<(Vec<String>, Option<Vec<String>>)>,
+    pub(crate) linter: Option<String>,
 }
 
 impl KnownJudge {
@@ -28,13 +30,29 @@ impl KnownJudge {
             known: from.known,
             findings: from.findings,
             lint,
+            linter: from.linter,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn judge(&self, step: &str, exit: Option<i32>, output: &str) -> Option<(bool, &'static str, String)> {
+        self.judge_step((step, ""), exit, (output, false))
+    }
+
+    pub(crate) fn is_linter(&self, step: &str, run: &str) -> bool {
+        knownlint::is_linter(step, run, self.linter.as_deref())
     }
 
     /// Whether the step `step` that ended with `exit` and wrote `output` is green, with the check
     /// and the note; `None` when it needs no judgment (it passed and names no failing test) or
     /// cannot be judged, so a red step stays red.
-    pub(crate) fn judge(&self, step: &str, exit: Option<i32>, output: &str) -> Option<(bool, &'static str, String)> {
+    /// The step runs `run`; a `cut` output is not read for findings.
+    pub(crate) fn judge_step(
+        &self,
+        (step, run): (&str, &str),
+        exit: Option<i32>,
+        (output, cut): (&str, bool),
+    ) -> Option<(bool, &'static str, String)> {
         let failing: Vec<String> = parse_outcomes(output)
             .into_iter()
             .filter_map(|(name, pass)| (!pass).then_some(name))
@@ -44,14 +62,18 @@ impl KnownJudge {
             return None;
         }
         let system = self.findings.as_ref().zip(step.strip_prefix(SYSTEM_CHECK));
-        let lint = self.lint.as_ref().filter(|_| step == "lint");
+        let lint = self.lint.as_ref().filter(|_| self.is_linter(step, run));
         let unjudged = failing.is_empty() && system.is_none() && lint.is_none();
         if !passed && (outcome_of(exit) != RunOutcome::Red || unjudged) {
             return None;
         }
         match (system, lint) {
             (Some((list, id)), _) if !passed => judgechecks::judge(list, step, id, output),
-            (_, Some((tracked, changed))) if !passed => judgechecks::judge_lint(output, tracked, changed.as_deref()),
+            (_, Some((tracked, changed))) if !passed => {
+                let known = self.findings.as_ref().filter(|_| !cut);
+                let added = known.and_then(|known| knownlint::judge(known, step, tracked, output));
+                added.or_else(|| judgechecks::judge_lint(step, output, tracked, changed.as_deref()))
+            }
             _ => Some(judgechecks::judge_tests(
                 (&self.quarantined, self.known.as_ref()),
                 (step, passed),

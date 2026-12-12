@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::knownlint::known_of_linter;
 use crate::projectfiles::ProjectFiles;
 use crate::skeletonrun::RedOutput;
 use kapel_gate::knownfindings::{KnownFindings, keys};
@@ -13,7 +14,7 @@ use kapel_project::card::ProjectKind;
 use kapel_project::registry::registry;
 use kapel_project::skeleton::Skeleton;
 use kapel_sessions::NewEvent;
-use kapel_wire::knownredlog::findings_draft;
+use kapel_wire::knownredlog::{LINTER_FIELD, findings_draft};
 use kapel_wire::plan::plan_change_event;
 use serde_json::json;
 
@@ -53,18 +54,31 @@ pub(crate) fn excuse(
         return Vec::new();
     }
     failed.clear();
-    let known = KnownFindings::from_outputs(recorded.iter().map(|(id, output)| (id.as_str(), *output)));
-    let entries = known.entries().into_iter();
+    let checked = KnownFindings::from_outputs(recorded.iter().map(|(id, output)| (id.as_str(), *output)));
+    let linter_red = skeleton
+        .linter
+        .as_ref()
+        .filter(|run| run.outcome == Some(RunOutcome::Red));
+    let linted = outputs.iter().find(|red| red.check.is_none());
+    let linted = linter_red
+        .zip(linted)
+        .and_then(|(run, red)| Some((run.command.clone(), known_of_linter(&files.repo, tip, &red.output)?)));
+    let entries = checked.entries().into_iter();
     let places: BTreeSet<(String, String)> = entries.map(|entry| (entry.check, entry.path)).collect();
     let mut titles: Vec<String> = places
         .iter()
         .map(|(check, path)| format!("{check} in {path}"))
         .collect();
     let mut drafts = Vec::new();
-    if !titles.is_empty() {
+    let lint_entries = linted.iter().flat_map(|(_, known)| known.entries());
+    let known = KnownFindings::from_entries(checked.entries().into_iter().chain(lint_entries));
+    if !known.entries().is_empty() {
         let mut draft = findings_draft(name, &known);
         if let Some(data) = &mut draft.data {
             data[COMMIT] = json!(tip);
+            if let Some((command, _)) = &linted {
+                data[LINTER_FIELD] = json!(command);
+            }
         }
         drafts.push(draft);
     }

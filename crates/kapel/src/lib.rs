@@ -89,6 +89,7 @@ pub mod journalgate;
 mod judgechecks;
 pub mod keyplace;
 mod knownfindingsstart;
+mod knownlint;
 mod knownredstart;
 pub mod limiterwait;
 mod linebatch;

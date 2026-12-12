@@ -15,6 +15,9 @@ use std::collections::BTreeSet;
 const KIND: &str = "known_red_recorded";
 const FINDINGS_KIND: &str = "known_findings_recorded";
 
+/// The field of a findings event that holds the command of the linter.
+pub const LINTER_FIELD: &str = "linter";
+
 /// The known red of the project: the names of its latest event; empty when none was recorded.
 pub fn known_red(events: &[Recorded], project: &str) -> KnownRed {
     let latest = events.iter().rev().map(Recorded::event);
@@ -43,6 +46,12 @@ pub fn known_findings(events: &[Recorded], project: &str) -> KnownFindings {
         kept.extend(entries);
     }
     KnownFindings::from_entries(kept)
+}
+
+/// The command of the linter whose findings are known, from the latest event that names one.
+pub fn linter_command(events: &[Recorded], project: &str) -> Option<String> {
+    let named = findings_data(events, project).filter_map(|data| data.get(LINTER_FIELD)?.as_str());
+    named.last().map(str::to_owned)
 }
 
 /// Whether a baseline of the project was recorded: one of its events lists the checks it covers.

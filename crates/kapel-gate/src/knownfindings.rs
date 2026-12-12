@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::lintoutput::LintFinding;
 use crate::place::{Finding, Place, findings};
 
 /// What a finding is recognised by.
@@ -62,6 +63,14 @@ pub fn keys(check: &str, output: &str) -> Vec<Key> {
         .collect()
 }
 
+fn lint_key(check: &str, finding: &LintFinding) -> Key {
+    Key {
+        check: check.to_owned(),
+        path: finding.path.clone(),
+        rule: finding.rule.clone(),
+    }
+}
+
 /// The known findings: how often each key is recorded.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KnownFindings {
@@ -92,6 +101,34 @@ impl KnownFindings {
             known.add(key, entry.count);
         }
         known
+    }
+
+    /// The list of the linter findings of the check `check`.
+    pub fn from_lint(check: &str, found: &[LintFinding]) -> Self {
+        let mut known = Self::default();
+        for finding in found {
+            known.add(lint_key(check, finding), 1);
+        }
+        known
+    }
+
+    pub fn covers(&self, check: &str) -> bool {
+        self.counts.keys().any(|key| key.check == check)
+    }
+
+    /// The linter findings that the list does not cover, in order.
+    pub fn beyond<'a>(&self, check: &str, found: &'a [LintFinding]) -> Vec<&'a LintFinding> {
+        let mut left = self.counts.clone();
+        let new = found
+            .iter()
+            .filter(|finding| match left.get_mut(&lint_key(check, finding)) {
+                Some(count) if *count > 0 => {
+                    *count -= 1;
+                    false
+                }
+                _ => true,
+            });
+        new.collect()
     }
 
     /// The flat form of the list, sorted by check, path and rule.
