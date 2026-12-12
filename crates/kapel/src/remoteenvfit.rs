@@ -154,7 +154,7 @@ pub(crate) fn note_once(core: &mut Core, ctx: &ReviewCtx, unit: &str, device: &s
 }
 
 fn note_once_at(core: &mut Core, ctx: &ReviewCtx, unit: &str, device: &str, reason: &str, now_ms: u64) {
-    if active(core.events_after(0), &ctx.project, device, now_ms).as_deref() == Some(reason) {
+    if active(core.events_after(0), ctx.project, device, now_ms).as_deref() == Some(reason) {
         return;
     }
     let mut event = program_event(
