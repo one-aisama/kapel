@@ -380,6 +380,86 @@ mod tests {
         let data = event.data.as_ref().ok_or("no data")?;
         assert_eq!(data["number"], record.number.as_str());
         assert_eq!(data["connection"], "conn-a");
+        assert!(!seen.contains("AskUserQuestion"), "{seen}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_question_of_a_creation_session_is_an_owner_question_with_its_options() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use crate::sessiontask::Seen;
+        use kapel_link::{NotificationKind, Reply};
+        let (dir, folder) = sample("creationasks")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        let created = json!({"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}});
+        core.record(serde_json::from_value(created)?)?;
+        let init = r#"{"type":"system","subtype":"init","session_id":"s","model":"m","capabilities":[]}"#;
+        let question = r#"{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which licence?","header":"Licence","multiSelect":false,"options":[{"label":"MIT","description":"short"},{"label":"Apache","description":"patents"}]}]}}}"#;
+        let got = dir.0.join("got");
+        let script = format!(
+            "serve\non\t\"type\":\"user\"\tprint\t{init}\nthen\tprint\t{question}\non\t\"type\":\"control_response\"\tsave-line\t{}\n",
+            got.display()
+        );
+        let parts = CreationParts {
+            host: Arc::new(Host::new()?),
+            claude: crate::standin::install(&dir.0, "claude", &script)?
+                .to_string_lossy()
+                .into_owned(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let new = NewProject {
+            name: "demo".into(),
+            connection: "conn-a".into(),
+            device: "local".into(),
+            folder: folder.to_string_lossy().into_owned(),
+            extra_connections: Vec::new(),
+            extra_devices: Vec::new(),
+            system: "web".into(),
+            idea: String::new(),
+        };
+        let record = launch_creation(&parts, &mut core, &new)?;
+        let id = format!("session/{}", record.number);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let item = loop {
+            for event in parts.host.drain() {
+                match event.seen {
+                    Seen::Line(line) => {
+                        for new in kapel_sessions::map_incoming(&event.tag.record, "demo", &line) {
+                            core.record(new.into_event(0))?;
+                        }
+                    }
+                    Seen::Note(note) => {
+                        crate::sessionnotes::journal(&mut core, &parts.host, &event.tag, "demo", note);
+                    }
+                    _ => {}
+                }
+            }
+            let items = kapel_pages::notices::notifications(core.events_after(0), 0);
+            if let Some(item) = items.into_iter().find(|item| item.id == id) {
+                break item;
+            }
+            assert!(Instant::now() < deadline, "the question was not listed");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(item.kind, NotificationKind::Question);
+        let mut live = crate::pageslive::HostLive::new(parts.host.clone());
+        let asks = kapel_pages::live::Live::asks(&mut live, &record.number);
+        assert_eq!(asks.len(), 1);
+        assert_eq!(asks[0].options, ["MIT", "Apache"]);
+        let answers = [(asks[0].question.clone(), vec!["MIT".to_owned()])];
+        let reply = Reply::Answers {
+            answers: answers.into_iter().collect(),
+        };
+        kapel_pages::answer::answer(&mut core, &mut live, &id, &reply, 9).map_err(|e| format!("{e:?}"))?;
+        while !std::fs::read_to_string(&got).is_ok_and(|said| said.contains("MIT")) {
+            assert!(Instant::now() < deadline, "the answer did not arrive");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         Ok(())
     }
 

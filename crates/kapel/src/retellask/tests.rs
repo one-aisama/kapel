@@ -44,11 +44,11 @@ fn an_open_point_item_has_three_options_and_the_three_choices_answer_as_stated()
     );
     let requirements = std::fs::read_to_string(&path)?;
     let said = [
-        "Still to settle, answered: Left",
-        "Still to settle, answered: Right",
-        "No",
+        ("Chose \"Left\" for the open point: which?", None),
+        ("Chose \"Right\" for the open point: which?", None),
+        ("No", Some(Verdict::No)),
     ];
-    for (index, reason) in said.into_iter().enumerate() {
+    for (index, (text, verdict)) in said.into_iter().enumerate() {
         std::fs::write(
             &path,
             requirements.replace("a task is added", &format!("a task is added{index}")),
@@ -84,9 +84,61 @@ fn an_open_point_item_has_three_options_and_the_three_choices_answer_as_stated()
         answer(&mut core, &mut NoLive, &id, &choice, 1).map_err(|e| format!("{e:?}"))?;
         let words = words_from_events(core.events_after(0));
         let last = words.last().ok_or("no word")?;
-        assert_eq!((last.kind, last.verdict), (WordKind::View, Some(Verdict::No)));
-        assert_eq!(last.reason.as_deref(), Some(reason));
+        assert_eq!((last.kind, last.verdict), (WordKind::View, verdict));
+        assert_eq!(last.text, text);
     }
+    Ok(())
+}
+
+#[test]
+fn a_chosen_option_is_told_as_that_choice_and_the_next_version_needs_changed_requirements() -> Outcome {
+    let mut dir = Dir::new("retell-choice")?;
+    walk(&mut dir, Step::ViewConfirmation)?;
+    let mut core = journaled(&dir)?;
+    let (file, path) = (
+        dir.0.join(".kapel/template/retelling.toml"),
+        dir.0.join("requirements.md"),
+    );
+    std::fs::write(&file, retelling(1))?;
+    raise_item(&mut core, &dir.0, Step::ViewConfirmation)?;
+    let items = waiting_from_events(core.events_after(0));
+    let choice = Reply::Choice {
+        index: 1,
+        text: "Right".into(),
+    };
+    answer(&mut core, &mut NoLive, &format!("inbox/{}", items[0].id), &choice, 1).map_err(|e| format!("{e:?}"))?;
+    let answered = core
+        .events_after(0)
+        .iter()
+        .map(|r| r.event())
+        .find(|e| e.kind == "inbox_item_answered");
+    assert_eq!(
+        answered.and_then(|e| e.data.as_ref()).map(|d| d["choice"].clone()),
+        Some(1.into())
+    );
+    assert!(waits_for_word(&dir.0, core.events_after(0), Step::ViewConfirmation).is_none());
+    let env = StepEnv {
+        claude: "claude".into(),
+        limiter: Limiter::default(),
+        review_timeout: Duration::from_secs(1),
+    };
+    let told = |core: &Core| record_step(&dir.0, core.events_after(0), who(), Step::ViewConfirmation, &env).err();
+    let error = told(&core).ok_or("accepted")?;
+    assert!(
+        error.contains("Chose \"Right\" for the open point: which?") && !error.contains("said no"),
+        "{error}"
+    );
+    assert!(error.contains("Write it into the requirements file, then write a new retelling version"));
+    std::fs::write(&file, retelling(2).replace("a list", "a right list"))?;
+    let error = told(&core).ok_or("accepted")?;
+    assert!(
+        error.contains("write the owner's answers into the requirements file"),
+        "{error}"
+    );
+    let text = std::fs::read_to_string(&path)?;
+    std::fs::write(&path, text.replace("a task is added", "a task is added to the right"))?;
+    raise_item(&mut core, &dir.0, Step::ViewConfirmation)?;
+    assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
     Ok(())
 }
 

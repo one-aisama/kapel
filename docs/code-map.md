@@ -208,7 +208,7 @@
 | `crates/kapel-pages/src/newdefaults.rs` | The defaults of a new session of a project, folded from the journal (R-004). |
 | `crates/kapel-pages/src/norms.rs` | The norms of a project's Norms page: what holds each clause, why one is off, and the counts by group (R-143). |
 | `crates/kapel-pages/src/notices.rs` | The notifications window: items that wait for the owner, folded from the journal (R-124, R-139). |
-| `crates/kapel-pages/src/openpoint.rs` | The owner's reply to a retelling item that carries an open point is recorded as a No verdict (R-111). |
+| `crates/kapel-pages/src/openpoint.rs` | The owner's reply to a retelling item that carries an open point: a chosen option or a No (R-111). |
 | `crates/kapel-pages/src/openpoint/tests.rs` | Tests of the replies to a retelling item with an open point. |
 | `crates/kapel-pages/src/ownerword.rs` | The owner's word given on its own: device admission, security elements and project weight (R-020). |
 | `crates/kapel-pages/src/planoutcome.rs` | The owner's postponing or override of the plan item of a unit by the owner's word (R-045, R-021, R-020). |
@@ -251,6 +251,7 @@
 | `crates/kapel-project/src/card.rs` | Project card and default environment package, created at registration (R-108). |
 | `crates/kapel-project/src/connections.rs` | The connections of a project and its primary one: the checks of a list, the event that sets it and its fold (R-140, R-099). |
 | `crates/kapel-project/src/corecheck.rs` | The stored rules core checked again against the current rules and limit (R-085). |
+| `crates/kapel-project/src/coreoverview.rs` | Decides whether a text of the rules core is a project overview, something the code already shows (R-113). |
 | `crates/kapel-project/src/description.rs` | The project description with its four parts and unclear marks (R-023). |
 | `crates/kapel-project/src/fastchecks.rs` | The fast checks and mutant commands a project declares in .kapel/project.toml (R-050, R-052, R-053, R-056). |
 | `crates/kapel-project/src/folders.rs` | The folder browser of this machine: list, create and ensure folders (R-142). |
@@ -258,6 +259,7 @@
 | `crates/kapel-project/src/localproject.rs` | The types of a project's run settings and the parsing of the text of .kapel/project.toml (R-013, R-106, R-133). |
 | `crates/kapel-project/src/newproject.rs` | The draft of a new project, answered step by step: from the name to the system (R-142). |
 | `crates/kapel-project/src/projectfolders.rs` | The folders of a project on its devices, set by the owner and folded from the journal (R-142, R-099). |
+| `crates/kapel-project/src/projectparts.rs` | The parts of a project that a list of unit files touches (R-113). |
 | `crates/kapel-project/src/projectseed.rs` | The files a new project needs so that the core can serve its folder (R-142, R-023, R-013). |
 | `crates/kapel-project/src/projectsystem.rs` | The system a project is built by, switched by the owner and folded from the journal (R-135, R-136). |
 | `crates/kapel-project/src/registry.rs` | The "project registered" journal event and the project registry folded from the journal (R-108). |
@@ -590,6 +592,7 @@
 | `crates/kapel-wire/src/declaredhistory.rs` | The history of one declared setting of a project at the system and project levels (R-144, R-106). |
 | `crates/kapel-wire/src/declaredlog.rs` | Project overrides of declared settings, journaled with their level and folded back (R-144, R-106). |
 | `crates/kapel-wire/src/declaredvalue.rs` | The declared settings of a project's current system with their effective values (R-144). |
+| `crates/kapel-wire/src/depaccept.rs` | The too new dependency versions the owner accepted for a project, folded from the journal (R-110). |
 | `crates/kapel-wire/src/device.rs` | Device pool rebuilt from journal events. |
 | `crates/kapel-wire/src/deviceplaces.rs` | The owner's setting of how many runs a device is shown to have room for (R-120, R-099). |
 | `crates/kapel-wire/src/deviceroom.rs` | Whether the journal shows that a device has room for a unit's run (R-064, R-067, R-115, R-120). |
@@ -752,6 +755,7 @@
 | `crates/kapel/src/cleaning.rs` | Cleans the project stores of the build folder at most once an hour while `kapel serve` runs (R-077). |
 | `crates/kapel/src/commandcreation.rs` | A served core starts the creation session of a repository added from the command line (R-111). |
 | `crates/kapel/src/connectionstart.rs` | Gives a new session the model and effort the owner chose for its connection (R-013, R-140). |
+| `crates/kapel/src/corehold.rs` | A rules core refused twice for a project overview or its length asks the owner and carries out the answer (R-113, R-085). |
 | `crates/kapel/src/coreremove.rs` | Removal of the folders of a unit on the core, review clones included (R-015, R-057, R-077). |
 | `crates/kapel/src/deadruns.rs` | Closes the queued runs of units that left the status running, and their started line runs (R-067, R-068). |
 | `crates/kapel/src/defaultcheck.rs` | Test of the default system as a new project gets it: five groups, a mark on every clause (R-155). |
@@ -762,6 +766,8 @@
 | `crates/kapel/src/defaultreq.rs` | Default system content of the requirements group: the nine characteristics as topics (R-156). |
 | `crates/kapel/src/defaultsystem.rs` | The content of the default system (R-155): its settings, norms and rules, read from templates/default-system. |
 | `crates/kapel/src/defaulttelemetry.rs` | The telemetry skeleton of the default system (R-160): a check of the sample run and its two rules. |
+| `crates/kapel/src/depage.rs` | The owner item of a dependency-age red at the Skeleton step and what its answers do (R-110, R-125). |
+| `crates/kapel/src/depage/tests.rs` | Tests of the Skeleton step with a busy limiter and with too new dependencies (R-110, R-125). |
 | `crates/kapel/src/detach.rs` | Starts a process that does not belong to its caller, so a client never owns the core (R-010). |
 | `crates/kapel/src/devbeat.rs` | Sign of life of the devices: probes them and feeds the pool heartbeats (R-062, R-063, R-137). |
 | `crates/kapel/src/devcard.rs` | Device cards rebuilt from the `device_added` events of the journal (R-060, R-061, R-073). |
@@ -788,6 +794,7 @@
 | `crates/kapel/src/fastverdict.rs` | The record of ended fast checks and what follows them: hand in, or send a red back (R-050, R-052). |
 | `crates/kapel/src/feed.rs` | The feed of a local run: session lines become journal events and loop signals (R-007, R-015, R-039, R-058). |
 | `crates/kapel/src/findingsjournal.rs` | The findings of a red system check of a handed-in unit, journaled with their place (R-145). |
+| `crates/kapel/src/firstchange.rs` | The first plan item of an added existing project stays in one part of it (R-113). |
 | `crates/kapel/src/firststart.rs` | What the core records about this machine at every start: the device, environments and default system. |
 | `crates/kapel/src/fleet.rs` | The fleet of a project: its connected ssh devices and their sign of life (R-060, R-061, R-063). |
 | `crates/kapel/src/fleetharness.rs` | The harness of a fleet: executors go where the placer picks, reviewers stay on the core (R-005, R-057, R-058). |

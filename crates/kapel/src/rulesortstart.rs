@@ -3,15 +3,15 @@
 use std::io::ErrorKind;
 use std::path::Path;
 
+use crate::corehold::overview_of;
 use crate::projectfiles::load_project;
 use kapel_core::core::Core;
 use kapel_model::Role;
-use kapel_project::card::ProjectKind;
-use kapel_project::registry::registry;
 use kapel_project::retelling::Retelling;
-use kapel_project::rulesort::{OldRule, Place, sort_all};
+use kapel_project::rulesort::{OldRule, Place, sort_within};
+use kapel_project::steplog::rules_core;
 use kapel_project::template::Step;
-use kapel_wire::confirmgate::{awaits_confirm, recheck_made_units};
+use kapel_wire::confirmgate::{added_existing, awaits_confirm, recheck_made_units};
 use kapel_wire::plan::plan_change_event;
 use kapel_wire::rulesortlog::record_sorting;
 use kapel_wire::settingslog::settings_from_events;
@@ -61,17 +61,12 @@ pub(crate) fn sort_after_step(core: &mut Core, folder: &Path, project: &str, ste
         return;
     }
     let events = core.events_after(0);
-    let has = |kind: &str| {
-        let mut all = events.iter().map(|r| r.event());
-        all.any(|e| e.kind == kind && e.project == project)
-    };
-    let existing = registry(events)
-        .iter()
-        .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
-    if !existing || !has("project_created") {
+    if !added_existing(project, events) {
         return;
     }
-    let unsorted = !has("rule_sorted");
+    let unsorted = !events
+        .iter()
+        .any(|r| r.event().kind == "rule_sorted" && r.event().project == project);
     recheck_made_units_at_confirm(core, folder, project);
     if folder.join(RULES).exists() && unsorted {
         println!("kapel: {project}: {}", tell_sorting(core, folder));
@@ -107,7 +102,13 @@ fn record_rules(core: &mut Core, folder: &Path) -> Result<String, String> {
     }
     let settings = settings_from_events(core.events_after(0), name).map_err(|e| e.to_string())?;
     let limit = settings.get("rules_core_limit").ok_or("no setting rules_core_limit")?;
-    let sorted = sort_all(&rules, usize::try_from(limit).map_err(|e| e.to_string())?);
+    let limit = usize::try_from(limit).map_err(|e| e.to_string())?;
+    let events = core.events_after(0);
+    let added = added_existing(name, events);
+    let held = rules_core(name, events).filter(|_| added);
+    let room = limit.saturating_sub(held.map_or(0, |text| text.lines().count()));
+    let overview = added.then(|| overview_of(events, name, &files.repo));
+    let sorted = sort_within(&rules, room, |text| overview.as_ref().is_some_and(|found| found(text)));
     record_sorting(core, name, &sorted).map_err(|e| format!("{e:?}"))?;
     for ((rule, place), old) in sorted.iter().zip(&rules) {
         let made = match place {
@@ -141,6 +142,7 @@ mod tests {
     use crate::wire_steps::tests::Dir;
     use crate::wire_steps::waits_for_word;
     use kapel_journal::read_all;
+    use kapel_project::card::ProjectKind;
     use kapel_project::steplog::progress;
     use kapel_runs::local::Limiter;
     use kapel_wire::word::record_word;

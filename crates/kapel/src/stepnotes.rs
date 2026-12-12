@@ -2,12 +2,11 @@
 
 use crate::wire_steps::security_level_note;
 use kapel_journal::Recorded;
-use kapel_project::card::ProjectKind;
-use kapel_project::registry::registry;
 use kapel_project::steplog;
 use kapel_project::template::Step;
 use kapel_wire::centerfacts::programs_note;
 use kapel_wire::checkcmd::device_programs;
+use kapel_wire::confirmgate::added_existing;
 use kapel_wire::reqtopics::uncovered_topics;
 
 /// How the evidence of the Description step is written, with an example of its fields.
@@ -145,13 +144,23 @@ When the scenarios name commands the product is run with, one unit wires them in
 
 /// What an added existing project is told in their place (R-111, R-113).
 const EXISTING_PLAN_SENTENCES: &str = "Requirements listed in .kapel/recovered.toml need no plan item. \
-There is no placeholder entry point to replace. The first plan item touches at most one part of the project.";
+There is no placeholder entry point to replace. The first plan item touches at most one part of the project. \
+A part is the first folder of a path, or the folder under crates, packages, apps, services, libs, modules or src; \
+the files at the repository root are one part, and tests, documents, plan/, .kapel/ and manifests do not count.";
+
+/// What an added existing project is told beyond the Principles evidence (R-113).
+const EXISTING_PRINCIPLES_SENTENCE: &str = " Principles are only rules that cannot be seen in the code, \
+never an overview of the project.";
 
 /// The common text: how the session works without a shell.
 const NO_SHELL: &str = "
 This session has no shell (no Bash) by design and that is not a blocker: it only writes files in the project folder. \
 The program commits them, runs the checks, records each passed step and sends the next step; \
 steps that need the owner's word appear in Notifications.";
+
+const OWNER_QUESTIONS: &str = "
+Ask the owner every question, a licence or any other doubt, with the AskUserQuestion tool with 2 to 4 answer options; \
+a question written only in chat text is never seen by the owner.";
 
 /// How the evidence of `step` is written.
 fn evidence(step: Step) -> &'static str {
@@ -166,15 +175,6 @@ fn evidence(step: Step) -> &'static str {
         Step::Skeleton => SKELETON_EVIDENCE,
         Step::Plan => PLAN_EVIDENCE,
     }
-}
-
-/// Whether the project is an existing one that the program added.
-fn added_existing(project: &str, events: &[Recorded]) -> bool {
-    let existing = registry(events)
-        .iter()
-        .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
-    let mut all = events.iter().map(|r| r.event());
-    existing && all.any(|e| e.kind == "project_created" && e.project == project)
 }
 
 /// The quality topics the requirements check demands and how to skip one; empty with none or on an error.
@@ -211,6 +211,9 @@ pub(crate) fn step_note(project: &str, events: &[Recorded]) -> String {
         String::new()
     };
     let text = match step {
+        Step::Principles if added_existing(project, events) => {
+            format!("{}{EXISTING_PRINCIPLES_SENTENCE}", evidence(step))
+        }
         Step::Stack if added_existing(project, events) => EXISTING_STACK_EVIDENCE.into(),
         Step::Skeleton if added_existing(project, events) => EXISTING_SKELETON_EVIDENCE.into(),
         Step::Plan if added_existing(project, events) => {
@@ -221,7 +224,7 @@ pub(crate) fn step_note(project: &str, events: &[Recorded]) -> String {
     format!(
         "\nThe current template step is \"{}\". Its check: {}{}{programs}{security}{topics}{NO_SHELL}\n\
          Mark unclear points and ask the owner about them, never guess. The program checks the files, \
-         and only the owner's word confirms the retelling: you record neither.",
+         and only the owner's word confirms the retelling: you record neither.{OWNER_QUESTIONS}",
         step.label(),
         step.check_text(),
         text,
@@ -231,6 +234,7 @@ pub(crate) fn step_note(project: &str, events: &[Recorded]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_project::card::ProjectKind;
     use kapel_project::stack::StackRecord;
 
     fn example(step: Step) -> Result<&'static str, &'static str> {
@@ -252,6 +256,23 @@ mod tests {
             assert_eq!(unit.kind, Some(kapel_plan::ChangeKind::Feature));
             assert!(unit.change.is_some());
             assert_eq!(unit.change_group, Some(kapel_plan::ChangeGroup::Added));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn every_step_note_says_to_ask_with_the_question_tool() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core) = demo("questions")?;
+        for step in Step::all() {
+            let note = step_note("demo", core.events_after(0));
+            for words in [
+                "every question, a licence or any other doubt",
+                "AskUserQuestion tool with 2 to 4 answer options",
+                "written only in chat text is never seen by the owner",
+            ] {
+                assert!(note.contains(words), "{step:?}: {words}");
+            }
+            core.record(steplog::step_event("demo", step, owner()))?;
         }
         Ok(())
     }

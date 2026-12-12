@@ -164,8 +164,9 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
         state: ItemState::Open,
     };
     let mut reply = reply.clone();
-    if crate::openpoint::is_open_point(id, &item.subject, &item.options) {
-        reply = crate::openpoint::verdict(&item.options, reply)?;
+    let point = crate::openpoint::is_open_point(id, &item.subject, &item.options);
+    if point {
+        reply = crate::openpoint::reply(&item.title, &item.options, reply)?;
     }
     if kind == InboxKind::PlanItemChange {
         let change = data.get("plan_change").cloned().unwrap_or_default();
@@ -186,6 +187,7 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
     let confirms = id.starts_with("step/") || system_waits || view.is_some();
     // A choice among the offered stacks names one of them. A choice on a bare Yes and No is still a verdict.
     let picked = match &reply {
+        Reply::Choice { index, text } if point => Some((*index, text.clone())),
         Reply::Choice { index, .. } if kind == InboxKind::StackChoice && item.options != ["Yes", "No"] => {
             let name = usize::try_from(*index).ok().and_then(|n| item.options.get(n));
             name.cloned().map(|name| (*index, name))

@@ -2,6 +2,8 @@
 a passing verdict on that same commit gets in. The merge and the full gate run in a separate merge worktree; main moves
 only by a fast-forward to a merged commit whose full gate is green (done = merged and the full run is green). An
 interrupted merge leaves main untouched.
+Flaky tests: a full run that is red in its tests alone runs the failed ones once more on the same tip; if all pass it
+counts as green and the journal gets a "flaky_test" event with their names.
 Batch: `run(X)` also takes up to merge_batch_size - 1 other running, approved units (setting, default 6), merges them
 one after another after X (a unit that conflicts is left out) and runs one full gate on the batch tip. A red batch
 leaves main untouched and X is merged again alone, so X gets its own outcome as before; the others stay running."""
@@ -109,9 +111,13 @@ def attempt(unit, extra, root, tries, size=1):
         extra[:] = [u for u in merged if u != unit]
         tip = git("rev-parse", "HEAD")
         checks = " && ".join(dict.fromkeys(c for c in (plan.unit(u).get("check") for u in merged) if c and not repeated(c)))
-        outcome, _ = gate.run(unit, who="program", tries=tries, check=checks, size=len(merged) == 1)
+        outcome, steps = gate.run(unit, who="program", tries=tries, check=checks, size=len(merged) == 1,
+                                  rerun_failed=True)
     finally:
         os.chdir(here)
+    flaky = [t for s in steps for t in s.get("flaky", [])]
+    if flaky and outcome == "green":
+        journal.append("flaky_test", unit=unit, units=list(merged), commit=tip, tests=flaky)
     if outcome != "green":
         git("worktree", "remove", "--force", tmp, check=False)
         if len(merged) > 1:
@@ -130,7 +136,8 @@ def attempt(unit, extra, root, tries, size=1):
         journal.append("merge", unit=u, outcome="green", commit=c)
         journal.append("status", unit=u, status="done", commit=c, who="program")
     also = f" (batch with {' '.join(u for u in merged if u != unit)})" if len(merged) > 1 else ""
-    return "green", f"done: {tip[:10]}{also}"
+    note = f" flaky: {' '.join(flaky)}" if flaky else ""
+    return "green", f"done: {tip[:10]}{also}{note}"
 
 
 def repeated(check):
