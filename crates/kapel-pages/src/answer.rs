@@ -4,7 +4,8 @@ use crate::live::Live;
 use crate::viewaction::{asked_view, confirmed};
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
-use kapel_env::toolneed::{gate_runner, install_command, install_failed, nothing_to_install, off_value, tool_setting};
+use kapel_env::toolanswers::{ToolAnswer, tool_answers};
+use kapel_env::toolneed::{install_command, install_failed, off_value, tool_setting};
 use kapel_journal::Recorded;
 use kapel_link::{Done, Reply};
 use kapel_model::Role;
@@ -202,27 +203,30 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
     if (confirms && picked.is_none()) || kind == InboxKind::PlanItemChange {
         reply = verdict_reply(reply)?;
     }
-    // The second answer on a missing tool or an unread history switches the check off, as does the only answer of a
-    // check with nothing to analyse; a refused change leaves the item waiting.
-    let failed = crate::notices::missing_tool(id, kind.machine_name()) && install_failed(&item.title);
-    let switched = if crate::notices::missing_tool(id, kind.machine_name()) {
-        let setting = tool_setting(&item.subject);
-        let second = if failed { 2 } else { 1 };
-        if setting.is_none()
-            && !gate_runner(&item.subject)
-            && matches!(reply, Reply::Choice { index, .. } if index == second)
-        {
-            let tool = &item.subject;
-            return Err(refused(format!("no check can be switched off for the tool {tool}")));
-        }
-        setting
+    // An item of a journal without recorded answers gets the list it was shown with.
+    let tool = crate::notices::missing_tool(id, kind.machine_name());
+    let failed = tool && install_failed(&item.title);
+    let listed = if tool {
+        tool_answers(&item.subject, failed)
     } else {
-        crate::notices::unread_history(id, kind.machine_name()).then_some("safety_nets")
+        Vec::new()
     };
-    let nothing = crate::notices::missing_tool(id, kind.machine_name()) && nothing_to_install(&item.subject);
-    let off_index = if failed { 2 } else { u32::from(!nothing) };
-    if let Reply::Choice { index, text } = &reply
-        && *index == off_index
+    if tool {
+        item.options = listed.iter().map(|answer| answer.label(&item.subject)).collect();
+    }
+    let chosen = match reply {
+        Reply::Choice { index, .. } => usize::try_from(index).ok().and_then(|at| listed.get(at).copied()),
+        _ => None,
+    };
+    // The second answer on an unread history switches the safety nets off, as "Switch the check off" does a check;
+    // a refused change leaves the item waiting.
+    let unread = crate::notices::unread_history(id, kind.machine_name());
+    let switched = match chosen {
+        Some(ToolAnswer::SwitchOff) => tool_setting(&item.subject),
+        _ if unread && matches!(reply, Reply::Choice { index: 1, .. }) => Some("safety_nets"),
+        _ => None,
+    };
+    if let Reply::Choice { text, .. } = &reply
         && let Some(setting) = switched
     {
         // Another item or an earlier try may have left it off; a blank reason still goes to be refused.
@@ -241,23 +245,12 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
             reply = Reply::Text { text: text.clone() };
         }
     }
-    if let Reply::Choice { index, text } = &reply
-        && *index == off_index
-        && item.options.is_empty()
-        && crate::notices::missing_tool(id, kind.machine_name())
-        && gate_runner(&item.subject)
-    {
-        reply = Reply::Text { text: text.clone() };
-    }
     let seen = item.options.is_empty() && crate::notices::acknowledged(kind.machine_name());
-    let picked_first = matches!(reply, Reply::Choice { index: 0, .. });
     let (choice, words, verdict, reason) = match &reply {
         Reply::Yes { text } => (None, text.clone(), Some(Verdict::Yes), None),
         Reply::No { reason } => (None, reason.clone(), Some(Verdict::No), Some(reason.clone())),
         Reply::Text { text } => (None, text.clone(), None, None),
-        Reply::Choice { index, text } if seen && (*index == 0 || failed && *index == 1) => {
-            (None, text.clone(), None, None)
-        }
+        Reply::Choice { index: 0, text } if seen => (None, text.clone(), None, None),
         Reply::Choice { index, text } => (usize::try_from(*index).ok(), text.clone(), None, None),
         _ => return Err(refused("this reply does not fit an inbox item")),
     };
@@ -284,7 +277,7 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
         live.version_answered(core, &text("project"), &text("subject"))
             .map_err(after_record)?;
     }
-    if crate::notices::missing_tool(id, kind.machine_name()) && !nothing && picked_first {
+    if chosen.is_some_and(ToolAnswer::installs_or_checks) {
         let tool = text("subject");
         live.tool_answered(
             core,
@@ -911,20 +904,21 @@ mod tests {
         let mut listed = crate::notices::notifications(core.events_after(0), 0);
         listed.reverse();
         assert_eq!(listed[0].kind, kapel_link::NotificationKind::Question);
-        assert_eq!(listed[0].options, ["I installed zip myself, check again"]);
+        let red = "Leave the unit red";
+        assert_eq!(listed[0].options, ["I installed zip myself, check again", red]);
         assert_eq!(
             listed[1].options,
-            ["I installed bandit myself, check again", "Switch the check off"]
+            ["I installed bandit myself, check again", "Switch the check off", red]
         );
-        assert_eq!(listed[4].options, ["Switch the check off"]);
-        assert_eq!(listed[5].options, ["Install the tool", "Switch the check off"]);
+        assert_eq!(listed[4].options, ["Switch the check off", red]);
+        assert_eq!(listed[5].options, ["Install the tool", "Switch the check off", red]);
         assert_eq!(listed[6].options, ["Install the tool", "Leave the unit red"]);
         let choice = |index, text: &str| Reply::Choice {
             index,
             text: text.into(),
         };
         let before = core.events_after(0).len();
-        let unknown = choice(1, "no such check");
+        let unknown = choice(2, "no such answer");
         assert!(answer(&mut core, &mut host, "inbox/tool/p/zip", &unknown, 1).is_err());
         assert_eq!(core.events_after(0).len(), before);
         let own = choice(0, "I installed zip myself, check again");
@@ -997,11 +991,12 @@ mod tests {
             kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
         }
         let again = ["Try the install again", "I installed it myself"];
+        let red = "Leave the unit red";
         let mut listed = crate::notices::notifications(core.events_after(0), 0);
         listed.reverse();
-        assert_eq!(listed[0].options, [again[0], again[1], "Switch the check off"]);
-        assert_eq!(listed[2].options, [again[0], again[1], "Leave the unit red"]);
-        assert_eq!(listed[3].options, again);
+        assert_eq!(listed[0].options, [again[0], again[1], "Switch the check off", red]);
+        assert_eq!(listed[2].options, [again[0], again[1], red]);
+        assert_eq!(listed[3].options, [again[0], again[1], red]);
         answer(&mut core, &mut host, "inbox/tool/p/c8", &choice(0, again[0]), 8).map_err(|e| format!("{e:?}"))?;
         assert_eq!(host.tools[2], ("c8".to_string(), true));
         answer(&mut core, &mut host, "inbox/tool/p/xz", &choice(1, again[1]), 8).map_err(|e| format!("{e:?}"))?;
@@ -1047,6 +1042,37 @@ mod tests {
             (&json!("safety_nets"), &json!("off"), &json!("no history to read"))
         );
         assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_tool_item_recorded_without_options_is_listed_answered_and_keeps_its_choice() -> R {
+        let dir = TestDir::new("tool-old")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let mut host = Host::default();
+        for tool in ["coverage", "zip"] {
+            let id = format!("tool/p/{tool}");
+            let item = InboxItem::new(&id, "p", InboxKind::DeviceNeeded, "t", tool);
+            kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
+        }
+        let install = Reply::Choice {
+            index: 0,
+            text: "Install the tool".into(),
+        };
+        answer(&mut core, &mut host, "inbox/tool/p/coverage", &install, 1).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(host.tools, [("coverage".to_string(), true)]);
+        let red = Reply::Choice {
+            index: 1,
+            text: "Leave the unit red".into(),
+        };
+        answer(&mut core, &mut host, "inbox/tool/p/zip", &red, 2).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(host.tools.len(), 1);
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let choices: Vec<_> = events
+            .filter(|e| e.kind == "inbox_item_answered")
+            .filter_map(|e| e.data.as_ref().map(|data| data["choice"].clone()))
+            .collect();
+        assert_eq!(choices, [json!(0), json!(1)]);
         Ok(())
     }
 

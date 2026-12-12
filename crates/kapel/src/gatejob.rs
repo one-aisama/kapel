@@ -363,7 +363,13 @@ pub(crate) fn spawn_gate_telling(
         if let Some(to) = &findings {
             let of = (unit.as_str(), commit.as_str());
             let stopped = cancel.load(Ordering::SeqCst);
-            findingsjournal::tell_ends(to, of, &folder, (&run.gate, &run.unstarted), stopped);
+            findingsjournal::tell_ends(
+                to,
+                of,
+                &folder,
+                (&run.gate, &run.unstarted, &run.missing_tools),
+                stopped,
+            );
             findingsjournal::tell_outcomes(to, of, &folder, &run.gate);
             findingsjournal::tell(to, of, &folder, &run.gate, &limiter, &sandbox);
         }

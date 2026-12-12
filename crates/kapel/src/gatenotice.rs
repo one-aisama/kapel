@@ -68,6 +68,14 @@ fn tell_at(core: &mut Core, (project, subject, step): (&str, &str, &str), exit: 
     }
 }
 
+/// Whether a step with no result is waiting for one of the `missed` tools of its gate, so that the tool item is the
+/// one the owner answers; `unstarted` is why the step did not start.
+pub(crate) fn of_missing_tool(missed: &[String], unstarted: Option<&str>) -> bool {
+    let lacked =
+        |text: &str| text.ends_with("is not in the gate environment") || text.ends_with("is not on this device");
+    !missed.is_empty() && unstarted.is_none_or(lacked)
+}
+
 /// Raises the owner item `id` about `subject`, unless the journal ever held it; a failure is only printed.
 pub(crate) fn raise(core: &mut Core, project: &str, id: &str, title: &str, subject: &str) {
     if last_of(core, id).is_none() {
@@ -262,7 +270,7 @@ mod tests {
     use kapel_runs::local::Unstarted;
     use kapel_wire::inbox::{record_withdrawal, waiting_from_events};
 
-    use crate::findingsjournal::{FindingsJournal, tell_ends};
+    use crate::findingsjournal::{FindingsJournal, tell_ends, tell_no_result};
     use crate::testdir::TestDir;
 
     use super::*;
@@ -364,7 +372,7 @@ mod tests {
                 &journal.sender(),
                 ("skeleton", commit),
                 &dir,
-                (&gate(Some(1)), &[]),
+                (&gate(Some(1)), &[], &[]),
                 false,
             );
             journal.record(&mut core, "demo");
@@ -446,12 +454,52 @@ mod tests {
             step: "test".to_owned(),
             text: "x".repeat(700),
         };
-        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate(None), &[missed]), false);
+        tell_ends(
+            &journal.sender(),
+            ("U-1", "abc"),
+            &dir,
+            (&gate(None), &[missed], &[]),
+            false,
+        );
         journal.record(&mut core, "demo");
         let waiting = waiting_from_events(core.events_after(0));
         let expected = format!("Gate has no result: U-1, step test\n{}", "x".repeat(CHARS));
         assert_eq!(waiting.len(), 1);
         assert_eq!(waiting[0].title, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn a_step_that_waits_for_a_missing_tool_raises_no_notice_of_its_own() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "missing-tool")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let journal = FindingsJournal::default();
+        let tools = ["coverage".to_owned()];
+        let missed = [Unstarted {
+            step: "test".to_owned(),
+            text: "coverage is not in the gate environment".to_owned(),
+        }];
+        tell_ends(
+            &journal.sender(),
+            ("U-1", "abc"),
+            &dir,
+            (&gate(None), &missed, &tools),
+            false,
+        );
+        tell_ends(
+            &journal.sender(),
+            ("U-2", "abc"),
+            &dir,
+            (&gate(None), &[], &tools),
+            false,
+        );
+        tell_no_result(&journal.sender(), ("U-3", "abc"), "mutants", "missing tool: coverage");
+        journal.record(&mut core, "demo");
+        let events = core.events_after(0).iter().map(|recorded| recorded.event());
+        assert_eq!(events.filter(|event| event.kind == "gate_step_output").count(), 3);
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
+        assert!(!of_missing_tool(&tools, Some("a timeout")));
+        assert!(!of_missing_tool(&[], None));
         Ok(())
     }
 
@@ -468,7 +516,13 @@ mod tests {
         let output = format!("{NOT_STARTED}{text}");
         let of = ("demo", "U-1", "test");
         let waiting = |core: &Core| waiting_from_events(core.events_after(0));
-        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate(None), &missed), false);
+        tell_ends(
+            &journal.sender(),
+            ("U-1", "abc"),
+            &dir,
+            (&gate(None), &missed, &[]),
+            false,
+        );
         journal.record(&mut core, "demo");
         assert_eq!(waiting(&core).len(), 0);
         let first = core.events_after(0).last().map_or(0, |recorded| recorded.at_ms());
@@ -615,13 +669,19 @@ mod tests {
         // First no output file at all, then a folder in its place.
         let mut stopped = gate(Some(1));
         stopped.steps.extend(Gate::planned(["later"]).steps);
-        tell_ends(&journal.sender(), ("skeleton", "abc"), &dir, (&stopped, &[]), false);
+        tell_ends(
+            &journal.sender(),
+            ("skeleton", "abc"),
+            &dir,
+            (&stopped, &[], &[]),
+            false,
+        );
         std::fs::create_dir_all(dir.join(".git").join("kapel-step-output-0"))?;
         tell_ends(
             &journal.sender(),
             ("skeleton", "def"),
             &dir,
-            (&gate(Some(1)), &[]),
+            (&gate(Some(1)), &[], &[]),
             false,
         );
         journal.record(&mut core, "demo");

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Instant;
 
+use crate::envcommands::give_commands;
 use crate::host::Host;
 use crate::prepare::isolated;
 use crate::pyuv::system_python;
@@ -224,6 +225,7 @@ pub fn install_coverage(
         .arg(&requirements);
     let output = run(&mut command, deadline).ok_or_else(|| format!("{program} gave no result"))?;
     if output.status.success() {
+        give_commands(venv)?;
         Ok(venv.join("bin"))
     } else {
         Err(format!("{program} install failed: {}", output.status))
@@ -423,6 +425,21 @@ mod tests {
         assert!(uv.contains("uv --no-config pip install --python /usr"), "{uv}");
         let failed = coverage_line(&venv, &host, 1).0;
         assert!(failed.is_err_and(|reason| reason.contains("install failed")));
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn an_installed_coverage_has_its_command() -> std::io::Result<()> {
+        let root = temp("coverage-command");
+        let venv = root.join("venv");
+        fs::create_dir_all(venv.join("lib/python3.12/site-packages"))?;
+        fs::create_dir_all(venv.join("bin"))?;
+        fs::write(venv.join("bin/python"), "")?;
+        fs::write(venv.join("pyvenv.cfg"), "version = 3.12.3\n")?;
+        let mut host = Host::from_env();
+        host.path = "/nonexistent".into();
+        assert_eq!(coverage_line(&venv, &host, 0).0, Ok(venv.join("bin")));
+        assert!(fs::read_to_string(venv.join("bin/coverage"))?.contains("-m coverage"));
         fs::remove_dir_all(root)
     }
 

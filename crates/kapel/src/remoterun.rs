@@ -373,6 +373,9 @@ pub(crate) fn remote_gate_noting(
             tools.push(runner.to_owned());
         }
         let reported = missing.is_some() || lacking.is_some();
+        if reported && result.exit.is_none() {
+            notes.missed_tool(&step.name);
+        }
         tools.extend(missing.unwrap_or_default());
         if outcome_of(result.exit) != RunOutcome::Green && !reported {
             break;

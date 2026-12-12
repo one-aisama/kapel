@@ -1,7 +1,8 @@
 //! A tool a gate run reported as missing is journaled and told to the owner once per owner answer.
 
 use kapel_core::core::{Core, CoreError};
-use kapel_env::toolneed::{INSTALL_FAILED, gate_runner, install_note, nothing_to_install, off_value, tool_setting};
+use kapel_env::toolanswers::{tool_answers, ways_out};
+use kapel_env::toolneed::{INSTALL_FAILED, install_note, nothing_to_install, tool_setting};
 use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
@@ -181,33 +182,22 @@ fn tell(core: &mut Core, project: &str, tool: &String, device: Option<&str>) -> 
     };
     let note = install_note(std::slice::from_ref(tool)).filter(|_| blind.is_none());
     let note = note.unwrap_or_default();
-    let title = match (blind, setting) {
-        (Some(why), Some(setting)) => format!(
-            "A check had no result: {why}. \
-             To switch this check off for the project, set {setting} to {off} with your reason",
-            off = off_value(setting)
-        ),
-        _ => {
-            let answer = match setting {
-                Some(setting) => format!(
-                    "Either {note} (the device card names the tool), \
-                     or switch this check off for the project: set {setting} to {off} with your reason",
-                    off = off_value(setting)
-                ),
-                None if gate_runner(tool) => {
-                    "Either install it into the gate environment, or leave the unit red".to_owned()
-                }
-                None => format!("To go on, {note} (the device card names the tool)"),
-            };
-            match failed_install_line(core.events_after(0), project, tool) {
-                Some(line) => format!("{INSTALL_FAILED}{line}. {answer}"),
-                None => format!("The gate could not install {tool}. {answer}"),
-            }
-        }
+    let failed = blind
+        .is_none()
+        .then(|| failed_install_line(core.events_after(0), project, tool));
+    let failed = failed.flatten();
+    let head = match (blind, &failed) {
+        (Some(why), _) => format!("A check had no result: {why}."),
+        (None, Some(line)) => format!("{INSTALL_FAILED}{line}."),
+        (None, None) => format!("The gate could not install {tool}."),
     };
+    let title = format!("{head} To go on, answer: {}", ways_out(tool, failed.is_some()));
     // The closed list of kinds (R-017) has the device as the nearest one for a missing tool.
     let item = InboxItem::new(&id, project, InboxKind::DeviceNeeded, &title, tool)
         .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
+    let mut item = item;
+    let answers = tool_answers(tool, failed.is_some()).into_iter();
+    item.options = answers.map(|answer| answer.label(tool)).collect();
     let data = with_device(json!({"tool": tool, "note": note, "setting": setting}), device);
     let event = program_event(project, TOOL_MISSING, data);
     core.batch(|core| {
@@ -298,7 +288,12 @@ mod tests {
         record_missing_tools(&mut core, "p", &["bandit".to_owned()]);
         let waiting = waiting_from_events(core.events_after(0));
         let title = &waiting.first().ok_or("no notification")?.title;
-        for answer in ["install: bandit", "device card", "set static_analysis to off", "reason"] {
+        for answer in [
+            "I installed bandit myself",
+            "set static_analysis to off",
+            "reason",
+            "Leave the unit red",
+        ] {
             assert!(title.contains(answer), "{title}");
         }
         let why = "no analyser on this device";
@@ -335,6 +330,23 @@ mod tests {
     }
 
     #[test]
+    fn the_item_records_the_answers_that_its_title_names() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-toolmiss", "options")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let tools = ["coverage".to_owned(), "zip".to_owned()];
+        record_missing_tools(&mut core, "p", &tools);
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let options: Vec<_> = events
+            .filter(|e| e.kind == "inbox_item_added")
+            .filter_map(|e| e.data.as_ref().map(|data| data["options"].clone()))
+            .collect();
+        let coverage = json!(["Install the tool", "Switch the check off", "Leave the unit red"]);
+        let zip = json!(["I installed zip myself, check again", "Leave the unit red"]);
+        assert_eq!(options, [coverage, zip]);
+        Ok(())
+    }
+
+    #[test]
     fn a_missing_mutation_tool_is_named_with_the_mutants_setting() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("kapel-toolmiss", "mutants")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
@@ -357,7 +369,7 @@ mod tests {
             record_missing_tools(&mut core, "p", &[tool.to_owned()]);
             let waiting = waiting_from_events(core.events_after(0));
             let item = waiting.iter().find(|item| item.id.ends_with(tool)).ok_or("no item")?;
-            let answers = "Either install it into the gate environment, or leave the unit red";
+            let answers = "Install the tool; Leave the unit red";
             assert!(item.title.contains(answers), "{}", item.title);
             assert!(!item.title.contains("mutants"), "{}", item.title);
         }
@@ -373,7 +385,7 @@ mod tests {
         let title = &waiting.first().ok_or("no notification")?.title;
         assert!(title.contains("set static_analysis to off with your reason"), "{title}");
         assert!(
-            !title.contains("install:") && !title.contains("could not install"),
+            !title.contains("Install the tool") && !title.contains("could not install"),
             "{title}"
         );
         Ok(())
@@ -412,7 +424,10 @@ mod tests {
             for part in ["no result", why, answer, "reason"] {
                 assert!(title.contains(part), "{title}");
             }
-            assert!(!title.contains("install"), "{title}");
+            assert!(
+                !title.contains("Install the tool") && !title.contains("could not install"),
+                "{title}"
+            );
         }
         Ok(())
     }
@@ -443,7 +458,7 @@ mod tests {
         assert!(title.starts_with(kapel_env::toolneed::INSTALL_FAILED), "{title}");
         assert!(kapel_env::toolneed::install_failed(&title), "{title}");
         assert!(
-            title.contains("error: no space left. Either install: cargo-mutants"),
+            title.contains("error: no space left. To go on, answer: Try the install again"),
             "{title}"
         );
         Ok(())

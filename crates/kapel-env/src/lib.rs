@@ -20,5 +20,6 @@ pub mod package;
 pub mod rollback;
 pub mod rulefollowup;
 pub mod rulescore;
+pub mod toolanswers;
 pub mod toolneed;
 pub mod violation;

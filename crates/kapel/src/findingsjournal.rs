@@ -19,6 +19,7 @@ use kapel_wire::quarantinelog::{outcomes_data, replay};
 use crate::feed::write;
 use crate::gatejob::SYSTEM_CHECK;
 use crate::gatenotice;
+use crate::mutantlist::missing_tools_of;
 use crate::quarantineact::quarantine_unstable;
 use crate::recover::program_event;
 use crate::stepoutput::{run_step, tail};
@@ -143,6 +144,7 @@ pub(crate) struct StepEnd {
     pub(crate) step: String,
     pub(crate) exit: Option<i32>,
     pub(crate) tail: String,
+    pub(crate) missing_tool: bool,
 }
 
 /// What one red system check found in a commit of a unit.
@@ -201,7 +203,7 @@ pub(crate) fn tell_ends(
     to: &Sender<Told>,
     (unit, commit): (&str, &str),
     folder: &Path,
-    (gate, unstarted): (&Gate, &[Unstarted]),
+    (gate, unstarted, missed_tools): (&Gate, &[Unstarted], &[String]),
     cancelled: bool,
 ) {
     let first = gate.steps.iter().position(|step| step.exit != Some(0));
@@ -226,6 +228,8 @@ pub(crate) fn tell_ends(
         } else {
             step.exit
         };
+        let why = missed.map(|missed| missed.text.as_str());
+        let missing_tool = step.exit.is_none() && gatenotice::of_missing_tool(missed_tools, why);
         let (unit, commit, step) = (unit.to_owned(), commit.to_owned(), step.name.clone());
         // A feed that is gone journals nothing any more.
         drop(to.send(Told::Ended(StepEnd {
@@ -234,6 +238,7 @@ pub(crate) fn tell_ends(
             step,
             exit,
             tail,
+            missing_tool,
         })));
     }
 }
@@ -247,6 +252,7 @@ pub(crate) fn tell_no_result(to: &Sender<Told>, (unit, commit): (&str, &str), st
         step: step.to_owned(),
         exit: None,
         tail: format!("no result: {why}\n"),
+        missing_tool: !missing_tools_of(why).is_empty(),
     })));
 }
 
@@ -320,7 +326,8 @@ impl FindingsJournal {
     }
 }
 
-/// Journals the end of a step; the journal replaces secrets in its output, and the owner is told of it.
+/// Journals the end of a step; the journal replaces secrets in its output, and the owner is told of it unless it
+/// waits for a missing tool, which has its own item.
 pub(crate) fn record_end(core: &mut Core, project: &str, end: StepEnd) {
     let data = json!({"step": end.step, "exit": end.exit, "output": end.tail});
     let mut event = program_event(project, "gate_step_output", Some(&end.unit));
@@ -330,7 +337,9 @@ pub(crate) fn record_end(core: &mut Core, project: &str, end: StepEnd) {
         Ok(recorded) => {
             let data = recorded.event().data.clone().unwrap_or_default();
             let output = data["output"].as_str().unwrap_or_default();
-            gatenotice::tell(core, project, &end.unit, &end.step, end.exit, output);
+            if !end.missing_tool {
+                gatenotice::tell(core, project, &end.unit, &end.step, end.exit, output);
+            }
         }
         Err(error) => eprintln!("kapel: an event is not recorded: {error}"),
     }
@@ -405,7 +414,7 @@ mod tests {
             vec![step("fmt", "echo fine"), step("unit check", "echo fine")],
         ] {
             let gate = run_gate_report(&dir, &keeping_output(steps), &Limiter::default(), &Sandbox::default()).gate;
-            tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate, &[]), false);
+            tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate, &[], &[]), false);
         }
         journal.record(&mut core, "demo");
         let events = core.events_after(0).iter().map(|recorded| recorded.event());
@@ -435,14 +444,14 @@ mod tests {
         let unread = Gate {
             steps: vec![step("fmt", Some(0)), step("test", None)],
         };
-        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&unread, &[]), true);
-        tell_ends(&journal.sender(), ("U-3", "abc"), &dir, (&unread, &[]), false);
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&unread, &[], &[]), true);
+        tell_ends(&journal.sender(), ("U-3", "abc"), &dir, (&unread, &[], &[]), false);
         std::fs::write(dir.join(output_of(cfg!(windows), 0)), "boom\n")?;
         std::fs::write(dir.join(output_of(cfg!(windows), 1)), "half\n")?;
         let stopped = Gate {
             steps: vec![step("fmt", Some(1)), step("test", None)],
         };
-        tell_ends(&journal.sender(), ("U-2", "abc"), &dir, (&stopped, &[]), true);
+        tell_ends(&journal.sender(), ("U-2", "abc"), &dir, (&stopped, &[], &[]), true);
         journal.record(&mut core, "demo");
         let events = core.events_after(0).iter().map(|recorded| recorded.event());
         let ended: Vec<_> = events.filter(|event| event.kind == "gate_step_output").collect();
@@ -471,7 +480,7 @@ mod tests {
             step: "test".to_owned(),
             text: "limiter: no scope\n".to_owned(),
         };
-        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate, &[missed]), false);
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate, &[missed], &[]), false);
         journal.record(&mut core, "demo");
         let events = core.events_after(0).iter().map(|recorded| recorded.event());
         let ended: Vec<_> = events.filter(|event| event.kind == "gate_step_output").collect();
@@ -507,7 +516,7 @@ mod tests {
             &journal.sender(),
             ("U-1", "abc"),
             &dir,
-            (&run.gate, &run.unstarted),
+            (&run.gate, &run.unstarted, &[]),
             false,
         );
         journal.record(&mut core, "demo");

@@ -3,8 +3,10 @@
 use std::fs;
 use std::path::Path;
 
+use crate::envcommands::has_module;
+
 /// Runners a gate environment may be asked to hold.
-pub const RUNNERS: [&str; 4] = ["pytest", "mypy", "nose2", "ruff"];
+pub const RUNNERS: [&str; 5] = ["pytest", "mypy", "nose2", "ruff", "coverage"];
 
 const FILE: &str = "runners";
 
@@ -68,9 +70,9 @@ fn runners_run_by(script: &str) -> impl Iterator<Item = &'static str> {
         .copied()
 }
 
-/// The first runner the step script runs itself that `venv/bin` does not hold as a file.
+/// The first runner the step script runs itself that `venv` holds neither as a command nor as a module.
 pub fn missing_runner(script: &str, venv: &Path) -> Option<&'static str> {
-    runners_run_by(script).find(|runner| !venv.join("bin").join(runner).is_file())
+    runners_run_by(script).find(|runner| !venv.join("bin").join(runner).is_file() && !has_module(venv, runner))
 }
 
 /// The runners of `RUNNERS` that the step scripts run themselves: sorted, unique.
@@ -167,6 +169,18 @@ mod tests {
             ["mypy", "pytest", "ruff"]
         );
         assert!(named_by(["grep pytest x", "python pytest.py"]).is_empty());
+    }
+
+    #[test]
+    fn a_runner_whose_module_is_in_the_environment_is_not_missing() -> io::Result<()> {
+        let temp = Temp::new("module")?;
+        let module = temp.0.join("lib/python3.12/site-packages/coverage");
+        fs::create_dir_all(&module)?;
+        assert_eq!(missing_runner("coverage run x", &temp.0), Some("coverage"));
+        fs::write(module.join("__main__.py"), "")?;
+        assert_eq!(missing_runner("coverage run x", &temp.0), None);
+        assert_eq!(missing_runner("python -m coverage run x", &temp.0), None);
+        Ok(())
     }
 
     #[test]
