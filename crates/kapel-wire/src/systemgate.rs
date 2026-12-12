@@ -14,10 +14,12 @@ use kapel_journal::Event;
 use kapel_metrics::settings::Settings;
 use kapel_model::{Role, RunOutcome, UnitStatus};
 use serde_json::json;
+use std::collections::BTreeMap;
 
 /// The journal kind of the gate mark of one system.
 const RESULT_KIND: &str = "system_gate_result";
 
+const ITEM_KIND: &str = "inbox_item_added";
 const RELEASE_KIND: &str = "inbox_item_answered";
 
 /// Why the project setting does not give the required systems.
@@ -94,10 +96,16 @@ pub fn record_system_mark(
 pub fn system_store(events: &[kapel_journal::Recorded]) -> Result<OsResultStore, SystemLogError> {
     let mut store = OsResultStore::default();
     let mut results = Vec::new();
+    let mut items = BTreeMap::new();
     for event in events.iter().map(kapel_journal::Recorded::event) {
-        let released = event.data.as_ref().and_then(|d| d["unit_to_release"].as_str());
-        if let Some(unit) = released.filter(|_| event.kind == RELEASE_KIND) {
-            results.retain(|r: &&Event| r.project != event.project || r.unit.as_deref() != Some(unit));
+        let text = |key: &str| event.data.as_ref().and_then(|d| d[key].as_str());
+        let released = text("unit_to_release").filter(|_| event.kind == RELEASE_KIND && event.who.role == Role::Owner);
+        if let Some(unit) = released {
+            let asked = text("item_id").and_then(|id| items.get(id).copied());
+            let project = asked.unwrap_or(event.project.as_str());
+            results.retain(|r: &&Event| r.project != project || r.unit.as_deref() != Some(unit));
+        } else if let Some(id) = text("id").filter(|_| event.kind == ITEM_KIND) {
+            items.insert(id, event.project.as_str());
         } else if event.kind == RESULT_KIND && event.who.role == Role::Program {
             results.push(event);
         }
@@ -185,6 +193,7 @@ pub fn settle_on_systems(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inbox::{record_answer, record_item};
     use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use Os::{Linux, Windows};
@@ -194,6 +203,7 @@ mod tests {
     use kapel_journal::State;
     use kapel_metrics::settings::SettingsError;
     use kapel_plan::MoveProof;
+    use kapel_word::{Inbox, InboxItem, Origin, WordRecorder};
     use serde_json::Value;
     use std::error::Error;
 
@@ -292,21 +302,31 @@ mod tests {
         let mut live = OsResultStore::default();
         record_system_mark(&mut core, "demo", &mut live, "U-1", Linux, mark(1))?;
         record_system_mark(&mut core, "demo", &mut live, "U-1", Windows, mark(1))?;
-        let release = |project: &str, unit: &str| {
-            let data = json!({"unit_to_release": unit});
-            draft_in(project, RELEASE_KIND, Role::Owner, None, data)
-        };
-        core.record(release("other", "U-1"))?;
-        core.record(release("demo", "U-2"))?;
+        release(&mut core, "q1", "other", "U-1")?;
+        release(&mut core, "q2", "demo", "U-2")?;
         let kept = system_store(core.events_after(0))?;
         assert_eq!(kept.results(&fp()).len(), 2);
-        core.record(release("demo", "U-1"))?;
+        release(&mut core, "q3", "demo", "U-1")?;
         assert!(system_store(core.events_after(0))?.results(&fp()).is_empty());
         record_system_mark(&mut core, "demo", &mut live, "U-1", Linux, mark(0))?;
         let rebuilt = system_store(core.events_after(0))?;
         assert_eq!(rebuilt.decide(Linux, &fp()), RunDecision::Reuse(mark(0)));
         assert_eq!(rebuilt.decide(Windows, &fp()), RunDecision::Start);
         Ok(())
+    }
+
+    /// Asks the owner about the unit of the project and records the answer as the product does.
+    fn release(core: &mut Core, id: &str, project: &str, unit: &str) -> Result<(), Box<dyn Error>> {
+        let options = vec!["a".to_string(), "b".to_string()];
+        let item = InboxItem::question(id, project, "Which?", unit, options, 0, Some(unit.into()));
+        let item = item.map_err(|e| format!("{e:?}"))?;
+        record_item(core, &item)?;
+        let mut inbox = Inbox::default();
+        inbox.add(item).map_err(|e| format!("{e:?}"))?;
+        let origin = Origin::OwnerPanel { panel: "main".into() };
+        let mut words = WordRecorder::new();
+        let answer = inbox.answer(id, origin, Some(1), "again".into(), 5, None, None, &mut words);
+        Ok(record_answer(core, &answer.map_err(|e| format!("{e:?}"))?)?)
     }
 
     #[test]
