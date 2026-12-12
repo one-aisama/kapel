@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::asvsgaps::{gaps, level_of, links};
 use crate::basereviewrounds::{
     STRUCTURE_FAILED, at_limit, failed_rounds, rebaseline_failed_rounds, structure_failed_rounds,
 };
@@ -20,15 +19,12 @@ use crate::structureheld;
 use crate::wire_basereview::{requirements_ask, review_journaled, structure_ask};
 use crate::wire_rebaseline::view_waiting;
 use crate::wire_skeleton::{run_skeleton, signed_languages};
-use kapel_env::class::{Class, ElementKind};
-use kapel_env::declared::Value;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::UnitStatus;
 use kapel_model::outcome::RunOutcome;
 use kapel_plan::{Condition, GiveOutFacts, PlanFile, PlanIssue, RefusalKind, Unit, give_out_check, validate_plan};
 use kapel_project::card::ProjectKind;
 use kapel_project::description::Description;
-use kapel_project::projectsystem::current_system;
 use kapel_project::registry::registry;
 use kapel_project::retelling::Retelling;
 use kapel_project::skeletongate::derive_gate;
@@ -43,14 +39,11 @@ use kapel_runs::local::Limiter;
 use kapel_sessions::NewEvent;
 use kapel_wire::checkcmd::startable_in;
 use kapel_wire::confirmgate::added_existing;
-use kapel_wire::declaredvalue::effective_settings;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::reqtopics::uncovered_topics;
 use kapel_wire::reqwording;
-use kapel_wire::rulegate::applies;
 use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::skeletonchecks::skeleton_checks;
-use kapel_wire::systemword::systems_from_journal;
 use kapel_wire::word::words_from_events;
 use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 use sha2::{Digest, Sha256};
@@ -97,45 +90,6 @@ pub(crate) fn form_report(
         }
         None => form::check(requirements),
     })
-}
-
-/// The application security level in force for the project (R-158) and a line `gap: <rule id>` for each
-/// security rule of its system that applies and that no requirement of the level is linked to; empty without a system.
-pub(crate) fn security_level_note(project: &str, events: &[Recorded]) -> String {
-    let Ok(settings) = effective_settings(events, project) else {
-        return String::new();
-    };
-    let level = settings.iter().find(|e| e.setting.declaration.name == "asvs_level");
-    let level = match level.map(|e| &e.setting.current) {
-        Some(Value::Text(text)) => text.as_str(),
-        _ => "none",
-    };
-    let mut note = format!("\napplication security level: {level}\n");
-    let name = current_system(project, events).unwrap_or_default();
-    let store = systems_from_journal(events).ok();
-    let elements = store
-        .as_ref()
-        .and_then(|store| store.get(&name))
-        .map(|e| &e.system().package.elements);
-    let is_security = |e: &&kapel_env::class::Element| e.kind == ElementKind::Rule && e.class == Class::Security;
-    let on = |name: &str| {
-        let found = settings.iter().find(|s| s.setting.declaration.name == name);
-        found.is_some_and(|s| s.setting.current == Value::Text("on".into()))
-    };
-    let rules: Vec<String> = elements
-        .into_iter()
-        .flatten()
-        .filter(is_security)
-        .filter(|e| applies(&e.id, on))
-        .map(|e| e.id.clone())
-        .collect();
-    for rule in level_of(level)
-        .map(|l| gaps(l, &rules, &links().unwrap_or_default()))
-        .unwrap_or_default()
-    {
-        note.push_str(&format!("gap: {rule}\n"));
-    }
-    note
 }
 
 /// Writes the kinds of the description into the project file, where the code rules of the project read them.
@@ -892,54 +846,6 @@ decision = { owner = { option = 0 } }"#,
         say(&mut dir, WordKind::Version, "rebaseline/abc".into(), Verdict::Yes)?;
         assert!(rebaseline_accepted(&dir.events()?, "demo", "abc"));
         assert_eq!(rebaseline_item(&dir.events()?, "demo", "abc"), None);
-        Ok(())
-    }
-
-    #[test]
-    fn the_gaps_list_an_optional_rule_only_while_its_setting_is_on() -> Outcome {
-        let dir = crate::testdir::TestDir::new("wire-steps", "gate")?;
-        let mut core = Core::open(&dir.join("j.jsonl"))?;
-        crate::firststart::prepare(&mut core)?;
-        let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
-        let mut system = store.get("default").ok_or("no default system")?.system().clone();
-        system.name = "sys".into();
-        system.package.elements.push(kapel_env::class::Element {
-            id: "llm-output".into(),
-            kind: ElementKind::Rule,
-            class: Class::Security,
-            topic: kapel_env::class::Topic::Other,
-            enabled: true,
-            text: "made".into(),
-        });
-        let owner = Who {
-            role: kapel_model::Role::Owner,
-            ..who()
-        };
-        let actor = kapel_env::change::Actor::owner_word("J-1").ok_or("blank")?;
-        let author = kapel_system::record::Author::new(Who {
-            role: kapel_model::Role::Center,
-            session: Some("s1".into()),
-            ..who()
-        })
-        .map_err(|e| format!("{e:?}"))?;
-        let asked = kapel_wire::systemword::Asked {
-            project: "demo",
-            actor: &kapel_env::change::Actor::Center,
-            author: &author,
-        };
-        kapel_wire::systemword::create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
-        let (_, event) =
-            register_event(core.events_after(0), "demo", ProjectKind::New, owner.clone())?.ok_or("twice")?;
-        core.record(event)?;
-        kapel_wire::projectlife::switch_project_system(&mut core, "demo", owner, "sys")?;
-        for (name, value, listed) in [("asvs_level", "1", false), ("llm_app", "on", true)] {
-            let all = effective_settings(core.events_after(0), "demo")?;
-            let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
-            let value = Value::Text(value.into());
-            kapel_wire::declaredlog::override_setting(&mut core, "demo", &settings, name, value, &actor, "test")?;
-            let note = security_level_note("demo", core.events_after(0));
-            assert_eq!(note.contains("gap: llm-output\n"), listed, "{note}");
-        }
         Ok(())
     }
 
