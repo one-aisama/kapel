@@ -16,22 +16,20 @@ use kapel_wire::word::{record_word, words_from_events};
 use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use toml_edit::DocumentMut;
 
+use crate::coreentries::{self, FILE, first_words};
 use crate::gatenotice::raise_choice;
 use crate::projectfiles::read_local;
 use crate::recover::program_event;
-use crate::remotefile;
 use crate::steprun::Mirror;
 
-const FILE: &str = ".kapel/template/principles.toml";
 const REFUSED: &str = "core_refused";
 const HANDLED: &str = "core_answer_handled";
+const GONE: &str = "core_entries_gone";
 const KEPT: &str = "core-kept";
 const LEAVE_OUT: &str = "Leave these entries out of the core";
 const KEEP: &str = "Keep them, they are rules";
 const RAISE: &str = "Raise the core limit to ";
-const FIRST_WORDS: usize = 6;
 
 pub(crate) fn principles(repo: &Path) -> Result<Vec<String>, String> {
     let parse = toml::from_str::<BTreeMap<String, Vec<String>>>;
@@ -68,10 +66,7 @@ fn overviews(events: &[Recorded], project: &str, repo: &Path, texts: &[String]) 
 }
 
 fn named(texts: &[String], found: &[(usize, Overview)]) -> String {
-    let line = |(at, why): &(usize, Overview)| {
-        let words: Vec<&str> = texts[*at].split_whitespace().take(FIRST_WORDS).collect();
-        format!("principle {} \"{}\": {why}", at + 1, words.join(" "))
-    };
+    let line = |(at, why): &(usize, Overview)| format!("principle {} \"{}\": {why}", at + 1, first_words(&texts[*at]));
     found.iter().map(line).collect::<Vec<_>>().join("; ")
 }
 
@@ -153,6 +148,10 @@ impl Held {
         }
     }
 
+    fn left(&self) -> Vec<String> {
+        self.leaving().iter().map(|at| self.texts[*at].clone()).collect()
+    }
+
     fn options(&self) -> Vec<String> {
         let mut options = Vec::new();
         if !self.leaving().is_empty() {
@@ -216,7 +215,7 @@ pub(crate) fn handed_in(core: &mut Core, folder: &Path, project: &str) {
     let (Some(held), Some(id)) = (held, id) else {
         return;
     };
-    note(core, project, REFUSED, json!({"item_id": id}));
+    note(core, project, REFUSED, json!({"item_id": id, "leaving": held.left()}));
     let events = core.events_after(0).iter().map(Recorded::event);
     let times = events.filter(|e| e.kind == REFUSED && e.project == project).count();
     if times > 1 {
@@ -244,22 +243,11 @@ fn unhandled(events: &[Recorded], project: &str) -> Option<(String, String)> {
     })
 }
 
-fn leave_out(repo: &Path, mirror: &Mirror, positions: &[usize]) -> Result<(), String> {
-    let path = repo.join(FILE);
-    let named = |error: String| format!("{FILE}: {error}");
-    let text = std::fs::read_to_string(&path).map_err(|e| named(e.to_string()))?;
-    let mut document = text.parse::<DocumentMut>().map_err(|e| named(e.to_string()))?;
-    let list = document.get_mut("principles").and_then(|item| item.as_array_mut());
-    let list = list.ok_or_else(|| named("no list of principles".to_owned()))?;
-    for at in positions.iter().rev() {
-        list.remove(*at);
-    }
-    let text = document.to_string();
-    std::fs::write(&path, &text).map_err(|e| named(e.to_string()))?;
-    match mirror {
-        Some((remote, from)) => remotefile::put(remote, &format!("{from}/{FILE}"), text.as_bytes()),
-        None => Ok(()),
-    }
+/// The entries the item offered to leave out when the core was last refused under its id.
+fn offered(events: &[Recorded], id: &str) -> Option<Vec<String>> {
+    let refused = events.iter().rev().map(Recorded::event).filter(|e| e.kind == REFUSED);
+    let mut data = refused.filter_map(|e| e.data.as_ref()).filter(|d| d["item_id"] == id);
+    data.find_map(|d| serde_json::from_value(d["leaving"].clone()).ok())
 }
 
 fn now_ms() -> u64 {
@@ -294,13 +282,19 @@ pub(crate) fn carry_out(core: &mut Core, folder: &Path, project: &str, mirror: &
     let Some((id, option)) = unhandled(core.events_after(0), project) else {
         return false;
     };
+    let mut gone = Vec::new();
     let done = read_local(folder).and_then(|(repo, _)| {
         let held = held(core.events_after(0), project, &repo).filter(|held| held.id(project) == id);
+        if option == LEAVE_OUT {
+            if let Some(out) = offered(core.events_after(0), &id).or_else(|| held.map(|held| held.left())) {
+                gone = coreentries::leave_out(&repo, mirror, &out)?;
+            }
+            return Ok(());
+        }
         let Some(held) = held else {
             return Ok(());
         };
         match &held.why {
-            _ if option == LEAVE_OUT => leave_out(&repo, mirror, &held.leaving()),
             Why::Overview(found) if option == KEEP => keep(core, project, &held.texts, found),
             Why::Long(lines, ..) if option.starts_with(RAISE) => raise_limit(core, project, *lines),
             _ => Err(format!("the option \"{option}\" does not fit")),
@@ -308,6 +302,9 @@ pub(crate) fn carry_out(core: &mut Core, folder: &Path, project: &str, mirror: &
     });
     if let Err(error) = &done {
         eprintln!("kapel: {project}: the answer on the rules core is not carried out: {error}");
+    }
+    if !gone.is_empty() {
+        note(core, project, GONE, json!({"item_id": id, "gone": gone}));
     }
     note(core, project, HANDLED, json!({"item_id": id, "failed": done.err()}));
     true
@@ -340,6 +337,7 @@ pub(crate) mod tests {
 
     const RULE: &str = "All database access goes through one module.";
     const HEADING: &str = "## Layout of the shop";
+    const SECOND_HEADING: &str = "## Another part of the shop";
 
     const DESCRIPTION: &str = "task = 'sell soap'\ngoal = 'sell'\nin_scope = ['a']\nout_of_scope = ['b']\n\
                                scenarios = [{ text = 'buy', check = 'sold' }]\nconstraints = ['c']\nunclear = []";
@@ -542,6 +540,50 @@ pub(crate) mod tests {
         added.passes()?;
         assert_eq!(principles(&added.folder)?, [RULE]);
         assert!(!added.kept_core().contains(HEADING));
+        Ok(())
+    }
+
+    fn last_data(added: &Added, kind: &str) -> Outcome<Value> {
+        let events = added.core.events_after(0).iter().rev().map(Recorded::event);
+        let found = events.filter(|e| e.kind == kind).find_map(|e| e.data.clone());
+        Ok(found.ok_or("no such event")?)
+    }
+
+    #[test]
+    fn a_file_shortened_after_the_item_loses_the_rest_and_names_the_gone_entry() -> Outcome {
+        let mut added = Added::new("shortened")?;
+        added.write(&[HEADING, RULE, SECOND_HEADING])?;
+        added.raised_twice()?;
+        added.choose(LEAVE_OUT)?;
+        added.write(&[RULE, SECOND_HEADING])?;
+        assert!(carry_out(&mut added.core, &added.folder, &added.name, &None));
+        assert_eq!(principles(&added.folder)?, [RULE]);
+        assert_eq!(added.count(GONE), 1);
+        assert_eq!(last_data(&added, GONE)?["gone"], json!([HEADING]));
+        assert_eq!(last_data(&added, HANDLED)?["failed"], Value::Null);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn on_a_device_the_current_file_loses_the_entries_and_keeps_the_later_one() -> Outcome {
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+
+        const LATER: &str = "Money is counted in cents.";
+        let mut added = Added::new("device")?;
+        added.write(&[HEADING, RULE])?;
+        added.raised_twice()?;
+        added.choose(LEAVE_OUT)?;
+        let fixture = Fixture::new("corehold-device", LOCAL_SH);
+        let device = fixture.0.join("session");
+        std::fs::create_dir_all(device.join(".kapel/template"))?;
+        let text = format!("principles = {}\n", serde_json::to_string(&[HEADING, RULE, LATER])?);
+        std::fs::write(device.join(FILE), text)?;
+        let mirror = Some((std::sync::Arc::new(fixture.remote()), device.display().to_string()));
+        assert!(carry_out(&mut added.core, &added.folder, &added.name, &mirror));
+        assert_eq!(principles(&device)?, [RULE, LATER]);
+        assert_eq!(principles(&added.folder)?, [RULE, LATER]);
+        assert_eq!(added.count(GONE), 0);
         Ok(())
     }
 

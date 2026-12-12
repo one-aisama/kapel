@@ -19,6 +19,7 @@ mod claudeargs;
 pub mod cleaning;
 mod commandcreation;
 mod connectionstart;
+mod coreentries;
 mod corehold;
 pub mod coreremove;
 pub mod deadruns;
