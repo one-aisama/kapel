@@ -1465,9 +1465,13 @@ mod tests {
             let told: Vec<_> = events.filter(|e| e.kind == "gate_step_output").collect();
             let told: Vec<_> = told.iter().map(|e| (e.commit.as_deref(), e.data.as_ref())).collect();
             if device {
-                let [(commit_of, Some(data))] = told.as_slice() else {
+                let [(first, Some(ran)), (commit_of, Some(data))] = told.as_slice() else {
                     return Err(format!("{told:?}").into());
                 };
+                assert_eq!(
+                    (*first, &ran["step"], &ran["exit"]),
+                    (Some(commit.as_str()), &json!("test"), &json!(0))
+                );
                 assert_eq!(
                     (*commit_of, &data["step"], &data["exit"]),
                     (Some(commit.as_str()), &json!("mutants"), &Value::Null)
