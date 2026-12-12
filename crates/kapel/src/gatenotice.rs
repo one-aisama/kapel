@@ -102,6 +102,7 @@ fn last_of<'a>(core: &'a Core, id: &str) -> Option<&'a str> {
 /// A busy item goes when its step ended with something else than a busy limiter, the gate has a
 /// result, or its busy wait is over.
 pub(crate) fn withdraw_cleared(core: &mut Core, project: &str) {
+    crate::depage::withdraw_passed(core, project);
     let head = format!("gate/{project}/");
     let mut items = waiting_from_events(core.events_after(0));
     items.retain(|w| w.project == project && w.id.starts_with(&head));
