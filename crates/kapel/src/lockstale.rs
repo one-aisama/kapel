@@ -2,17 +2,18 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::fs::{self, File};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use kapel_core::core::Core;
 use kapel_project::projectfolders::project_folders;
 use kapel_runs::boundedread;
 use kapel_runs::host::Host;
 use kapel_runs::pylock::{self, NAME, STALE};
+use kapel_runs::pylockmarks::{self, Busy};
 use kapel_runs::store::ProjectStore;
 use serde_json::json;
 
@@ -113,6 +114,7 @@ fn turn_with(core: &mut Core, project: &str, main: impl FnOnce(&Core) -> Main, h
         return;
     };
     let deps = store.root().join("deps");
+    pylockmarks::sweep(&deps, SystemTime::now());
     ask(core, project, &deps);
     let head = format!("lock/{project}/");
     let Some((id, option)) = unhandled(core.events_after(0), &head, HANDLED) else {
@@ -182,12 +184,11 @@ fn update(main: &Main, deps: &Path, host: &Host, content: &str) -> Option<Result
         let _ = fs::remove_file(made);
         return Some(main.commit(&lock));
     }
-    let held = File::options().create(true).truncate(false).write(true).open(busy);
-    let held = match held {
-        Ok(held) => held,
+    let held = match Busy::hold(busy) {
+        Ok(held) => held?,
         Err(error) => return Some(Err(format!("the project store cannot be used: {error}"))),
     };
-    if held.try_lock().is_err() || made.exists() || why.exists() {
+    if made.exists() || why.exists() {
         return None;
     }
     if let Err(changed) = main.refuse_changed() {
@@ -203,7 +204,7 @@ fn update(main: &Main, deps: &Path, host: &Host, content: &str) -> Option<Result
             Ok(lock) => (made, lock),
             Err(error) => (why, error.into_bytes()),
         };
-        if let Err(error) = fs::write(&part, bytes).and_then(|()| fs::rename(&part, to)) {
+        if let Err(error) = pylockmarks::publish(&part, &to, &bytes) {
             eprintln!("kapel: the new lock file is not kept: {error}");
         }
     });
@@ -306,6 +307,13 @@ mod tests {
         assert_eq!(bench.temp.git(&["show", "--name-only", "--format=", "HEAD"])?, NAME);
         assert_eq!(bench.temp.git(&["status", "--porcelain"])?, "?? other.txt");
         assert!(bench.waiting().is_empty());
+        let store = ProjectStore::new(&bench.host.data_home, OsStr::new("demo")).ok_or("no store")?;
+        let busy = store.root().join("deps/pylock-update-aa.busy");
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while busy.exists() && Instant::now() < deadline {
+            thread::yield_now();
+        }
+        assert!(!busy.exists() && !busy.with_extension("part").exists());
         Ok(())
     }
 

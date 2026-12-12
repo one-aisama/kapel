@@ -14,6 +14,7 @@ use toml::{Table, Value};
 use crate::boundedread;
 use crate::host::Host;
 use crate::prepare::{finish, isolated};
+use crate::pylockgiven::was_given;
 use crate::pyreqs;
 use crate::pyuv::{fresh, step, system_python};
 
@@ -165,26 +166,6 @@ pub fn give(folder: &Path, lock: &[u8]) -> Result<bool, String> {
         Err(error) => Err(error),
     };
     written.map_err(|error| format!("cannot write {}: {error}", path.display()))
-}
-
-fn given_record(folder: &Path, deps: &Path) -> PathBuf {
-    let place = Sha256::digest(folder.as_os_str().as_encoded_bytes());
-    deps.join(format!("pylock-given-{place:x}"))
-}
-
-/// Records that the lock of `folder` is one the store gave or keeps, not one of the project.
-pub fn note_given(folder: &Path, deps: &Path, lock: &[u8]) -> Result<(), String> {
-    let record = given_record(folder, deps);
-    // Removed first and made anew, so that nothing is written through a link.
-    let _ = fs::remove_file(&record);
-    File::create_new(&record)
-        .and_then(|mut file| file.write_all(format!("{:x}", Sha256::digest(lock)).as_bytes()))
-        .map_err(|error| unkept(&record, error))
-}
-
-fn was_given(folder: &Path, deps: &Path, lock: &[u8]) -> bool {
-    let record = boundedread::read_text(&given_record(folder, deps));
-    record.is_ok_and(|record| record == format!("{:x}", Sha256::digest(lock)))
 }
 
 /// Whether git tracks the lock file of `folder`.
@@ -417,6 +398,7 @@ pub fn locked(files: &[(String, Vec<u8>)], deps: &Path, host: &Host, deadline: I
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::pylockgiven::note_given;
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     const PROJECT: &str = "[project]\nname = \"app\"\nversion = \"1\"\ndependencies = [\"demo\"]\n";

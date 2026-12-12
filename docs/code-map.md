@@ -324,6 +324,8 @@
 | `crates/kapel-runs/src/pydeps.rs` | What a Python project declares as third-party dependencies, read as data (R-077, R-110). |
 | `crates/kapel-runs/src/pylist.rs` | Gate dependencies of a Python project without `uv` or `pyproject.toml`: a venv and an install of prebuilt packages (R-077, R-110). |
 | `crates/kapel-runs/src/pylock.rs` | The uv lock of a Python project kept in its store, one per dependency fingerprint of its manifests without it (R-077, R-110). |
+| `crates/kapel-runs/src/pylockgiven.rs` | The record of a uv.lock the program wrote into a folder: its bytes and what tells that very file apart (R-077). |
+| `crates/kapel-runs/src/pylockmarks.rs` | The busy and result files of the lock judge and update in a project store: who holds them and when they go (R-077). |
 | `crates/kapel-runs/src/pyreqs.rs` | The pip requirement list of a Python project, written from its declared lists (R-077, R-110). |
 | `crates/kapel-runs/src/pytestdeps.rs` | The test dependencies a Python project declares in tox.ini, setup.cfg, Pipfile and setup.py, read as data. |
 | `crates/kapel-runs/src/pyuv.rs` | Gate dependencies of a Python project: `uv sync` of prebuilt packages into the project store (R-077, R-110). |
