@@ -2,6 +2,8 @@
 //!
 //! Events are in journal order: the position in the slice decides, never a time.
 
+#[cfg(test)]
+use kapel_model::testdir::TestDir;
 use kapel_journal::Recorded;
 use kapel_merge::version::Version;
 use kapel_model::Role;
@@ -33,18 +35,9 @@ pub fn latest_version_word(events: &[Recorded], project: &str, version: Version)
 /// Writes the events to a real journal in a temp folder and reads them back.
 #[cfg(test)]
 pub(crate) fn journaled(name: &str, events: &[Value]) -> Vec<Recorded> {
-    /// A temp folder removed on drop, also when the test fails.
-    struct TmpDir(std::path::PathBuf);
-
-    impl Drop for TmpDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
-
-    let dir = TmpDir(std::env::temp_dir().join(format!("kapel-releaselog-{}-{name}", std::process::id())));
-    std::fs::create_dir_all(&dir.0).unwrap();
-    let path = dir.0.join("j.jsonl");
+    let dir = TestDir::new(&format!("releaselog-{name}")).unwrap();
+    std::fs::create_dir_all(&*dir).unwrap();
+    let path = dir.join("j.jsonl");
     let mut journal = kapel_journal::Journal::open(&path).unwrap();
     for event in events {
         journal.append(serde_json::from_value(event.clone()).unwrap()).unwrap();

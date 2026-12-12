@@ -49,19 +49,10 @@ pub fn reviewer_facts(events: &[Recorded], commit: &str, reviewer: &str) -> Resu
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_journal::{Journal, read_all};
     use serde_json::json;
-    use std::path::PathBuf;
-
-    /// A temp folder removed on drop, also when the test fails.
-    struct TmpDir(PathBuf);
-
-    impl Drop for TmpDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     /// An event of the given kind by a session: a created session carries its number, work its commit.
     fn ev(kind: &str, session: Option<&str>) -> Value {
@@ -79,9 +70,9 @@ mod tests {
 
     /// Writes the events to a real journal, reads it back and asks about reviewer "2" of commit "c1".
     fn ask(name: &str, events: &[Value]) -> Result<ReviewerFacts, Refusal> {
-        let dir = TmpDir(std::env::temp_dir().join(format!("kapel-freshness-{}-{name}", std::process::id())));
-        std::fs::create_dir_all(&dir.0).unwrap();
-        let path = dir.0.join("j.jsonl");
+        let dir = TestDir::new(&format!("freshness-{name}")).unwrap();
+        std::fs::create_dir_all(&*dir).unwrap();
+        let path = dir.join("j.jsonl");
         let mut journal = Journal::open(&path).unwrap();
         for event in events {
             journal.append(serde_json::from_value(event.clone()).unwrap()).unwrap();
