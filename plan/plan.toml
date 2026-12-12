@@ -42312,3 +42312,15 @@ Update the existing tests and fixtures to the new ids.
 Tests: a recovered RC-001 and a requirement R-001 with no link between them: the requirement still needs its plan item, and a change of R-001 hides nothing about RC-001; with the link both behave as a linked pair; an R- id in recovered.toml is refused with the reason.
 
 Other running units change crates/kapel/src/wire_steps.rs, stepnotes.rs and lib.rs at this time: keep edits there to the few lines needed and put new logic in new modules; do not touch re-baseline, step refusal or late-write code. A new concern gets its own module; large files are not grown further. No explanatory comments in code: names and tests say what code does; a comment only where code cannot say why, one line, never history or decisions. Every new .rs file keeps a one-line '//! purpose' header. Tests never wait on wall-clock time. English only, no machine or user names, no local paths, no four-part dotted numbers."""
+
+# ---------- units added by a sub-center for item P-069: SC-236: a single-quoted accessibility_command passes the skeleton check and fails every unit gate (R-157)
+
+[[unit]]
+id = "U-3809"
+item = "P-069"
+title = "the accessibility command is read the same way at the skeleton step and at the gate, whatever its TOML quoting"
+deps = []
+files = ["templates/default-system/checks/ui_accessibility.sh", "templates/default-system/checks/ui_accessibility_declared.sh", "crates/kapel/src/defaultsystem.rs", "crates/kapel/src/projecttraits.rs"]
+size = 150
+check = "cargo test -p kapel"
+what = """R-157. templates/default-system/checks/ui_accessibility.sh strips only double quotes, so a valid project file with accessibility_command = 'npm run a11y' passes ui_accessibility_declared.sh and then fails every unit gate with exit 127 (the whole quoted string is run as one command name). Make both scripts read the value the same way: a basic string (double quotes, with escaped quotes) and a literal string (single quotes) give the command text without the quotes; a trailing TOML comment after the closing quote is not part of the command; anything the scripts cannot read (a blank value, a triple-quoted or unquoted value) is a finding at BOTH steps that names the accepted forms, so the two steps never disagree. Tests (run the scripts with bash on temporary project files, as the existing tests in defaultsystem.rs do): single-quoted multi-word command runs and keeps its exit code; double-quoted with escaped quotes still works; a trailing comment works; each unreadable form is red at both steps with the same verdict. No explanatory comments in code; English only."""
