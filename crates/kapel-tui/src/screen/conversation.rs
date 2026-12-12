@@ -2,7 +2,7 @@
 
 use super::Lay;
 use crate::app::App;
-use crate::data::work::Message;
+use crate::data::work::{Message, with_mark};
 use crate::draw::hit::Hit;
 use crate::draw::widgets::{Spans, hint_lines, put, put_spans, spans_width, trunc, width, wrap};
 use crate::text::{fill, t};
@@ -77,8 +77,21 @@ fn lines(messages: &[Message], w: usize) -> Vec<Spans> {
             Message::Question {
                 text,
                 options,
+                described,
+                marked,
                 answered,
-            } => question(&mut out, text, options, *answered, w.saturating_sub(2).clamp(30, 84)),
+            } => {
+                let box_w = w.saturating_sub(2).clamp(30, 84);
+                let listed = *described || marked.is_some();
+                question(
+                    &mut out,
+                    text,
+                    options,
+                    listed.then_some(marked.as_deref()),
+                    *answered,
+                    box_w,
+                );
+            }
             Message::Tool { name, arg, result } => {
                 out.push(vec![
                     ("◆ ".to_owned(), theme::faint()),
@@ -114,27 +127,76 @@ fn prose(out: &mut Vec<Spans>, mark: &str, text: &str, w: usize, mark_style: Sty
     }
 }
 
-/// The box of a question, `w` cells wide: the options while it is open, then the answer.
-fn question(out: &mut Vec<Spans>, text: &str, options: &[String], answered: Option<usize>, w: usize) {
+/// Wraps like `wrap`, and also breaks a word longer than the line, so nothing is cut off.
+pub(crate) fn folded(text: &str, w: usize) -> Vec<String> {
+    let w = w.max(8);
+    let mut out = Vec::new();
+    for line in wrap(text, w) {
+        let mut rest = line.as_str();
+        while let Some((cut, _)) = rest.char_indices().nth(w) {
+            out.push(rest[..cut].to_owned());
+            rest = &rest[cut..];
+        }
+        out.push(rest.to_owned());
+    }
+    out
+}
+
+/// The options of an open question, one under another, with their marks.
+fn listed_options(options: &[String], marked: Option<&[usize]>, w: usize) -> Vec<Spans> {
+    let mut out = Vec::new();
+    for (i, option) in options.iter().enumerate() {
+        let key = format!("{} ", i + 1);
+        let indent = key.len();
+        for (k, part) in folded(&with_mark(marked, i, option), w - indent)
+            .into_iter()
+            .enumerate()
+        {
+            let lead = if k == 0 { key.clone() } else { " ".repeat(indent) };
+            out.push(vec![(lead, theme::bold()), (part, theme::dim())]);
+        }
+    }
+    if marked.is_some() {
+        let hints = [("1–9", "common.hint_mark"), ("Enter", "common.send_marked")];
+        let hints = hints.map(|(key, word)| (key.to_owned(), t(word)));
+        out.extend(hint_lines(&hints, u16::try_from(w).unwrap_or(u16::MAX)));
+    }
+    out
+}
+
+/// The box of a question, `w` cells wide: the options while it is open, then the answer. With
+/// `listed` the options stand one under another, with the marks it carries.
+fn question(
+    out: &mut Vec<Spans>,
+    text: &str,
+    options: &[String],
+    listed: Option<Option<&[usize]>>,
+    answered: Option<usize>,
+    w: usize,
+) {
     let inner = w - 4;
     let (title_style, text_style) = match answered {
         None => (theme::accent(), theme::bright()),
         Some(_) => (theme::dim(), theme::dim()),
     };
     let parts = |text: &str, style: Style| -> Vec<Spans> {
-        let wrapped = wrap(text, inner).into_iter();
-        wrapped.map(|part| vec![(trunc(&part, inner), style)]).collect()
+        let wrapped = folded(text, inner).into_iter();
+        wrapped.map(|part| vec![(part, style)]).collect()
     };
     let mut body = parts(text, text_style);
     match answered {
         None => {
-            let keys = options.iter().enumerate();
-            let keys = keys.map(|(i, option)| ((i + 1).to_string(), trunc(option, inner - 3)));
             body.push(Spans::new());
-            body.extend(hint_lines(
-                &keys.collect::<Vec<_>>(),
-                u16::try_from(inner).unwrap_or(u16::MAX),
-            ));
+            if let Some(marked) = listed {
+                body.extend(listed_options(options, marked, inner));
+            } else {
+                let keys = options.iter().enumerate();
+                let keys = keys.map(|(i, option)| ((i + 1).to_string(), trunc(option, inner - 3)));
+                body.extend(hint_lines(
+                    &keys.collect::<Vec<_>>(),
+                    u16::try_from(inner).unwrap_or(u16::MAX),
+                ));
+            }
         }
         Some(i) => {
             let number = (i + 1).to_string();

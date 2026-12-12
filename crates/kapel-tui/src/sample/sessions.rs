@@ -47,6 +47,7 @@ impl Default for State {
         let question = Question {
             text: "Allow: merge the branch fix-cart into main?".to_owned(),
             options: ["yes", "yes, always in this project", "no"].map(str::to_owned).to_vec(),
+            marked: None,
         };
         let questions = BTreeMap::from([("shop-bot".to_owned(), question)]);
         Self { sessions, questions }

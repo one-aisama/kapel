@@ -945,6 +945,7 @@ mod tests {
             question: "a?".into(),
             options: vec!["Blue".into(), "Red".into()],
             multi: true,
+            descriptions: Vec::new(),
         };
         assert_eq!(live.asks("7"), [question]);
         let unknown = live.answer("8", &OwnerReply::Allow);

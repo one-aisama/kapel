@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use kapel_link::{Action, Ask, Conversation, ConversationEntry, OpenAsk, Page, Query, Reply, SessionNode};
 
 use super::Live;
+use super::marks::Marks;
 use crate::data::Refusal;
 use crate::data::work::{Message, SessionDraft, WorkSource};
 use crate::text::{fill, t};
@@ -33,9 +34,10 @@ fn message(entry: ConversationEntry) -> Message {
 }
 
 /// The open ask as a question box: its first unanswered question, or the permission request.
-pub(super) fn question(ask: OpenAsk, given: Option<&Answers>) -> Message {
-    let (text, options) = match unanswered(&ask.questions, given) {
-        Some(open) => (open.question.clone(), open.options.clone()),
+pub(super) fn question(ask: OpenAsk, given: Option<&Answers>, marks: &Marks) -> Message {
+    let open = unanswered(&ask.questions, given);
+    let (text, options) = match open {
+        Some(open) => (open.question.clone(), open.shown_options()),
         None => (
             format!("{} {}", ask.tool, ask.line),
             vec![t("work.allow"), t("work.deny")],
@@ -44,6 +46,8 @@ pub(super) fn question(ask: OpenAsk, given: Option<&Answers>) -> Message {
     Message::Question {
         text,
         options,
+        described: open.is_some_and(Ask::described),
+        marked: open.and_then(|open| marks.of(&ask.notification, open)),
         answered: None,
     }
 }
@@ -84,27 +88,6 @@ impl Live {
     }
 }
 
-impl Live {
-    /// Takes the label for the first open question of the ask; the last one sends all of them.
-    fn take_label(&mut self, ask: &OpenAsk, label: String) -> Result<(), Refusal> {
-        let notification = ask.notification.clone();
-        // A copy: a refused send leaves the last question open for another try.
-        let mut answers = self.answers.get(&notification).cloned().unwrap_or_default();
-        let open = unanswered(&ask.questions, Some(&answers)).ok_or(Refusal::Already)?;
-        answers.insert(open.question.clone(), vec![label]);
-        if unanswered(&ask.questions, Some(&answers)).is_some() {
-            self.answers.insert(notification, answers);
-            return Ok(());
-        }
-        self.act_saying(&Action::Answer {
-            notification: notification.clone(),
-            reply: Reply::Answers { answers },
-        })?;
-        self.answers.remove(&notification);
-        Ok(())
-    }
-}
-
 impl WorkSource for Live {
     fn conversation(&self, id: &str) -> Vec<Message> {
         let Some(page) = self.conversation_page(id) else {
@@ -118,7 +101,7 @@ impl WorkSource for Live {
             .chain(entries)
             .chain(page.ask.map(|ask| {
                 let given = self.answers.get(&ask.notification);
-                question(ask, given)
+                question(ask, given, &self.marks.borrow())
             }))
             .collect()
     }
@@ -137,7 +120,7 @@ impl WorkSource for Live {
         let text = text.to_owned();
         let done = match asked {
             // The core takes one text for one question only.
-            Some(ask) if ask.questions.len() > 1 => self.take_label(&ask, text),
+            Some(ask) if ask.questions.len() > 1 => self.give(&ask.notification, &ask.questions, vec![text]),
             Some(ask) => self.act_saying(&Action::Answer {
                 notification: ask.notification,
                 reply: Reply::Text { text },
@@ -251,10 +234,13 @@ impl WorkSource for Live {
             let notification = ask.notification;
             return self.act_saying(&Action::Answer { notification, reply });
         }
-        let given = self.answers.get(&ask.notification);
-        let open = unanswered(&ask.questions, given).ok_or(Refusal::Already)?;
-        let label = open.options.get(option).ok_or(Refusal::Invalid)?.clone();
-        self.take_label(&ask, label)
+        self.choose(&ask.notification, &ask.questions, option)
+    }
+
+    fn send_marked(&mut self, id: &str) -> Result<(), Refusal> {
+        let page = self.conversation_page(id).ok_or(Refusal::Unavailable)?;
+        let ask = page.ask.ok_or(Refusal::Already)?;
+        self.give_marked(&ask.notification, &ask.questions)
     }
 }
 
@@ -420,6 +406,7 @@ mod tests {
             question: "which?".to_owned(),
             options: vec!["c".to_owned()],
             multi: false,
+            descriptions: Vec::new(),
         };
         let permission = ("run ls", vec![t("work.allow"), t("work.deny")]);
         let cases = [
@@ -441,6 +428,8 @@ mod tests {
             let expected = Message::Question {
                 text: text.to_owned(),
                 options,
+                described: false,
+                marked: None,
                 answered: None,
             };
             assert_eq!(got.len(), 5);
@@ -484,6 +473,7 @@ mod tests {
             question: "which?".to_owned(),
             options: vec!["c".to_owned()],
             multi: false,
+            descriptions: Vec::new(),
         };
         let cases = [
             (None, &message),
@@ -538,6 +528,7 @@ mod tests {
             question: question.to_owned(),
             options: vec![option.to_owned()],
             multi: false,
+            descriptions: Vec::new(),
         };
         let Page::Conversation(mut conversation) = page(0) else {
             unreachable!()
@@ -574,6 +565,7 @@ mod tests {
             question: question.to_owned(),
             options: vec!["a".to_owned()],
             multi: false,
+            descriptions: Vec::new(),
         };
         let Page::Conversation(mut conversation) = page(0) else {
             unreachable!()
@@ -645,6 +637,7 @@ mod tests {
                 question: "one?".to_owned(),
                 options: vec!["a".to_owned()],
                 multi: false,
+                descriptions: Vec::new(),
             }],
         });
         let reason = "no such question".to_owned();

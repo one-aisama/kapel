@@ -89,6 +89,7 @@ mod tests {
                     question: text(),
                     options: vec!["o".to_string()],
                     multi: false,
+                    descriptions: Vec::new(),
                 }],
             }),
             continued_as: Some("2".to_string()),

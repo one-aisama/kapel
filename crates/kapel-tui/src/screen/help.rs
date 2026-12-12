@@ -11,7 +11,7 @@ use ratatui::layout::Rect;
 
 /// A key and what it does, as text keys; a key that reads the same in every language stands as
 /// itself, which `t` returns unchanged.
-const HELP: [(&str, &str); 26] = [
+const HELP: [(&str, &str); 27] = [
     ("shell.key_menu", "shell.help_menu"),
     ("shell.key_notices", "shell.help_notices"),
     ("shell.key_switch", "shell.help_switch"),
@@ -19,6 +19,7 @@ const HELP: [(&str, &str); 26] = [
     ("Alt+←  Alt+→", "shell.help_cycle"),
     ("Enter", "shell.help_enter"),
     ("1  2  3", "shell.help_answer"),
+    ("shell.key_marks", "shell.help_marks"),
     ("PgUp  PgDn", "shell.help_scroll"),
     ("↑  ↓", "shell.help_select"),
     ("←  →   Tab", "shell.help_tabs"),

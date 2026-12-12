@@ -115,8 +115,27 @@ pub enum NotificationKind {
 #[serde(deny_unknown_fields)]
 pub struct Ask {
     pub question: String,
+    /// The labels: what is sent back as the answer.
     pub options: Vec<String>,
     pub multi: bool,
+    /// The description of each label, in the order of `options`; an empty one is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub descriptions: Vec<String>,
+}
+
+impl Ask {
+    /// Each option as the owner is shown it: its label with its description.
+    pub fn shown_options(&self) -> Vec<String> {
+        let shown = |(k, label): (usize, &String)| match self.descriptions.get(k) {
+            Some(description) if !description.is_empty() => format!("{label} — {description}"),
+            _ => label.clone(),
+        };
+        self.options.iter().enumerate().map(shown).collect()
+    }
+
+    pub fn described(&self) -> bool {
+        self.descriptions.iter().any(|description| !description.is_empty())
+    }
 }
 
 /// An item that waits for the owner.
@@ -175,6 +194,17 @@ pub struct Folders {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_option_is_shown_with_its_description_and_an_older_line_reads() -> Result<(), serde_json::Error> {
+        let mut ask: Ask = serde_json::from_str(r#"{"question":"q","options":["3.x","Both"],"multi":true}"#)?;
+        assert_eq!(ask.shown_options(), ["3.x", "Both"]);
+        assert!(!ask.described());
+        ask.descriptions = vec!["3.9 and later".to_string(), String::new()];
+        assert_eq!(ask.shown_options(), ["3.x — 3.9 and later", "Both"]);
+        assert!(ask.described());
+        Ok(())
+    }
 
     #[test]
     fn a_device_row_round_trips_and_an_older_line_still_reads() -> Result<(), serde_json::Error> {

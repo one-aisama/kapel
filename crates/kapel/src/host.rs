@@ -495,6 +495,7 @@ mod tests {
             question: "a?".into(),
             options: Vec::new(),
             multi: false,
+            descriptions: Vec::new(),
         }]
     }
 
