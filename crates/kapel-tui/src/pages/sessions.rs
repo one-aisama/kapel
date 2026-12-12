@@ -608,8 +608,8 @@ mod tests {
         assert_eq!(peeked.panel.len(), 4);
         let given = "desk-linux  ·  ~/work/shop-bot  ·  opus (high)  ·  center  ·  default";
         assert!(peeked.panel[0].cells[1].text.ends_with(given));
-        assert_eq!(peeked.hints, page_hints(true));
-        assert_ne!(peeked.hints, page_hints(false));
+        assert_eq!(peeked.hints, page_hints(true, false));
+        assert_ne!(peeked.hints, page_hints(false, false));
         typed(&mut app, "9");
         assert_eq!(app.toast, Some(t("sessions.no_option")));
         assert!(app.source.peek("shop-bot").question.is_some());
