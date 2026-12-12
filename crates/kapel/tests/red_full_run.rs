@@ -30,8 +30,8 @@ const PLAN: &str = r#"
 wave = 1
 item = [{ id = "P-1", title = "t", parent = ["R-001"], wave = 1 }]
 unit = [
-  { id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, check = "test -f b.txt", what = "w" },
-  { id = "U-2", item = "P-1", title = "t", deps = ["U-1"], files = ["c.txt"], size = 10, check = "test -f c.txt", what = "w" },
+  { id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, check = "grep -qx b b.txt", what = "w" },
+  { id = "U-2", item = "P-1", title = "t", deps = ["U-1"], files = ["b.txt"], size = 10, check = "grep -qx c b.txt", what = "w" },
 ]
 "#;
 
@@ -42,7 +42,7 @@ while read -r line; do
     case "$line" in
         *VERDICT*) answer='VERDICT: pass\nfine' ;;
         *)
-            if test -f b.txt; then git rm -q b.txt && echo c > c.txt; else echo b > b.txt; fi &&
+            if test -f b.txt; then echo c > b.txt; else echo b > b.txt; fi &&
                 git add -A &&
                 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm work || exit 1
             answer=done ;;
@@ -183,11 +183,6 @@ fn a_red_full_run_rolls_the_guilty_unit_back() -> R {
         events.iter().filter(moved).count()
     };
     assert_eq!(done_of("U-2"), 0, "{kinds:#?}");
-    git(&repo, &["cat-file", "-e", "main:b.txt"])?;
-    assert!(
-        git(&repo, &["ls-tree", "--name-only", "main"])?
-            .lines()
-            .all(|name| name != "c.txt")
-    );
+    assert_eq!(git(&repo, &["show", "main:b.txt"])?, "b\n");
     Ok(())
 }
