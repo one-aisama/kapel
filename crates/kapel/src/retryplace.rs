@@ -11,8 +11,7 @@ use kapel_device::Os;
 use kapel_gate::steps::Gate;
 use kapel_gate::steps::StepResult;
 use kapel_model::RunOutcome as Outcome;
-use kapel_runs::local::{GateRun, Limiter, Step, Unstarted};
-use kapel_runs::sandbox::Sandbox;
+use kapel_runs::local::{GateRun, Step, Unstarted};
 use kapel_wire::unitclone::create_unit_folder;
 
 use crate::gatejob::mutants_step;
@@ -135,6 +134,7 @@ mod tests {
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
     use kapel_device::DeviceId;
     use kapel_model::RunOutcome;
+    use kapel_runs::local::Limiter;
     use std::sync::atomic::Ordering;
 
     #[test]
