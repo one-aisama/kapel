@@ -1465,7 +1465,7 @@ mod tests {
         let text = |id: &str| all.iter().find(|e| e.id == id).map(|e| e.text.clone());
         let gate = text("check-ui_accessibility").ok_or("the gate check is missing")?;
         let skeleton = text("check-ui_accessibility_declared").ok_or("the skeleton check is missing")?;
-        let dir = std::env::temp_dir().join(format!("kapel-ui-quoting-{}", std::process::id()));
+        let dir = TestDir::new("ui-quoting").map_err(|x| x.to_string())?;
         std::fs::create_dir_all(dir.join(".kapel")).map_err(|x| x.to_string())?;
         let run = |script: &str, line: &str| -> Result<(Option<i32>, String), String> {
             let toml = format!("user_interface = true\n{line}\n");
@@ -1514,6 +1514,6 @@ mod tests {
             assert!(finding.contains(forms), "{finding}");
             assert_eq!(run(&gate, line)?, (code, finding), "{line}");
         }
-        std::fs::remove_dir_all(&dir).map_err(|x| x.to_string())
+        Ok(())
     }
 }
