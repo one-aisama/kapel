@@ -33,6 +33,7 @@ fn tell_at(core: &mut Core, (project, subject, step): (&str, &str, &str), exit: 
         // A red step of a unit is a case of the center; only the Skeleton step is the owner's.
         RunOutcome::Red if subject != "skeleton" => return,
         RunOutcome::Red => "Gate red",
+        RunOutcome::Green if !red_at_0 => return,
         _ if red_at_0 && subject != "skeleton" => return,
         _ if red_at_0 => "Gate red",
         _ => "Gate has no result",
@@ -98,12 +99,15 @@ fn last_of<'a>(core: &'a Core, id: &str) -> Option<&'a str> {
 
 /// Withdraws the waiting gate items of the units of `project` that, after the item was added, got a
 /// green gate result or became merged, done or dropped, and the Skeleton items once the Skeleton step is done.
+/// A busy item goes when its step ended with something else than a busy limiter, the gate has a
+/// result, or its busy wait is over.
 pub(crate) fn withdraw_cleared(core: &mut Core, project: &str) {
     let head = format!("gate/{project}/");
     let mut items = waiting_from_events(core.events_after(0));
     items.retain(|w| w.project == project && w.id.starts_with(&head));
     for item in items {
         let unit = item.id[head.len()..].split('/').next().unwrap_or_default();
+        let busy = busy_wait_of(&item.id);
         let events: Vec<_> = core.events_after(0).iter().map(|recorded| recorded.event()).collect();
         let added = events
             .iter()
@@ -117,20 +121,32 @@ pub(crate) fn withdraw_cleared(core: &mut Core, project: &str) {
                     return (e.kind == "project_step_done" && data["step"] == "skeleton")
                         .then_some("the Skeleton step is done");
                 }
+                let ended =
+                    busy.is_some_and(|(step, _)| data["step"] == step) && !data["output"].as_str().is_some_and(is_busy);
                 match (e.kind.as_str(), data["outcome"].as_str(), data["status"].as_str()) {
+                    ("gate_step_output", ..) if ended => Some("the step ended without a busy limiter"),
+                    ("gate_result", _, _) if busy.is_some() => Some("the gate of the unit has a result"),
                     ("gate_result", Some("green"), _) => Some("the gate of the unit passed"),
                     ("status", _, Some("done" | "merged")) => Some("the unit is merged"),
                     ("status", _, Some("dropped")) => Some("the unit is dropped"),
                     _ => None,
                 }
             });
-        let Some(reason) = cleared else {
+        let over = || busy.is_some_and(|(step, since)| busy_since(core, project, unit, step) != Some(since));
+        let Some(reason) = cleared.or_else(|| over().then_some("the busy wait is over")) else {
             continue;
         };
         if let Err(error) = record_withdrawal(core, project, &item.id, reason) {
             eprintln!("kapel: a gate notification of {unit} is not withdrawn: {error}");
         }
     }
+}
+
+/// The step and the start of the busy wait of an item `gate/<project>/<unit>/<step>/busy-<since>`.
+fn busy_wait_of(id: &str) -> Option<(&str, u64)> {
+    let mut parts = id.rsplit('/');
+    let since = parts.next()?.strip_prefix("busy-")?.parse().ok()?;
+    Some((parts.next()?, since))
 }
 
 fn add(core: &mut Core, project: &str, (id, title, subject): (&str, &str, &str), options: &[&str]) {
@@ -153,13 +169,17 @@ fn is_busy(output: &str) -> bool {
     text.is_some_and(|text| text.starts_with(LIMITER_BUSY))
 }
 
-/// The journal time of the first busy end of `step` of `unit` since a run that was not busy: a unit
+/// The journal time of the first busy end of `step` of `unit` since a run that was not busy or a core start: a unit
 /// gate run, a gate result or a run end, or a test list that ran `step` itself. The unit `skeleton` stands for the Skeleton step of
 /// the project, whose events name no unit; its own real end or pass ends the wait.
 pub(crate) fn busy_since(core: &Core, project: &str, unit: &str, step: &str) -> Option<u64> {
     let mut since = None;
     for recorded in core.events_after(0) {
         let event = recorded.event();
+        // A wait that the core did not see is not told as long as it was.
+        if event.kind == "core_started" {
+            since = None;
+        }
         let data = event.data.as_ref().unwrap_or(&serde_json::Value::Null);
         let skeleton = unit == "skeleton";
         let named = (!skeleton).then_some(unit);
@@ -665,6 +685,76 @@ mod tests {
                 .collect();
             assert_eq!(ids.len(), 1, "{ids:?}");
             assert!(ids[0].starts_with("gate/demo/U-2/"));
+        }
+        Ok(())
+    }
+
+    fn busy_end(core: &mut Core, unit: &str) -> R<u64> {
+        let output = format!("{NOT_STARTED}{LIMITER_BUSY} (exit 78)");
+        let mut busy = crate::recover::program_event("demo", "gate_step_output", Some(unit));
+        busy.data = Some(serde_json::json!({"step": "test", "output": output}));
+        core.record(busy)?;
+        Ok(core.events_after(0).last().map_or(0, |recorded| recorded.at_ms()))
+    }
+
+    fn start_core(core: &mut Core) -> R {
+        core.record(crate::recover::program_event("", "core_started", None))?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_core_start_ends_the_busy_wait_so_an_old_wait_is_not_told_again() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "core-start")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let output = format!("{NOT_STARTED}{LIMITER_BUSY} (exit 78)");
+        let of = ("demo", "U-1", "test");
+        let before = busy_end(&mut core, "U-1")?;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        start_core(&mut core)?;
+        assert_eq!(busy_since(&core, "demo", "U-1", "test"), None);
+        let after = busy_end(&mut core, "U-1")?;
+        assert_eq!(busy_since(&core, "demo", "U-1", "test"), Some(after));
+        tell_at(&mut core, of, None, &output, before + BUSY_WAIT_MS);
+        let waiting = |core: &Core| waiting_from_events(core.events_after(0)).len();
+        assert_eq!(waiting(&core), 0);
+        tell_at(&mut core, of, None, &output, after + BUSY_WAIT_MS);
+        assert_eq!(waiting(&core), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_busy_notice_is_withdrawn_when_its_step_ends_otherwise_the_gate_has_a_result_or_its_wait_is_over() -> R {
+        let output = format!("{NOT_STARTED}{LIMITER_BUSY} (exit 78)");
+        let ended = |core: &mut Core| -> R {
+            let mut end = crate::recover::program_event("demo", "gate_step_output", Some("U-1"));
+            end.data = Some(serde_json::json!({"step": "test", "exit": 1, "output": "boom"}));
+            core.record(end)?;
+            Ok(())
+        };
+        let resulted = |core: &mut Core| -> R {
+            let mut result = crate::recover::program_event("demo", "gate_result", Some("U-1"));
+            result.data = Some(serde_json::json!({"outcome": "red", "failed_steps": ["test"]}));
+            core.record(result)?;
+            Ok(())
+        };
+        type Change = dyn Fn(&mut Core) -> R;
+        let changes: [(&str, &Change); 3] = [("ended", &ended), ("result", &resulted), ("core start", &start_core)];
+        for (label, change) in changes {
+            let dir = TestDir::new(
+                "kapel-gatenotice",
+                &format!("busy-withdrawn-{}", label.replace(' ', "-")),
+            )?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            let first = busy_end(&mut core, "U-1")?;
+            tell_at(&mut core, ("demo", "U-1", "test"), None, &output, first + BUSY_WAIT_MS);
+            let waiting = |core: &Core| waiting_from_events(core.events_after(0)).len();
+            assert_eq!(waiting(&core), 1, "{label}");
+            busy_end(&mut core, "U-1")?;
+            withdraw_cleared(&mut core, "demo");
+            assert_eq!(waiting(&core), 1, "a wait that goes on keeps its notice");
+            change(&mut core)?;
+            withdraw_cleared(&mut core, "demo");
+            assert_eq!(waiting(&core), 0, "{label}");
         }
         Ok(())
     }

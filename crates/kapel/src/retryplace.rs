@@ -5,6 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
 
 use kapel_device::Os;
@@ -17,6 +18,7 @@ use kapel_wire::unitclone::create_unit_folder;
 use crate::gatejob::mutants_step;
 use crate::gatejudge::KnownJudge;
 use crate::mutantrun::MutantAsk;
+use crate::remotestepjournal::Notes;
 
 use crate::remoteclone::RemoteRepo;
 use crate::suite::{Suites, unrun};
@@ -43,7 +45,8 @@ pub fn place(fleet: &BTreeMap<String, Arc<RemoteRepo>>, local: Os, attempt: u64)
 
 /// Runs the plain gate steps of `commit` on `remote`, a device of the local system, in a thread.
 /// See [`system_gate`]; the remote gate reports no crashed steps, prepare output or busy
-/// limiter. Once `cancel` is set no further step starts. A green gate of a project with
+/// limiter. What the steps printed and why the device is unfit go to `notes` when the gate is over.
+/// Once `cancel` is set no further step starts. A green gate of a project with
 /// `mutants` gets the `mutants` step run here, in a clone of the commit; a survivor is red (R-056).
 pub(crate) fn spawn_retry_gate(
     remote: Arc<RemoteRepo>,
@@ -52,18 +55,26 @@ pub(crate) fn spawn_retry_gate(
     commit: String,
     steps: Vec<Step>,
     (cancel, judge): (Arc<AtomicBool>, Option<KnownJudge>),
-    mutants: Option<MutantAsk>,
+    (mutants, told): (Option<MutantAsk>, Sender<Notes>),
 ) -> JoinHandle<GateRun> {
     // The steps are those of the local system, so on Windows all of them are meant for it.
     let windows = remote.os == Os::Windows;
     let steps: Vec<_> = steps.into_iter().map(|step| (step, windows)).collect();
     std::thread::spawn(move || {
+        let mut notes = Notes::default();
         let gate = catch_unwind(AssertUnwindSafe(|| {
-            system_gate(&remote, &repo, &unit, &commit, &steps, (&cancel, judge.as_ref()))
+            system_gate(
+                &remote,
+                &repo,
+                &unit,
+                &commit,
+                &steps,
+                (&cancel, judge.as_ref(), &mut notes),
+            )
         }));
         // A panicked gate leaves no steps, which is no result.
         let (mut gate, mut missing_tools) = gate.unwrap_or_else(|_| (Gate::planned(Vec::<String>::new()), Vec::new()));
-        let mut unstarted_all = Vec::new();
+        let mut unstarted_all = std::mem::take(&mut notes.unstarted);
         let wanted = |ask: &MutantAsk| {
             let changed = crate::touched::changed(&ask.repo, &ask.base, &ask.commit);
             ask.pick.skipped(changed.as_deref()).is_none()
@@ -93,6 +104,8 @@ pub(crate) fn spawn_retry_gate(
             // A failed removal must not change the result of the gate.
             drop(std::fs::remove_dir_all(&ask.folder));
         }
+        // A journal that is gone needs no notes.
+        drop(told.send(notes));
         GateRun {
             gate,
             prepare_output: None,
@@ -122,7 +135,7 @@ pub(crate) fn run_split_once(remote: &Arc<RemoteRepo>, job: &SplitRun<'_>, parts
     let (remote, repo) = (Arc::clone(remote), job.repo.to_path_buf());
     let (unit, commit) = (job.unit.to_owned(), job.commit.to_owned());
     let judge = (Arc::default(), job.judge.clone());
-    let thread = spawn_retry_gate(remote, repo, unit, commit, parts.to_vec(), judge, None);
+    let thread = spawn_retry_gate(remote, repo, unit, commit, parts.to_vec(), judge, (None, channel().0));
     thread.join().unwrap_or_else(|_| unrun(parts, false))
 }
 
@@ -183,7 +196,7 @@ mod tests {
                 commit,
                 vec![step],
                 (Arc::default(), None),
-                None,
+                (None, channel().0),
             );
             let done = thread.join().map_err(|_| "the gate thread failed")?;
             assert_eq!(done.gate.outcome(), expected, "{ssh} {run}");
@@ -245,7 +258,7 @@ mod tests {
                 commit,
                 vec![run],
                 (Arc::default(), None),
-                Some(ask),
+                (Some(ask), channel().0),
             );
             let done = thread.join().map_err(|_| "the gate thread failed")?;
             let names: Vec<_> = done.gate.steps.iter().map(|one| one.name.as_str()).collect();
@@ -311,7 +324,7 @@ mod tests {
                 commit,
                 vec![run],
                 (Arc::default(), None),
-                Some(ask),
+                (Some(ask), channel().0),
             );
             let done = thread.join().map_err(|_| "the gate thread failed")?;
             let last = done.gate.steps.last().map(|one| (one.name.as_str(), one.exit));
@@ -454,7 +467,7 @@ mod tests {
                 commit.clone(),
                 vec![step.clone()],
                 (Arc::default(), judge),
-                None,
+                (None, channel().0),
             );
             let done = thread.join().map_err(|_| "the gate thread failed")?;
             assert_eq!(done.gate.outcome(), want);
@@ -515,7 +528,7 @@ mod tests {
             commit,
             steps.to_vec(),
             (cancel.clone(), None),
-            None,
+            (None, channel().0),
         );
         while !fixture.0.join("ssh.first").exists() {
             assert!(!thread.is_finished(), "the first step never started");

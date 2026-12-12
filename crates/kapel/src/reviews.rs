@@ -39,6 +39,8 @@ use crate::mutantrun::MutantAsk;
 use crate::othersystems::OtherSystems;
 use crate::placer::Placer;
 use crate::remoteclone::RemoteRepo;
+use crate::remoteenvfit;
+use crate::remotestepjournal::{self, Notes};
 use crate::retryfit::place_fit;
 use crate::retryplace::{self, LOCAL_DEVICE, device_name};
 use crate::reviewanswers::{self, Answer};
@@ -87,6 +89,8 @@ struct Pending {
     cancel: Arc<AtomicBool>,
     /// The names of the steps the running gate has started and that are not journaled yet.
     started: Option<Receiver<String>>,
+    /// What the running gate on a device tells besides its result.
+    notes: Option<Receiver<Notes>>,
     /// The open entry of the running gate in the run list.
     run: Option<RunId>,
     /// The device the latest started gate runs on.
@@ -167,6 +171,7 @@ impl Reviews {
             thread: None,
             cancel: Arc::default(),
             started: None,
+            notes: None,
             run: None,
             device: LOCAL_DEVICE.to_owned(),
             wait: None,
@@ -393,6 +398,8 @@ impl Pending {
         let steps = steps.into_iter().map(|(step, _)| step).collect();
         let (repo, commit) = (ctx.repo.to_path_buf(), self.commit.clone());
         let judge = self.judge(events, ctx);
+        let (told, notes) = channel();
+        self.notes = Some(notes);
         self.thread = Some(retryplace::spawn_retry_gate(
             remote,
             repo,
@@ -400,13 +407,16 @@ impl Pending {
             commit,
             steps,
             (self.cancel.clone(), judge),
-            mutants.as_ref().map(|ask| MutantAsk {
-                base: self.base.clone(),
-                commit: self.commit.clone(),
-                folder: ask.folder.join(format!("gate-{unit}-mutants")),
-                store: ask.folder.join(format!("{unit}.mutants.json")),
-                ..ask.clone()
-            }),
+            (
+                mutants.as_ref().map(|ask| MutantAsk {
+                    base: self.base.clone(),
+                    commit: self.commit.clone(),
+                    folder: ask.folder.join(format!("gate-{unit}-mutants")),
+                    store: ask.folder.join(format!("{unit}.mutants.json")),
+                    ..ask.clone()
+                }),
+                told,
+            ),
         ));
         self.started = None;
         Ok(())
@@ -483,7 +493,13 @@ impl Pending {
                     let tools = &run.missing_tools;
                     crate::wire_toolmiss::record_unit_missing_tools(core, ctx.project, unit, tools, device);
                     note_missed_steps(core, ctx.project, &run.missing_tools, &run.gate);
-                    // The local run journals its own reasons; a device run has none on the way.
+                    let notes = self.notes.take().and_then(|notes| notes.try_recv().ok());
+                    let notes = notes.unwrap_or_default();
+                    remotestepjournal::journal(core, ctx.project, (unit, &self.commit), notes.ends);
+                    if let Some(reason) = &notes.unfit {
+                        remoteenvfit::note_once(core, ctx, unit, &self.device, reason);
+                    }
+                    // The local run journals its own reasons; a device run has none else on the way.
                     for missed in run.unstarted.iter().filter(|_| self.device != LOCAL_DEVICE) {
                         let output = format!("no result: {}", missed.text);
                         let data = serde_json::json!({"step": missed.step, "exit": null, "output": output});

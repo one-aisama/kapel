@@ -18,7 +18,8 @@ use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use crate::gatejob::{gate_steps, with_system_checks};
 use crate::gatejudge::KnownJudge;
 use crate::remoteclone::{RemoteRepo, core_git, create, plain_name};
-use crate::remoterun::{Miss, remote_gate, step_text};
+use crate::remoterun::{Miss, remote_gate_noting, step_text};
+use crate::remotestepjournal::Notes;
 
 /// The longest the removal of the gate folder may take.
 const REMOVE_LIMIT: Duration = Duration::from_secs(600);
@@ -61,19 +62,31 @@ pub(crate) fn spawn_system_gate(
     judge: Option<KnownJudge>,
 ) -> JoinHandle<Gate> {
     let cancel = AtomicBool::default();
-    std::thread::spawn(move || system_gate(&remote, &repo, &unit, &commit, &steps, (&cancel, judge.as_ref())).0)
+    std::thread::spawn(move || {
+        let mut notes = Notes::default();
+        system_gate(
+            &remote,
+            &repo,
+            &unit,
+            &commit,
+            &steps,
+            (&cancel, judge.as_ref(), &mut notes),
+        )
+        .0
+    })
 }
 
-/// Runs [`remote_gate`] on a new folder of the device at exactly `commit`, never the folder of the
+/// Runs [`remote_gate_noting`] on a new folder of the device at exactly `commit`, never the folder of the
 /// executor, and removes it again. No steps, or a folder that cannot be made, give no result.
-/// `cancel` stops the gate between steps and `judge` judges them, as in [`remote_gate`]; the names of missing tools come with it.
+/// `cancel` stops the gate between steps and `judge` judges them, as in [`remote_gate_noting`], which
+/// fills `notes`; the names of missing tools come with it.
 pub(crate) fn system_gate(
     remote: &RemoteRepo,
     repo: &Path,
     unit: &str,
     commit: &str,
     steps: &[(Step, bool)],
-    (cancel, judge): (&AtomicBool, Option<&KnownJudge>),
+    (cancel, judge, notes): (&AtomicBool, Option<&KnownJudge>, &mut Notes),
 ) -> (Gate, Vec<String>) {
     let planned = || {
         (
@@ -84,7 +97,7 @@ pub(crate) fn system_gate(
     if steps.is_empty() {
         return planned();
     }
-    let run = |folder: &str| remote_gate(remote, folder, steps, cancel, judge);
+    let run = |folder: &str| remote_gate_noting(remote, folder, steps, (cancel, judge), notes);
     in_clone(remote, repo, unit, commit, run).unwrap_or_else(|error| {
         eprintln!("kapel: no gate for unit {unit:?}: {error}");
         planned()

@@ -8,19 +8,23 @@ use kapel_device::{linux_script, quote_sh};
 use crate::remoteclone::RemoteRepo;
 use crate::remoterun::deps_folder;
 
-/// The install, outside the sandbox and from `/`. `$D` is the project folder, `$V` the venv folder.
-/// Links among the manifests are refused, as is a requirements line that is not a plain
-/// requirement (an option other than `--hash`, a URL or a path). Only prebuilt packages are
-/// taken and the project is never installed, so none of its code runs. `$V/done` marks a whole venv.
+/// The install, outside the sandbox and from `/`. `$D` is the project folder, `$V` the venv folder, `$R` the
+/// runner names the gate steps run themselves. Links among the manifests are refused, as is a requirements
+/// line that is not a plain requirement (an option other than `--hash`, a URL or a path). Only prebuilt
+/// packages are taken and the project is never installed, so none of its code runs. `$V/done` marks a whole
+/// venv and `$V.key` holds what it was made from: the manifests and the runner names, so an equal one is kept.
 const INSTALL: &str = r#"
-rm -rf "$V"; set --; for n in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt; do test -L "$n" && exit 1; done;
+K=$( { cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt 2>/dev/null; printf 'runners %s' "$R"; } | sha256sum );
+if test -f "$V/done" && test "$(cat "$V.key" 2>/dev/null)" = "$K"; then exit 0; fi;
+rm -rf "$V" "$V.key"; set --; for n in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt; do test -L "$n" && exit 1; done;
 for f in "$D"/requirements*.txt; do test -f "$f" || continue; set -- "$@" -r "$f";
 LC_ALL=C grep -Eq '[^ -~[:blank:]]|[$]' "$f" && exit 1;
 sed -E 's/(^|[[:space:]])#.*/ /; s/--hash=[^[:space:]\\]+//g; s/\\$//' "$f" | grep -Eq '(^|[[:space:]])-|/|@|:|\\|^[[:space:]]*[.]' && exit 1; done;
 if test -f "$D/pyproject.toml" && command -v uv >/dev/null; then F=; test -f "$D/uv.lock" && F=--frozen;
 UV_PROJECT_ENVIRONMENT="$V" UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-config sync --python "$P" --project "$D" --no-build --no-install-workspace --no-python-downloads --all-groups --all-extras --link-mode copy $F || exit 1;
-elif test $# -gt 0; then timeout -k 5 900 "$P" -I -m venv "$V" && timeout -k 5 900 "$V/bin/python" -I -m pip --isolated install --only-binary=:all: --no-cache-dir --disable-pip-version-check "$@" || exit 1;
-else exit 0; fi; touch "$V/done""#;
+test -z "$R" || UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-config pip install --only-binary :all: --link-mode copy --python "$V/bin/python" $R || exit 1;
+elif test $# -gt 0 || test -n "$R"; then timeout -k 5 900 "$P" -I -m venv "$V" && timeout -k 5 900 "$V/bin/python" -I -m pip --isolated install --only-binary=:all: --no-cache-dir --disable-pip-version-check "$@" $R || exit 1;
+else exit 0; fi; touch "$V/done" && printf %s "$K" > "$V.key""#;
 
 /// The install of the Node dependencies (a lock npm resolved goes to a folder without one), with the flags of `npmdeps` and from `/`. The two
 /// manifests are copied to `$N`, which is also npm's home, so no `.npmrc` of the project is read.
@@ -32,11 +36,17 @@ test -e "$D/package-lock.json" || test -L "$D/package-lock.json" || test ! -f "$
 
 /// The script for the project in `folder` with its venv in `deps`, made by the interpreter `python`.
 pub fn script(folder: &str, deps: &str, python: &str) -> String {
+    script_with_runners(folder, deps, python, &[])
+}
+
+/// [`script`] whose venv also holds the `runners`, which are names of `envrunners::RUNNERS`.
+pub fn script_with_runners(folder: &str, deps: &str, python: &str, runners: &[&str]) -> String {
     format!(
-        "D={}; V={}; P={};{}{}",
+        "D={}; V={}; P={}; R={};{}{}",
         quote_sh(folder),
         quote_sh(deps),
         quote_sh(python),
+        quote_sh(&runners.join(" ")),
         NODE.replace('\n', " "),
         INSTALL.replace('\n', " ")
     )
@@ -342,5 +352,109 @@ mod tests {
         symlink("/dev/zero", folder.join("pyproject.toml")).unwrap();
         assert!(session_words(&remote, folder.to_str().unwrap()).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What the stand-ins recorded in each of the runs of the install of a project made of `declared`, a
+    /// file by name and text, in one folder, once for each list of `runners`; with `uv`, a stand-in `uv` is first on `PATH`.
+    fn runs_with(declared: Option<(&str, &str)>, uv: bool, runners: &[&[&str]]) -> Vec<String> {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("kapel-remotedeps-runners-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let record = "printf '[%s]' \"$@\" >> \"$M\"\necho >> \"$M\"\n";
+        let tools = [
+            (
+                "bin/python3",
+                format!("if [ \"$3\" = venv ]; then mkdir -p \"$4/bin\"; cp \"$0\" \"$4/bin/python\"; fi\n{record}"),
+            ),
+            (
+                "bin/uv",
+                format!("test -z \"$UV_PROJECT_ENVIRONMENT\" || mkdir -p \"$UV_PROJECT_ENVIRONMENT\"\n{record}"),
+            ),
+        ];
+        for (name, body) in tools {
+            std::fs::write(dir.join(name), format!("#!/bin/sh\n{body}")).unwrap();
+            std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        if let Some((name, text)) = declared {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let python = dir.join("bin/python3");
+        let deps = dir.join("deps");
+        let path = if uv {
+            format!("{}:/usr/bin:/bin", dir.join("bin").display())
+        } else {
+            "/usr/bin:/bin".to_owned()
+        };
+        let mut logs = Vec::new();
+        for list in runners {
+            drop(std::fs::remove_file(dir.join("made")));
+            let script = script_with_runners(
+                dir.to_str().unwrap(),
+                deps.to_str().unwrap(),
+                python.to_str().unwrap(),
+                list,
+            );
+            let mut run = std::process::Command::new("sh");
+            run.args(["-c", &script]).env("PATH", &path).env("M", dir.join("made"));
+            run.status().unwrap();
+            logs.push(std::fs::read_to_string(dir.join("made")).unwrap_or_default());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        logs
+    }
+
+    #[test]
+    fn the_runners_are_installed_with_the_requirements_by_pip() {
+        let logs = runs_with(Some(("requirements.txt", "demo==1\n")), false, &[&["pytest", "ruff"]]);
+        assert!(
+            logs[0].trim_end().ends_with("[pytest][ruff]") && logs[0].contains("[-r]["),
+            "{logs:?}"
+        );
+        assert!(logs[0].contains("[--only-binary=:all:]"), "{logs:?}");
+    }
+
+    #[test]
+    fn runners_alone_make_a_venv_and_nothing_at_all_makes_none() {
+        let alone = runs_with(None, false, &[&["ruff"]]);
+        assert!(alone[0].contains("[venv]") && alone[0].contains("[ruff]"), "{alone:?}");
+        assert_eq!(runs_with(None, false, &[&[]]), [""]);
+    }
+
+    #[test]
+    fn a_changed_runner_list_installs_again_and_an_equal_one_does_not() {
+        let list: [&[&str]; 4] = [&["ruff"], &["ruff"], &["pytest", "ruff"], &["pytest", "ruff"]];
+        let logs = runs_with(Some(("requirements.txt", "demo==1\n")), false, &list);
+        let installed: Vec<bool> = logs.iter().map(|log| !log.is_empty()).collect();
+        assert_eq!(installed, [true, false, true, false], "{logs:?}");
+        assert!(logs[2].contains("[pytest][ruff]"), "{logs:?}");
+    }
+
+    #[test]
+    fn with_uv_the_runners_are_installed_after_the_sync_with_prebuilt_packages() {
+        let logs = runs_with(
+            Some(("pyproject.toml", "[project]\n")),
+            true,
+            &[&["pytest"], &["pytest"], &["pytest", "mypy"]],
+        );
+        let lines: Vec<_> = logs[0].lines().collect();
+        assert!(lines[0].contains("[sync]"), "{logs:?}");
+        let pip = [
+            "[--no-config]",
+            "[pip]",
+            "[install]",
+            "[--only-binary]",
+            "[:all:]",
+            "[--link-mode]",
+            "[copy]",
+        ];
+        assert!(
+            pip.iter().all(|word| lines[1].contains(word)) && lines[1].ends_with("[pytest]"),
+            "{logs:?}"
+        );
+        assert!(
+            logs[1].is_empty() && logs[2].lines().last().unwrap().ends_with("[pytest][mypy]"),
+            "{logs:?}"
+        );
     }
 }

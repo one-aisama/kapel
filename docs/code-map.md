@@ -865,6 +865,7 @@
 | `crates/kapel/src/remoteconnect.rs` | Connects an ssh device: probe, admission of the project and the card in the journal (R-061, R-062, R-073). |
 | `crates/kapel/src/remotedeps.rs` | The shell script that installs the Python dependencies of a project on a remote Linux device (R-077, R-110). |
 | `crates/kapel/src/remoteenv.rs` | The environment package of a project on an ssh device, kept in a bare repository there (R-083, R-037, R-061). |
+| `crates/kapel/src/remoteenvfit.rs` | Whether an ssh device holds the Python gate environment of a project, and the once-only record of why it cannot (R-064, R-110). |
 | `crates/kapel/src/remotefeed.rs` | Reads the hand-in of an executor, from the local unit folder or from a remote one (R-058, R-005). |
 | `crates/kapel/src/remotefetch.rs` | The history of an existing repository in a device folder fetched into the core repository (R-142, R-116). |
 | `crates/kapel/src/remotefile.rs` | A file written to and removed from an ssh device (R-005, R-061). |
@@ -880,6 +881,7 @@
 | `crates/kapel/src/remoterun.rs` | The sandbox prefix and the gate of a remote device: prepare, steps, Windows (R-077, R-053, R-064, R-133). |
 | `crates/kapel/src/remotesandbox.rs` | The sandbox command in front of a step on a remote Linux device (R-077, R-053). |
 | `crates/kapel/src/remoteserve.rs` | The ssh devices of `kapel serve`: the `--device` driver and the wiring of a fleet (R-005, R-060, R-061). |
+| `crates/kapel/src/remotestepjournal.rs` | What a gate on an ssh device keeps for the journal: the end of each step, the steps without a runner, why the device is unfit (R-112, R-064). |
 | `crates/kapel/src/remotetools.rs` | The shell script that installs the pinned check tools into the project store of a remote Linux device (R-158). |
 | `crates/kapel/src/remover.rs` | The unit folder remover: runs the due removals off the turn, journals and retries them (R-015, R-063, R-072, R-077). |
 | `crates/kapel/src/reportcheck.rs` | Records a commit named in an executor's final text that differs from the one the program read (R-058). |
