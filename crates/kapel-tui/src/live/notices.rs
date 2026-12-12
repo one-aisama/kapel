@@ -1,6 +1,6 @@
 //! The live Notifications window: the items of the link as items of the window (R-124).
 
-use kapel_link::{Action, Notification, NotificationKind, Page, Query, Reply, Stall};
+use kapel_link::{Action, Ask, Notification, NotificationKind, Page, Query, Reply, Stall};
 
 use super::Live;
 use super::work::{Answers, unanswered};
@@ -13,6 +13,14 @@ fn options<'a>(item: &'a Notification, given: Option<&Answers>) -> &'a [String] 
     match item.questions.as_slice() {
         [] => &item.options,
         asks => unanswered(asks, given).map_or(&[], |ask| &ask.options),
+    }
+}
+
+/// The same options as the owner is shown them.
+fn shown(item: &Notification, given: Option<&Answers>) -> Vec<String> {
+    match item.questions.as_slice() {
+        [] => item.options.clone(),
+        asks => unanswered(asks, given).map_or_else(Vec::new, Ask::shown_options),
     }
 }
 
@@ -47,7 +55,7 @@ fn parts(item: &Notification, given: Option<&Answers>) -> String {
 fn notice(item: Notification, given: Option<&Answers>) -> Notice {
     let kind = kind(&item, given);
     let options = match kind {
-        NoticeKind::Question | NoticeKind::Usage => options(&item, given).to_vec(),
+        NoticeKind::Question | NoticeKind::Usage => shown(&item, given),
         NoticeKind::Release | NoticeKind::Security | NoticeKind::Other => Vec::new(),
     };
     let project = || Target::Project(item.project.clone());
@@ -86,27 +94,6 @@ fn reply(item: &Notification, option: usize) -> Option<Reply> {
 }
 
 impl Live {
-    /// Takes the word for the first open part of a question item; the last part sends all of them.
-    fn answer_part(&mut self, item: Notification, option: usize) -> Result<(), Refusal> {
-        let mut answers = self.answers.get(&item.id).cloned().unwrap_or_default();
-        let open = unanswered(&item.questions, Some(&answers)).ok_or(Refusal::Already)?;
-        let label = open.options.get(option).ok_or(Refusal::Invalid)?.clone();
-        answers.insert(open.question.clone(), vec![label]);
-        if unanswered(&item.questions, Some(&answers)).is_some() {
-            self.answers.insert(item.id, answers);
-            return Ok(());
-        }
-        let reply = Reply::Answers { answers };
-        self.act_saying(&Action::Answer {
-            notification: item.id.clone(),
-            reply,
-        })?;
-        self.answers.remove(&item.id);
-        Ok(())
-    }
-}
-
-impl Live {
     /// The items of the link: those not seen before first, in the core's order, then the seen ones
     /// in the order this window first saw them; when the query fails, the last list that was read.
     fn current(&self) -> Vec<Notification> {
@@ -116,7 +103,13 @@ impl Live {
         };
         self.waiting.set(false);
         let mut seen = self.seen.borrow_mut();
-        seen.retain(|id| items.iter().any(|item| item.id == *id));
+        seen.retain(|id| {
+            let stays = items.iter().any(|item| item.id == *id);
+            if !stays {
+                self.marks.borrow_mut().forget(id);
+            }
+            stays
+        });
         let fresh: Vec<String> = items
             .iter()
             .filter(|i| !seen.contains(&i.id))
@@ -163,10 +156,22 @@ impl NoticeSource for Live {
         }
     }
 
+    fn marks(&self, id: &str) -> Option<Vec<usize>> {
+        let kept = self.kept.borrow();
+        let item = kept.iter().find(|item| item.id == id)?;
+        let open = unanswered(&item.questions, self.answers.get(id))?;
+        self.marks.borrow().of(id, open)
+    }
+
+    fn send_marked_notice(&mut self, id: &str) -> Result<(), Refusal> {
+        let item = self.find(id)?;
+        self.give_marked(&item.id, &item.questions)
+    }
+
     fn answer_notice(&mut self, id: &str, option: usize) -> Result<(), Refusal> {
         let item = self.find(id)?;
         if !item.questions.is_empty() {
-            return self.answer_part(item, option);
+            return self.choose(&item.id, &item.questions, option);
         }
         let reply = reply(&item, option).ok_or(Refusal::Invalid)?;
         self.act_saying(&Action::Answer {
@@ -226,6 +231,7 @@ mod tests {
             question: "which?".to_owned(),
             options: vec!["c".to_owned()],
             multi: false,
+            descriptions: Vec::new(),
         }];
         vec![
             item("choice", NotificationKind::Question, None, &["a", "b"]),
@@ -334,6 +340,7 @@ mod tests {
             question: question.to_owned(),
             options: options.iter().map(|&o| o.to_owned()).collect(),
             multi: false,
+            descriptions: Vec::new(),
         };
         asked.questions = vec![ask("a?", &["x", "y"]), ask("b?", &["z"]), ask("c?", &["u", "v"])];
         let (source, sent) = live(Ok(Page::Notifications(vec![asked])), Ok(Done { seq: None }));
@@ -366,6 +373,7 @@ mod tests {
             question: format!("{question} and then the rest of a long question about the greeting program"),
             options: vec!["x".to_owned()],
             multi: false,
+            descriptions: Vec::new(),
         };
         asked.questions = vec![long("Which names"), long("What if missing"), long("Which output")];
         let (source, _) = live(Ok(Page::Notifications(vec![asked])), Ok(Done { seq: None }));

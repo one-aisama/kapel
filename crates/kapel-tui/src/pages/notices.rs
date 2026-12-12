@@ -3,11 +3,13 @@
 use crate::app::{App, Edit, EditKind};
 use crate::data::Refusal;
 use crate::data::notices::{Notice, NoticeKind, Target};
+use crate::data::work::with_mark;
 use crate::draw::rows::{Row, Table, c, cols, cs, item, keys, text, text_cells};
 use crate::draw::view::{View, hints};
 use crate::draw::widgets::{width, wrap};
 use crate::pages::stallline::stall_line;
 use crate::pages::{Page, PageImpl, Win};
+use crate::screen::conversation::folded;
 use crate::text::{fill, t};
 use crate::theme;
 
@@ -33,6 +35,7 @@ impl PageImpl for Notices {
         let list = app.source.notices();
         *app.seen_notices.borrow_mut() = list.iter().map(|n| n.id.clone()).collect();
         let by_digit = list.get(win.sel).map(|n| n.kind.by_digit());
+        let marking = list.get(win.sel).is_some_and(|n| app.source.marks(&n.id).is_some());
         if app.source.waiting() {
             rows.push(text(t("notices.waiting")));
         }
@@ -47,7 +50,11 @@ impl PageImpl for Notices {
         let taken = source_w.min(SOURCE_W) + kind_w;
         let label_w = TEXT_W.saturating_sub(usize::from(taken) + 2 * GAP);
         for (notice, kind) in list.into_iter().zip(kinds) {
-            let answers = answers(&notice);
+            let marked = app.source.marks(&notice.id);
+            let mut answers = answers(&notice);
+            for (k, (_, word)) in answers.iter_mut().enumerate() {
+                *word = with_mark(marked.as_deref(), k, word);
+            }
             let mut lines = notice.text.lines();
             let title = lines.next().unwrap_or_default();
             let first = wrap(title, label_w).swap_remove(0);
@@ -62,6 +69,9 @@ impl PageImpl for Notices {
             }
             rows.extend(lines.flat_map(|line| wrap(line, TEXT_W)).map(text));
             rows.extend(answer_rows(&answers));
+            if marked.is_some() {
+                rows.push(send_row());
+            }
         }
         let [select, answer, yes, no, go, close] = [
             "notices.hint_select",
@@ -73,7 +83,9 @@ impl PageImpl for Notices {
         ]
         .map(t);
         let mut pairs = vec![("↑↓", &*select)];
+        let [mark, send] = ["common.hint_mark", "common.send_marked"].map(t);
         match by_digit {
+            Some(true) if marking => pairs.extend([("1–9", &*mark), ("s", &*send)]),
             Some(true) => pairs.push(("1–9", &*answer)),
             Some(false) => pairs.extend([("y", &*yes), ("n", &*no)]),
             None => {}
@@ -106,6 +118,12 @@ impl PageImpl for Notices {
             return;
         };
         let by_digit = notice.kind.by_digit();
+        let marked = app.source.marks(&notice.id);
+        if key == 's'
+            && let Some(marked) = &marked
+        {
+            return send_marked(app, &notice, marked);
+        }
         let option = match key {
             '1'..='9' if by_digit => usize::from(key as u8 - b'1'),
             'y' | 'n' if !by_digit => usize::from(key == 'n'),
@@ -138,7 +156,9 @@ impl PageImpl for Notices {
             return open_entry(app, notice.id, entry);
         }
         let result = app.source.answer_notice(&notice.id, option);
-        report(app, &notice, &word, result);
+        if marked.is_none() || result.is_err() {
+            report(app, &notice, &word, result);
+        }
     }
 
     /// Sends the typed reason to the item that asked for it; a blank one sends nothing.
@@ -156,6 +176,21 @@ impl PageImpl for Notices {
         let word = answers(&notice).into_iter().nth(option).map(|(_, word)| word);
         report(app, &notice, &word.unwrap_or_default(), result);
     }
+}
+
+/// The line of a multi-answer item that names its keys; a click on it sends.
+fn send_row() -> Row {
+    let words = format!("{}  ·  1–9 {}", t("common.send_marked"), t("common.hint_mark"));
+    keys(&[("s".to_owned(), words)])
+}
+
+fn send_marked(app: &mut App, notice: &Notice, marked: &[usize]) {
+    if marked.is_empty() {
+        return app.say(t("common.need_mark"));
+    }
+    let numbers: Vec<String> = marked.iter().map(|k| (k + 1).to_string()).collect();
+    let result = app.source.send_marked_notice(&notice.id);
+    report(app, notice, &numbers.join(", "), result);
 }
 
 /// Opens the typed-word entry for an item.
@@ -270,7 +305,7 @@ fn report(app: &mut App, notice: &Notice, word: &str, result: Result<(), Refusal
 
 /// The answer rows of an item: one row when all fit together, else a row for every answer, its
 /// word wrapped and the rest of it on text rows indented under the word.
-fn answer_rows(answers: &[(String, String)]) -> Vec<Row> {
+pub(crate) fn answer_rows(answers: &[(String, String)]) -> Vec<Row> {
     let all: usize = answers.iter().map(|(k, w)| width_of(k) + width_of(w) + 5).sum();
     if all <= TEXT_W {
         return vec![keys(answers)];
@@ -279,7 +314,7 @@ fn answer_rows(answers: &[(String, String)]) -> Vec<Row> {
     for (key, word) in answers {
         let indent = width_of(key) + 1;
         // Keys rows and the rows under them start 2 columns in.
-        let mut lines = wrap(word, TEXT_W.saturating_sub(indent + 2)).into_iter();
+        let mut lines = folded(word, TEXT_W.saturating_sub(indent + 2)).into_iter();
         rows.push(keys(&[(key.clone(), lines.next().unwrap_or_default())]));
         rows.extend(lines.map(|line| text(format!("{}{line}", " ".repeat(indent + 2)))));
     }

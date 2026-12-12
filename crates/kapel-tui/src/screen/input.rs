@@ -79,6 +79,7 @@ fn send(app: &mut App) {
     let text = app.input.trim().to_owned();
     if text.is_empty() {
         app.input.clear();
+        send_marked(app);
         return;
     }
     let Some(id) = app.session.clone() else {
@@ -99,6 +100,29 @@ fn send(app: &mut App) {
             }
         }
         Err(refusal) => refused(app, refusal),
+    }
+}
+
+/// Enter on an empty line answers an open multi-answer question with its marked options.
+fn send_marked(app: &mut App) {
+    let Some(id) = asking_session(app) else {
+        return;
+    };
+    let conversation = app.source.conversation(&id);
+    let marked = conversation.iter().rev().find_map(|message| match message {
+        Message::Question {
+            marked, answered: None, ..
+        } => marked.as_ref(),
+        _ => None,
+    });
+    match marked.map(Vec::is_empty) {
+        Some(true) => app.say(t("common.need_mark")),
+        Some(false) => {
+            if let Err(refusal) = app.source.send_marked(&id) {
+                refused(app, refusal);
+            }
+        }
+        None => {}
     }
 }
 
@@ -223,6 +247,7 @@ mod tests {
                     question: "one?".to_owned(),
                     options: vec!["a".to_owned()],
                     multi: false,
+                    descriptions: Vec::new(),
                 }],
             };
             Ok(kapel_link::Page::Conversation(kapel_link::Conversation {

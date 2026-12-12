@@ -3,20 +3,35 @@
 use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
 use kapel_env::declared::Fact;
-use kapel_journal::Recorded;
+use kapel_journal::{Event, Recorded};
 use kapel_model::Role;
 use kapel_project::card::ProjectKind;
 use kapel_project::registry::registry;
 use serde_json::{Value as Json, json};
 
 const FACT: &str = "project_fact";
-const NETWORKED: &str = "networked";
+pub const NETWORKED: &str = "networked";
+pub const USER_INTERFACE: &str = "user_interface";
 
 /// Records whether the project serves a network or stores user data.
 pub fn record_networked(core: &mut Core, project: &str, role: Role, value: bool) -> Result<(), CoreError> {
-    let data = json!({"fact": NETWORKED, "value": value});
-    core.record(draft_in(project, FACT, role, None, data))?;
+    core.record(fact_event(project, role, NETWORKED, value))?;
     Ok(())
+}
+
+/// The event that records a yes or no fact of a project.
+pub fn fact_event(project: &str, role: Role, fact: &str, value: bool) -> Event {
+    draft_in(project, FACT, role, None, json!({"fact": fact, "value": value}))
+}
+
+/// The latest recorded value of the fact of the project; `None` when it was never recorded.
+pub fn recorded_fact(events: &[Recorded], project: &str, fact: &str) -> Option<bool> {
+    let own = events.iter().rev().map(Recorded::event);
+    let mut own = own.filter(|e| e.kind == FACT && e.project == project);
+    own.find_map(|e| {
+        let data = e.data.as_ref()?;
+        (data.get("fact").and_then(Json::as_str) == Some(fact)).then(|| data.get("value")?.as_bool())?
+    })
 }
 
 /// New or existing from the registration, networked from the latest recorded fact.
@@ -26,12 +41,7 @@ pub fn project_facts(events: &[Recorded], project: &str) -> Vec<Fact> {
         ProjectKind::New => Fact::New,
         ProjectKind::Existing => Fact::Existing,
     });
-    let own = events.iter().rev().map(Recorded::event);
-    let mut own = own.filter(|e| e.kind == FACT && e.project == project);
-    let networked = own.find_map(|e| {
-        let data = e.data.as_ref()?;
-        (data.get("fact").and_then(Json::as_str) == Some(NETWORKED)).then(|| data.get("value")?.as_bool())?
-    });
+    let networked = recorded_fact(events, project, NETWORKED);
     kind.into_iter()
         .chain((networked == Some(true)).then_some(Fact::Networked))
         .collect()

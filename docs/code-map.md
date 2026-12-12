@@ -322,6 +322,7 @@
 | `crates/kapel-runs/src/prepare.rs` | Gate prepare step: dependencies are downloaded outside the sandbox without project code (R-077). |
 | `crates/kapel-runs/src/pydeps.rs` | What a Python project declares as third-party dependencies, read as data (R-077, R-110). |
 | `crates/kapel-runs/src/pylist.rs` | Gate dependencies of a Python project without `uv` or `pyproject.toml`: a venv and an install of prebuilt packages (R-077, R-110). |
+| `crates/kapel-runs/src/pylock.rs` | The uv lock of a Python project kept in its store, one per dependency fingerprint of its manifests without it (R-077, R-110). |
 | `crates/kapel-runs/src/pyreqs.rs` | The pip requirement list of a Python project, written from its declared lists (R-077, R-110). |
 | `crates/kapel-runs/src/pytestdeps.rs` | The test dependencies a Python project declares in tox.ini, setup.cfg, Pipfile and setup.py, read as data. |
 | `crates/kapel-runs/src/pyuv.rs` | Gate dependencies of a Python project: `uv sync` of prebuilt packages into the project store (R-077, R-110). |
@@ -459,6 +460,7 @@
 | `crates/kapel-tui/src/live/devices/attempt.rs` | The mapping of the Attempt page of the link to the attempt of a unit (R-104, R-125). |
 | `crates/kapel-tui/src/live/devices/journal.rs` | The mapping of the journal page of the link to the journal of a unit (R-098, R-125). |
 | `crates/kapel-tui/src/live/devices/run.rs` | The mapping of the Run page of the link to the details of a run (R-104, R-125). |
+| `crates/kapel-tui/src/live/marks.rs` | Marks of a multi-answer question and the taking of an answer to the open question (R-124, R-139). |
 | `crates/kapel-tui/src/live/newproject.rs` | The live new project steps: the folders of a device and the creation of folders and projects (R-142). |
 | `crates/kapel-tui/src/live/norms.rs` | The live Norms page: the declared settings of the link and the owner's change of one (R-143, R-144, R-125). |
 | `crates/kapel-tui/src/live/notices.rs` | The live Notifications window: the items of the link as items of the window (R-124). |
@@ -755,6 +757,7 @@
 | `crates/kapel/src/cleaning.rs` | Cleans the project stores of the build folder at most once an hour while `kapel serve` runs (R-077). |
 | `crates/kapel/src/commandcreation.rs` | A served core starts the creation session of a repository added from the command line (R-111). |
 | `crates/kapel/src/connectionstart.rs` | Gives a new session the model and effort the owner chose for its connection (R-013, R-140). |
+| `crates/kapel/src/coreentries.rs` | Entries leave the principles file by content, on the device's current file for a remote project (R-113, R-051). |
 | `crates/kapel/src/corehold.rs` | A rules core refused twice for a project overview or its length asks the owner and carries out the answer (R-113, R-085). |
 | `crates/kapel/src/coreremove.rs` | Removal of the folders of a unit on the core, review clones included (R-015, R-057, R-077). |
 | `crates/kapel/src/deadruns.rs` | Closes the queued runs of units that left the status running, and their started line runs (R-067, R-068). |
@@ -866,6 +869,7 @@
 | `crates/kapel/src/poolcores.rs` | The free cores of the device pool, which cap the merge window (R-074). |
 | `crates/kapel/src/projectfiles.rs` | The files of a project folder as `kapel serve` reads them (R-013, R-106, R-133). |
 | `crates/kapel/src/projectkeys.rs` | Project keys named in the local config: which core variable holds each key, never the value. |
+| `crates/kapel/src/projecttraits.rs` | What the kinds of the description tell about a project: a user interface and the networked fact (R-157, R-158). |
 | `crates/kapel/src/quarantineact.rs` | Unstable tests are quarantined, each with a drafted plan item to fix it (R-150). |
 | `crates/kapel/src/queued.rs` | The queued unit one project merges next: the first in plan order (R-041, R-091). |
 | `crates/kapel/src/quiet.rs` | A part skips its folds while the journal has not moved since it last finished (R-010). |
@@ -887,6 +891,7 @@
 | `crates/kapel/src/remoteharness.rs` | The harness of a remote device: workers are sessions that run over ssh (R-005, R-013, R-057). |
 | `crates/kapel/src/remotelaunch.rs` | The command line of a remote Claude Code session on Linux and Windows, over ssh (R-005, R-013, R-057, R-133). |
 | `crates/kapel/src/remotelists.rs` | The advisory and registry lists of a remote folder's dependencies, kept in the device's project store (R-158, R-077). |
+| `crates/kapel/src/remotelock.rs` | The uv lock and requirement list of a project, given to a gate folder of an ssh device before its install (R-077, R-110). |
 | `crates/kapel/src/remotemanifests.rs` | The Python manifests of a project folder on an ssh device, read as data into the requirement lists its install takes (R-077, R-110). |
 | `crates/kapel/src/remoteprep.rs` | The preparation of a unit folder on an ssh device, repeatable after a break at any step (R-005, R-061). |
 | `crates/kapel/src/remotepull.rs` | The project tree of an ssh device pulled into a local folder. |
@@ -963,6 +968,8 @@
 | `crates/kapel/src/unitsexclude.rs` | Keeps the unit folders out of the repository through its own exclude file. |
 | `crates/kapel/src/usage.rs` | The usage reading of a local run: of the listed connections, else of the default login or the assumed percent (R-039, R-140). |
 | `crates/kapel/src/verdictfile.rs` | The verdict file of a unit, written by the program with the tip fingerprint (R-057). |
+| `crates/kapel/src/viewconfirmed.rs` | The recovered view the owner confirmed, what differs from it now and the one question about that (R-111). |
+| `crates/kapel/src/viewconfirmed/tests.rs` | Tests of the owner's word on a recovered view that changes after the confirmation (R-111). |
 | `crates/kapel/src/viewdesk.rs` | A view retelling call of the center: start it, record its end, ask once more or give up (R-046, R-014). |
 | `crates/kapel/src/viewpending.rs` | Which confirmed view change still waits for a baseline of the requirements (R-046, R-028). |
 | `crates/kapel/src/viewrebase.rs` | The desk that re-baselines the requirements after a confirmed view change or a committed edit, in a thread of its own (R-046, R-028). |

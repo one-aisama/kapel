@@ -70,6 +70,7 @@ mod tests {
                 question: "q".to_string(),
                 options: vec!["o".to_string()],
                 multi: true,
+                descriptions: Vec::new(),
             }],
         };
         let settings = ProjectSettings {

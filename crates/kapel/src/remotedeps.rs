@@ -18,10 +18,11 @@ pub const PYTHON_FAILED_EXIT: i32 = 87;
 /// the pyproject, `$U` set when the pyproject needs uv. Links among the manifests are refused, as is a requirements
 /// line that is not a plain requirement (an option other than `--hash`, a URL or a path). Only prebuilt
 /// packages are taken and the project is never installed, so none of its code runs. `$V/done` marks a whole
-/// venv and `$V/key` holds what it was made from: every manifest and the runner names, so an equal one is kept.
+/// venv and `$V/key` holds what it was made from: every manifest, the exported list of `remotelock` and the runner
+/// names, so an equal one is kept. Without uv that list is installed first, then `$B` and the runners.
 const INSTALL: &str = r#"
 for n in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/tox.ini "$D"/setup.cfg "$D"/Pipfile "$D"/setup.py; do test -L "$n" && exit 1; done;
-K=$( { timeout -k 5 60 cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/tox.ini "$D"/setup.cfg "$D"/Pipfile "$D"/setup.py 2>/dev/null; printf 'runners %s' "$R"; } | sha256sum );
+K=$( { timeout -k 5 60 cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/tox.ini "$D"/setup.cfg "$D"/Pipfile "$D"/setup.py "$V-cache/locked" 2>/dev/null; printf 'runners %s' "$R"; } | sha256sum );
 if test -f "$V/done" && test "$(cat "$V/key" 2>/dev/null)" = "$K"; then exit 0; fi;
 rm -rf "$V"; set --;
 for f in "$D"/requirements*.txt; do test -f "$f" || continue;
@@ -29,12 +30,14 @@ LC_ALL=C grep -Eq '[^ -~[:blank:]]|[$]' "$f" && exit 1;
 sed -E 's/(^|[[:space:]])#.*/ /; s/--hash=[^[:space:]\\]+//g; s/\\$//' "$f" | grep -Eq '(^|[[:space:]])-|/|@|:|\\|^[[:space:]]*[.]' && exit 1; done;
 W=; test -f "$D/pyproject.toml" && command -v uv >/dev/null && W=1;
 test -z "$U" || test -n "$W" || exit "$E";
-L="$V-cache/requirements"; mkdir -p "$V-cache" && rm -f "$L" && if test -n "$W"; then printf %s "$B"; else printf %s "$Q"; fi > "$L" || exit 1;
+T=; test -z "$W" && test -f "$D/pyproject.toml" && test -s "$V-cache/locked" && T="$V-cache/locked";
+L="$V-cache/requirements"; mkdir -p "$V-cache" && rm -f "$L" && if test -n "$W$T"; then printf %s "$B"; else printf %s "$Q"; fi > "$L" || exit 1;
 test -s "$L" && set -- -r "$L";
 if test -n "$W"; then F=; test -f "$D/uv.lock" && F=--frozen;
 UV_PROJECT_ENVIRONMENT="$V" UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-config sync --python "$P" --project "$D" --no-build --no-install-workspace --no-python-downloads --all-groups --all-extras --link-mode copy $F || exit "$E";
 test $# -gt 0 || test -n "$R" && { UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-config pip install --only-binary :all: --link-mode copy "$@" --python "$V/bin/python" $R || exit "$E"; };
-elif test $# -gt 0 || test -n "$R"; then timeout -k 5 900 "$P" -I -m venv "$V" && timeout -k 5 900 "$V/bin/python" -I -m pip --isolated install --only-binary=:all: --no-cache-dir --disable-pip-version-check "$@" $R || exit "$E";
+elif test $# -gt 0 || test -n "$R$T"; then I() { timeout -k 5 900 "$V/bin/python" -I -m pip --isolated install --only-binary=:all: --no-cache-dir --disable-pip-version-check "$@"; };
+timeout -k 5 900 "$P" -I -m venv "$V" && { test -z "$T" || I -r "$T"; } && { test $# = 0 && test -z "$R" || I "$@" $R; } || exit "$E";
 else exit 0; fi; touch "$V/done" && printf %s "$K" > "$V/key""#;
 
 /// The install of the Node dependencies (a lock npm resolved goes to a folder without one), with the flags of `npmdeps` and from `/`. The two

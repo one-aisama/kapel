@@ -7,9 +7,8 @@ use crate::basereviewrounds::rebaseline_failed_rounds;
 use crate::projectfiles::load_project_or;
 use crate::retellshown;
 use crate::reviewevents::review_events;
-use crate::wire_basereview::{
-    ask_reviewer, rebaseline_ask, recovered_target, recovered_view_word, requirements_ask, review_record_on,
-};
+use crate::viewconfirmed::{NO_WORD, raise_recovered};
+use crate::wire_basereview::{ask_reviewer, rebaseline_ask, recovered_view_word, requirements_ask, review_record_on};
 use crate::wire_steps::{StepEnv, form_report, rebaseline_accepted, set_baseline_tag};
 use kapel_core::core::Core;
 use kapel_gate::mark::Fingerprint;
@@ -20,7 +19,7 @@ use kapel_reqs::baseline::History;
 use kapel_reqs::doc::{self, Heading};
 use kapel_reqs::view;
 use kapel_sessions::NewEvent;
-use kapel_wire::inbox::{record_item, waiting_from_events};
+use kapel_wire::inbox::record_item;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::reqtopics::uncovered_topics;
 use kapel_wire::viewchange::view_record;
@@ -55,28 +54,6 @@ pub(crate) fn raise_waiting(core: &mut Core, project: &str, requirements: &str, 
         record_item(core, &item).map_err(|e| format!("{e:?}"))?;
     }
     Ok(())
-}
-
-/// Raises the Yes/No question on the recovered view `target`, unless one is open on it.
-fn raise_recovered(core: &mut Core, project: &str, target: &str) -> Result<(), String> {
-    let events = core.events_after(0);
-    let open = waiting_from_events(events);
-    let raised = events.iter().map(Recorded::event).any(|event| {
-        let data = |key: &str| event.data.as_ref()?.get(key)?.as_str();
-        event.kind == "inbox_item_added"
-            && data("subject") == Some(target)
-            && open
-                .iter()
-                .any(|w| w.project == project && data("id") == Some(w.id.as_str()))
-    });
-    if raised {
-        return Ok(());
-    }
-    let id = format!("step/{project}/{}", events.last().map_or(0, |r| r.event().seq) + 1);
-    let title = "Recovered requirements: is this how you see it?";
-    let options = vec!["Yes".into(), "No".into()];
-    let item = InboxItem::question(&id, project, title, target, options, 0, None).map_err(|e| format!("{e:?}"))?;
-    record_item(core, &item).map_err(|e| format!("{e:?}"))
 }
 
 /// The View records without the owner's yes: the numbers with no View word on their current text,
@@ -300,11 +277,8 @@ pub fn record_rebaseline(
             Ok(made.event)
         }
         Err(Stop::Refused(text)) => {
-            if text.contains("no word of the owner on the recovered view") {
-                let files = load_project_or(project_dir, |name| from_journal(&events, name))?;
-                if let Some(target) = recovered_target(&files.repo) {
-                    raise_recovered(core, &files.file.name, &target)?;
-                }
+            if text.contains(NO_WORD) {
+                raise_recovered(core, project_dir)?;
             }
             Err(text)
         }
@@ -323,6 +297,7 @@ pub fn record_rebaseline(
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) mod tests {
     use super::*;
+    use crate::viewconfirmed::recovered_target;
     use crate::wire_register::register_event;
     use crate::wire_steps::tests::Dir;
     use kapel_journal::{Journal, read_all};
@@ -332,6 +307,7 @@ pub(crate) mod tests {
     use kapel_project::card::ProjectKind;
     use kapel_project::steplog::step_event;
     use kapel_project::template::Step;
+    use kapel_wire::inbox::waiting_from_events;
     use kapel_wire::viewchange::{record_request, record_retelling};
     use kapel_wire::word::word_event;
     use kapel_word::{OwnerWord, Subject, Verdict};

@@ -38,7 +38,8 @@ pub fn step_checks(project: &str, events: &[Recorded], step: Step) -> Result<Vec
         return Err(SkeletonChecksError::Unknown(name));
     };
     let elements = &entry.system().package.elements;
-    let mut block = export_block(&effective_values(elements, project, events)?);
+    let values = effective_values(elements, project, events)?;
+    let mut block = export_block(&values);
     block.push_str(&crate::depaccept::export(events, project));
     let off = switched_off(elements, project, events)?;
     let mut checks = Vec::new();
@@ -50,7 +51,12 @@ pub fn step_checks(project: &str, events: &[Recorded], step: Step) -> Result<Vec
             check: element.id.clone(),
             error,
         })?;
-        if scope.step == step && !scope.setting.is_some_and(|name| off.contains(&name)) {
+        let chosen = match (&scope.setting, &scope.setting_value) {
+            (Some(name), Some(wanted)) => values.iter().any(|(n, value)| n == name && value == wanted),
+            (Some(name), None) => !off.contains(name),
+            _ => true,
+        };
+        if scope.step == step && chosen {
             checks.push(SystemCheck {
                 id: element.id.clone(),
                 script: with_exports(&element.text, &block),
@@ -274,6 +280,46 @@ mod tests {
         let off = Value::Text("off".into());
         override_setting(&mut core, "p", &settings, "lint", off, &Actor::Center, "noisy")?;
         assert_eq!(ids(&core)?, ["c-ghost"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_check_of_one_setting_value_runs_in_the_skeleton_only_at_that_value() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = TestDir::new("skeletonchecks", "value")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let who = |role| Who {
+            role,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "p",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let declared = "name = 'ui'\ngroup = 'g'\ndomain = { values = ['off', 'text', 'check'] }\n\
+                        default = 'check'\nreason = 'r'";
+        let setting = element("ui", ElementKind::Setting, declared);
+        let check = element(
+            "c",
+            ElementKind::Check,
+            "#kapel setting: ui=check\n#kapel step: skeleton\ntrue",
+        );
+        create_system(&mut core, asked, system("web", vec![setting, check])).map_err(|e| format!("{e:?}"))?;
+        let guard = element("guard", ElementKind::Guard, "x");
+        let reg = register(1, "p", ProjectKind::New, &package(vec![guard])).map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&reg, who(Role::Owner))?)?;
+        switch_project_system(&mut core, "p", who(Role::Owner), "web")?;
+        assert_eq!(skeleton_checks("p", core.events_after(0))?.len(), 1);
+
+        let all = effective_settings(core.events_after(0), "p")?;
+        let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
+        let text = Value::Text("text".into());
+        override_setting(&mut core, "p", &settings, "ui", text, &Actor::Center, "why")?;
+        assert_eq!(skeleton_checks("p", core.events_after(0))?, []);
         Ok(())
     }
 }

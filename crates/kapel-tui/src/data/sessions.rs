@@ -89,6 +89,8 @@ impl SessionInfo {
 pub struct Question {
     pub text: String,
     pub options: Vec<String>,
+    /// The marked options of a multi-answer question; `None` for a question with one answer.
+    pub marked: Option<Vec<usize>>,
 }
 
 /// A short look into a session.

@@ -299,10 +299,16 @@ const CHECKS: &[(&str, Class, &str, &str)] = &[
 ];
 
 /// Checks that carry their own scope lines: name, text. Each is a quality check with the id `check-<name>`.
-const OWN_CHECKS: &[(&str, &str)] = &[(
-    "ui_accessibility",
-    include_str!("../../../templates/default-system/checks/ui_accessibility.sh"),
-)];
+const OWN_CHECKS: &[(&str, &str)] = &[
+    (
+        "ui_accessibility",
+        include_str!("../../../templates/default-system/checks/ui_accessibility.sh"),
+    ),
+    (
+        "ui_accessibility_declared",
+        include_str!("../../../templates/default-system/checks/ui_accessibility_declared.sh"),
+    ),
+];
 
 /// Signs of a language: name, text.
 const SIGNS: &[(&str, &str)] = &[
@@ -1398,6 +1404,38 @@ mod tests {
             assert_eq!(got.map_err(|x| x.to_string())?.len(), want);
         }
         Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_skeleton_accessibility_check_asks_only_a_user_interface_for_a_command() -> Result<(), String> {
+        use std::process::Command;
+        let check = elements()
+            .into_iter()
+            .find(|e| e.id == "check-ui_accessibility_declared")
+            .ok_or("the check is missing")?;
+        let scope = read_scope(&check.text).map_err(|x| x.to_string())?;
+        assert_eq!(scope.step, Step::Skeleton);
+        assert_eq!(scope.setting.as_deref(), Some("ui_accessibility"));
+        assert_eq!(scope.setting_value.as_deref(), Some("check"));
+        let dir = std::env::temp_dir().join(format!("kapel-ui-declared-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".kapel")).map_err(|x| x.to_string())?;
+        for (toml, want) in [
+            ("", 0),
+            ("user_interface = false\n", 0),
+            ("user_interface = true\n", 1),
+            ("user_interface = true\naccessibility_command = \"\"\n", 1),
+            ("user_interface = true\naccessibility_command = \"run-checks\"\n", 0),
+        ] {
+            std::fs::write(dir.join(".kapel/project.toml"), toml).map_err(|x| x.to_string())?;
+            let status = Command::new("bash")
+                .args(["-c", &check.text])
+                .current_dir(&dir)
+                .status()
+                .map_err(|x| x.to_string())?;
+            assert_eq!(status.code(), Some(want), "{toml}");
+        }
+        std::fs::remove_dir_all(&dir).map_err(|x| x.to_string())
     }
 
     #[cfg(unix)]

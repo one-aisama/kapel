@@ -62,7 +62,18 @@ pub trait NoticeSource {
         None
     }
 
-    /// Answers an item; `option` counts from 0. For a yes or no item 0 is yes and 1 is no.
+    /// The marked options of an item whose open question takes several answers; `None` for others.
+    fn marks(&self, _id: &str) -> Option<Vec<usize>> {
+        None
+    }
+
+    /// Answers a multi-answer question of an item with its marked options.
+    fn send_marked_notice(&mut self, _id: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
+    /// Answers an item; `option` counts from 0. For a yes or no item 0 is yes and 1 is no. In a
+    /// multi-answer question the option is marked or unmarked and nothing is sent.
     fn answer_notice(&mut self, _id: &str, _option: usize) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)
     }

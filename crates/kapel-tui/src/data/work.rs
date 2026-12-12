@@ -19,10 +19,23 @@ pub enum Message {
     Question {
         text: String,
         options: Vec<String>,
+        /// Whether an option carries a description.
+        described: bool,
+        /// The marked options of a multi-answer question; `None` for a question with one answer.
+        marked: Option<Vec<usize>>,
         /// The index of the chosen option, from 0; `None` while the question is open.
         answered: Option<usize>,
     },
     Note(String),
+}
+
+/// The text of option `index` with its mark, in a multi-answer question.
+pub fn with_mark(marked: Option<&[usize]>, index: usize, option: &str) -> String {
+    match marked {
+        Some(marked) if marked.contains(&index) => format!("[x] {option}"),
+        Some(_) => format!("[ ] {option}"),
+        None => option.to_owned(),
+    }
 }
 
 /// How much runs in the background.
@@ -82,7 +95,13 @@ pub trait WorkSource {
         Err(Refusal::Unavailable)
     }
 
-    /// Answers the open question of a session; `option` counts from 0.
+    /// Answers the open multi-answer question of a session with its marked options.
+    fn send_marked(&mut self, _id: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
+    /// Answers the open question of a session; `option` counts from 0. In a multi-answer question
+    /// the option is marked or unmarked and nothing is sent.
     fn answer(&mut self, _id: &str, _option: usize) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)
     }
