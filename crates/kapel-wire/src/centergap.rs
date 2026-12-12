@@ -31,13 +31,32 @@ struct EndWave {
 /// The leading lines of an answer: its gaps, its researches, the reason to end the wave, its acts and the rest of the text.
 pub type Lines<'a> = (Vec<Gap>, Vec<Research>, Option<String>, Vec<Act>, &'a str);
 
+const DECISION: &str = "DECISION: ";
+
 /// Splits the leading `GAP: {..}`, `RESEARCH: {..}`, `END_WAVE: {..}`, `SETTING: {..}`, `NOT_HELPED: {..}` and `VIOLATION: {..}` lines off an answer.
+/// With one decision line those lines are read wherever they stand before it, and the prose between them is skipped.
 pub fn split_lines(text: &str) -> Result<Lines<'_>, String> {
+    let mut decisions = Vec::new();
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        if line.starts_with(DECISION) {
+            decisions.push(at);
+        }
+        at += line.len();
+    }
+    let decision = match decisions[..] {
+        [] => None,
+        [at] => Some(at),
+        _ => return Err("only one DECISION line is accepted".to_string()),
+    };
     let (mut gaps, mut researches, mut end, mut rest) = (Vec::new(), Vec::new(), None, text);
     let mut acts = Vec::new();
     loop {
-        let (tag, tail) = rest.split_once(':').unwrap_or_default();
-        let (line, after) = tail.split_once('\n').unwrap_or((tail, ""));
+        if decision.is_some_and(|at| text.len() - rest.len() >= at) {
+            return Ok((gaps, researches, end, acts, rest));
+        }
+        let (first, after) = rest.split_once('\n').unwrap_or((rest, ""));
+        let (tag, line) = first.split_once(':').unwrap_or_default();
         match tag {
             "GAP" => gaps.push(gap(line.trim())?),
             "RESEARCH" => researches.push(research(line.trim())?),
@@ -46,6 +65,7 @@ pub fn split_lines(text: &str) -> Result<Lines<'_>, String> {
             "SETTING" => acts.push(centeracts::setting(line.trim())?),
             "NOT_HELPED" => acts.push(centeracts::not_helped(line.trim())?),
             "VIOLATION" => acts.push(centeracts::violation(line.trim())?),
+            _ if decision.is_some() => {}
             _ => return Ok((gaps, researches, end, acts, rest)),
         }
         rest = after;
@@ -183,6 +203,23 @@ mod tests {
             gaps_only.as_deref(),
             Some("a RESEARCH, END_WAVE, SETTING, NOT_HELPED or VIOLATION line is not accepted here")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn prose_before_the_one_decision_line_is_skipped_and_the_lines_before_it_are_read() -> R {
+        let live = "I've read the project; I'm composing one unit.\nDECISION: compose\n{\"units\": []}";
+        let (_, _, _, _, rest) = split_lines(live)?;
+        assert_eq!(rest, "DECISION: compose\n{\"units\": []}");
+        let gap = "GAP: {\"title\":\"a\",\"rule\":\"R-014\"}";
+        let end = "END_WAVE: {\"reason\":\"done\"}";
+        let text = format!("Prose first.\r\n{gap}\r\n\r\nMore: prose.\n{end}\nAnd this.\nDECISION: rework\n{{}}");
+        let (gaps, _, ended, _, rest) = split_lines(&text)?;
+        assert_eq!((gaps, ended.as_deref()), (vec![found("a")], Some("done")));
+        assert_eq!(rest, "DECISION: rework\n{}");
+        let twice = split_lines("Prose.\nDECISION: rework\n{}\nDECISION: rework\n{}").err();
+        assert_eq!(twice.as_deref(), Some("only one DECISION line is accepted"));
+        assert_eq!(split_lines("Only prose.\n{}")?.4, "Only prose.\n{}");
         Ok(())
     }
 

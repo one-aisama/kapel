@@ -145,6 +145,28 @@ impl StepKeeper {
             && !self.rebase.pulling()
     }
 
+    /// Whether nothing is due by itself: only the journal or a changed file can give the keeper work.
+    pub(crate) fn resting(&self) -> bool {
+        let waits = |s: &Creation| !s.due && s.retry_at.is_none() && s.outbox.is_empty();
+        let review_tried = self
+            .structure_at
+            .is_none_or(|at| at <= std::time::Instant::now() && self.asked.is_some());
+        self.taken_up
+            && self.running.is_none()
+            && self.structure.is_none()
+            && !self.turn_over
+            && !self.rebase.pulling()
+            && review_tried
+            && self.sessions.values().all(waits)
+    }
+
+    /// The host closed the idle session: its next message continues it.
+    pub(crate) fn closed(&mut self, number: &str) {
+        if self.sessions.contains_key(number) {
+            self.lost = Some(number.into());
+        }
+    }
+
     /// Takes a returned attempt, starts a due one and sends what the idle sessions wait for; never blocks.
     pub fn advance(&mut self, core: &mut Core, project: &str, host: &Host) -> Result<(), String> {
         if !std::mem::replace(&mut self.taken_up, true) {

@@ -154,6 +154,30 @@ mod tests {
     }
 
     #[test]
+    fn a_red_then_a_run_without_result_is_no_result_with_no_failed_step_on_that_system_only() {
+        let mut store = OsResultStore::default();
+        store.record(Windows, mark(Some(0)));
+        store.record(Linux, mark(Some(1)));
+        store.record(Linux, mark(None));
+        let required = RequiredSystems::new(vec![Linux, Windows]).unwrap();
+        let gate = store.gate_mark(&fp(), &required);
+        assert_eq!(gate.outcome(), RunOutcome::NoResult);
+        assert!(gate.failed_steps().is_empty());
+        assert_eq!(store.decide(Linux, &fp()), RunDecision::Start);
+        assert_eq!(store.decide(Windows, &fp()), RunDecision::Reuse(mark(Some(0))));
+    }
+
+    #[test]
+    fn a_red_then_a_green_is_green() {
+        let mut store = OsResultStore::default();
+        store.record(Windows, mark(Some(0)));
+        store.record(Linux, mark(Some(1)));
+        store.record(Linux, mark(Some(0)));
+        assert_eq!(verdict(&store).outcome(), RunOutcome::Green);
+        assert_eq!(store.decide(Windows, &fp()), RunDecision::Reuse(mark(Some(0))));
+    }
+
+    #[test]
     fn different_outcomes_on_two_systems_are_not_unstable() {
         let mut store = OsResultStore::default();
         store.record(Linux, mark(Some(0)));

@@ -4,7 +4,7 @@
 use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
 use kapel_model::UnitStatus;
-use std::path::PathBuf;
+use kapel_model::testdir::TestDir;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -75,31 +75,22 @@ printf '### R-001 One\n- What: a thing\n' > reqs.md && echo a > a.txt && git ini
 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 fn count(core: &Core, kind: &str) -> usize {
     let events = core.events_after(0).iter().map(|r| r.event());
     events.filter(|e| e.kind == kind).count()
 }
 
 /// A fresh temp project of `project`, its journal and the options that serve it.
-fn start(name: &str, project: &str) -> Result<(Dir, Core, ServeOptions), Box<dyn std::error::Error>> {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-{name}-{}", std::process::id())));
+fn start(name: &str, project: &str) -> Result<(TestDir, Core, ServeOptions), Box<dyn std::error::Error>> {
+    let dir = TestDir::new(name)?;
     let mut sh = Command::new("sh");
-    sh.args(["-c", SETUP, "sh"]).arg(&dir.0).args([project, PLAN, CLAUDE]);
+    sh.args(["-c", SETUP, "sh"]).arg(&*dir).args([project, PLAN, CLAUDE]);
     assert!(sh.status()?.success());
-    let core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let core = Core::open(&dir.join("journal.jsonl"))?;
     let options = ServeOptions {
-        project: dir.0.join("repo"),
+        project: dir.join("repo"),
         config_text: "usage_assumed_percent = 10".into(),
-        claude: dir.0.join("claude").to_string_lossy().into_owned(),
+        claude: dir.join("claude").to_string_lossy().into_owned(),
     };
     Ok((dir, core, options))
 }

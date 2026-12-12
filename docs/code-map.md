@@ -94,6 +94,7 @@
 | `crates/kapel-gate/src/knownfindings.rs` | Known findings of checks, counted by check, path and rule without line numbers (R-112). |
 | `crates/kapel-gate/src/knownred.rs` | Known red list: judge a failing run only by its new failures (R-112). |
 | `crates/kapel-gate/src/lib.rs` | Kapel gates: the fixed path of a unit, the same for every unit (R-050). |
+| `crates/kapel-gate/src/lintoutput.rs` | Findings of an ordinary linter output, each in a tracked file (R-112). |
 | `crates/kapel-gate/src/lintscope.rs` | Judge a red linter by the files the unit changes (R-112). |
 | `crates/kapel-gate/src/mark.rs` | Gate mark: the outcome of a gate run stored with the fingerprint of the tip (R-055, R-058). |
 | `crates/kapel-gate/src/path.rs` | The single order of steps of a unit: attempt steps and post-merge steps (R-050). |
@@ -746,7 +747,7 @@
 | `crates/kapel/src/addedrefusal.rs` | Refuses findings of added reviewer questions that name no rule or requirement (R-147). |
 | `crates/kapel/src/adoptfolder.rs` | An ordinary repository is prepared to be added as an existing project (R-111). |
 | `crates/kapel/src/archivequiet.rs` | The feed of an archived project: its sessions are closed and only their stream lines are kept (R-134). |
-| `crates/kapel/src/asvsgaps.rs` | Application security level and the security rules not yet linked to it. |
+| `crates/kapel/src/asvsgaps.rs` | Application security level of a project: which requirements a security rule holds and which stay open. |
 | `crates/kapel/src/basereviewrounds.rs` | Counts the failed Base version and Structure reviews of a project since that step last passed (for Structure also since structure_updated) (R-109, R-028, R-027). |
 | `crates/kapel/src/batchanswer.rs` | A batch reviewer's answer split into one answer for each of its units (R-057). |
 | `crates/kapel/src/bin/standin_claude.rs` | Stand-in claude program: plays the script stored next to this executable. |
@@ -808,7 +809,7 @@
 | `crates/kapel/src/fullrunjob.rs` | The steps of a full run after a merge, and the reuse of an input that ran green (R-078, R-055). |
 | `crates/kapel/src/fullrunner.rs` | The full run on a snapshot of the main branch after merges, run in a thread of the feed (R-078, R-055). |
 | `crates/kapel/src/gatecache.rs` | A unit gate result journaled and reused for the same commit, environment and commands (R-055). |
-| `crates/kapel/src/gatedrop.rs` | Stored unit gates that are not reused: a gate with a missing tool, and a gate released to run again (R-055). |
+| `crates/kapel/src/gatedrop.rs` | Stored unit gates that are not reused: a gate with a missing tool, a gate released to run again and a gate run again (R-055). |
 | `crates/kapel/src/gateenv.rs` | The identity of the prepared dependency environments of a project, part of the gate cache key (R-055). |
 | `crates/kapel/src/gatejob.rs` | The gate of a handed-in commit, run in its own thread on a fresh clone (R-053, R-058). |
 | `crates/kapel/src/gatejudge.rs` | The known red judgment of one gate step as one value that can be cloned and sent. |
@@ -824,11 +825,14 @@
 | `crates/kapel/src/host.rs` | The session host: one thread runs every hosted session for the synchronous build loop (R-005, R-010). |
 | `crates/kapel/src/hostprep.rs` | A session prepared off the turn before its start, one preparation per device at a time (R-010). |
 | `crates/kapel/src/hotspotsstart.rs` | The hot spots of a registered existing project, read from its history and recorded (R-111). |
+| `crates/kapel/src/idlesessions.rs` | The idle core: closes sessions that wait too long and runs journal passes only when something moved (R-016, R-091). |
 | `crates/kapel/src/journaled.rs` | The projects of the journal that `kapel serve` serves again after a restart (R-010, R-060, R-134, R-142). |
 | `crates/kapel/src/journalgate.rs` | The turn's look at the journal: a faulted journal stops the turn until it is written again (R-118). |
 | `crates/kapel/src/judgechecks.rs` | Judges the steps of a unit gate by what the project already had (R-112). |
 | `crates/kapel/src/keyplace.rs` | Project keys placed as files on a Linux or Windows device, the value only on stdin (R-070, R-102). |
 | `crates/kapel/src/knownfindingsstart.rs` | One baseline run of the gate checks on the main tip, recorded as known red (R-112). |
+| `crates/kapel/src/knownlint.rs` | Judges a red linter by the findings it adds to the known ones (R-112). |
+| `crates/kapel/src/knownlint/tests.rs` | The Skeleton step records the linter findings and the gate judges by them. |
 | `crates/kapel/src/knownredstart.rs` | The first test run of a registered existing project: its known red and the plan items to fix it (R-112). |
 | `crates/kapel/src/lib.rs` | Library of the `kapel` program: what the binary drives. |
 | `crates/kapel/src/limiterwait.rs` | A busy run limiter is a wait in the list, not no result (R-072, R-064). |

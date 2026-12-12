@@ -92,25 +92,19 @@ fn open_kept(path: &Path) -> io::Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
     use std::ffi::OsStr;
     use std::time::Duration;
 
-    struct Temp(PathBuf);
+    struct Temp(TestDir);
 
     impl Temp {
         fn new(test: &str) -> Self {
-            let name = format!("kapel-storeuse-{}-{test}", std::process::id());
-            Self(std::env::temp_dir().join(name))
+            Self(TestDir::new(&format!("storeuse-{test}")).unwrap())
         }
 
         fn store(&self) -> io::Result<ProjectStore> {
             ProjectStore::new(&self.0, OsStr::new("demo")).ok_or_else(|| io::Error::other("no store"))
-        }
-    }
-
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.0));
         }
     }
 

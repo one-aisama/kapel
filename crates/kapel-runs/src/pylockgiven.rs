@@ -69,11 +69,12 @@ pub(crate) fn was_given(folder: &Path, deps: &Path, lock: &[u8]) -> bool {
 mod tests {
     use super::*;
     use crate::pylock::{Slot, drop_outdated, key};
+    use kapel_model::testdir::TestDir;
     use std::time::{Duration, Instant};
 
     #[test]
     fn only_the_very_file_written_is_removed_and_only_when_outdated() -> Result<(), Box<dyn std::error::Error>> {
-        let root = std::env::temp_dir().join(format!("kapel-pylockgiven-{}", std::process::id()));
+        let root = TestDir::new("pylockgiven")?;
         let (unit, deps) = (root.join("unit"), root.join("deps"));
         fs::create_dir_all(&unit)?;
         fs::write(unit.join("pyproject.toml"), "[project]\nname = \"app\"\n")?;
@@ -99,6 +100,6 @@ mod tests {
         fs::write(record_of(&unit, &deps), format!("{:x}", Sha256::digest(b"given")))?;
         drop_outdated(&unit, &deps)?;
         assert!(lock.exists(), "a record of the bytes alone");
-        Ok(fs::remove_dir_all(root)?)
+        Ok(())
     }
 }

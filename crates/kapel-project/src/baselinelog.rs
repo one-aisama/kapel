@@ -114,6 +114,7 @@ mod tests {
     use kapel_env::package::{Package, Version};
     use kapel_journal::{Event, Journal, Who, read_all};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -128,8 +129,7 @@ mod tests {
 
     /// Writes the events through a journal in a temp folder and reads them back.
     fn journaled(name: &str, events: Vec<Event>) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-baselinelog-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new(&format!("baselinelog-{name}"))?;
         let path = dir.join("journal.jsonl");
         let _ = std::fs::remove_file(&path);
         let mut journal = Journal::open(&path)?;
@@ -137,7 +137,6 @@ mod tests {
             journal.append(event)?;
         }
         let read = read_all(&path)?.events;
-        std::fs::remove_dir_all(&dir)?;
         Ok(read)
     }
 

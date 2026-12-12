@@ -28,14 +28,14 @@ pub(crate) mod tests {
     use kapel_journal::Who;
     use kapel_merge::releasekeep::{BuildRecord, keep};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
     use kapel_system::{record::Author, system::System};
     use kapel_wire::releasekeepwire::record;
     use kapel_wire::systemword::{Asked, create_system};
     use serde_json::json;
 
     pub(crate) fn project(tag: &str, default: &str) -> Result<Core, Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-{tag}-{default}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new(&format!("pages-{tag}-{default}"))?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let text = format!(
             "name = 'release_files'\ngroup = 'release'\ndomain = {{ values = ['off', 'stable', 'all'] }}\n\

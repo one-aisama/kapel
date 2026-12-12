@@ -169,6 +169,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::params::{Effort, Permissions, RoleVariant, SystemRef};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
 
     pub(crate) fn rec() -> SessionRecord {
         SessionRecord {
@@ -303,8 +304,8 @@ pub(crate) mod tests {
         let evs = kinds(&[json!({"type": "system", "subtype": "init", "model": "m"})]);
         assert_eq!(evs[1].data["no_data"], json!(["context_chars"]));
         assert_eq!(evs[2].data["no_data"], json!(["rules"]));
-        let path = std::env::temp_dir().join(format!("kapel-stream-{}.jsonl", std::process::id()));
-        drop(std::fs::remove_file(&path));
+        let path_dir = TestDir::new("stream")?;
+        let path = path_dir.join("test.jsonl");
         let mut journal = kapel_journal::Journal::open(&path)?;
         for (new, seq) in evs.into_iter().zip(1u64..) {
             journal.append(new.into_event(seq))?;

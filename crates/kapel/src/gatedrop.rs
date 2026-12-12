@@ -1,4 +1,4 @@
-//! Stored unit gates that are not reused: a gate with a missing tool, and a gate released to run again (R-055).
+//! Stored unit gates that are not reused: a gate with a missing tool, a gate released to run again and a gate run again (R-055).
 
 use kapel_journal::{Event, Recorded};
 
@@ -20,6 +20,17 @@ const RELEASED: &str = "inbox_item_answered";
 pub fn released_at(events: &[Recorded], unit: &str) -> Option<usize> {
     let released = |e: &Event| e.kind == RELEASED && e.data.as_ref().is_some_and(|d| d["unit_to_release"] == unit);
     events.iter().rposition(|r| released(r.event()))
+}
+
+/// Whether a later run of the gate of `commit` was started after the event at `at`.
+pub fn run_again_after(events: &[Recorded], at: usize, project: &str, unit: &str, commit: &str) -> bool {
+    let again = |e: &Event| {
+        e.kind == PLANNED
+            && e.project == project
+            && e.unit.as_deref() == Some(unit)
+            && e.commit.as_deref() == Some(commit)
+    };
+    events.iter().skip(at + 1).any(|r| again(r.event()))
 }
 
 /// Whether a step output of the gate stored at `at` showed a missing module or tool, journaled before or after it.
@@ -177,6 +188,23 @@ mod tests {
         assert!(!found(&core, &input));
         store(&mut core, &input)?;
         assert!(found(&core, &input));
+        Ok(())
+    }
+
+    #[test]
+    fn a_later_run_without_a_stored_result_hides_the_red_and_its_stored_green_is_found() -> R {
+        let dir = TestDir::new("kapel-gatedrop", "again")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let input = input("k");
+        store(&mut core, &input)?;
+        assert!(found(&core, &input));
+        put(&mut core, "gate_tests_planned", json!({"tests": ["lint"]}))?;
+        assert!(!found(&core, &input));
+        let mut green = red();
+        green.steps[0].exit = Some(0);
+        let data = input.data(&green, core.events_after(0), "c1").ok_or("not stored")?;
+        put(&mut core, "unit_gate_ran", data)?;
+        assert_eq!(input.find(core.events_after(0), "p", "c1"), Some(green));
         Ok(())
     }
 

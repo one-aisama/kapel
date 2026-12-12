@@ -9,8 +9,16 @@ use kapel_model::Role;
 use serde_json::json;
 
 const ITEM_ADDED: &str = "plan_item_added";
+const FROM_THE_WORK: &[&str] = &[
+    "question",
+    "unclear",
+    "stuck",
+    "run_failed",
+    "rolled_back",
+    "merge_blocked",
+];
 
-/// After an accepted decision: once the project's latest pair of case kind and outcome has been
+/// After an accepted decision on a case the project's work raised: once the latest pair of case kind and outcome has been
 /// decided `script_after_repeats` times, records one plan item to script it, as the program.
 pub fn after_decision(core: &mut Core, project: &str) -> Result<(), SettingsLogError> {
     let events = core.events_after(0);
@@ -22,6 +30,9 @@ pub fn after_decision(core: &mut Core, project: &str) -> Result<(), SettingsLogE
     let Some(latest @ (Some(case), Some(outcome))) = pairs.next_back() else {
         return Ok(());
     };
+    if !FROM_THE_WORK.contains(&case) {
+        return Ok(());
+    }
     let count = 1 + pairs.filter(|pair| *pair == latest).count() as u64;
     let settings = settings_from_events(events, project)?;
     let due = settings.get("script_after_repeats").is_some_and(|n| count >= n);
@@ -53,6 +64,22 @@ mod tests {
     use kapel_plan::{MoveProof, parse_plan};
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    #[test]
+    fn four_composes_of_an_uncomposed_plan_and_other_routine_steps_add_no_item() -> R {
+        let dir = TestDir::new("scripting", "routine")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for (case, outcome) in [("uncomposed", "compose"), ("safety_net", "compose"), ("edit", "rework")] {
+            for _ in 0..4 {
+                let data = json!({"case": case, "outcome": outcome});
+                core.record(draft_in("web", "center_decision", Role::Center, None, data))?;
+                after_decision(&mut core, "web")?;
+            }
+        }
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        assert!(events.all(|e| e.kind != ITEM_ADDED));
+        Ok(())
+    }
 
     #[test]
     fn the_third_identical_rework_makes_one_item_and_a_fourth_none() -> R {

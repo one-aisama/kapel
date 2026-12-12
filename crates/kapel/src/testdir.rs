@@ -1,16 +1,13 @@
 //! Test-only temp folder guard that removes the folder when dropped.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-pub(crate) struct TestDir(PathBuf);
+pub(crate) struct TestDir(kapel_model::testdir::TestDir);
 
 impl TestDir {
-    /// Makes `<temp>/<prefix>-<pid>-<name>`, emptied first so a stale run cannot leak in.
+    /// Makes a fresh empty folder named from `prefix` and `name`.
     pub(crate) fn new(prefix: &str, name: &str) -> std::io::Result<Self> {
-        let dir = std::env::temp_dir().join(format!("{prefix}-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)?;
-        Ok(Self(dir))
+        kapel_model::testdir::TestDir::new(&format!("{prefix}-{name}")).map(Self)
     }
 }
 
@@ -19,12 +16,6 @@ impl std::ops::Deref for TestDir {
 
     fn deref(&self) -> &Path {
         &self.0
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
     }
 }
 

@@ -17,6 +17,13 @@ pub struct Recovered {
     pub text: String,
     pub mark: Mark,
     pub code: Vec<String>,
+    /// The requirement of the requirements file the entry describes: the only link between them.
+    pub requirement: Option<String>,
+}
+
+fn numbered(text: &str, prefix: &str, digits: usize) -> bool {
+    text.strip_prefix(prefix)
+        .is_some_and(|number| number.len() >= digits && number.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// Names each problem of the items; an empty list means the items are sound.
@@ -27,6 +34,14 @@ pub fn check(items: &[Recovered]) -> Vec<String> {
         let id = &item.id;
         if !seen.insert(id.as_str()) {
             problems.push(format!("{id}: repeated id"));
+        }
+        if !numbered(id, "RC-", 1) {
+            problems.push(format!(
+                "{id}: a recovered id is RC-<number>, for example RC-001; name a requirement in requirement = \"R-NNN\""
+            ));
+        }
+        if let Some(named) = item.requirement.as_ref().filter(|named| !numbered(named, "R-", 3)) {
+            problems.push(format!("{id}: requirement '{named}' is not of the form R-NNN"));
         }
         if item.text.trim().is_empty() {
             problems.push(format!("{id}: blank text"));
@@ -44,7 +59,7 @@ pub fn check(items: &[Recovered]) -> Vec<String> {
     problems
 }
 
-/// Reads the items from TOML: an array of tables `req` with `id`, `text`, `mark` and `code`.
+/// Reads the items from TOML: an array of tables `req` with `id`, `text`, `mark`, `code` and `requirement`.
 pub fn parse(text: &str) -> Result<Vec<Recovered>, String> {
     let table: toml::Table = text.parse().map_err(|e| format!("not TOML: {e}"))?;
     let Some(reqs) = table.get("req").and_then(toml::Value::as_array) else {
@@ -79,6 +94,9 @@ pub fn parse(text: &str) -> Result<Vec<Recovered>, String> {
             text: field("text"),
             mark,
             code,
+            requirement: req
+                .get("requirement")
+                .map(|named| named.as_str().map_or_else(|| named.to_string(), str::to_string)),
         });
     }
     Ok(items)
@@ -100,12 +118,13 @@ mod tests {
             text: text.into(),
             mark,
             code: code.iter().map(|c| c.to_string()).collect(),
+            requirement: None,
         }
     }
 
     #[test]
     fn valid_file_parses_and_checks() {
-        let src = "[[req]]\nid = \"A\"\ntext = \"x\"\nmark = \"confirmed\"\ncode = [\"src/a.rs:3\"]\n\n[[req]]\nid = \"B\"\ntext = \"y\"\nmark = \"gap\"\ncode = []\n";
+        let src = "[[req]]\nid = \"RC-001\"\ntext = \"x\"\nmark = \"confirmed\"\ncode = [\"src/a.rs:3\"]\n\n[[req]]\nid = \"RC-002\"\ntext = \"y\"\nmark = \"gap\"\ncode = []\n";
         let items = parse(src).unwrap_or_default();
         assert_eq!(items.len(), 2);
         assert!(check(&items).is_empty());
@@ -114,7 +133,10 @@ mod tests {
 
     #[test]
     fn blank_text_and_missing_link_and_repeat() {
-        let items = [item("A", " ", Mark::Assumed, &[]), item("A", "t", Mark::Gap, &[])];
+        let items = [
+            item("RC-001", " ", Mark::Assumed, &[]),
+            item("RC-001", "t", Mark::Gap, &[]),
+        ];
         let problems = check(&items);
         assert_eq!(problems.len(), 3);
         assert!(problems.iter().any(|p| p.contains("blank text")));
@@ -125,7 +147,11 @@ mod tests {
     #[test]
     fn bad_links() {
         for link in ["", "/etc/x", "../x.rs:1", "a/../b"] {
-            assert_eq!(check(&[item("A", "t", Mark::Confirmed, &[link])]).len(), 1, "{link}");
+            assert_eq!(
+                check(&[item("RC-001", "t", Mark::Confirmed, &[link])]).len(),
+                1,
+                "{link}"
+            );
         }
     }
 
@@ -133,5 +159,24 @@ mod tests {
     fn unknown_mark_names_the_id() {
         let err = parse("[[req]]\nid = \"Z\"\ntext = \"t\"\nmark = \"maybe\"\n").unwrap_err();
         assert!(err.contains('Z'));
+    }
+
+    #[test]
+    fn an_r_id_and_a_requirement_of_another_form_are_refused() {
+        let refused = check(&[item("R-001", "t", Mark::Gap, &[])]);
+        assert!(
+            refused.len() == 1 && refused[0].contains("RC-001") && refused[0].contains("requirement = "),
+            "{refused:?}"
+        );
+        for (named, sound) in [
+            ("\"R-001\"", true),
+            ("\"RC-001\"", false),
+            ("\"R-1\"", false),
+            ("1", false),
+        ] {
+            let text = format!("[[req]]\nid = \"RC-001\"\ntext = \"t\"\nmark = \"gap\"\nrequirement = {named}\n");
+            let items = parse(&text).unwrap_or_default();
+            assert_eq!(check(&items).is_empty(), sound, "{named}");
+        }
     }
 }

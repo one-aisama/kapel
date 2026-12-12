@@ -49,6 +49,10 @@ pub(crate) struct Reader {
 }
 
 impl Reader {
+    pub(crate) fn waits(&self) -> bool {
+        !self.running.is_empty() || !self.retry_at.is_empty()
+    }
+
     /// Records the runs that have ended and starts one for each existing project on a local folder that has
     /// no baseline yet; never waits for a run.
     pub(crate) fn tick(&mut self, core: &mut Core) {

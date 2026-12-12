@@ -33,6 +33,7 @@ mod tests {
     use kapel_journal::Who;
     use kapel_link::{Document, Page, Query};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
     use kapel_system::edit::Edit;
     use kapel_system::{record::Author, system::System};
     use kapel_wire::systemword::{Asked, change_system, create_system};
@@ -82,8 +83,7 @@ mod tests {
 
     #[test]
     fn the_environment_and_repository_of_a_project_come_from_the_journal_and_the_hook() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-envpage-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-envpage")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let package = json!({"version": 1, "elements": [], "docs": []});
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
@@ -136,14 +136,12 @@ mod tests {
         assert_eq!(answered(Known, &core)?, (full, Some("user@host:p.git".into())));
         let unknown = Backend::new(Known).page_at(&core, &Query::ProjectEnvironment { project: "q".into() }, 0);
         assert!(unknown.is_err(), "{unknown:?}");
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn a_broken_system_record_leaves_only_the_package_version_unknown() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-envpage-broken-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-envpage-broken")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let package = json!({"version": 1, "elements": [], "docs": []});
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
@@ -169,7 +167,6 @@ mod tests {
             matches!(&page, Ok(Page::ProjectEnvironment(section)) if *section == rest),
             "{page:?}"
         );
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 }

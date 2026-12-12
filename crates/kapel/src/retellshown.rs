@@ -152,7 +152,7 @@ mod tests {
     }
 
     fn events(steps: &[(&str, Option<Verdict>)]) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
-        let dir = TestDir::new("retellshown", "events")?;
+        let dir = TestDir::new("retellshown", &format!("events-{:?}", std::thread::current().id()))?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut out = Vec::new();
         for (target, verdict) in steps {

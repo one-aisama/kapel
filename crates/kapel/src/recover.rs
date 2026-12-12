@@ -180,21 +180,13 @@ pub(crate) fn program_event(project: &str, kind: &str, unit: Option<&str>) -> Ev
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
     use kapel_runs::run::RunKind;
     use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, SystemRef, created_event};
     use kapel_wire::active::record_active_started;
     use kapel_wire::runevents::{record_full_run_started, record_run_queued, record_run_started};
 
     type R = Result<(), Box<dyn std::error::Error>>;
-
-    /// A temp folder that is removed when dropped, also when an assert fails.
-    struct Dir(std::path::PathBuf);
-
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     fn session(core: &mut Core, project: &str, number: &str, kinds: &[&str]) -> R {
         let new = NewSession {
@@ -223,9 +215,8 @@ mod tests {
 
     #[test]
     fn a_restart_drops_each_open_session_of_the_project_once() -> R {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-recover-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let journal = dir.0.join("journal.jsonl");
+        let dir = TestDir::new("recover")?;
+        let journal = dir.join("journal.jsonl");
         let mut core = Core::open(&journal)?;
         let plan = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
         session(&mut core, "p", "1", &["session_init"])?;
@@ -262,9 +253,8 @@ mod tests {
 
     #[test]
     fn a_restart_gives_out_again_only_the_units_with_nobody_on_them() -> R {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-recover-units-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let journal = dir.0.join("journal.jsonl");
+        let dir = TestDir::new("recover-units")?;
+        let journal = dir.join("journal.jsonl");
         let mut core = Core::open(&journal)?;
         let ids = ["U-1", "U-2", "U-3", "U-4", "U-5"];
         let units = ids.map(|id| format!("[[unit]]\nid='{id}'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n"));
@@ -322,9 +312,8 @@ mod tests {
 
     #[test]
     fn a_hand_in_of_an_earlier_run_leaves_the_unit_orphaned() -> R {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-recover-earlier-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let dir = TestDir::new("recover-earlier")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let unit = "[[unit]]\nid='U-1'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
         let plan = kapel_plan::parse_plan(&format!("wave = 1\n{unit}")).map_err(|e| format!("{e:?}"))?;
         let mut status = program_event("p", "status", Some("U-1"));
@@ -345,9 +334,8 @@ mod tests {
 
     #[test]
     fn a_restart_closes_the_open_full_run_of_the_project_once() -> R {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-recover-full-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let journal = dir.0.join("journal.jsonl");
+        let dir = TestDir::new("recover-full")?;
+        let journal = dir.join("journal.jsonl");
         let mut core = Core::open(&journal)?;
         let plan = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
         record_full_run_started(&mut core, "p", RunId(1), 1, RunKind::Long)?;
@@ -374,9 +362,8 @@ mod tests {
 
     #[test]
     fn a_unit_id_shared_by_two_projects_is_not_mixed() -> R {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-recover-shared-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let dir = TestDir::new("recover-shared")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let unit = "[[unit]]\nid='U-1'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
         let plan = kapel_plan::parse_plan(&format!("wave = 1\n{unit}")).map_err(|e| format!("{e:?}"))?;
         for (project, status) in [("p", "running"), ("other", "merged")] {

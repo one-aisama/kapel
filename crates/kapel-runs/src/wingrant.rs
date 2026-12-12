@@ -178,6 +178,8 @@ fn icacls(args: &[OsString]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    use kapel_model::testdir::TestDir;
 
     const SID: &str = "S-1-5-21-1801547884-1-2-3";
 
@@ -240,7 +242,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn rights_are_granted_removed_and_rolled_back() -> std::io::Result<()> {
-        let root = std::env::temp_dir().join(format!("kapel-wingrant-{}", std::process::id()));
+        let root = TestDir::new("wingrant")?;
         let paths = run(&root);
         for folder in &paths {
             std::fs::create_dir_all(folder)?;
@@ -282,6 +284,6 @@ mod tests {
         assert!(Grants::new(&broken, &user, SID).is_err());
         assert!(!holds(&paths[0])? && !holds(&file)?);
         assert_eq!(saved(&paths[3])?, before);
-        std::fs::remove_dir_all(&root)
+        Ok(())
     }
 }

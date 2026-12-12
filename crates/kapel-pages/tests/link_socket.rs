@@ -4,6 +4,7 @@ use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_core::server::serve_pages;
 use kapel_link::{Action, Link, LinkError, Page, Query, Reply};
+use kapel_model::testdir::TestDir;
 use kapel_pages::backend::Backend;
 use kapel_pages::live::NoLive;
 use serde_json::json;
@@ -21,8 +22,7 @@ fn record(core: &mut Core, kind: &str, data: serde_json::Value) -> R {
 
 #[test]
 fn a_client_answers_and_archives_over_the_socket() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-pages-link-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = TestDir::new("pages-link")?;
     let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
     let mut core = Core::open(&journal)?;
     let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
@@ -73,6 +73,5 @@ fn a_client_answers_and_archives_over_the_socket() -> R {
         journal.contains("project_archived") && journal.contains("inbox_item_answered"),
         "{journal}"
     );
-    std::fs::remove_dir_all(&dir)?;
     Ok(())
 }

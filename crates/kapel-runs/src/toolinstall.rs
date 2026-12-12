@@ -326,6 +326,7 @@ fn install_from(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
     use std::os::unix::fs::symlink;
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
@@ -391,7 +392,7 @@ mod tests {
 
     #[test]
     fn coverage_goes_hashed_into_the_project_environment_beside_pytest() -> std::io::Result<()> {
-        let root = temp("coverage");
+        let root = temp("coverage")?;
         let (venv, other) = (root.join("venv"), root.join("other"));
         let site = venv.join("lib/python3.12/site-packages");
         fs::create_dir_all(&site)?;
@@ -425,12 +426,12 @@ mod tests {
         assert!(uv.contains("uv --no-config pip install --python /usr"), "{uv}");
         let failed = coverage_line(&venv, &host, 1).0;
         assert!(failed.is_err_and(|reason| reason.contains("install failed")));
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
     fn an_installed_coverage_has_its_command() -> std::io::Result<()> {
-        let root = temp("coverage-command");
+        let root = temp("coverage-command")?;
         let venv = root.join("venv");
         fs::create_dir_all(venv.join("lib/python3.12/site-packages"))?;
         fs::create_dir_all(venv.join("bin"))?;
@@ -440,17 +441,16 @@ mod tests {
         host.path = "/nonexistent".into();
         assert_eq!(coverage_line(&venv, &host, 0).0, Ok(venv.join("bin")));
         assert!(fs::read_to_string(venv.join("bin/coverage"))?.contains("-m coverage"));
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
-    fn temp(test: &str) -> PathBuf {
-        let name = format!("kapel-toolinstall-{}-{test}", std::process::id());
-        std::env::temp_dir().join(name)
+    fn temp(test: &str) -> std::io::Result<TestDir> {
+        TestDir::new(&format!("toolinstall-{test}"))
     }
 
     #[test]
     fn uv_installs_once_and_a_half_made_copy_is_made_again() -> std::io::Result<()> {
-        let root = temp("uv");
+        let root = temp("uv")?;
         let venv = root.join("bandit-1.9.4");
         fs::create_dir_all(&venv)?;
         // The mark of a copy installed without hashes.
@@ -473,12 +473,12 @@ mod tests {
         ];
         assert_eq!(seen, expected);
         assert_eq!(install(&root, "never"), (Ok(venv.join("bin")), Vec::new()));
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
     fn without_uv_pip_installs_and_a_failure_leaves_no_done_mark() -> std::io::Result<()> {
-        let root = temp("pip");
+        let root = temp("pip")?;
         let venv = root.join("bandit-1.9.4");
         let (result, seen) = install(&root, "pip install");
         assert!(result.is_err_and(|reason| reason.contains("failed")));
@@ -497,12 +497,12 @@ mod tests {
             ),
         ];
         assert_eq!(seen, expected);
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
     fn the_system_python_makes_the_venv_and_replaces_an_unreachable_copy() -> std::io::Result<()> {
-        let root = temp("system");
+        let root = temp("system")?;
         let venv = root.join("bandit-1.9.4");
         fs::create_dir_all(venv.join("bin"))?;
         fs::write(root.join("managed"), "")?;
@@ -520,18 +520,18 @@ mod tests {
         let (_, seen) = install_on(system, &root, "uv ");
         let made = format!("/usr/bin/python3 -I -m venv {}", venv.display());
         assert_eq!(seen[1], made);
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
     fn a_linked_target_is_refused() -> std::io::Result<()> {
-        let root = temp("linked");
+        let root = temp("linked")?;
         fs::create_dir_all(root.join("elsewhere"))?;
         symlink(root.join("elsewhere"), root.join("bandit-1.9.4"))?;
         let (result, seen) = install(&root, "never");
         assert!(result.is_err_and(|reason| reason.contains("is a link")));
         assert!(seen.is_empty());
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     /// Installs eslint with a fake runner whose `npm` exits with `code`.
@@ -557,7 +557,7 @@ mod tests {
 
     #[test]
     fn eslint_is_marked_done_last_and_a_half_made_copy_is_made_again() -> std::io::Result<()> {
-        let root = temp("eslint");
+        let root = temp("eslint")?;
         let copy = root.join("eslint-10.15.0");
         let (result, runs) = eslint(&root, 1);
         assert!(result.is_err_and(|reason| reason.contains("npm ci failed")));
@@ -572,12 +572,12 @@ mod tests {
         let pinned = format!("\"eslint\": \"{ESLINT}\"");
         assert!(ESLINT_FILES[0].1.contains(&pinned));
         assert_eq!(eslint(&root, 0), (Ok(copy), 0));
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
     fn c8_is_installed_from_the_pinned_lock_with_the_injected_runner() -> std::io::Result<()> {
-        let root = temp("c8");
+        let root = temp("c8")?;
         let copy = root.join("c8-12.0.0");
         let mut args = Vec::new();
         let deadline = Instant::now() + Duration::from_secs(60);
@@ -602,24 +602,24 @@ mod tests {
         }
         assert!(C8_FILES[0].1.contains(&format!("\"c8\": \"{C8}\"")));
         assert!(C8_FILES[1].1.contains("\"integrity\": \"sha512-"));
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
     fn a_linked_eslint_target_is_refused() -> std::io::Result<()> {
-        let root = temp("eslint-linked");
+        let root = temp("eslint-linked")?;
         fs::create_dir_all(root.join("elsewhere"))?;
         symlink(root.join("elsewhere"), root.join("eslint-10.15.0"))?;
         let (result, runs) = eslint(&root, 0);
         assert!(result.is_err_and(|reason| reason.contains("is a link")));
         assert_eq!(runs, 0);
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
     fn clippy_is_added_to_the_pinned_toolchain_only_when_it_is_lacking() -> std::io::Result<()> {
-        let root = temp("clippy");
-        fs::create_dir_all(&root)?;
+        let root = temp("clippy")?;
+        fs::create_dir_all(&*root)?;
         // The exit codes of `cargo` and of `rustup`.
         let add = |codes: [i32; 2]| {
             let mut seen = Vec::new();
@@ -660,6 +660,6 @@ mod tests {
         let (result, seen) = add([0, 0]);
         assert!(result.is_err_and(|reason| reason.contains("pin")));
         assert!(seen.is_empty());
-        fs::remove_dir_all(root)
+        Ok(())
     }
 }

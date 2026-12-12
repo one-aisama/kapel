@@ -149,6 +149,7 @@ mod tests {
     use kapel_journal::Who;
     use kapel_link::{Action, Page, Query};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
     use kapel_system::edit::{Edit, Section};
     use kapel_system::record::Author;
     use kapel_wire::systemlife::archive_system;
@@ -167,8 +168,7 @@ mod tests {
 
     #[test]
     fn a_changed_copied_and_archived_system_shows_its_parts_and_histories() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-syspage-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-syspage")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let rule = json!({"id": "english", "description": "English only", "location": "rules/english", "body": "b"});
         let docs = json!([{"id": "guide", "path": "docs/guide.md"}, {"id": "code-map", "path": "docs/map.md"}]);
@@ -230,14 +230,12 @@ mod tests {
         assert_eq!(copy.history[0].what, "copied from web at version 2");
         let unknown = backend.page_at(&core, &query("nope"), 0);
         assert!(matches!(unknown, Err(Refusal::Refused(_))), "{unknown:?}");
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn a_role_model_set_over_the_backend_is_shown_with_its_change() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-sysmodel-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-sysmodel")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let system: System = serde_json::from_value(json!({
             "name": "web", "logic": "l", "steps": [], "rules": [], "utilities": [], "hooks": [],
@@ -276,14 +274,12 @@ mod tests {
             web.history.last().map(|r| r.what.as_str()),
             Some("model of executor changed from sonnet to opus: harder")
         );
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn a_usage_action_set_over_the_backend_is_shown_on_the_page() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-sysusage-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-sysusage")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let system: System = serde_json::from_value(json!({
             "name": "web", "logic": "l", "steps": [], "rules": [], "utilities": [], "hooks": [],
@@ -306,7 +302,6 @@ mod tests {
         let web = page(core.events_after(0), "web")?;
         let last = web.history.last().map(|r| r.what.as_str());
         assert_eq!(last, Some("at the usage threshold: hand_over"));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 }

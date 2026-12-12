@@ -89,16 +89,15 @@ pub fn probe_over_ssh(target: &SshTarget, limit_per_step: Duration) -> Result<Pr
 #[cfg(unix)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use kapel_model::testdir::TestDir;
     use std::process::Command;
 
     /// A stand-in ssh: `body` runs with the last argument, the remote command, in `$last`.
-    struct FakeSsh(PathBuf);
+    struct FakeSsh(TestDir);
 
     impl FakeSsh {
         fn new(name: &str, body: &str) -> Self {
-            let folder = std::env::temp_dir().join(format!("kapel-sshprobe-{}-{name}", std::process::id()));
-            std::fs::create_dir_all(&folder).unwrap();
+            let folder = TestDir::new(&format!("sshprobe-{name}")).unwrap();
             let fake = Self(folder);
             // A child sh writes the script, so this process never holds it open for writing.
             let script = format!("#!/bin/sh\nfor last; do :; done\n{body}");
@@ -118,12 +117,6 @@ mod tests {
             let target = SshTarget::new("builder", "host.example", key, None).unwrap();
             let target = target.with_program(self.0.join("ssh").to_str().unwrap());
             probe_over_ssh(&target, Duration::from_secs(30))
-        }
-    }
-
-    impl Drop for FakeSsh {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 

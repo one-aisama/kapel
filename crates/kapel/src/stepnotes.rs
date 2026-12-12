@@ -1,6 +1,6 @@
 //! What the creation session is told about the current template step and its evidence (R-023, R-109).
 
-use crate::wire_steps::security_level_note;
+use crate::asvsgaps::security_level_note;
 use kapel_journal::Recorded;
 use kapel_project::steplog;
 use kapel_project::template::Step;
@@ -148,7 +148,8 @@ When the scenarios name commands the product is run with, one unit wires them in
 (replacing the skeleton's placeholder entry point) and lists in deps every unit whose code it calls.";
 
 /// What an added existing project is told in their place (R-111, R-113).
-const EXISTING_PLAN_SENTENCES: &str = "Requirements listed in .kapel/recovered.toml need no plan item. \
+const EXISTING_PLAN_SENTENCES: &str = "A requirement needs no plan item only when an entry of .kapel/recovered.toml names it in its field \
+`requirement`; an equal number links nothing. \
 There is no placeholder entry point to replace. The first plan item touches at most one part of the project. \
 A part is the first folder of a path, or the folder under crates, packages, apps, services, libs, modules or src; \
 the files at the repository root are one part, and tests, documents, plan/, .kapel/ and manifests do not count.";
@@ -529,7 +530,7 @@ mod tests {
             assert_eq!(note.contains("whose Check is a test"), new, "{note}");
             assert_eq!(note.contains("replacing the skeleton's placeholder"), new, "{note}");
             for words in [
-                "listed in .kapel/recovered.toml need no plan item",
+                "only when an entry of .kapel/recovered.toml names it",
                 "no placeholder entry point to replace",
                 "first plan item touches at most one part of the project",
             ] {
@@ -605,11 +606,17 @@ mod tests {
     }
 
     #[test]
-    fn the_principles_note_tells_the_level_and_the_gaps() -> Result<(), Box<dyn std::error::Error>> {
+    fn the_principles_note_tells_the_level_and_its_requirements() -> Result<(), Box<dyn std::error::Error>> {
         let networked = section(true, None)?;
-        assert!(networked.contains("application security level: 1\n") && networked.contains("gap: sec-secrets\n"));
+        assert!(
+            networked.contains("application security level: 1\n") && networked.contains("held: V1.2.4 by sec-sql\n")
+        );
         let local = section(false, None)?;
-        assert!(local.contains("application security level: none") && !local.contains("gap:"));
+        assert!(
+            local.contains("application security level: none\n")
+                && !local.contains("held:")
+                && !local.contains("open in ")
+        );
         assert!(section(true, Some("2"))?.contains("application security level: 2\n"));
         Ok(())
     }

@@ -136,6 +136,7 @@ pub fn read_log(repo: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     #[test]
     fn counts_and_ranks() {
@@ -227,12 +228,11 @@ mod tests {
 
     #[test]
     fn renamed_and_deleted_files_in_a_temp_repository() {
-        let dir = std::env::temp_dir().join(format!("kapel-hotspots-mv-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("hotspots-mv").unwrap();
         let git = |args: &[&str]| {
             let out = Command::new("git")
                 .arg("-C")
-                .arg(&dir)
+                .arg(&*dir)
                 .args(["-c", "user.name=t", "-c", "user.email=t@t"])
                 .args(args)
                 .output()
@@ -258,7 +258,7 @@ mod tests {
         git(&["commit", "-q", "-m", "rm"]);
         let log = read_log(&dir).unwrap();
         let tree = git(&["ls-tree", "-r", "--name-only", "HEAD"]);
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&*dir).unwrap();
         let spots = from_log_at(&log, 10, &["rs".to_string()], &tree);
         assert_eq!(
             spots,
@@ -276,12 +276,11 @@ mod tests {
 
     #[test]
     fn read_log_of_temp_repository() {
-        let dir = std::env::temp_dir().join(format!("kapel-hotspots-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("hotspots").unwrap();
         let git = |args: &[&str]| {
             let status = Command::new("git")
                 .arg("-C")
-                .arg(&dir)
+                .arg(&*dir)
                 .args(["-c", "user.name=t", "-c", "user.email=t@t"])
                 .args(args)
                 .status()
@@ -296,7 +295,7 @@ mod tests {
             git(&["commit", "-q", "-m", text]);
         }
         let log = read_log(&dir).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&*dir).unwrap();
         assert_eq!(
             from_log(&log, 5),
             [
@@ -320,12 +319,11 @@ mod tests {
         use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
 
-        let dir = std::env::temp_dir().join(format!("kapel-hotspots-raw-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("hotspots-raw").unwrap();
         let git = |args: &[&OsStr]| {
             let status = Command::new("git")
                 .arg("-C")
-                .arg(&dir)
+                .arg(&*dir)
                 .args(["-c", "user.name=t", "-c", "user.email=t@t"])
                 .args(args)
                 .status()
@@ -346,7 +344,7 @@ mod tests {
         ]);
         git(&["commit", "-q", "-m", "one"].map(OsStr::new));
         let log = read_log(&dir);
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&*dir).unwrap();
         let spots = from_log_of(&log.unwrap(), 5, &["rs".to_string()]);
         let paths: Vec<&str> = spots.iter().map(|s| s.path.as_str()).collect();
         assert_eq!(paths, ["f.rs", "\u{fffd}.rs"]);

@@ -8,6 +8,7 @@ pub mod fmtoff;
 pub mod fork;
 pub mod knownfindings;
 pub mod knownred;
+pub mod lintoutput;
 pub mod lintscope;
 pub mod mark;
 pub mod path;

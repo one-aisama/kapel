@@ -2,8 +2,8 @@
 
 use crate::findingsjournal::keeping_output;
 use crate::gatejob::{SYSTEM_CHECK, beside};
+use crate::knownlint::skeleton_log;
 use crate::projectfiles::ProjectFiles;
-use crate::stepoutput::judged_tail;
 use kapel_gate::steps::outcome_of;
 use kapel_model::outcome::RunOutcome;
 use kapel_runs::local::{GateRun, Limiter, Step, run_gate_telling};
@@ -115,9 +115,10 @@ fn run_telling(
             path: path.clone(),
         });
     }
+    let name = step.name.clone();
     let steps = keeping_output(vec![step]);
     let run = run_gate_telling(&folder, &steps, limiter, &sandbox, None, None);
-    let log = judged_tail(&folder.join(".git").join("kapel-step-output-0"));
+    let log = skeleton_log(&name, &folder.join(".git").join("kapel-step-output-0"));
     // A failed removal must not change the result of the run.
     drop(std::fs::remove_dir_all(&folder));
     drop(reports.map(std::fs::remove_dir_all));

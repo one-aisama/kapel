@@ -13,6 +13,7 @@ use crate::fleet::FleetAlive;
 use crate::fleetpackages::FleetPackages;
 use crate::harness::{HarnessParts, LocalHarness};
 use crate::host::Host;
+use crate::idlesessions::{Gate, ON_CHANGE};
 use crate::journaled::journaled_folders;
 pub use crate::localconfig::local_config_text;
 use crate::localconfig::{connection_dirs, local_pin};
@@ -266,6 +267,7 @@ pub struct Newcomers {
     hot_spots: crate::hotspotsstart::Reader,
     /// The baseline runs of the known findings of existing projects (R-112).
     known_findings: crate::knownfindingsstart::Reader,
+    gate: Gate,
 }
 
 impl Newcomers {
@@ -280,12 +282,23 @@ impl Newcomers {
             known_red: Vec::new(),
             hot_spots: Default::default(),
             known_findings: Default::default(),
+            gate: Gate::default(),
         }
     }
 
     /// Does the requests that came in; when the journal holds more projects than before, the drivers of those no
     /// driver of `served` serves.
     pub fn tick(&mut self, core: &mut Core, served: &[Driver]) -> Vec<Driver> {
+        if !self.known_red.is_empty() || self.hot_spots.waits() || self.known_findings.waits() {
+            self.gate.reset();
+        }
+        let mut gate = std::mem::take(&mut self.gate);
+        let added = gate.pass(core, 0, ON_CHANGE, |core| self.look(core, served));
+        self.gate = gate;
+        added.unwrap_or_default()
+    }
+
+    fn look(&mut self, core: &mut Core, served: &[Driver]) -> Vec<Driver> {
         let config = self.config.as_deref();
         crate::wire_register::apply_requests(core, &mut self.handled, config, &mut self.known_red);
         self.hot_spots.config.clone_from(&self.config);

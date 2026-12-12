@@ -77,7 +77,7 @@ impl GateInput {
         Some(json!({"env_version": self.env_version, "commands": self.commands, "steps": steps}))
     }
 
-    /// The latest stored gate of the project for `commit` on this input.
+    /// The latest stored gate of the project for `commit` on this input, unless the gate was run again since.
     pub fn find(&self, events: &[Recorded], project: &str, commit: &str) -> Option<Gate> {
         let (env_version, commands) = (json!(self.env_version), json!(self.commands));
         let same = |e: &Event| {
@@ -89,7 +89,10 @@ impl GateInput {
         };
         let at = events.iter().rposition(|r| same(r.event()))?;
         let dropped = gatedrop::released_at(events, &self.unit).is_some_and(|drop| drop > at);
-        if dropped || gatedrop::missing_tool_after(events, at, &self.unit, commit) {
+        if dropped
+            || gatedrop::run_again_after(events, at, project, &self.unit, commit)
+            || gatedrop::missing_tool_after(events, at, &self.unit, commit)
+        {
             return None;
         }
         let steps = events[at].event().data.as_ref()?["steps"].as_array()?;

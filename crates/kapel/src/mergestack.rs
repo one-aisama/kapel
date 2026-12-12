@@ -111,6 +111,15 @@ const RECHECK: Duration = Duration::from_secs(30);
 const NAMED: usize = 3;
 
 impl MergeStack {
+    pub(crate) fn resting(&self) -> bool {
+        self.swept
+            && self.swept_device
+            && self.running.is_empty()
+            && self.dirty.is_empty()
+            && self.notice.is_none()
+            && self.device_dirty.is_none()
+    }
+
     /// Settles the first merge when it is finished; one that does not move main drops all on top of
     /// it without a record. Merges start only in a call that settled nothing: until the loop has the
     /// signals of a settled merge, its unit still looks queued (R-041).

@@ -271,6 +271,7 @@ pub fn install(folder: &Path, name: &str, script: &str) -> std::io::Result<PathB
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     fn go(script: &str, input: &str) -> (Result<i32, String>, String, String, String) {
         let mut inp = std::io::Cursor::new(input.as_bytes().to_vec());
@@ -427,7 +428,6 @@ mod tests {
         assert_eq!(go_args(&script, "x\ny\n").0, Ok(0));
         let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
         assert_eq!((read(&plain).as_str(), read(&cased).as_str()), ("b\nc", "x\ny\n"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -460,7 +460,6 @@ mod tests {
         assert!(!c.beside(".part").exists());
         assert_eq!(read(".lines"), "hi there\n");
         assert_eq!(read(".env"), "CARGO_PKG_NAME=kapel\nKAPEL_STANDIN_UNSET=\n");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -473,15 +472,10 @@ mod tests {
         std::fs::remove_file(&file).unwrap_or_default();
         note_call(&dir, &script, "a\n");
         assert!(!file.exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn fresh_dir(tag: &str) -> PathBuf {
-        let base = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
-        let dir = base.join(format!("kapel-standin-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::create_dir_all(&dir);
-        dir
+    fn fresh_dir(tag: &str) -> TestDir {
+        TestDir::new(&format!("standin-{tag}")).unwrap()
     }
 
     #[test]
@@ -491,7 +485,6 @@ mod tests {
         let out = std::process::Command::new(&exe).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "hello");
         assert_eq!(out.status.code(), Some(3));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -510,6 +503,5 @@ mod tests {
         let out = child.wait_with_output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "got");
         assert_eq!(out.status.code(), Some(0));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -110,12 +110,7 @@ pub fn sweep(folder: &Path, now: SystemTime) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn temp(test: &str) -> Result<PathBuf> {
-        let root = std::env::temp_dir().join(format!("kapel-pylockmarks-{}-{test}", std::process::id()));
-        fs::create_dir_all(&root)?;
-        Ok(root)
-    }
+    use kapel_model::testdir::TestDir;
 
     fn left(folder: &Path) -> Result<Vec<String>> {
         let mut names: Vec<_> = fs::read_dir(folder)?
@@ -128,7 +123,7 @@ mod tests {
 
     #[test]
     fn one_worker_holds_a_busy_file_and_it_goes_when_its_work_ends() -> Result<()> {
-        let root = temp("busy")?;
+        let root = TestDir::new("pylockmarks-busy")?;
         let path = root.join("pylock-update-a.busy");
         let first = Busy::hold(path.clone())?;
         assert!(first.is_some() && Busy::hold(path.clone())?.is_none());
@@ -137,22 +132,22 @@ mod tests {
         let next = Busy::hold(path.clone())?;
         assert!(next.is_some() && Busy::hold(path)?.is_none());
         drop(next);
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
     fn a_published_result_leaves_no_part_and_nor_does_a_failed_one() -> Result<()> {
-        let root = temp("publish")?;
+        let root = TestDir::new("pylockmarks-publish")?;
         publish(&root.join("a.part"), &root.join("a.made"), b"lock")?;
         fs::create_dir_all(root.join("b.made/full"))?;
         assert!(publish(&root.join("b.part"), &root.join("b.made"), b"lock").is_err());
         assert_eq!(left(&root)?, ["a.made", "b.made"]);
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
     fn only_stale_files_of_work_that_ended_are_removed() -> Result<()> {
-        let root = temp("sweep")?;
+        let root = TestDir::new("pylockmarks-sweep")?;
         for name in [
             "pylock-judged-a",
             "pylock-update-a.busy",
@@ -176,6 +171,6 @@ mod tests {
         ];
         assert_eq!(left(&root)?, kept);
         drop(running);
-        fs::remove_dir_all(root)
+        Ok(())
     }
 }

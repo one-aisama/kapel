@@ -240,6 +240,7 @@ pub(crate) fn spawn_judged_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
     use kapel_plan::parse_plan;
     use kapel_project::localproject::parse_project;
 
@@ -292,8 +293,7 @@ mod tests {
         let project = parse_project(PROJECT)?;
         let plan =
             parse_plan(&format!("wave = 1\n{}{}", unit("U-1", "a"), unit("U-2", "c"))).map_err(|e| format!("{e:?}"))?;
-        let temp = std::env::temp_dir().join(format!("kapel-fullrun-done-{}", std::process::id()));
-        std::fs::create_dir_all(&temp)?;
+        let temp = TestDir::new("fullrun-done")?;
         let mut core = Core::open(&temp.join("journal.jsonl"))?;
         let who = serde_json::json!({"role": "program"});
         let data = serde_json::json!({"status": UnitStatus::Done});
@@ -303,7 +303,6 @@ mod tests {
         let steps = full_steps(&project, &plan, &[], core.events_after(0));
         let runs: Vec<_> = steps.iter().map(|s| s.run.as_str()).collect();
         assert_eq!(runs, ["fmt it", "a"]);
-        drop(std::fs::remove_dir_all(&temp));
         Ok(())
     }
 
@@ -317,8 +316,7 @@ mod tests {
             unit("U-006", "python3 -m pytest -q tests/test_other.py"),
         ))
         .map_err(|e| format!("{e:?}"))?;
-        let temp = std::env::temp_dir().join(format!("kapel-fullrun-retired-{}", std::process::id()));
-        std::fs::create_dir_all(&temp)?;
+        let temp = TestDir::new("fullrun-retired")?;
         let mut core = Core::open(&temp.join("journal.jsonl"))?;
         let who = serde_json::json!({"role": "program"});
         let data = serde_json::json!({"removed": ["tests/test_skeleton.py"], "added": []});
@@ -332,14 +330,12 @@ mod tests {
         assert_eq!(names, ["fmt", "unit check U-005", "unit check U-006"]);
         let without = full_steps(&project, &plan, &merged[..1], core.events_after(0));
         assert!(without.iter().any(|s| s.name == "unit check U-001-F3"));
-        drop(std::fs::remove_dir_all(&temp));
         Ok(())
     }
 
     #[test]
     fn reuse_needs_a_superset_the_same_commit_and_the_same_env_version() -> Outcome {
-        let temp = std::env::temp_dir().join(format!("kapel-fullrun-{}", std::process::id()));
-        std::fs::create_dir_all(&temp)?;
+        let temp = TestDir::new("fullrun")?;
         let mut core = Core::open(&temp.join("journal.jsonl"))?;
         let ran = ["a".to_owned(), "b".to_owned()];
         record_merge_checked(&mut core, "demo", "c1", "1", &ran);
@@ -355,7 +351,6 @@ mod tests {
         assert!(want("c1", "1", &["a"]) && want("c1", "1", &["b", "a"]));
         assert!(!want("c1", "1", &["a", "c"]) && !want("c2", "1", &["a"]) && !want("c1", "2", &["a"]));
         assert!(!want("c1", "1", &["a", " "]));
-        drop(std::fs::remove_dir_all(&temp));
         Ok(())
     }
 
@@ -363,7 +358,7 @@ mod tests {
     #[test]
     fn a_thread_run_is_green_red_or_no_result() -> Outcome {
         use kapel_model::RunOutcome;
-        let temp = std::env::temp_dir().join(format!("kapel-fullrun-thread-{}", std::process::id()));
+        let temp = TestDir::new("fullrun-thread")?;
         let repo = temp.join("repo");
         std::fs::create_dir_all(&repo)?;
         std::fs::write(repo.join("a.txt"), "a\n")?;
@@ -413,7 +408,6 @@ mod tests {
         assert!(matches!(run(&head, "test -f b.txt"), Ok(RunOutcome::Red)));
         assert!(matches!(run("no-such-commit", "true"), Ok(RunOutcome::NoResult)));
         assert!(!temp.join("clone").exists());
-        drop(std::fs::remove_dir_all(&temp));
         Ok(())
     }
 
@@ -421,7 +415,7 @@ mod tests {
     #[test]
     fn a_full_run_with_a_known_red_excuses_a_red_linter_that_names_only_tracked_files() -> Outcome {
         use kapel_model::RunOutcome;
-        let temp = std::env::temp_dir().join(format!("kapel-fullrun-known-{}", std::process::id()));
+        let temp = TestDir::new("fullrun-known")?;
         let repo = temp.join("repo");
         std::fs::create_dir_all(&repo)?;
         std::fs::write(repo.join("a.txt"), "a\n")?;
@@ -469,7 +463,6 @@ mod tests {
             );
             assert_eq!(thread.join().map(|run| run.gate.outcome()).ok(), Some(want));
         }
-        drop(std::fs::remove_dir_all(&temp));
         Ok(())
     }
 }

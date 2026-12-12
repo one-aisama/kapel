@@ -2,20 +2,22 @@
 #![cfg(target_os = "linux")]
 
 use kapel::tuicore::TuiCore;
+use kapel_model::testdir::TestDir;
 use kapel_tui::nocore::CoreAccess;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-/// The temp folder and the socket of the core; both go away also after a failed assert.
-struct Guard(PathBuf, PathBuf);
+/// The socket of the core, stopped also after a failed assert.
+struct Guard(PathBuf);
 
 impl Guard {
     /// Runs `kapel stop` on the socket; true when it stopped a core.
     /// A `kapel stop` still running after 30 s is killed and is an error.
     fn stop(&self) -> Result<bool, Box<dyn std::error::Error>> {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kapel"));
-        command.args(["stop", "--socket"]).arg(&self.1);
+        command.args(["stop", "--socket"]).arg(&self.0);
         let mut child = command.stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
         let deadline = Instant::now() + Duration::from_secs(30);
         while Instant::now() < deadline {
@@ -35,18 +37,17 @@ impl Drop for Guard {
         if let Err(error) = self.stop() {
             eprintln!("{error}");
         }
-        drop(std::fs::remove_dir_all(&self.0));
     }
 }
 
 #[test]
 fn a_started_core_is_reached_by_connect() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = std::env::temp_dir().join(format!("kt-{}", std::process::id()));
-    let guard = Guard(dir.clone(), dir.join("r/s"));
+    let dir = TestDir::new("kt")?;
+    let guard = Guard(dir.join("r/s"));
     let mut core = TuiCore {
         program: || Ok(env!("CARGO_BIN_EXE_kapel").into()),
         journal: dir.join("j/j.jsonl"),
-        socket: guard.1.clone(),
+        socket: guard.0.clone(),
         busy: false,
         pending: None,
     };
@@ -66,17 +67,24 @@ fn a_started_core_is_reached_by_connect() -> Result<(), Box<dyn std::error::Erro
     Ok(())
 }
 
+static SLOW_SCRIPT: OnceLock<PathBuf> = OnceLock::new();
+
 /// A core script that opens its socket after 7 s, in the folder of the test.
 fn slow_core() -> std::io::Result<PathBuf> {
-    Ok(std::env::temp_dir().join(format!("kts-{}/core.sh", std::process::id())))
+    SLOW_SCRIPT
+        .get()
+        .cloned()
+        .ok_or_else(|| std::io::Error::other("no slow core script"))
 }
 
 #[test]
 fn a_core_that_is_slow_to_open_is_waited_for_without_blocking() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = std::env::temp_dir().join(format!("kts-{}", std::process::id()));
-    let guard = Guard(dir.clone(), dir.join("r/s"));
-    std::fs::create_dir_all(&dir)?;
-    let script = slow_core()?;
+    let dir = TestDir::new("kts")?;
+    let guard = Guard(dir.join("r/s"));
+    let script = dir.join("core.sh");
+    SLOW_SCRIPT
+        .set(script.clone())
+        .map_err(|_| "the slow core is set twice")?;
     std::fs::write(
         &script,
         format!("#!/bin/sh\nsleep 7\nexec {} \"$@\"\n", env!("CARGO_BIN_EXE_kapel")),
@@ -85,7 +93,7 @@ fn a_core_that_is_slow_to_open_is_waited_for_without_blocking() -> Result<(), Bo
     let mut core = TuiCore {
         program: slow_core,
         journal: dir.join("j/j.jsonl"),
-        socket: guard.1.clone(),
+        socket: guard.0.clone(),
         busy: false,
         pending: None,
     };
