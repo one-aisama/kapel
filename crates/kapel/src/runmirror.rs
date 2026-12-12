@@ -146,9 +146,8 @@ mod tests {
     type R = Result<(), Box<dyn std::error::Error>>;
 
     fn journal(name: &str) -> Result<Core, Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-runmirror-{}-{name}.jsonl", std::process::id()));
-        let _gone = std::fs::remove_file(&path);
-        Ok(Core::open(&path)?)
+        let dir = kapel_model::testdir::TestDir::new(&format!("runmirror-{name}"))?;
+        Ok(Core::open(&dir.join("journal.jsonl"))?)
     }
 
     #[test]

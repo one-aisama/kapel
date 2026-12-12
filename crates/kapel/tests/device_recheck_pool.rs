@@ -8,9 +8,9 @@ use kapel::serve::{ServeOptions, build_driver, with_local_desk};
 use kapel_core::core::Core;
 use kapel_device::DeviceId;
 use kapel_metrics::settings::Settings;
+use kapel_model::testdir::TestDir;
 use kapel_wire::device::device_event;
 use kapel_wire::settingslog::change_setting;
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -57,15 +57,6 @@ printf '### R-001 One\n- What: a thing\n' > reqs.md && git init -q -b main && gi
 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// The reasons of the `device_rejected` events of `dev-a`.
 fn rejections(core: &Core) -> Vec<String> {
     let events = core.events_after(0).iter().map(|r| r.event());
@@ -97,24 +88,24 @@ const SETTLE: Duration = Duration::from_secs(4);
 
 #[test]
 fn a_pooled_device_that_later_reports_less_memory_is_rejected_and_leaves_the_pool() -> R {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-device-recheck-pool-{}", std::process::id())));
+    let dir = TestDir::new("device-recheck-pool")?;
     let mut sh = Command::new("sh");
-    sh.args(["-c", SETUP, "sh"]).arg(&dir.0).args([PROJECT, PLAN, SSH]);
+    sh.args(["-c", SETUP, "sh"]).arg(&*dir).args([PROJECT, PLAN, SSH]);
     assert!(sh.status()?.success());
     // The usage is at its limit, so that no unit starts and only the devices move.
     let config = format!(
         "usage_assumed_percent = 100\n[[ssh_device]]\nid = 'dev-a'\nuser = 'builder'\naddress = 'host.example'\n\
          key = '{0}/test-key'\nssh = '{0}/ssh'\nroot = '/work'\nprojects = ['sample']\nenv_version = '0.1'\n",
-        dir.0.display()
+        dir.display()
     );
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&*dir.join("journal.jsonl"))?;
     connect_device(&mut core, &config, "dev-a", "sample")?;
     let mut settings = Settings::default();
     for name in ["device_probe_secs", "device_check_secs"] {
         change_setting(&mut core, &mut settings, "sample", name, 1, "owner", "test", 1)?;
     }
     let options = ServeOptions {
-        project: dir.0.join("repo"),
+        project: dir.join("repo"),
         config_text: config.clone(),
         claude: "claude".into(),
     };
@@ -125,11 +116,11 @@ fn a_pooled_device_that_later_reports_less_memory_is_rejected_and_leaves_the_poo
     let mut driver = with_local_desk(&mut core, driver, "sample", &config)?;
 
     // The connect asked once; two more answers are checks of the served desk, which the device passes.
-    let asked = || std::fs::read_to_string(dir.0.join("asked")).map_or(0, |text| text.lines().count());
+    let asked = || std::fs::read_to_string(dir.join("asked")).map_or(0, |text| text.lines().count());
     turn_until(&mut core, &mut driver, WAIT, |_| asked() >= 3);
     assert!(asked() >= 3);
     assert!(rejections(&core).is_empty() && in_pool(&core));
-    std::fs::write(dir.0.join("memory"), "4096\n")?;
+    std::fs::write(dir.join("memory"), "4096\n")?;
     turn_until(&mut core, &mut driver, WAIT, |core| !rejections(core).is_empty());
     turn_until(&mut core, &mut driver, SETTLE, |_| false);
     assert_eq!(rejections(&core), ["memory_overstated"]);

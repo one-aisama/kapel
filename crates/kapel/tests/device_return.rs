@@ -10,8 +10,8 @@ use kapel::recheck::Rechecker;
 use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
 use kapel_device::parse_ssh_devices;
+use kapel_model::testdir::TestDir;
 use kapel_wire::settingslog::{change_setting, settings_from_events};
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -58,35 +58,22 @@ printf '### R-001 One\n- What: a thing\n' > reqs.md && git init -q -b main && gi
 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// The served project with the connected device `dev-a`, probed every second and lost after 15 silent
 /// seconds, far above one slow probe of the stand-in ssh on a loaded machine.
-fn served(tag: &str) -> R<(Dir, Core, Driver)> {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)?
-        .as_nanos();
-    let name = format!("kapel-device-return-{tag}-{}-{stamp}", std::process::id());
-    let dir = Dir(std::env::temp_dir().join(name));
+fn served(tag: &str) -> R<(TestDir, Core, Driver)> {
+    let dir = TestDir::new(&format!("device-return-{tag}"))?;
     let mut sh = Command::new("sh");
-    sh.args(["-c", SETUP, "sh"]).arg(&dir.0).args([PROJECT, PLAN, SSH]);
+    sh.args(["-c", SETUP, "sh"]).arg(&*dir).args([PROJECT, PLAN, SSH]);
     assert!(sh.status()?.success());
     // The usage is at its limit, so that no unit starts and only the devices move.
     let config = format!(
         "usage_assumed_percent = 100\n[[ssh_device]]\nid = 'dev-a'\nuser = 'builder'\naddress = 'host.example'\n\
          key = '{0}/test-key'\nssh = '{0}/ssh'\nroot = '/work'\nprojects = ['sample']\nenv_version = '0.1'\n",
-        dir.0.display()
+        dir.display()
     );
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&*dir.join("journal.jsonl"))?;
     let options = ServeOptions {
-        project: dir.0.join("repo"),
+        project: dir.join("repo"),
         config_text: config.clone(),
         claude: "claude".into(),
     };
@@ -142,10 +129,10 @@ const SETTLE: Duration = Duration::from_secs(4);
 fn a_vanished_device_that_answers_again_is_checked_and_back_in_the_pool() -> R {
     let (dir, mut core, mut driver) = served("back")?;
     assert!(in_pool(&core));
-    std::fs::write(dir.0.join("down"), "")?;
+    std::fs::write(dir.join("down"), "")?;
     turn_until(&mut core, &mut driver, 1, WAIT);
     assert!(!in_pool(&core));
-    std::fs::remove_file(dir.0.join("down"))?;
+    std::fs::remove_file(dir.join("down"))?;
     turn_until(&mut core, &mut driver, 3, WAIT);
     turn_until(&mut core, &mut driver, usize::MAX, SETTLE);
     assert_eq!(
@@ -159,10 +146,10 @@ fn a_vanished_device_that_answers_again_is_checked_and_back_in_the_pool() -> R {
 #[test]
 fn a_vanished_device_that_reports_less_memory_is_rejected_once_and_stays_out() -> R {
     let (dir, mut core, mut driver) = served("less")?;
-    std::fs::write(dir.0.join("down"), "")?;
+    std::fs::write(dir.join("down"), "")?;
     turn_until(&mut core, &mut driver, 1, WAIT);
-    std::fs::write(dir.0.join("memory"), "4096\n")?;
-    std::fs::remove_file(dir.0.join("down"))?;
+    std::fs::write(dir.join("memory"), "4096\n")?;
+    std::fs::remove_file(dir.join("down"))?;
     turn_until(&mut core, &mut driver, 2, WAIT);
     turn_until(&mut core, &mut driver, usize::MAX, SETTLE);
     assert_eq!(since_the_loss(&core), ["device_vanished", "device_rejected"]);

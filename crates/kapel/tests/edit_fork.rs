@@ -4,7 +4,8 @@
 use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
 use kapel_model::UnitStatus;
-use std::path::{Path, PathBuf};
+use kapel_model::testdir::TestDir;
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -63,15 +64,6 @@ while read -r line; do
 done
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// Runs git in `repo`, which must succeed.
 fn git(repo: &Path, args: &[&str]) -> R {
     let mut git = Command::new("git");
@@ -85,8 +77,8 @@ fn git(repo: &Path, args: &[&str]) -> R {
 #[test]
 fn a_review_finding_becomes_its_own_running_unit() -> R {
     // Declared first: it is removed after the driver has killed its sessions.
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-edit-fork-{}", std::process::id())));
-    let repo = dir.0.join("repo");
+    let dir = TestDir::new("edit-fork")?;
+    let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
         (".kapel/project.toml", PROJECT),
@@ -99,14 +91,14 @@ fn a_review_finding_becomes_its_own_running_unit() -> R {
     git(&repo, &["init", "-q", "-b", "main"])?;
     git(&repo, &["add", "-A"])?;
     git(&repo, &["commit", "-q", "-m", "start"])?;
-    let claude = dir.0.join("claude");
+    let claude = dir.join("claude");
     // A child writes the script: no handle of this process can keep it busy when it is run.
     let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
     let mut sh = Command::new("sh");
     sh.args(["-c", write, "sh", CLAUDE]).arg(&claude);
     assert!(sh.status()?.success());
 
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&*dir.join("journal.jsonl"))?;
     let options = ServeOptions {
         project: repo.clone(),
         config_text: "usage_assumed_percent = 10".into(),
@@ -117,7 +109,7 @@ fn a_review_finding_becomes_its_own_running_unit() -> R {
         let mut units = core.units().into_iter();
         units.find(|unit| unit.id == id).and_then(|unit| unit.status)
     };
-    let task = |unit: &str| std::fs::read_to_string(dir.0.join(format!("claude.task-{unit}")));
+    let task = |unit: &str| std::fs::read_to_string(dir.join(format!("claude.task-{unit}")));
     let reached = |core: &Core| {
         status(core, "U-2") == Some(UnitStatus::Done)
             && status(core, "U-1-F1") == Some(UnitStatus::Running)
@@ -154,7 +146,7 @@ fn a_review_finding_becomes_its_own_running_unit() -> R {
     );
     assert!(task("U-1-F1")?.contains(FINDING));
     // The tasks of both units of the plan, the one given out after the finding included, do not hold it.
-    for entry in std::fs::read_dir(&dir.0)? {
+    for entry in std::fs::read_dir(&*dir)? {
         let path = entry?.path();
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         if name.starts_with("claude.task-") && !name.contains("U-1-F1") {

@@ -5,11 +5,11 @@ use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_link::{Action, Link, Page, Query, Reply};
 use kapel_model::Role;
+use kapel_model::testdir::TestDir;
 use kapel_wire::versions::{channels_from_journal, publish_version};
 use kapel_wire::word::words_from_events;
 use kapel_word::{Verdict, WordKind};
 use serde_json::json;
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -47,8 +47,8 @@ git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm 
 /// A generous upper limit for a loaded machine: every wait ends as soon as its event arrives.
 const LIMIT: Duration = Duration::from_secs(120);
 
-/// The served core, once started, and its temp folder; both go away also after a failed assert.
-struct Served(Option<Child>, PathBuf);
+/// The served core, once started, goes away also after a failed assert.
+struct Served(Option<Child>);
 
 impl Drop for Served {
     fn drop(&mut self) {
@@ -56,7 +56,6 @@ impl Drop for Served {
             drop(core.kill());
             drop(core.wait());
         }
-        drop(std::fs::remove_dir_all(&self.1));
     }
 }
 
@@ -73,10 +72,10 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) -> R {
 
 #[test]
 fn a_remark_adds_a_plan_item_and_a_declined_version_adds_none() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-owner-remark-{}", std::process::id()));
-    let mut served = Served(None, dir.clone());
+    let dir = TestDir::new("owner_remark")?;
+    let mut served = Served(None);
     let mut sh = Command::new("sh");
-    sh.args(["-c", SETUP, "sh"]).arg(&dir).args([PROJECT, CLAUDE]);
+    sh.args(["-c", SETUP, "sh"]).arg(&*dir).args([PROJECT, CLAUDE]);
     assert!(sh.status()?.success());
     let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
     let (repo, log) = (dir.join("repo"), dir.join("core.log"));
@@ -90,8 +89,8 @@ fn a_remark_adds_a_plan_item_and_a_declined_version_adds_none() -> R {
     let mut serve = Command::new(kapel);
     serve.arg("serve").arg("--journal").arg(&journal);
     serve.arg("--socket").arg(&socket).arg("--project").arg(&repo);
-    serve.env("PATH", path).env("HOME", &dir);
-    serve.env("XDG_CONFIG_HOME", &dir).env("XDG_DATA_HOME", &dir);
+    serve.env("PATH", path).env("HOME", &*dir);
+    serve.env("XDG_CONFIG_HOME", &*dir).env("XDG_DATA_HOME", &*dir);
     serve.stdout(Stdio::null()).stderr(std::fs::File::create(&log)?);
     let core = served.0.insert(serve.spawn()?);
     let read_log = || std::fs::read_to_string(&log).unwrap_or_default();

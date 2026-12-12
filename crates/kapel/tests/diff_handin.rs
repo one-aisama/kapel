@@ -3,7 +3,7 @@
 
 use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
-use std::path::PathBuf;
+use kapel_model::testdir::TestDir;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -49,21 +49,12 @@ while read -r line; do
 done
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 #[test]
 fn a_commit_over_the_size_limit_is_fixed_before_the_review() -> R {
     // Declared first: it is removed after the driver has killed its sessions.
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-diff-handin-{}", std::process::id())));
-    let repo = dir.0.join("repo");
-    let claude = dir.0.join("claude");
+    let dir = TestDir::new("diff-handin")?;
+    let repo = dir.join("repo");
+    let claude = dir.join("claude");
     // A child writes the files: no handle of this process can keep the script busy when it is run.
     let setup = r#"mkdir -p "$1/.kapel" && printf '%s' "$3" > "$1/.kapel/project.toml" &&
 printf '%s' "$4" > "$1/plan.toml" && printf '%s' "$5" > "$2" && chmod +x "$2" && cd "$1" &&
@@ -73,7 +64,7 @@ git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm 
     sh.args(["-c", setup, "sh"]).arg(&repo).arg(&claude);
     assert!(sh.args([PROJECT, PLAN, CLAUDE]).status()?.success());
 
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&*dir.join("journal.jsonl"))?;
     let options = ServeOptions {
         project: repo.clone(),
         config_text: "usage_assumed_percent = 10".into(),

@@ -80,33 +80,12 @@ mod tests {
     use super::*;
     use kapel_env::package::{Package, Version};
     use kapel_journal::KAPEL_WIDE;
+    use kapel_model::testdir::TestDir;
     use kapel_project::card::{ProjectCard, ProjectKind, Registration};
     use kapel_project::connections::CONNECTIONS_SET;
     use kapel_project::projectsystem::SWITCHED;
     use kapel_project::registry::registration_event;
     use kapel_system::connection::{Connection, added_event};
-    use std::path::PathBuf;
-
-    /// A temp folder that is removed when dropped, also when an assert fails.
-    struct Dir(PathBuf);
-
-    impl Dir {
-        fn new(name: &str) -> std::io::Result<Self> {
-            let dir = std::env::temp_dir().join(format!("kapel-usage-{}-{name}", std::process::id()));
-            std::fs::create_dir_all(&dir)?;
-            Ok(Self(dir))
-        }
-
-        fn open(&self) -> Result<Core, CoreError> {
-            Core::open(&self.0.join("journal.jsonl"))
-        }
-    }
-
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -144,8 +123,8 @@ mod tests {
 
     #[test]
     fn rejected_is_100_despite_a_later_allowed_of_another_kind() -> R {
-        let dir = Dir::new("rejected")?;
-        let mut core = dir.open()?;
+        let dir = TestDir::new("rejected")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         limit(&mut core, "five_hour", "rejected")?;
         limit(&mut core, "seven_day", "allowed")?;
         assert_eq!(usage_reading(&mut core, "p", Some(40), |_| false)?.percent, 100);
@@ -156,8 +135,8 @@ mod tests {
 
     #[test]
     fn a_rejection_counts_only_until_its_reset_time() -> R {
-        let dir = Dir::new("reset")?;
-        let mut core = dir.open()?;
+        let dir = TestDir::new("reset")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         // Seconds: 1_000_000_000 is long past, 100_000_000_000 is far ahead (yet below the time in milliseconds).
         for (resets_at, percent) in [(1_000_000_000_u64, 40), (100_000_000_000, 100)] {
             let data = json!({"kind": "five_hour", "status": "rejected", "resets_at": resets_at});
@@ -175,8 +154,8 @@ mod tests {
 
     #[test]
     fn a_later_allowed_of_the_same_kind_clears_the_rejection() -> R {
-        let dir = Dir::new("cleared")?;
-        let mut core = dir.open()?;
+        let dir = TestDir::new("cleared")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         limit(&mut core, "five_hour", "rejected")?;
         limit(&mut core, "five_hour", "allowed")?;
         assert_eq!(usage_reading(&mut core, "p", Some(40), |_| false)?.percent, 40);
@@ -186,19 +165,22 @@ mod tests {
 
     #[test]
     fn a_rejection_before_the_latest_core_start_is_not_counted() -> R {
-        let dir = Dir::new("restart")?;
-        limit(&mut dir.open()?, "five_hour", "rejected")?;
-        assert_eq!(usage_reading(&mut dir.open()?, "p", Some(40), |_| false)?.percent, 40);
+        let dir = TestDir::new("restart")?;
+        limit(&mut Core::open(&dir.join("journal.jsonl"))?, "five_hour", "rejected")?;
+        assert_eq!(
+            usage_reading(&mut Core::open(&dir.join("journal.jsonl"))?, "p", Some(40), |_| false)?.percent,
+            40
+        );
         Ok(())
     }
 
     #[test]
     fn not_read_is_recorded_once_per_project() -> R {
-        let dir = Dir::new("once")?;
-        let mut core = dir.open()?;
+        let dir = TestDir::new("once")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         assert_eq!(usage_reading(&mut core, "p", None, |_| false)?.percent, 0);
         drop(core);
-        let mut core = dir.open()?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         assert_eq!(usage_reading(&mut core, "p", None, |_| false)?.percent, 0);
         let data = json!({"text": "usage not read"});
         assert_eq!(notes(&core), [("p", Role::Program, Some(&data))]);
@@ -250,8 +232,8 @@ mod tests {
     fn a_listed_project_reads_its_own_connections() -> R {
         // The rejected connection, then the readings under stop and under hand over.
         for (rejected, stop, hand_over) in [("b", 40, 40), ("a", 100, 40)] {
-            let dir = Dir::new(&format!("listed-{rejected}"))?;
-            let mut core = dir.open()?;
+            let dir = TestDir::new(&format!("listed-{rejected}"))?;
+            let mut core = Core::open(&dir.join("journal.jsonl"))?;
             listed(&mut core)?;
             let data = json!({"connection": rejected, "kind": "five_hour", "status": "rejected",
                 "resets_at": 100_000_000_000_u64});
@@ -274,8 +256,8 @@ mod tests {
 
     #[test]
     fn a_project_without_a_listing_reads_the_default_login() -> R {
-        let dir = Dir::new("default-login")?;
-        let mut core = dir.open()?;
+        let dir = TestDir::new("default-login")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         listed(&mut core)?;
         // "a" runs on the default login of this device, "b" has a mapped folder.
         for (name, percent) in [("a", 99), ("b", 100)] {

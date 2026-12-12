@@ -6,8 +6,8 @@ use kapel::serve::{ServeOptions, build_driver, pages};
 use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_link::{Action, Conversation, ConversationEntry, Link, LinkError, Page, Query, Reply};
+use kapel_model::testdir::TestDir;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -53,15 +53,6 @@ while read -r line; do
 done
 "#;
 
-/// A temp folder that is removed on drop, also after a failed assert.
-struct TestDir(PathBuf);
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) -> R {
     let started = Instant::now();
     while !done() {
@@ -97,8 +88,7 @@ fn read_until(
 
 #[test]
 fn the_owner_follows_a_conversation_and_writes_into_it_through_the_socket() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-page-conversation-{}", std::process::id()));
-    let _removed = TestDir(dir.clone());
+    let dir = TestDir::new("page_conversation")?;
     let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [

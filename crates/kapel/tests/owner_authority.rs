@@ -3,8 +3,8 @@
 
 use kapel_core::core::Core;
 use kapel_core::server::request;
+use kapel_model::testdir::TestDir;
 use serde_json::json;
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -55,8 +55,8 @@ git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm 
 
 const WAIT: Duration = Duration::from_secs(60);
 
-/// The served core, once started, and its temp folder; both go away also after a failed assert.
-struct Served(Option<Child>, PathBuf);
+/// The served core, once started, goes away also after a failed assert.
+struct Served(Option<Child>);
 
 impl Drop for Served {
     fn drop(&mut self) {
@@ -64,7 +64,6 @@ impl Drop for Served {
             drop(core.kill());
             drop(core.wait());
         }
-        drop(std::fs::remove_dir_all(&self.1));
     }
 }
 
@@ -81,10 +80,10 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) -> R {
 
 #[test]
 fn a_session_cannot_stop_the_core_and_the_owner_can() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-owner-authority-{}", std::process::id()));
-    let mut served = Served(None, dir.clone());
+    let dir = TestDir::new("owner_authority")?;
+    let mut served = Served(None);
     let mut sh = Command::new("sh");
-    sh.args(["-c", SETUP, "sh"]).arg(&dir).args([PROJECT, PLAN, CLAUDE]);
+    sh.args(["-c", SETUP, "sh"]).arg(&*dir).args([PROJECT, PLAN, CLAUDE]);
     assert!(sh.status()?.success());
     let (journal, socket, out) = (dir.join("j.jsonl"), dir.join("s.sock"), dir.join("out"));
     let mut path = dir.join("bin").into_os_string();
@@ -98,8 +97,8 @@ fn a_session_cannot_stop_the_core_and_the_owner_can() -> R {
         .arg(&socket)
         .arg("--project")
         .arg(dir.join("repo"));
-    serve.env("PATH", path).env("HOME", &dir);
-    serve.env("XDG_CONFIG_HOME", &dir).env("XDG_DATA_HOME", &dir);
+    serve.env("PATH", path).env("HOME", &*dir);
+    serve.env("XDG_CONFIG_HOME", &*dir).env("XDG_DATA_HOME", &*dir);
     serve.env("KAPEL", kapel).env("SOCKET", &socket).env("OUT", &out);
     let log = std::fs::File::create(dir.join("core.log"))?;
     let core = serve.stdout(Stdio::null()).stderr(log).spawn()?;

@@ -4,8 +4,9 @@
 use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
 use kapel_link::{Page, Query};
+use kapel_model::testdir::TestDir;
 use kapel_pages::{backend::Backend, live::NoLive};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -47,15 +48,6 @@ const CASES: [(&str, &str, &str, &str); 2] = [
     ("broken", "{", "", "Environment package on device local: broken"),
 ];
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// Writes the sample project and the stand-in claude into `dir`.
 fn sample(dir: &Path) -> R {
     let repo = dir.join("repo");
@@ -75,16 +67,16 @@ fn sample(dir: &Path) -> R {
 #[test]
 fn a_newer_or_broken_package_starts_nothing_and_is_listed_once() -> R {
     for (case, from, to, title) in CASES {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-env-notice-{case}-{}", std::process::id())));
-        sample(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let dir = TestDir::new(&format!("env-notice-{case}"))?;
+        sample(&*dir)?;
+        let mut core = Core::open(&*dir.join("journal.jsonl"))?;
         let options = ServeOptions {
-            project: dir.0.join("repo"),
+            project: dir.join("repo"),
             config_text: "usage_assumed_percent = 10".into(),
-            claude: dir.0.join("claude").to_string_lossy().into_owned(),
+            claude: dir.join("claude").to_string_lossy().into_owned(),
         };
         let mut driver = build_driver(&mut core, options)?;
-        let installed = dir.0.join("units/.environment.json");
+        let installed = dir.join("units/.environment.json");
         let text = std::fs::read_to_string(&installed)?;
         std::fs::write(&installed, text.replacen(from, to, 1))?;
         for _ in 0..4 {

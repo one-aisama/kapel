@@ -13,10 +13,10 @@ use kapel_device::fit::Load;
 use kapel_device::{DeviceCard, DeviceId, parse_ssh_devices};
 use kapel_journal::{Event, State};
 use kapel_metrics::settings::Settings;
+use kapel_model::testdir::TestDir;
 use kapel_model::{RunOutcome, UnitStatus};
 use kapel_wire::device::device_event;
 use kapel_wire::settingslog::change_setting;
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -61,15 +61,6 @@ printf '### R-001 One\n- What: a thing\n' > reqs.md && git init -q -b main && gi
 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// The local device is fully loaded and every ssh device is idle.
 struct LocalFull;
 
@@ -104,11 +95,11 @@ fn turn_until_started(core: &mut Core, driver: &mut Driver, count: usize) -> Vec
 
 #[test]
 fn a_line_lost_with_its_device_is_retried_on_the_other_device() -> R {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-device-retry-{}", std::process::id())));
+    let dir = TestDir::new("device-retry")?;
     let mut sh = Command::new("sh");
-    sh.args(["-c", SETUP, "sh"]).arg(&dir.0).args([PROJECT, PLAN, SSH]);
+    sh.args(["-c", SETUP, "sh"]).arg(&*dir).args([PROJECT, PLAN, SSH]);
     assert!(sh.status()?.success());
-    let root = dir.0.display();
+    let root = dir.display();
     let table = |id: &str| {
         format!(
             "[[ssh_device]]\nid = '{id}'\nuser = 'builder'\naddress = 'host.example'\nkey = '{root}/test-key'\n\
@@ -116,7 +107,7 @@ fn a_line_lost_with_its_device_is_retried_on_the_other_device() -> R {
         )
     };
     let config = format!("usage_assumed_percent = 10\n{}{}", table("dev-a"), table("dev-b"));
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&*dir.join("journal.jsonl"))?;
     // The fleet of the driver is made from the devices connected before it is built.
     connect_device(&mut core, &config, "dev-a", "sample")?;
     connect_device(&mut core, &config, "dev-b", "sample")?;
@@ -130,9 +121,9 @@ fn a_line_lost_with_its_device_is_retried_on_the_other_device() -> R {
         change_setting(&mut core, &mut settings, "sample", name, secs, "owner", "test", 1)?;
     }
     let options = ServeOptions {
-        project: dir.0.join("repo"),
+        project: dir.join("repo"),
         config_text: config.clone(),
-        claude: dir.0.join("claude").to_string_lossy().into_owned(),
+        claude: dir.join("claude").to_string_lossy().into_owned(),
     };
     let driver = build_driver(&mut core, options)?;
     // The build only adds the local device; the desk confirms nothing, so the test stands in for the check.
@@ -150,11 +141,11 @@ fn a_line_lost_with_its_device_is_retried_on_the_other_device() -> R {
     assert!(lost == "dev-a" || lost == "dev-b", "{lost}");
     // The session is prepared off the turn: the device is cut only once the claude of the unit runs.
     let deadline = Instant::now() + Duration::from_secs(120);
-    while !dir.0.join("claude.up").exists() && Instant::now() < deadline {
+    while !dir.join("claude.up").exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(dir.0.join("claude.up").exists(), "the session did not start");
-    std::fs::write(dir.0.join(format!("ssh-{lost}.down")), "")?;
+    assert!(dir.join("claude.up").exists(), "the session did not start");
+    std::fs::write(dir.join(format!("ssh-{lost}.down")), "")?;
     let devices = turn_until_started(&mut core, &mut driver, 2);
     assert_eq!(devices, [lost.as_str(), other]);
 
