@@ -76,14 +76,15 @@ pub fn oldest_open<'a>(events: &'a [Recorded], number: &str) -> Option<&'a str> 
 mod tests {
     use super::*;
     use kapel_journal::Journal;
+    use kapel_model::testdir::TestDir;
     use serde_json::{Value, json};
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
     /// Journal events as (session, kind, data); the session is "none" for an event of no session.
     fn journal(name: &str, events: &[(&str, &str, Value)]) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-oldestopen-{name}-{}.jsonl", std::process::id()));
-        drop(std::fs::remove_file(&path));
+        let path_dir = TestDir::new(&format!("oldestopen-{name}"))?;
+        let path = path_dir.join("test.jsonl");
         let mut journal = Journal::open(&path)?;
         let mut recorded = Vec::new();
         for (seq, (session, kind, data)) in events.iter().enumerate() {
@@ -91,7 +92,6 @@ mod tests {
             let event = json!({"seq": seq + 1, "kind": kind, "project": "p", "who": who, "data": data});
             recorded.push(journal.append(serde_json::from_value(event)?)?);
         }
-        drop(std::fs::remove_file(&path));
         Ok(recorded)
     }
 

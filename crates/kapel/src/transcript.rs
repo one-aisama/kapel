@@ -267,8 +267,8 @@ mod tests {
     }
 
     #[test]
-    fn kept_entries_are_read_by_a_fresh_transcripts_and_a_slash_number_is_refused() {
-        let dir = std::env::temp_dir().join(format!("kapel-transcript-{}", std::process::id()));
+    fn kept_entries_are_read_by_a_fresh_transcripts_and_a_slash_number_is_refused() -> std::io::Result<()> {
+        let dir = kapel_model::testdir::TestDir::new("transcript-kept")?;
         let logs = Transcripts::in_folder(dir.join("kept"));
         logs.begin("7", None);
         logs.push("7", note("one"));
@@ -284,6 +284,6 @@ mod tests {
         );
         assert!(!fresh.live("7") && fresh.get("../x").is_none() && fresh.get("a/b").is_none());
         assert!(!dir.join("x").exists() && !dir.join("kept").join("a").exists());
-        let _ = std::fs::remove_dir_all(dir);
+        Ok(())
     }
 }

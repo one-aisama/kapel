@@ -194,12 +194,13 @@ pub(crate) fn step(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
 
     /// A fresh folder holding a project folder `unit` with one declared dependency.
-    fn temp(test: &str) -> std::io::Result<PathBuf> {
-        let root = std::env::temp_dir().join(format!("kapel-pyuv-{}-{test}", std::process::id()));
+    fn temp(test: &str) -> std::io::Result<TestDir> {
+        let root = TestDir::new(&format!("pyuv-{test}"))?;
         fs::create_dir_all(root.join("unit"))?;
         let project = "[project]\nname = \"app\"\nversion = \"1\"\nrequires-python = \">=3.8\"\n\
                        dependencies = [\"demo\"]\n[tool.uv.sources]\n\
@@ -257,7 +258,7 @@ mod tests {
         let (result, seen) = fake(&root, 0);
         assert!(seen[0].starts_with(&format!("{expected} --frozen")));
         assert_eq!(fake(&root, 0), (result, Vec::new()));
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
@@ -283,7 +284,7 @@ mod tests {
         );
         assert!(seen.len() == 2 && seen[0].starts_with("uv --no-config sync") && seen[1] == pip);
         assert_eq!(fs::read_to_string(list)?, "pytest \n");
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
@@ -310,7 +311,7 @@ mod tests {
         assert_ne!(venv, plain);
         assert!(seen.len() == 2 && seen[1].contains("pip install"));
         assert_eq!(fs::read_to_string(venv.with_extension("requirements"))?, "pytest\n");
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
@@ -333,7 +334,7 @@ mod tests {
         assert!(matches!(first, Ok(Some(_))));
         assert_eq!(second, first);
         assert_eq!(fs::read_to_string(other.join("uv.lock"))?, "resolved");
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
@@ -371,7 +372,7 @@ mod tests {
         assert_eq!(changed, (Ok(true), Some(false), "second".to_owned()));
         fs::write(other.join("uv.lock"), "own")?;
         assert_eq!(synced(&other, "unused").2, "own");
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
@@ -386,7 +387,7 @@ mod tests {
         fs::write(root.join("unit/requirements.txt"), "# changed\n")?;
         assert!(fake(&root, 0).0.is_ok());
         assert_eq!(fs::read_to_string(root.join("unit/uv.lock"))?, "same");
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
@@ -399,7 +400,7 @@ mod tests {
         fs::write(root.join("unit/tox.ini"), "[tox]\n")?;
         assert!(fake(&root, 0).0.is_ok());
         assert_eq!(fs::read_to_string(root.join("unit/uv.lock"))?, "own");
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
@@ -419,7 +420,7 @@ mod tests {
             assert!(seen.is_empty() && fs::read_dir(&aside)?.next().is_none());
             fs::remove_file(link)?;
         }
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
@@ -459,6 +460,6 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
             .flatten()
             .any(|python| python.path().join("site-packages/demo/__init__.py").is_file());
         assert!(installed && venv.join(DONE).is_file());
-        fs::remove_dir_all(root)
+        Ok(())
     }
 }

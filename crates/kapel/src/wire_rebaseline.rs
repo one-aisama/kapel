@@ -512,12 +512,12 @@ pub(crate) mod tests {
     #[test]
     fn an_existing_project_needs_a_sound_recovered_file_and_the_owners_word() -> Outcome {
         let dir = Dir::new("recovered")?;
-        let sound = "[[req]]\nid = \"A\"\ntext = \"t\"\nmark = \"assumed\"\ncode = [\"a.rs:1\"]\n";
+        let sound = "[[req]]\nid = \"RC-001\"\ntext = \"t\"\nmark = \"assumed\"\ncode = [\"a.rs:1\"]\n";
         let bare = sound.replace("[\"a.rs:1\"]", "[]");
         let cases = [
             (sound, None, "no word of the owner"),
             (sound, Some(Verdict::No), "no word of the owner"),
-            (bare.as_str(), Some(Verdict::Yes), "A: no code link"),
+            (bare.as_str(), Some(Verdict::Yes), "RC-001: no code link"),
         ];
         for (file, said, text) in cases {
             let events = existing(&dir, file, said)?;
@@ -532,7 +532,7 @@ pub(crate) mod tests {
     #[test]
     fn a_refused_recovered_view_raises_one_question_and_the_yes_word_passes_it() -> Outcome {
         let dir = Dir::new("rebaseline-recovered")?;
-        let sound = "[[req]]\nid = \"A\"\ntext = \"t\"\nmark = \"assumed\"\ncode = [\"a.rs:1\"]\n";
+        let sound = "[[req]]\nid = \"RC-001\"\ntext = \"t\"\nmark = \"assumed\"\ncode = [\"a.rs:1\"]\n";
         existing(&dir, sound, None)?;
         let mut core = Core::open(&dir.0.join("existing.jsonl"))?;
         let pass = stand_in(&dir.0, "pass")?;

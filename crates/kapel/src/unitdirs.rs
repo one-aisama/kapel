@@ -291,18 +291,10 @@ unit = [
     #[cfg(unix)]
     mod with_git {
         use super::*;
+        use kapel_model::testdir::TestDir;
         use std::error::Error;
 
         type Outcome = Result<(), Box<dyn Error>>;
-
-        /// A temp folder that is removed when dropped, also when an assert fails.
-        struct Dir(PathBuf);
-
-        impl Drop for Dir {
-            fn drop(&mut self) {
-                drop(std::fs::remove_dir_all(&self.0));
-            }
-        }
 
         fn git(repo: &Path, args: &[&str]) -> Outcome {
             let mut git = Command::new("git");
@@ -317,9 +309,9 @@ unit = [
         }
 
         /// A temp folder with a repository `repo` that has one commit on main.
-        fn setup(name: &str) -> Result<(Dir, PathBuf), Box<dyn Error>> {
-            let dir = Dir(std::env::temp_dir().join(format!("kapel-unitdirs-{}-{name}", std::process::id())));
-            let repo = dir.0.join("repo");
+        fn setup(name: &str) -> Result<(TestDir, PathBuf), Box<dyn Error>> {
+            let dir = TestDir::new(&format!("unitdirs-{name}"))?;
+            let repo = dir.join("repo");
             std::fs::create_dir_all(&repo)?;
             git(&repo, &["init", "-q", "-b", "main"])?;
             commit(&repo)?;
@@ -329,7 +321,7 @@ unit = [
         #[test]
         fn new_folder_is_on_the_unit_branch_and_a_rework_keeps_its_base() -> Outcome {
             let (dir, repo) = setup("rework")?;
-            let units = dir.0.join("units");
+            let units = dir.join("units");
             let first = main_tip(&repo, "main").ok_or("no tip")?;
             let folder = ensure_unit_folder(&repo, &units, "U-1", "main")?;
             assert_eq!(folder, units.join("U-1"));
@@ -349,7 +341,7 @@ unit = [
         #[test]
         fn a_half_made_folder_is_removed_and_the_next_call_makes_it() -> Outcome {
             let (dir, repo) = setup("half-made")?;
-            let units = dir.0.join("units");
+            let units = dir.join("units");
             let blocker = units.join("U-1.base");
             std::fs::create_dir_all(&blocker)?;
             assert!(ensure_unit_folder(&repo, &units, "U-1", "main").is_err());
@@ -366,7 +358,7 @@ unit = [
         #[test]
         fn existing_folder_without_a_base_file_is_an_error() -> Outcome {
             let (dir, repo) = setup("no-base")?;
-            let units = dir.0.join("units");
+            let units = dir.join("units");
             std::fs::create_dir_all(units.join("U-1"))?;
             assert!(ensure_unit_folder(&repo, &units, "U-1", "main").is_err());
             assert!(units.join("U-1").exists());

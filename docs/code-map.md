@@ -94,6 +94,7 @@
 | `crates/kapel-gate/src/knownfindings.rs` | Known findings of checks, counted by check, path and rule without line numbers (R-112). |
 | `crates/kapel-gate/src/knownred.rs` | Known red list: judge a failing run only by its new failures (R-112). |
 | `crates/kapel-gate/src/lib.rs` | Kapel gates: the fixed path of a unit, the same for every unit (R-050). |
+| `crates/kapel-gate/src/lintoutput.rs` | Findings of an ordinary linter output, each in a tracked file (R-112). |
 | `crates/kapel-gate/src/lintscope.rs` | Judge a red linter by the files the unit changes (R-112). |
 | `crates/kapel-gate/src/mark.rs` | Gate mark: the outcome of a gate run stored with the fingerprint of the tip (R-055, R-058). |
 | `crates/kapel-gate/src/path.rs` | The single order of steps of a unit: attempt steps and post-merge steps (R-050). |
@@ -828,6 +829,8 @@
 | `crates/kapel/src/judgechecks.rs` | Judges the steps of a unit gate by what the project already had (R-112). |
 | `crates/kapel/src/keyplace.rs` | Project keys placed as files on a Linux or Windows device, the value only on stdin (R-070, R-102). |
 | `crates/kapel/src/knownfindingsstart.rs` | One baseline run of the gate checks on the main tip, recorded as known red (R-112). |
+| `crates/kapel/src/knownlint.rs` | Judges a red linter by the findings it adds to the known ones (R-112). |
+| `crates/kapel/src/knownlint/tests.rs` | The Skeleton step records the linter findings and the gate judges by them. |
 | `crates/kapel/src/knownredstart.rs` | The first test run of a registered existing project: its known red and the plan items to fix it (R-112). |
 | `crates/kapel/src/lib.rs` | Library of the `kapel` program: what the binary drives. |
 | `crates/kapel/src/limiterwait.rs` | A busy run limiter is a wait in the list, not no result (R-072, R-064). |

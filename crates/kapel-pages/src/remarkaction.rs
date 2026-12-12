@@ -74,6 +74,7 @@ mod tests {
     use crate::live::NoLive;
     use kapel_core::pages::Pages;
     use kapel_link::{Action, Page, Query};
+    use kapel_model::testdir::TestDir;
     use kapel_plan::parse_plan;
     use kapel_reqs::remark::{Refusal as Kept, check_reject_without_parent};
     use kapel_wire::centerplan::with_cuts;
@@ -82,20 +83,10 @@ mod tests {
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
-    /// A temp folder that is removed on drop.
-    struct TestDir(std::path::PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
-
     #[test]
     fn a_remark_for_an_unregistered_project_is_refused_by_name() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-remark-unknown-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-remark-unknown")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let action = Action::Remark {
             project: "nope".into(),
             version: None,
@@ -113,9 +104,8 @@ mod tests {
 
     #[test]
     fn a_remark_becomes_a_kept_plan_item_and_refusals_record_nothing() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-remark-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-remark")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
         let data = json!({"card": card, "package": {"version": 1, "elements": [], "docs": []}});
         let registration = json!({"seq": 0, "kind": "project_registered", "project": "p",

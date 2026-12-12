@@ -191,23 +191,23 @@ fn number_of(arguments: &Value, key: &str) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     /// A fresh temp folder holding `root/` with the given files.
-    fn tools(test: &str, files: &[(&str, &str)]) -> CodeTools {
-        let base = std::env::temp_dir().join(format!("kapel-codetools-{}-{test}", std::process::id()));
+    fn tools(test: &str, files: &[(&str, &str)]) -> (TestDir, CodeTools) {
+        let base = TestDir::new(&format!("codetools-{test}")).unwrap();
         let root = base.join("root");
-        let _ = fs::remove_dir_all(&base);
         for (path, text) in files {
             let full = root.join(path);
             fs::create_dir_all(full.parent().unwrap()).unwrap();
             fs::write(full, text).unwrap();
         }
-        CodeTools { root }
+        (base, CodeTools { root })
     }
 
     #[test]
     fn the_four_tools_answer() {
-        let mut set = tools("answer", &[("src/a.rs", "//! Rate limit.\nfn limit() {}\n")]);
+        let (_dir, mut set) = tools("answer", &[("src/a.rs", "//! Rate limit.\nfn limit() {}\n")]);
         let names: Vec<String> = set.list().into_iter().map(|t| t.name).collect();
         assert_eq!(names, ["code_map", "file_skeleton", "code_window", "code_search"]);
         let map = set.call("code_map", &json!({"query": "rate"}));
@@ -261,7 +261,7 @@ mod tests {
 
     #[test]
     fn paths_leaving_the_folder_are_refused() {
-        let mut set = tools("refused", &[("a.rs", ""), ("../out.rs", "secret\n")]);
+        let (_dir, mut set) = tools("refused", &[("a.rs", ""), ("../out.rs", "secret\n")]);
         let outside = set.root.join("../out.rs");
         #[cfg_attr(not(unix), allow(unused_mut, reason = "only unix adds the symbolic link"))]
         let mut paths = vec!["../out.rs", outside.to_str().unwrap()];
@@ -285,7 +285,7 @@ mod tests {
     fn the_walk_takes_only_small_source_files_outside_skipped_folders() {
         let big = "x".repeat(1024 * 1024 + 1);
         let files = [".git/a.rs", "target/b.rs", "node_modules/c.js", "e/f.md"];
-        let mut set = tools("walk", &files.map(|path| (path, "")));
+        let (_dir, mut set) = tools("walk", &files.map(|path| (path, "")));
         fs::write(set.root.join("big.rs"), big).unwrap();
         let map = set.call("code_map", &json!({}));
         assert_eq!(map, Ok("| `e/f.md` | (no header) |\n".into()));
@@ -298,7 +298,7 @@ mod tests {
             ("run.sh", "echo needle\n"),
             ("Makefile", "all:\n"),
         ];
-        let mut set = tools("text", &files);
+        let (_dir, mut set) = tools("text", &files);
         fs::write(set.root.join("d.bin"), [0xff, 0xfe, 0x00]).unwrap();
         let map = set.call("code_map", &json!({}));
         let rows = "| `Makefile` | (no header) |\n| `package.json` | (no header) |\n| `run.sh` | (no header) |\n";
@@ -309,7 +309,7 @@ mod tests {
 
     #[test]
     fn a_map_or_search_without_matches_says_so() {
-        let mut set = tools("nothing", &[("a.rs", "//! Rate limit.\n")]);
+        let (_dir, mut set) = tools("nothing", &[("a.rs", "//! Rate limit.\n")]);
         for name in ["code_map", "code_search"] {
             let answer = set.call(name, &json!({"query": "absent"}));
             assert_eq!(answer, Ok("(no matches)\n".into()), "{name}");
@@ -342,7 +342,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn entries_with_unreadable_metadata_do_not_end_the_walk() {
-        let mut set = tools("broken", &[("a/b.rs", ""), ("c.rs", "")]);
+        let (_dir, mut set) = tools("broken", &[("a/b.rs", ""), ("c.rs", "")]);
         let both = "| `a/b.rs` | (no header) |\n| `c.rs` | (no header) |\n";
         for (folder, left) in [("a", "| `c.rs` | (no header) |\n"), ("", "(no matches)\n")] {
             let _locked = Unenterable::new(set.root.join(folder));
@@ -356,7 +356,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_failing_test_gets_the_folder_permissions_back() {
-        let set = tools("restored", &[("a.rs", "")]);
+        let (_dir, set) = tools("restored", &[("a.rs", "")]);
         let permissions = || fs::metadata(&set.root).unwrap().permissions();
         let before = permissions();
         let failed = std::panic::catch_unwind(|| {
@@ -370,7 +370,7 @@ mod tests {
 
     #[test]
     fn a_cut_walk_says_so() {
-        let mut set = tools("cap", &[]);
+        let (_dir, mut set) = tools("cap", &[]);
         fs::create_dir_all(&set.root).unwrap();
         for number in 0..=MAX_FILES {
             fs::write(set.root.join(format!("{number}.rs")), "").unwrap();

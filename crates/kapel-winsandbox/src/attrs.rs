@@ -127,10 +127,12 @@ impl Drop for AttributeList<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     #[test]
     fn handles_and_list_are_made_for_a_temp_file_and_an_empty_job() {
-        let path = std::env::temp_dir().join(format!("kapel-attrs-{}.out", std::process::id()));
+        let path_dir = TestDir::new("attrs").unwrap();
+        let path = path_dir.join("test.out");
         let std = StdHandles::new(&path).unwrap();
         let job = Job::kill_on_close().unwrap();
         drop(AttributeList::new(&std, &job).unwrap());

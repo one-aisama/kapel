@@ -3,6 +3,7 @@
 mod common;
 
 use common::{alive, fake_claude};
+use kapel_model::testdir::TestDir;
 
 use kapel_claude::outgoing::{self as o, HookSpec};
 use kapel_claude::process::ProcessError;
@@ -294,7 +295,8 @@ async fn gone_within_5s(file: &std::path::Path) -> Result<bool, Box<dyn std::err
 
 #[tokio::test]
 async fn after_the_closing_error_lines_left_in_the_channel_do_not_reach_the_rule() -> R {
-    let pid_file = std::env::temp_dir().join(format!("bm-u023-cap-{}", std::process::id()));
+    let dir = TestDir::new("bm-u023-cap")?;
+    let pid_file = dir.join("pid");
     let calls = Arc::new(AtomicUsize::new(0));
     let seen = calls.clone();
     let rule: Rule = Box::new(move |_| {
@@ -316,7 +318,8 @@ async fn after_the_closing_error_lines_left_in_the_channel_do_not_reach_the_rule
 
 #[tokio::test]
 async fn a_read_error_closes_the_process_and_then_only_none_even_if_it_lives() -> R {
-    let pid_file = std::env::temp_dir().join(format!("bm-u023-read-{}", std::process::id()));
+    let dir = TestDir::new("bm-u023-read")?;
+    let pid_file = dir.join("pid");
     let file = pid_file.to_str().ok_or("path is not UTF-8")?;
     let args = ["pid-bad".into(), file.into()];
     let mut s = Session::start(&program()?, &args, &[], &[], Box::new(|_| None)).await?;
@@ -351,7 +354,8 @@ async fn the_rule_answers_an_mcp_message_and_only_mcp_fits_it() -> R {
 
 #[tokio::test]
 async fn start_in_a_missing_folder_is_an_error() -> R {
-    let missing = std::env::temp_dir().join(format!("kapel-claude-missing-{}", std::process::id()));
+    let dir = TestDir::new("claude-missing")?;
+    let missing = dir.join("absent");
     let rule: Rule = Box::new(|_| None);
     let started = Session::start_in(&program()?, &[], &[], &[], rule, Some(&missing)).await;
     assert!(matches!(started, Err(ProcessError::Io(_))));

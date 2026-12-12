@@ -320,7 +320,7 @@ done
     fn the_retelling_word_still_counts_after_the_first_baseline() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("basereview-retelling")?;
         std::fs::create_dir_all(dir.join(".kapel/template"))?;
-        let sound = "[[req]]\nid = \"A\"\ntext = \"t\"\nmark = \"assumed\"\ncode = [\"a.rs:1\"]\n";
+        let sound = "[[req]]\nid = \"RC-001\"\ntext = \"t\"\nmark = \"assumed\"\ncode = [\"a.rs:1\"]\n";
         std::fs::write(dir.join(".kapel/recovered.toml"), sound)?;
         let told = "number = 1\ntext = \"a thing\"";
         std::fs::write(dir.join(".kapel/template/retelling.toml"), told)?;

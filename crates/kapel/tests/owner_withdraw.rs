@@ -5,8 +5,8 @@ use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_journal::State;
 use kapel_link::{Action, Job, JobState, Link, Page, Query};
+use kapel_model::testdir::TestDir;
 use kapel_model::{Role, UnitStatus};
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -56,8 +56,8 @@ git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm 
 
 const WAIT: Duration = Duration::from_secs(60);
 
-/// The served core, once started, and its temp folder; both go away also after a failed assert.
-struct Served(Option<Child>, PathBuf);
+/// The served core, once started, goes away also after a failed assert.
+struct Served(Option<Child>);
 
 impl Drop for Served {
     fn drop(&mut self) {
@@ -65,7 +65,6 @@ impl Drop for Served {
             drop(core.kill());
             drop(core.wait());
         }
-        drop(std::fs::remove_dir_all(&self.1));
     }
 }
 
@@ -94,10 +93,10 @@ fn jobs_of_unit(link: &mut CoreLink) -> R<Vec<Job>> {
 
 #[test]
 fn a_running_unit_is_withdrawn_by_the_owner() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-owner-withdraw-{}", std::process::id()));
-    let mut served = Served(None, dir.clone());
+    let dir = TestDir::new("owner_withdraw")?;
+    let mut served = Served(None);
     let mut sh = Command::new("sh");
-    sh.args(["-c", SETUP, "sh"]).arg(&dir).args([PROJECT, PLAN, CLAUDE]);
+    sh.args(["-c", SETUP, "sh"]).arg(&*dir).args([PROJECT, PLAN, CLAUDE]);
     assert!(sh.status()?.success());
     let (journal, socket, out) = (dir.join("j.jsonl"), dir.join("s.sock"), dir.join("out"));
     let (repo, log) = (dir.join("repo"), dir.join("core.log"));
@@ -108,8 +107,8 @@ fn a_running_unit_is_withdrawn_by_the_owner() -> R {
     let mut serve = Command::new(kapel);
     serve.arg("serve").arg("--journal").arg(&journal);
     serve.arg("--socket").arg(&socket).arg("--project").arg(&repo);
-    serve.env("PATH", path).env("HOME", &dir).env("OUT", &out);
-    serve.env("XDG_CONFIG_HOME", &dir).env("XDG_DATA_HOME", &dir);
+    serve.env("PATH", path).env("HOME", &*dir).env("OUT", &out);
+    serve.env("XDG_CONFIG_HOME", &*dir).env("XDG_DATA_HOME", &*dir);
     serve.stdout(Stdio::null()).stderr(std::fs::File::create(&log)?);
     let core = served.0.insert(serve.spawn()?);
     let read_log = || std::fs::read_to_string(&log).unwrap_or_default();

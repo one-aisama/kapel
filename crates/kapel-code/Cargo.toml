@@ -15,6 +15,7 @@ toml = "0.8"
 sha2 = "0.10"
 
 [dev-dependencies]
+kapel-model = { path = "../kapel-model" }
 serde_json = "1"
 
 [lints]

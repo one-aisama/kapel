@@ -5,6 +5,7 @@ mod common;
 use common::{alive, fake_claude};
 use kapel_claude::process::{Event, Process};
 use kapel_claude::{Incoming, outgoing, parse_line};
+use kapel_model::testdir::TestDir;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -72,8 +73,7 @@ async fn sent_line_is_written_whole_with_newline() -> R {
 
 #[tokio::test]
 async fn spawn_in_starts_the_child_in_the_given_folder() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-claude-cwd-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = TestDir::new("claude-cwd")?;
     let program = fake_claude()?;
     let program = program.to_str().ok_or("path is not UTF-8")?;
     let mut process = Process::spawn_in(program, &["cwd".into()], Some(&dir))?;
@@ -87,7 +87,7 @@ async fn spawn_in_starts_the_child_in_the_given_folder() -> R {
     process.close().await?;
     let printed = printed.ok_or("no cwd line")?;
     assert_eq!(printed.canonicalize()?, dir.canonicalize()?);
-    std::fs::remove_dir(&dir)?;
+    std::fs::remove_dir(&*dir)?;
     Ok(())
 }
 

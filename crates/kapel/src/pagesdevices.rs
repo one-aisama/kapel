@@ -82,6 +82,7 @@ mod tests {
     use kapel_core::core::Core;
     #[cfg(unix)]
     use kapel_link::{Page, Query};
+    use kapel_model::testdir::TestDir;
     use kapel_runs::run::RunId;
     use kapel_wire::device::device_event;
     use kapel_wire::deviceplaces::set_places;
@@ -90,8 +91,8 @@ mod tests {
 
     #[test]
     fn an_ssh_device_shows_its_memory_and_runs_and_the_local_one_no_memory() -> Result<(), Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-pagesdevices-{}.jsonl", std::process::id()));
-        let _gone = std::fs::remove_file(&path);
+        let path_dir = TestDir::new("pagesdevices")?;
+        let path = path_dir.join("test.jsonl");
         let mut core = Core::open(&path)?;
         let far = json!({"os": "linux", "os_version": "1", "memory_mib": 4096, "cores": 8, "cpu_model": "cpu-x",
             "programs": {}, "env_version": "1", "projects": ["demo"], "kind": "own"});
@@ -111,14 +112,13 @@ mod tests {
         let row = |name: &str, busy, memory| (name.to_string(), "checking".to_string(), Some(busy), memory);
         assert_eq!(found, [row("far", 2, Some(4096)), row("local", 0, None)]);
         assert_eq!(cards(events, Some("demo")).len(), 2);
-        std::fs::remove_file(&path)?;
         Ok(())
     }
 
     #[test]
     fn places_are_the_owners_setting_else_the_cores_of_the_card() -> Result<(), Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-pagesplaces-{}.jsonl", std::process::id()));
-        let _gone = std::fs::remove_file(&path);
+        let path_dir = TestDir::new("pagesplaces")?;
+        let path = path_dir.join("test.jsonl");
         let mut core = Core::open(&path)?;
         let far = json!({"os": "linux", "os_version": "1", "memory_mib": 4096, "cores": 8, "cpu_model": "cpu-x",
             "programs": {}, "env_version": "1", "projects": ["demo"], "kind": "own"});
@@ -136,20 +136,18 @@ mod tests {
         assert_eq!(places(&core), both(Some(3), None));
         set_places(&mut core, &local, 2)?;
         assert_eq!(places(&core), both(Some(3), Some(2)));
-        std::fs::remove_file(&path)?;
         Ok(())
     }
 
     #[test]
     fn a_short_local_card_with_recorded_cores_shows_them() -> Result<(), Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-pagescores-{}.jsonl", std::process::id()));
-        let _gone = std::fs::remove_file(&path);
+        let path_dir = TestDir::new("pagescores")?;
+        let path = path_dir.join("test.jsonl");
         let mut core = Core::open(&path)?;
         let local = DeviceId::new("local").map_err(|why| format!("{why:?}"))?;
         core.record(device_event("device_added", &local, json!({"os": "linux", "cores": 4})))?;
         let found = machines(core.events_after(0), Some("demo"), &BTreeMap::new());
         assert_eq!(found.into_iter().map(|m| m.places).collect::<Vec<_>>(), [Some(4)]);
-        std::fs::remove_file(&path)?;
         Ok(())
     }
 
@@ -226,8 +224,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_devices_page_names_the_missing_tool_only_where_it_is_lacking() -> Result<(), Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-pagesinstall-{}.jsonl", std::process::id()));
-        let _gone = std::fs::remove_file(&path);
+        let path_dir = TestDir::new("pagesinstall")?;
+        let path = path_dir.join("test.jsonl");
         let mut core = Core::open(&path)?;
         for (device, programs) in [("bare", json!({})), ("full", json!({"zip": "3"}))] {
             let id = DeviceId::new(device).map_err(|why| format!("{why:?}"))?;
@@ -246,7 +244,6 @@ mod tests {
         let shown: Vec<_> = rows.into_iter().map(|row| (row.id, row.os_version)).collect();
         let row = |id: &str, version: &str| (id.to_string(), version.to_string());
         assert_eq!(shown, [row("bare", "1; install: zip"), row("full", "1")]);
-        std::fs::remove_file(&path)?;
         Ok(())
     }
 }
