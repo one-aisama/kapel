@@ -99,9 +99,10 @@ mod tests {
     use crate::remotemanifests::read_declared;
     use kapel_device::sshconfig::SshDevice;
     use kapel_device::{DeviceId, Kind, Os, SshTarget};
+    use kapel_model::testdir::TestDir;
     use std::fs;
     use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use std::process::Command;
 
     const PROJECT: &str = "[project]\nname = \"app\"\nversion = \"1\"\ndependencies = [\"demo>=1\"]\n";
@@ -114,14 +115,14 @@ mod tests {
     /// A device whose commands find only the plain tools, never a `uv`, and whose interpreter
     /// records what pip is given; and a core whose stand-in `uv` locks and exports one package.
     struct Bench {
-        dir: PathBuf,
+        dir: TestDir,
         remote: RemoteRepo,
         host: Host,
     }
 
     impl Bench {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("kapel-remotelock-{}-{name}", std::process::id()));
+            let dir = TestDir::new(&format!("remotelock-{name}")).unwrap();
             for folder in ["devbin", "corebin", "home"] {
                 fs::create_dir_all(dir.join(folder)).unwrap();
             }
@@ -219,12 +220,6 @@ mod tests {
         }
     }
 
-    impl Drop for Bench {
-        fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.dir));
-        }
-    }
-
     fn audit(bench: &Bench, folder: &str) -> String {
         let script = include_str!("../../../templates/default-system/checks/dependency_audit.sh");
         fs::write(bench.dir.join("advisories"), "other|1.0|high|X-1\n").unwrap();
@@ -232,7 +227,7 @@ mod tests {
             .args(["-c", script])
             .current_dir(folder)
             .env("KAPEL_ADVISORY_LIST", bench.dir.join("advisories"))
-            .env("GIT_CEILING_DIRECTORIES", &bench.dir)
+            .env("GIT_CEILING_DIRECTORIES", &*bench.dir)
             .env_remove("KAPEL_TOOL_REPORT")
             .env_remove("KAPEL_SETTING_DEPENDENCY_AUDIT")
             .output()

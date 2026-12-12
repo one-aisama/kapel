@@ -1418,7 +1418,7 @@ mod tests {
         assert_eq!(scope.step, Step::Skeleton);
         assert_eq!(scope.setting.as_deref(), Some("ui_accessibility"));
         assert_eq!(scope.setting_value.as_deref(), Some("check"));
-        let dir = std::env::temp_dir().join(format!("kapel-ui-declared-{}", std::process::id()));
+        let dir = TestDir::new("ui-declared").map_err(|x| x.to_string())?;
         std::fs::create_dir_all(dir.join(".kapel")).map_err(|x| x.to_string())?;
         for (toml, want) in [
             ("", 0),
@@ -1430,12 +1430,12 @@ mod tests {
             std::fs::write(dir.join(".kapel/project.toml"), toml).map_err(|x| x.to_string())?;
             let status = Command::new("bash")
                 .args(["-c", &check.text])
-                .current_dir(&dir)
+                .current_dir(&*dir)
                 .status()
                 .map_err(|x| x.to_string())?;
             assert_eq!(status.code(), Some(want), "{toml}");
         }
-        std::fs::remove_dir_all(&dir).map_err(|x| x.to_string())
+        Ok(())
     }
 
     #[cfg(unix)]

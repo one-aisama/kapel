@@ -269,12 +269,13 @@ pub fn locked(files: &[(String, Vec<u8>)], deps: &Path, host: &Host, deadline: I
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     const PROJECT: &str = "[project]\nname = \"app\"\nversion = \"1\"\ndependencies = [\"demo\"]\n";
 
-    fn temp(test: &str) -> std::io::Result<PathBuf> {
-        let root = std::env::temp_dir().join(format!("kapel-pylock-{}-{test}", std::process::id()));
+    fn temp(test: &str) -> std::io::Result<TestDir> {
+        let root = TestDir::new(&format!("pylock-{test}"))?;
         fs::create_dir_all(root.join("bin"))?;
         fs::create_dir_all(root.join("unit"))?;
         Ok(root)
@@ -337,7 +338,7 @@ mod tests {
         assert!(!left);
         lock(&root, &files(&PROJECT.replace("demo", "other")), &host)?;
         assert_eq!(runs_of(&root, "lock"), 2);
-        Ok(fs::remove_dir_all(root)?)
+        Ok(())
     }
 
     fn runs_of(root: &Path, verb: &str) -> usize {
@@ -356,7 +357,7 @@ mod tests {
         assert_eq!(lock(&root, &own, &host)?.lock, b"mine");
         assert_eq!(runs_of(&root, "lock"), 0);
         assert_eq!(lock(&root, &files(PROJECT), &host)?.lock, b"resolved");
-        Ok(fs::remove_dir_all(root)?)
+        Ok(())
     }
 
     #[test]
@@ -392,7 +393,7 @@ mod tests {
             failed.starts_with("uv lock failed") && failed.contains("needs a build"),
             "{failed}"
         );
-        Ok(fs::remove_dir_all(root)?)
+        Ok(())
     }
 
     #[test]
@@ -415,7 +416,7 @@ mod tests {
         slot.keep(b"first")?;
         slot.keep(b"second")?;
         assert_eq!(slot.read()?, Some(b"first".to_vec()));
-        Ok(fs::remove_dir_all(root)?)
+        Ok(())
     }
 
     #[test]
@@ -437,6 +438,6 @@ mod tests {
         fs::write(unit.join("requirements.txt"), "other\n")?;
         assert_ne!(key(&unit)?, before);
         assert!(left("own")? && !left("given")?);
-        Ok(fs::remove_dir_all(root)?)
+        Ok(())
     }
 }

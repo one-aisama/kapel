@@ -367,7 +367,7 @@ mod tests {
         assert_eq!(changed, (Ok(true), Some(false), "second".to_owned()));
         fs::write(other.join("uv.lock"), "own")?;
         assert_eq!(synced(&other, "unused").2, "own");
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
@@ -380,7 +380,7 @@ mod tests {
         fs::write(root.join("unit/tox.ini"), "[tox]\n")?;
         assert!(fake(&root, 0).0.is_ok());
         assert_eq!(fs::read_to_string(root.join("unit/uv.lock"))?, "own");
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]

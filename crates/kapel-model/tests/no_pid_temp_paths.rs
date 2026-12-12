@@ -38,6 +38,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "product: the log of one prepare call",
     ),
     (
+        "kapel-runs/src/pylock.rs",
+        "pylock-scratch-",
+        "product: a scratch folder under the store",
+    ),
+    (
         "kapel-runs/src/winstep.rs",
         "kapel-winstep-",
         "product: the output of one Windows step",
