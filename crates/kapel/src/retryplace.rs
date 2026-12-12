@@ -118,27 +118,13 @@ pub(crate) struct SplitRun<'a> {
     pub(crate) judge: Option<KnownJudge>,
 }
 
-/// One gate of `steps` on `remote` with no waiting. Listed suites are first split into their parts
-/// here, as for a local gate; a panic is no result (R-064, R-071).
-pub(crate) fn run_split_once(
-    remote: &Arc<RemoteRepo>,
-    job: &SplitRun<'_>,
-    steps: &[Step],
-    (limiter, sandbox): (&Limiter, &Sandbox),
-) -> GateRun {
-    let units = job.folder.parent().unwrap_or(job.folder);
-    let mut busy = false;
-    let parts = job
-        .suites
-        .expand(steps.to_vec(), job.folder, units, limiter, sandbox, &mut busy);
-    if busy {
-        return unrun(&parts, true);
-    }
+/// One gate of the already expanded `parts` on `remote` with no waiting; a panic is no result (R-064, R-071).
+pub(crate) fn run_split_once(remote: &Arc<RemoteRepo>, job: &SplitRun<'_>, parts: &[Step]) -> GateRun {
     let (remote, repo) = (Arc::clone(remote), job.repo.to_path_buf());
     let (unit, commit) = (job.unit.to_owned(), job.commit.to_owned());
     let judge = (Arc::default(), job.judge.clone());
-    let thread = spawn_retry_gate(remote, repo, unit, commit, parts.clone(), judge, None);
-    thread.join().unwrap_or_else(|_| unrun(&parts, false))
+    let thread = spawn_retry_gate(remote, repo, unit, commit, parts.to_vec(), judge, None);
+    thread.join().unwrap_or_else(|_| unrun(parts, false))
 }
 
 #[cfg(test)]
@@ -500,9 +486,7 @@ mod tests {
                 suites: &Suites::default(),
                 judge,
             };
-            let sandbox = crate::wingate::sandbox();
-            let steps = std::slice::from_ref(&step);
-            let run = run_split_once(&remote, &job, steps, (&Limiter::default(), &sandbox));
+            let run = run_split_once(&remote, &job, std::slice::from_ref(&step));
             assert_eq!(run.gate.outcome(), want);
         }
         Ok(())

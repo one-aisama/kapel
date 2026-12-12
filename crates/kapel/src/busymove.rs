@@ -13,7 +13,7 @@ use crate::busyseen::seen;
 use crate::limiterwait::{FIRST_PAUSE, LONGEST_PAUSE, is_busy};
 use crate::localos::local_os;
 use crate::remoteclone::RemoteRepo;
-use crate::retryplace::{SplitRun, device_name, run_split_once};
+use crate::retryplace::{LOCAL_DEVICE, SplitRun, device_name, run_split_once};
 use crate::suite::unrun;
 
 /// A device name and a closure that runs the gate once on it with no waiting.
@@ -54,17 +54,35 @@ pub(crate) fn run_moving(
 }
 
 /// [`run_moving`] over the placed device, then `local` (this device, when it can run the gate), then the
-/// other fleet devices of this system, each as a split gate of `job`.
+/// other fleet devices of this system, each as a split gate of `job`. Listed suites are expanded once
+/// here through this device's limiter; when that is busy only this device is noted busy and the fleet
+/// devices run the suites whole.
 pub(crate) fn run_over(
     (place, fleet): (Option<&Arc<RemoteRepo>>, &BTreeMap<String, Arc<RemoteRepo>>),
     local: Option<Candidate<'_>>,
     (job, steps, tools): (&SplitRun<'_>, &[Step], (&Limiter, &Sandbox)),
     waited: &AtomicBool,
 ) -> GateRun {
+    let units = job.folder.parent().unwrap_or(job.folder);
+    let mut busy = false;
+    let listed = job
+        .suites
+        .expand(steps.to_vec(), job.folder, units, tools.0, tools.1, &mut busy);
+    let parts = if busy {
+        let keep = Duration::from_secs(Settings::default_of("busy_device_memory_secs").unwrap_or_default());
+        seen()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .note(LOCAL_DEVICE, Instant::now(), keep);
+        steps.to_vec()
+    } else {
+        listed
+    };
     let remote = |remote: &Arc<RemoteRepo>| -> Candidate<'_> {
         let remote = Arc::clone(remote);
         let name = device_name(Some(&remote)).to_owned();
-        (name, Box::new(move || run_split_once(&remote, job, steps, tools)))
+        let parts = parts.clone();
+        (name, Box::new(move || run_split_once(&remote, job, &parts)))
     };
     let system = local_os();
     let others = fleet
@@ -126,5 +144,77 @@ mod tests {
         assert!(!run.limiter_busy);
         assert_eq!((first_ran, second_ran), (3, 2));
         assert_eq!(pauses, [FIRST_PAUSE, FIRST_PAUSE * 2]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_busy_listing_here_moves_the_run_to_the_fleet_device_and_notes_only_this_device()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        use crate::suite::Suites;
+        use kapel_core::core::Core;
+        use kapel_device::DeviceId;
+        use kapel_project::localproject::parse_project;
+        let fixture = Fixture::new("busymove-listed", LOCAL_SH);
+        let (commit, repo) = (fixture.commit(), fixture.0.join("repo"));
+        let project = parse_project(
+            r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles = { executor = { model = "a", effort = "medium" }, reviewer = { model = "b", effort = "high" } }
+            [[gate]]
+            name = "test"
+            run = "echo {tests}"
+            list = "printf 'a\\nb\\n'"
+            heavy = true
+            timeout = 30
+        "#,
+        )?;
+        let core = Core::open(&fixture.0.join("journal.jsonl"))?;
+        let suites = Suites::of(&project, core.events_after(0));
+        let job = SplitRun {
+            repo: &repo,
+            folder: &repo,
+            unit: "U-1",
+            commit: &commit,
+            suites: &suites,
+            judge: None,
+        };
+        let step = Step {
+            name: "test".to_owned(),
+            run: "echo {tests}".to_owned(),
+            heavy: true,
+            timeout_secs: 30,
+        };
+        let mut remote = fixture.remote();
+        remote.device.id = DeviceId::new("listed-fleet").map_err(|error| format!("{error:?}"))?;
+        let fleet = BTreeMap::from([("listed-fleet".to_owned(), Arc::new(remote))]);
+        let busy = Limiter {
+            prefix: ["sh", "-c", "exit 78"].map(str::to_owned).to_vec(),
+            ..Limiter::default()
+        };
+        let mut local_ran = 0;
+        let local: Candidate<'_> = (
+            LOCAL_DEVICE.to_owned(),
+            Box::new(|| {
+                local_ran += 1;
+                report(true)
+            }),
+        );
+        let sandbox = Sandbox::default();
+        let steps = std::slice::from_ref(&step);
+        let waited = AtomicBool::new(false);
+        let run = run_over((None, &fleet), Some(local), (&job, steps, (&busy, &sandbox)), &waited);
+        assert!(!run.limiter_busy);
+        assert_eq!(run.gate.outcome(), kapel_model::RunOutcome::Green);
+        let (memory, now) = (seen().lock().unwrap_or_else(PoisonError::into_inner), Instant::now());
+        assert!(memory.recent(LOCAL_DEVICE, now));
+        assert!(!memory.recent("listed-fleet", now));
+        Ok(())
     }
 }
