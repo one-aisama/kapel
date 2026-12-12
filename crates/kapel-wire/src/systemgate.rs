@@ -10,12 +10,15 @@ use kapel_gate::required::{RequiredError, RequiredSystems, system_name};
 use kapel_gate::results::Recorded;
 use kapel_gate::review::Verdict;
 use kapel_gate::systemstore::OsResultStore;
+use kapel_journal::Event;
 use kapel_metrics::settings::Settings;
 use kapel_model::{Role, RunOutcome, UnitStatus};
 use serde_json::json;
 
 /// The journal kind of the gate mark of one system.
 const RESULT_KIND: &str = "system_gate_result";
+
+const RELEASE_KIND: &str = "inbox_item_answered";
 
 /// Why the project setting does not give the required systems.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,10 +93,15 @@ pub fn record_system_mark(
 /// Rebuilds the per-system store from the journal; an unreadable event is never skipped.
 pub fn system_store(events: &[kapel_journal::Recorded]) -> Result<OsResultStore, SystemLogError> {
     let mut store = OsResultStore::default();
-    let results = events
-        .iter()
-        .map(kapel_journal::Recorded::event)
-        .filter(|e| e.kind == RESULT_KIND && e.who.role == Role::Program);
+    let mut results = Vec::new();
+    for event in events.iter().map(kapel_journal::Recorded::event) {
+        let released = event.data.as_ref().and_then(|d| d["unit_to_release"].as_str());
+        if let Some(unit) = released.filter(|_| event.kind == RELEASE_KIND) {
+            results.retain(|r: &&Event| r.project != event.project || r.unit.as_deref() != Some(unit));
+        } else if event.kind == RESULT_KIND && event.who.role == Role::Program {
+            results.push(event);
+        }
+    }
     for event in results {
         let error = SystemLogError { seq: event.seq };
         let data = event.data.as_ref().ok_or(error)?;
@@ -180,6 +188,7 @@ mod tests {
     use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use Os::{Linux, Windows};
+    use kapel_gate::results::RunDecision;
     use kapel_gate::review::ReviewerFacts;
     use kapel_gate::steps::{Gate, StepResult};
     use kapel_journal::State;
@@ -229,12 +238,74 @@ mod tests {
     }
 
     #[test]
-    fn green_then_red_stays_red_after_replay() -> Result<(), Box<dyn Error>> {
+    fn the_newer_red_is_kept_after_replay() -> Result<(), Box<dyn Error>> {
         let (live, rebuilt) = replayed("flaky", &[(Linux, 0), (Windows, 0), (Windows, 1)])?;
         let required = RequiredSystems::new(vec![Linux, Windows])?;
         assert_eq!(rebuilt.gate_mark(&fp(), &required).outcome(), RunOutcome::Red);
         assert_eq!(rebuilt.flaky(Windows), [fp()]);
         assert_eq!(rebuilt.flaky(Windows), live.flaky(Windows));
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_without_result_leaves_no_older_red_and_the_unit_waits() -> Result<(), Box<dyn Error>> {
+        let dir = TestDir::new("systemgate", "no-result")?;
+        let path = dir.join("journal.jsonl");
+        let mut core = Core::open(&path)?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running, UnitStatus::AtGate] {
+            record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let steps = [("test", Some(0)), ("deps", None)];
+        let steps = steps.map(|(name, exit)| StepResult {
+            name: name.into(),
+            exit,
+        });
+        let again = GateMark::from_gate(&Gate { steps: steps.into() }, fp());
+        let mut live = OsResultStore::default();
+        record_system_mark(&mut core, "demo", &mut live, "U-1", Linux, mark(1))?;
+        record_system_mark(&mut core, "demo", &mut live, "U-1", Linux, again)?;
+        drop(core);
+        let mut core = Core::open(&path)?;
+        let rebuilt = system_store(core.events_after(0))?;
+        assert_eq!(rebuilt.decide(Linux, &fp()), live.decide(Linux, &fp()));
+        let mut settings = Settings::default();
+        let words = [system_name(Linux).to_string()];
+        settings.change_list("required_systems", &words, "owner", "start", 1)?;
+        let to = settle_on_systems(&mut core, "demo", "U-1", &rebuilt, &settings, &accepted()?, &fp())?;
+        assert_eq!(to, CommitSettled::Waiting);
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let gate = events.rfind(|e| e.kind == "gate_result").and_then(|e| e.data.clone());
+        let gate = gate.ok_or("no gate_result")?;
+        assert_eq!(gate["outcome"], json!(RunOutcome::NoResult));
+        assert_eq!(gate["failed_steps"], json!([]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_release_removes_the_earlier_marks_of_that_unit_on_every_system() -> Result<(), Box<dyn Error>> {
+        let dir = TestDir::new("systemgate", "release")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let mut live = OsResultStore::default();
+        record_system_mark(&mut core, "demo", &mut live, "U-1", Linux, mark(1))?;
+        record_system_mark(&mut core, "demo", &mut live, "U-1", Windows, mark(1))?;
+        let release = |project: &str, unit: &str| {
+            let data = json!({"unit_to_release": unit});
+            draft_in(project, RELEASE_KIND, Role::Owner, None, data)
+        };
+        core.record(release("other", "U-1"))?;
+        core.record(release("demo", "U-2"))?;
+        let kept = system_store(core.events_after(0))?;
+        assert_eq!(kept.results(&fp()).len(), 2);
+        core.record(release("demo", "U-1"))?;
+        assert!(system_store(core.events_after(0))?.results(&fp()).is_empty());
+        record_system_mark(&mut core, "demo", &mut live, "U-1", Linux, mark(0))?;
+        let rebuilt = system_store(core.events_after(0))?;
+        assert_eq!(rebuilt.decide(Linux, &fp()), RunDecision::Reuse(mark(0)));
+        assert_eq!(rebuilt.decide(Windows, &fp()), RunDecision::Start);
         Ok(())
     }
 
