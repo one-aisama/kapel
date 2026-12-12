@@ -95,6 +95,21 @@ pub fn run_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i32> {
     run_step_noting(remote, folder, step, &[], (&mut None, &mut String::new()))
 }
 
+/// What `step` printed when it ran green in `folder` on the device, after the prepare there; `None`
+/// when it did not run green. A heavy step goes through the limiter of the device.
+pub(crate) fn step_text(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<String> {
+    let mut text = String::new();
+    let code = if remote.os == Os::Windows {
+        run_windows_step(remote, folder, step, &mut text)
+    } else {
+        if !prepare(remote, folder) {
+            return None;
+        }
+        run_step_noting(remote, folder, step, &[], (&mut None, &mut text))
+    };
+    (code == Some(0)).then_some(text)
+}
+
 /// The last megabyte of both streams of a step, with a partial first line dropped (R-112).
 fn captured(done: &SshOutput) -> String {
     let mut bytes = done.stdout.clone();
