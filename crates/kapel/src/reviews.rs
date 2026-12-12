@@ -384,7 +384,13 @@ impl Pending {
         (fleet, mutants, steps): (Placing<'_>, &Option<MutantAsk>, &SystemSteps<'_>),
         spawn: &mut SpawnGate<'_>,
     ) -> Result<(), String> {
-        let remote = place_unit(fleet, ctx.system, unit, self.attempt(events, ctx, unit));
+        let remote = place_unit(
+            fleet,
+            (events, ctx.project),
+            ctx.system,
+            unit,
+            self.attempt(events, ctx, unit),
+        );
         self.device = device_name(remote.as_deref()).to_owned();
         let Some(remote) = remote else {
             let (sender, started) = channel();
@@ -623,7 +629,10 @@ impl Pending {
         let data = serde_json::json!({"try": number});
         let mut event = program_event(ctx, gatecache::RETRIED, unit, data);
         event.commit = Some(self.commit.clone());
-        event.device = Some(device_name(place_unit(fleet, ctx.system, unit, number).as_deref()).to_owned());
+        event.device = Some(
+            device_name(place_unit(fleet, (core.events_after(0), ctx.project), ctx.system, unit, number).as_deref())
+                .to_owned(),
+        );
         record(core, event)
     }
 
@@ -634,7 +643,13 @@ impl Pending {
             &self.device,
             crate::busyseen::setting(events, ctx.project, "busy_device_memory_secs"),
         );
-        let next = place_unit(fleet, ctx.system, unit, self.attempt(events, ctx, unit));
+        let next = place_unit(
+            fleet,
+            (events, ctx.project),
+            ctx.system,
+            unit,
+            self.attempt(events, ctx, unit),
+        );
         let elsewhere = device_name(next.as_deref()) != self.device;
         let latest = || {
             let own = events.iter().rev().map(Recorded::event);
@@ -660,9 +675,16 @@ impl Pending {
 }
 
 /// The device of this try of the unit's gate, by what the unit needs.
-fn place_unit((fleet, capacity, needs): Placing<'_>, system: Os, unit: &str, number: u64) -> Option<Arc<RemoteRepo>> {
+fn place_unit(
+    (fleet, capacity, needs): Placing<'_>,
+    (events, project): (&[Recorded], &str),
+    system: Os,
+    unit: &str,
+    number: u64,
+) -> Option<Arc<RemoteRepo>> {
     let needs = needs.get(unit).cloned().unwrap_or_default();
-    place_fit(fleet, system, number, capacity, &needs)
+    let fleet = remoteenvfit::usable(fleet, events, project);
+    place_fit(&fleet, system, number, capacity, &needs)
 }
 
 fn now_secs() -> u64 {

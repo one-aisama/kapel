@@ -164,7 +164,8 @@ fn gate_units(core: &mut Core, repo: &Path, fleet: Vec<Arc<RemoteRepo>>, units: 
         vec![(step, false)]
     };
     let (mut local, mut signals) = (0, Vec::new());
-    for (number, unit) in units.iter().enumerate() {
+    for unit in units {
+        let number = core.events_after(0).len();
         let commit = commit(repo, unit)?;
         write(
             core,
@@ -260,14 +261,36 @@ fn a_device_that_cannot_make_the_environment_is_left_for_the_other_device_and_th
     project_repo(&dir.join("repo"))?;
     let remote = device(&dir.join("dev-b"), UV_FAILS)?;
     let mut core = Core::open(&dir.join("journal.jsonl"))?;
-    let (signals, local) = gate_units(&mut core, &dir.join("repo"), vec![remote], &["U-1", "U-2"])?;
+    let repo = dir.join("repo");
+    let (first, first_local) = gate_units(&mut core, &repo, vec![remote], &["U-1"])?;
+    let remote = device(&dir.join("dev-b"), UV_FAILS)?;
+    let (second, second_local) = gate_units(&mut core, &repo, vec![remote], &["U-2"])?;
+    let signals: Vec<_> = first.iter().chain(&second).collect();
     assert_eq!(signals.len(), 2);
     assert!(
         signals
             .iter()
-            .all(|signal| matches!(signal, Signal::Gated { gate, .. } if gate.outcome() == RunOutcome::Green))
+            .all(|signal| matches!(signal, Signal::Gated { gate, .. } if gate.outcome() == RunOutcome::Green)),
+        "{signals:?} {:?}",
+        events(&core, "review_failed")
+            .map(|event| event.data.clone())
+            .collect::<Vec<_>>()
     );
-    assert_eq!(local, 4, "each unit: this device, the unfit one, this device again");
+    assert_eq!(
+        (first_local, second_local),
+        (2, 2),
+        "the unit after the unfit device is told never goes there"
+    );
+    let second_unit_devices: Vec<_> = events(&core, "gate_retried")
+        .filter(|event| event.unit.as_deref() == Some("U-2"))
+        .map(|event| event.device.clone())
+        .collect();
+    assert!(
+        second_unit_devices
+            .iter()
+            .all(|device| device.as_deref() != Some("dev-b")),
+        "{second_unit_devices:?}"
+    );
     let told: Vec<_> = events(&core, "device_env_unfit").collect();
     let [one] = told.as_slice() else {
         return Err(format!("{told:?}").into());

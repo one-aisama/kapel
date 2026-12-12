@@ -1,5 +1,7 @@
 //! Whether an ssh device holds the Python gate environment of a project, and the once-only record of why it cannot (R-064, R-110).
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use kapel_core::core::Core;
@@ -71,6 +73,20 @@ pub(crate) fn held(remote: &RemoteRepo, folder: &str, runners: &[&str]) -> Optio
 pub(crate) fn missing_runner(script: &str, held: &[String]) -> Option<&'static str> {
     let named = envrunners::named_by([script]);
     named.into_iter().find(|runner| !held.iter().any(|name| name == runner))
+}
+
+/// The devices of `fleet` that are not told unfit for `project` by their latest record of it.
+pub(crate) fn usable(
+    fleet: &BTreeMap<String, Arc<RemoteRepo>>,
+    events: &[Recorded],
+    project: &str,
+) -> BTreeMap<String, Arc<RemoteRepo>> {
+    let told = |name: &str| {
+        let mut own = events.iter().rev().map(Recorded::event);
+        own.any(|e| e.kind == UNFIT && e.project == project && e.device.as_deref() == Some(name))
+    };
+    let kept = fleet.iter().filter(|(_, remote)| !told(remote.device.id.as_str()));
+    kept.map(|(name, remote)| (name.clone(), Arc::clone(remote))).collect()
 }
 
 /// Journals why `device` cannot make the environment of the project, unless its latest record of

@@ -12,11 +12,12 @@ use crate::remoterun::deps_folder;
 /// runner names the gate steps run themselves. Links among the manifests are refused, as is a requirements
 /// line that is not a plain requirement (an option other than `--hash`, a URL or a path). Only prebuilt
 /// packages are taken and the project is never installed, so none of its code runs. `$V/done` marks a whole
-/// venv and `$V.key` holds what it was made from: the manifests and the runner names, so an equal one is kept.
+/// venv and `$V/key` holds what it was made from: the manifests and the runner names, so an equal one is kept.
 const INSTALL: &str = r#"
-K=$( { cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt 2>/dev/null; printf 'runners %s' "$R"; } | sha256sum );
-if test -f "$V/done" && test "$(cat "$V.key" 2>/dev/null)" = "$K"; then exit 0; fi;
-rm -rf "$V" "$V.key"; set --; for n in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt; do test -L "$n" && exit 1; done;
+for n in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt; do test -L "$n" && exit 1; done;
+K=$( { timeout -k 5 60 cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt 2>/dev/null; printf 'runners %s' "$R"; } | sha256sum );
+if test -f "$V/done" && test "$(cat "$V/key" 2>/dev/null)" = "$K"; then exit 0; fi;
+rm -rf "$V"; set --;
 for f in "$D"/requirements*.txt; do test -f "$f" || continue; set -- "$@" -r "$f";
 LC_ALL=C grep -Eq '[^ -~[:blank:]]|[$]' "$f" && exit 1;
 sed -E 's/(^|[[:space:]])#.*/ /; s/--hash=[^[:space:]\\]+//g; s/\\$//' "$f" | grep -Eq '(^|[[:space:]])-|/|@|:|\\|^[[:space:]]*[.]' && exit 1; done;
@@ -24,7 +25,7 @@ if test -f "$D/pyproject.toml" && command -v uv >/dev/null; then F=; test -f "$D
 UV_PROJECT_ENVIRONMENT="$V" UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-config sync --python "$P" --project "$D" --no-build --no-install-workspace --no-python-downloads --all-groups --all-extras --link-mode copy $F || exit 1;
 test -z "$R" || UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-config pip install --only-binary :all: --link-mode copy --python "$V/bin/python" $R || exit 1;
 elif test $# -gt 0 || test -n "$R"; then timeout -k 5 900 "$P" -I -m venv "$V" && timeout -k 5 900 "$V/bin/python" -I -m pip --isolated install --only-binary=:all: --no-cache-dir --disable-pip-version-check "$@" $R || exit 1;
-else exit 0; fi; touch "$V/done" && printf %s "$K" > "$V.key""#;
+else exit 0; fi; touch "$V/done" && printf %s "$K" > "$V/key""#;
 
 /// The install of the Node dependencies (a lock npm resolved goes to a folder without one), with the flags of `npmdeps` and from `/`. The two
 /// manifests are copied to `$N`, which is also npm's home, so no `.npmrc` of the project is read.
