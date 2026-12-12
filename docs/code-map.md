@@ -251,6 +251,7 @@
 | `crates/kapel-project/src/card.rs` | Project card and default environment package, created at registration (R-108). |
 | `crates/kapel-project/src/connections.rs` | The connections of a project and its primary one: the checks of a list, the event that sets it and its fold (R-140, R-099). |
 | `crates/kapel-project/src/corecheck.rs` | The stored rules core checked again against the current rules and limit (R-085). |
+| `crates/kapel-project/src/coreoverview.rs` | Decides whether a text of the rules core is a project overview, something the code already shows (R-113). |
 | `crates/kapel-project/src/description.rs` | The project description with its four parts and unclear marks (R-023). |
 | `crates/kapel-project/src/fastchecks.rs` | The fast checks and mutant commands a project declares in .kapel/project.toml (R-050, R-052, R-053, R-056). |
 | `crates/kapel-project/src/folders.rs` | The folder browser of this machine: list, create and ensure folders (R-142). |
@@ -258,6 +259,7 @@
 | `crates/kapel-project/src/localproject.rs` | The types of a project's run settings and the parsing of the text of .kapel/project.toml (R-013, R-106, R-133). |
 | `crates/kapel-project/src/newproject.rs` | The draft of a new project, answered step by step: from the name to the system (R-142). |
 | `crates/kapel-project/src/projectfolders.rs` | The folders of a project on its devices, set by the owner and folded from the journal (R-142, R-099). |
+| `crates/kapel-project/src/projectparts.rs` | The parts of a project that a list of unit files touches (R-113). |
 | `crates/kapel-project/src/projectseed.rs` | The files a new project needs so that the core can serve its folder (R-142, R-023, R-013). |
 | `crates/kapel-project/src/projectsystem.rs` | The system a project is built by, switched by the owner and folded from the journal (R-135, R-136). |
 | `crates/kapel-project/src/registry.rs` | The "project registered" journal event and the project registry folded from the journal (R-108). |
@@ -753,6 +755,7 @@
 | `crates/kapel/src/cleaning.rs` | Cleans the project stores of the build folder at most once an hour while `kapel serve` runs (R-077). |
 | `crates/kapel/src/commandcreation.rs` | A served core starts the creation session of a repository added from the command line (R-111). |
 | `crates/kapel/src/connectionstart.rs` | Gives a new session the model and effort the owner chose for its connection (R-013, R-140). |
+| `crates/kapel/src/corehold.rs` | A rules core refused twice for a project overview or its length asks the owner and carries out the answer (R-113, R-085). |
 | `crates/kapel/src/coreremove.rs` | Removal of the folders of a unit on the core, review clones included (R-015, R-057, R-077). |
 | `crates/kapel/src/deadruns.rs` | Closes the queued runs of units that left the status running, and their started line runs (R-067, R-068). |
 | `crates/kapel/src/defaultcheck.rs` | Test of the default system as a new project gets it: five groups, a mark on every clause (R-155). |
@@ -791,6 +794,7 @@
 | `crates/kapel/src/fastverdict.rs` | The record of ended fast checks and what follows them: hand in, or send a red back (R-050, R-052). |
 | `crates/kapel/src/feed.rs` | The feed of a local run: session lines become journal events and loop signals (R-007, R-015, R-039, R-058). |
 | `crates/kapel/src/findingsjournal.rs` | The findings of a red system check of a handed-in unit, journaled with their place (R-145). |
+| `crates/kapel/src/firstchange.rs` | The first plan item of an added existing project stays in one part of it (R-113). |
 | `crates/kapel/src/firststart.rs` | What the core records about this machine at every start: the device, environments and default system. |
 | `crates/kapel/src/fleet.rs` | The fleet of a project: its connected ssh devices and their sign of life (R-060, R-061, R-063). |
 | `crates/kapel/src/fleetharness.rs` | The harness of a fleet: executors go where the placer picks, reviewers stay on the core (R-005, R-057, R-058). |
