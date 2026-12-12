@@ -7,7 +7,7 @@ use crate::refusals::record_refusal;
 use crate::ruleunit::{is_rule_unit, one_per_item};
 use crate::safetyheld::{SAFETY_NET_HELD, covered_spots};
 use crate::safetynet::{SAFETY_NET, spots_without_net};
-use crate::skeletongate::awaits_skeleton;
+use crate::skeletongate::{awaits_plan, awaits_skeleton};
 use crate::status::{MoveRecordError, record_move_in};
 use crate::waitslot;
 use kapel_core::core::{Core, CoreError};
@@ -171,7 +171,10 @@ pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading)
         return Ok(picked);
     }
     record_waiting(core, ctx)?;
-    let (rules, products): (Vec<&str>, Vec<&str>) = ready.into_iter().partition(|id| is_rule_unit(&open, id));
+    let (rules, mut products): (Vec<&str>, Vec<&str>) = ready.into_iter().partition(|id| is_rule_unit(&open, id));
+    if awaits_plan(ctx.project, core.events_after(0)) {
+        products.clear();
+    }
     for group in [products, rules] {
         let mut usage_stop = false;
         for id in group {

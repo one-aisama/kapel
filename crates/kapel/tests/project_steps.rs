@@ -180,6 +180,7 @@ fn a_new_project_refuses_skipped_steps_passes_the_template_steps_and_gets_its_fi
         "stack",
         "structure",
         "skeleton",
+        "plan",
     ];
     for name in order {
         if let Some((_, kind, target)) = owner_words.iter().find(|(step_name, ..)| *step_name == name) {
