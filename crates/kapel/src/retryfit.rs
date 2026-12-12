@@ -1,7 +1,8 @@
 //! The device of a further try, skipping devices of the pool that are busy now (R-067, R-064).
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
+use std::time::Instant;
 
 use kapel_device::Os;
 use kapel_runs::device::{Fit, fit};
@@ -9,7 +10,7 @@ use kapel_runs::run::Requirements;
 
 use crate::placer::Placer;
 use crate::remoteclone::RemoteRepo;
-use crate::retryplace::place;
+use crate::retryplace::{device_name, place};
 
 impl Placer {
     /// R-067: whether the named device of the offer fits `needs` now; a device with no view is an unknown
@@ -34,14 +35,20 @@ pub fn place_fit(
     let plain = place(fleet, local, attempt);
     let Some(placer) = capacity else { return plain };
     let turns = fleet.values().filter(|remote| remote.os == local).count() as u64 + 1;
-    let fitting = (attempt..attempt.saturating_add(turns))
+    let fitting: Vec<_> = (attempt..attempt.saturating_add(turns))
         .map(|number| place(fleet, local, number))
-        .find(|device| {
+        .filter(|device| {
             device
                 .as_ref()
                 .is_none_or(|remote| placer.fits_device(remote.device.id.as_str(), needs))
-        });
-    fitting.unwrap_or(plain)
+        })
+        .collect();
+    let now = Instant::now();
+    let seen = crate::busyseen::seen().lock().unwrap_or_else(PoisonError::into_inner);
+    let calm = fitting
+        .iter()
+        .find(|device| !seen.recent(device_name(device.as_deref()), now));
+    calm.or(fitting.first()).cloned().unwrap_or(plain)
 }
 
 #[cfg(test)]

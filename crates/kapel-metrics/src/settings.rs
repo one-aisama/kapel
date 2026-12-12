@@ -15,6 +15,7 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("small_edit_lines", 30),
     // Run length in seconds up to which a run is short (placeholder, refinable by metrics).
     ("short_run_seconds", 120),
+    ("busy_device_memory_secs", 300),
     // Initial size of the merge check window (placeholder, refinable by metrics).
     ("merge_window", 4),
     // Merge check window after a failed merge: 0 halves it, N jumps to N (R-074).

@@ -849,8 +849,7 @@ fn exit_of(
         };
         let said = !text.trim().is_empty();
         let text = match (busy, said) {
-            (true, true) => format!("{LIMITER_BUSY} (exit {code}): {text}"),
-            (true, false) => format!("{LIMITER_BUSY} (exit {code})"),
+            (true, _) => format!("{LIMITER_BUSY} (exit {code})"),
             (false, true) => text,
             (false, false) => format!("{NOTHING_PRINTED} (exit {code})"),
         };
