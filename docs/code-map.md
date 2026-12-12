@@ -82,6 +82,7 @@
 | `crates/kapel-env/src/rollback.rs` | Package history with restore, and the response to a broken guard: block and restore the previous version. |
 | `crates/kapel-env/src/rulefollowup.rs` | What follows a violated text rule: a plan item to make it a guard or check, or a clarification (R-087). |
 | `crates/kapel-env/src/rulescore.rs` | Where a rule is put, and the rules core must not be longer than its limit, or the check is red (R-085). |
+| `crates/kapel-env/src/toolanswers.rs` | The ordered answers of a missing tool item, one list for raising, listing and answering it (R-064, R-125). |
 | `crates/kapel-env/src/toolneed.rs` | Tools a unit needs that a device card's programs do not list, and the install note. |
 | `crates/kapel-env/src/violation.rs` | Record of a violated text rule: which rule, where, who (R-087). |
 | `crates/kapel-gate/src/addedfinding.rs` | A finding of an added reviewer question must name a rule or a requirement (R-147). |
@@ -298,6 +299,7 @@
 | `crates/kapel-reqs/src/wording.rs` | Check the wording of a requirement: no deferred or vague words, and no 'how' in What (R-025). |
 | `crates/kapel-runs/src/cleanup.rs` | Store cleaning: removes gone projects' stores and live projects' unused builds (R-077). |
 | `crates/kapel-runs/src/device.rs` | Matching a run to a device that has everything it needs (R-067, R-068). |
+| `crates/kapel-runs/src/envcommands.rs` | Commands of the gate's Python tools in an environment that holds their module without the console script. |
 | `crates/kapel-runs/src/envrunners.rs` | Test runners a project's gate environment must hold: the wanted list and the missing check. |
 | `crates/kapel-runs/src/failures.rs` | Counter of prepare failures in a row on the same manifest and lock (R-077). |
 | `crates/kapel-runs/src/flaky.rs` | Detects a flaky run by repeating the same input and comparing outcomes (R-064). |

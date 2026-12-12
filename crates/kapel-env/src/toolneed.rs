@@ -37,7 +37,7 @@ pub fn gate_runner(tool: &str) -> bool {
 }
 
 /// The project setting that switches off the shipped check reporting `tool`, None for an unknown tool
-/// and for a gate runner.
+/// and for a test runner.
 pub fn tool_setting(tool: &str) -> Option<&'static str> {
     match tool {
         "bandit" | "eslint" | "cargo-clippy" | "nothing-to-analyse-static" => Some("static_analysis"),
@@ -68,7 +68,7 @@ pub fn install_command(tool: &str) -> Option<&'static [&'static str]> {
         "cargo-mutants" => Some(&["cargo", "install", "cargo-mutants", "--locked"]),
         "cargo-llvm-cov" => Some(&["cargo", "install", "cargo-llvm-cov", "--locked"]),
         "cargo-clippy" => Some(&["rustup", "component", "add", "clippy"]),
-        "pytest" | "mypy" | "nose2" | "ruff" => Some(&[]),
+        "pytest" | "mypy" | "nose2" | "ruff" | "coverage" => Some(&[]),
         _ => None,
     }
 }
@@ -187,6 +187,12 @@ mod tests {
             assert_eq!(tool_setting(tool), None, "{tool}");
         }
         assert!(!gate_runner("cargo-mutants") && !gate_runner("zip"));
+    }
+
+    #[test]
+    fn coverage_is_a_gate_runner_that_keeps_its_mutants_setting() {
+        assert!(gate_runner("coverage"));
+        assert_eq!(tool_setting("coverage"), Some("mutants"));
     }
 
     #[test]

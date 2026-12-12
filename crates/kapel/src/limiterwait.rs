@@ -127,6 +127,7 @@ mod tests {
             limiter_busy: false,
             unstarted: Vec::new(),
             missing_tools: Vec::new(),
+            missing_steps: Vec::new(),
         };
         assert_eq!(report.gate.outcome(), RunOutcome::NoResult);
         assert!(!is_busy(&report));

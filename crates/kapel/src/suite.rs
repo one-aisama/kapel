@@ -136,6 +136,7 @@ pub(crate) fn unrun(steps: &[Step], limiter_busy: bool) -> GateRun {
         limiter_busy,
         unstarted: Vec::new(),
         missing_tools: Vec::new(),
+        missing_steps: Vec::new(),
     }
 }
 

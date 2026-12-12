@@ -10,6 +10,7 @@ pub(crate) struct Ended {
     pub(crate) step: String,
     pub(crate) exit: Option<i32>,
     pub(crate) tail: String,
+    pub(crate) missing_tool: bool,
 }
 
 /// What a gate on a device tells besides its result.
@@ -33,7 +34,15 @@ impl Notes {
             step: step.to_owned(),
             exit,
             tail,
+            missing_tool: false,
         });
+    }
+
+    /// Keeps that the ended `step` waits for a missing tool.
+    pub(crate) fn missed_tool(&mut self, step: &str) {
+        for end in self.ends.iter_mut().filter(|end| end.step == step) {
+            end.missing_tool = true;
+        }
     }
 
     /// Keeps that `step` did not start for want of `runner`.
@@ -55,6 +64,7 @@ pub(crate) fn journal(core: &mut Core, project: &str, (unit, commit): (&str, &st
             step: end.step,
             exit: end.exit,
             tail: end.tail,
+            missing_tool: end.missing_tool,
         };
         record_end(core, project, told);
     }

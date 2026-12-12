@@ -2,6 +2,7 @@
 
 pub mod cleanup;
 pub mod device;
+pub mod envcommands;
 pub mod envrunners;
 pub mod failures;
 pub mod flaky;

@@ -16,6 +16,7 @@ use std::time::SystemTime;
 use kapel_gate::steps::Gate;
 use serde::Deserialize;
 
+use crate::envcommands::give_commands;
 use crate::envrunners;
 use crate::failures;
 use crate::host::Host;
@@ -177,6 +178,8 @@ pub struct GateRun {
     pub unstarted: Vec<Unstarted>,
     /// The tools that the steps reported as missing: sorted and unique.
     pub missing_tools: Vec<String>,
+    /// The steps that have no result because a tool they need is missing.
+    pub missing_steps: Vec<String>,
 }
 
 /// A step that did not start, with what the limiter or a prepare said.
@@ -232,6 +235,7 @@ pub fn run_gate_telling(
         limiter_busy: false,
         unstarted: Vec::new(),
         missing_tools: Vec::new(),
+        missing_steps: Vec::new(),
     };
     if steps.is_empty() {
         return run;
@@ -273,6 +277,9 @@ pub fn run_gate_telling(
     let (mut listed, lists, mut reasons) = with_lists(folder, sandbox, store, cancel);
     reasons.extend(with_analysers(folder, &mut listed, store, cancel));
     reasons.extend(with_clippy(folder, sandbox, cancel));
+    if let Some(venv) = &sandbox.venv {
+        reasons.extend(give_commands(venv).err());
+    }
     run.prepare_output = (!reasons.is_empty()).then(|| reasons.join("\n"));
     for (step, result) in steps.iter().zip(&mut run.gate.steps) {
         let (crashed, busy, unstarted) = (&mut run.crashed, &mut run.limiter_busy, &mut run.unstarted);
@@ -280,11 +287,15 @@ pub fn run_gate_telling(
             drop(started.send(step.name.clone()));
         }
         let (told, report) = with_report(&listed);
+        let named_before = run.missing_tools.len();
         let mut tool_missing = false;
         let told_back = (crashed, busy, unstarted, &mut tool_missing, &mut run.missing_tools);
         result.exit = exit_of(folder, step, limiter, &told, cancel, told_back);
         if let Some(report) = report {
             run.missing_tools.extend(taken_report(&report));
+        }
+        if tool_missing && run.missing_tools.len() > named_before {
+            run.missing_steps.push(step.name.clone());
         }
         // A missing tool says nothing about the commit, so a later step can still be red.
         if result.exit != Some(0) && !tool_missing {
@@ -2358,6 +2369,43 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
         assert_eq!(got.missing_tools, ["pytest"]);
         let text = "pytest is not in the gate environment";
         assert!(got.unstarted.iter().any(|one| one.text == text) && got.crashed.is_empty());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_coverage_module_without_its_command_is_not_missing_and_runs() -> std::io::Result<()> {
+        let folder = Folder::new("module-only")?;
+        let venv = Folder::new("module-only-venv")?;
+        let module = venv.0.join("lib/python3.12/site-packages/coverage");
+        std::fs::create_dir_all(&module)?;
+        std::fs::write(module.join("__main__.py"), "")?;
+        std::fs::create_dir_all(venv.0.join("bin"))?;
+        let python = venv.0.join("bin/python");
+        std::fs::write(&python, "#!/bin/sh\necho \"$@\"\n")?;
+        std::fs::set_permissions(&python, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        let sandbox = Sandbox {
+            venv: Some(venv.0.clone()),
+            prepare: Vec::new(),
+            ..Sandbox::default()
+        };
+        let steps = [step(r#"test "$(coverage run)" = "-m coverage run""#, false)];
+        let got = run_gate_report(&folder.0, &steps, &Limiter::default(), &sandbox);
+        assert_eq!((got.gate.steps[0].exit, got.missing_tools), (Some(0), Vec::new()));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_wanted_coverage_gives_an_environment_to_a_project_that_declares_nothing() -> std::io::Result<()> {
+        let (_units, _data, unit, sandbox) = new_project("wanted-coverage")?;
+        let (store, _venv) = store_with_env(&unit, &sandbox)?;
+        let venv = store.root().join("deps/py-bare-coverage");
+        crate::pyuv::done(&venv).map_err(io::Error::other)?;
+        envrunners::want(&store.root().join("deps"), "coverage").map_err(std::io::Error::other)?;
+        MAY_INSTALL.set(true);
+        let ready = with_dependencies(&unit, &sandbox, Some(&store), &[], None, false);
+        assert_eq!(ready.map(|sandbox| sandbox.venv), Ok(Some(venv)));
         Ok(())
     }
 

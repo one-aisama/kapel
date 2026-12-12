@@ -186,6 +186,7 @@ pub(crate) fn spawn_judged_run(
             limiter_busy: false,
             unstarted: Vec::new(),
             missing_tools: Vec::new(),
+            missing_steps: Vec::new(),
         };
         if let Err(error) = create_unit_folder(&repo, &folder, "full-run", &head) {
             eprintln!("kapel: no full run for {head:?}: {error}");

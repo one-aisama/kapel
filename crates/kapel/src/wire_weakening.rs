@@ -169,6 +169,7 @@ mod tests {
             limiter_busy: false,
             unstarted: Vec::new(),
             missing_tools: Vec::new(),
+            missing_steps: Vec::new(),
         };
         let mut spawn = |_: &[Recorded], _: &str, _: &str, _| std::thread::spawn(gate);
         let mut first = Vec::new();

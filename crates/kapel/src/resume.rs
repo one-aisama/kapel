@@ -237,6 +237,7 @@ mod tests {
                 limiter_busy: false,
                 unstarted: Vec::new(),
                 missing_tools: Vec::new(),
+                missing_steps: Vec::new(),
             })
         });
         assert_eq!(spawned, ["U-1 c1"]);

@@ -238,6 +238,7 @@ fn judge_known(
         run.unstarted.extend(rest.unstarted);
         run.limiter_busy |= rest.limiter_busy;
         run.missing_tools.extend(rest.missing_tools);
+        run.missing_steps.extend(rest.missing_steps);
         run.missing_tools.sort();
         run.missing_tools.dedup();
     }
@@ -363,7 +364,13 @@ pub(crate) fn spawn_gate_telling(
         if let Some(to) = &findings {
             let of = (unit.as_str(), commit.as_str());
             let stopped = cancel.load(Ordering::SeqCst);
-            findingsjournal::tell_ends(to, of, &folder, (&run.gate, &run.unstarted), stopped);
+            findingsjournal::tell_ends(
+                to,
+                of,
+                &folder,
+                (&run.gate, &run.unstarted, &run.missing_steps),
+                stopped,
+            );
             findingsjournal::tell_outcomes(to, of, &folder, &run.gate);
             findingsjournal::tell(to, of, &folder, &run.gate, &limiter, &sandbox);
         }

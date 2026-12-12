@@ -135,6 +135,7 @@ fn local_run(outcome: RunOutcome) -> GateRun {
         limiter_busy: false,
         unstarted: Vec::new(),
         missing_tools: Vec::new(),
+        missing_steps: Vec::new(),
     }
 }
 

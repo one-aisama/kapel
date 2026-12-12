@@ -1,6 +1,7 @@
 //! The notifications window: items that wait for the owner, folded from the journal (R-124, R-139).
 
-use kapel_env::toolneed::{gate_runner, install_command, install_failed, nothing_to_install, tool_setting};
+use kapel_env::toolanswers::tool_answers;
+use kapel_env::toolneed::install_failed;
 use kapel_journal::Recorded;
 use kapel_link::{Notification, NotificationKind};
 use kapel_project::archive::archived;
@@ -21,7 +22,7 @@ pub(crate) fn acknowledged(kind: &str) -> bool {
     )
 }
 
-/// Whether the inbox item tells of a tool a gate run could not install: the owner picks one of two answers.
+/// Whether the inbox item tells of a tool a gate run could not install: the owner picks one of its answers.
 pub(crate) fn missing_tool(id: &str, kind: &str) -> bool {
     id.starts_with("tool/") && kind == "device_needed"
 }
@@ -57,24 +58,10 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
             let tool = missing_tool(&item.id, &item.kind);
             if tool {
                 let subject = data.and_then(|d| d.get("subject")).and_then(Value::as_str);
-                listed = Vec::new();
-                if let Some(name) = subject.filter(|name| !nothing_to_install(name)) {
-                    if install_failed(&item.title) {
-                        listed.push("Try the install again".into());
-                    }
-                    listed.push(if install_failed(&item.title) {
-                        "I installed it myself".into()
-                    } else if install_command(name).is_some() {
-                        "Install the tool".into()
-                    } else {
-                        format!("I installed {name} myself, check again")
-                    });
-                }
-                if subject.and_then(tool_setting).is_some() {
-                    listed.push("Switch the check off".into());
-                } else if subject.is_some_and(gate_runner) {
-                    listed.push("Leave the unit red".into());
-                }
+                listed = subject.map_or_else(Vec::new, |name| {
+                    let answers = tool_answers(name, install_failed(&item.title)).into_iter();
+                    answers.map(|answer| answer.label(name)).collect()
+                });
             }
             let seen = listed.is_empty() && acknowledged(&item.kind);
             if seen {
