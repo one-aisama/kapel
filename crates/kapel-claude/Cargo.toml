@@ -17,6 +17,7 @@ tokio = { version = "1", features = ["process", "io-util", "rt", "sync", "macros
 rustix = { version = "1", features = ["process"] }
 
 [dev-dependencies]
+kapel-model = { path = "../kapel-model" }
 filedescriptor = "0.8"
 
 [target.'cfg(windows)'.dev-dependencies]

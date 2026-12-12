@@ -170,6 +170,7 @@ impl Drop for Process {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
     use rustix::process::{Pid, test_kill_process};
     use std::time::Duration;
 
@@ -180,12 +181,12 @@ mod tests {
 
     /// Start the shell; returns it with the pid of its background sleep.
     async fn with_helper(name: &str) -> Result<(Process, Pid), Box<dyn std::error::Error>> {
-        let file = std::env::temp_dir().join(format!("kapel-claude-group-{}-{name}", std::process::id()));
+        let file = TestDir::new(&format!("claude-group-{name}"))?;
         let path = file.to_str().ok_or("path is not UTF-8")?;
         let process = Process::spawn("sh", &["-c".into(), HELPER.into(), path.into()])?;
         for _ in 0..100 {
-            if let Ok(text) = std::fs::read_to_string(&file) {
-                std::fs::remove_file(&file)?;
+            if let Ok(text) = std::fs::read_to_string(&*file) {
+                std::fs::remove_file(&*file)?;
                 let pid = Pid::from_raw(text.trim().parse()?).ok_or("pid is zero")?;
                 test_kill_process(pid)?;
                 return Ok((process, pid));
@@ -198,8 +199,7 @@ mod tests {
     #[tokio::test]
     async fn spawn_in_waits_while_the_program_file_is_busy() -> R {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("kapel-claude-busy-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("claude-busy")?;
         let script = dir.join("run.sh");
         std::fs::write(&script, "#!/bin/sh\nprintf '{\"type\":\"busy\"}\\n'\n")?;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
@@ -217,7 +217,6 @@ mod tests {
             }
         }
         assert!(seen, "no line from the script");
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
