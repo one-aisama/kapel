@@ -2,22 +2,16 @@
 
 use crate::claudeargs::claude_flags;
 use crate::connectionstart::apply_choice;
+pub use crate::viewconfirmed::{recovered_target, recovered_view_word};
 use kapel_claude::incoming::Incoming;
 use kapel_claude::session::{Answer, Session};
 use kapel_gate::reviewtask::parse_verdict;
 use kapel_journal::Recorded;
 use kapel_model::Role;
-use kapel_project::card::ProjectKind;
-use kapel_project::registry::registry;
-use kapel_project::retelling::Retelling;
-use kapel_reqs::recovered::{check, parse};
 use kapel_sessions::{Effort, NewEvent, NewSession, Permissions, SessionRecord, SystemRef, created_event};
 use kapel_wire::connectionlife::connection_dirs;
 use kapel_wire::sessionconn::connection_for;
-use kapel_wire::word::words_from_events;
-use kapel_word::{Verdict, WordKind};
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,55 +19,6 @@ use std::time::Duration;
 
 /// What every error of the reviewer run starts with: the reviewer failed, not the requirements.
 pub const REVIEWER_FAILED: &str = "the reviewer could not give a verdict: ";
-
-/// The target `recovered@<sha>` of the recovered requirements file of `repo`, when it can be read.
-pub fn recovered_target(repo: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(repo.join(".kapel/recovered.toml")).ok()?;
-    Some(format!("recovered@{:x}", Sha256::digest(text)))
-}
-
-/// For a project of kind Existing: the recovered requirements file must be sound and the owner must have
-/// said a view word on it that is not No; other projects pass. Such a word on the current retelling counts
-/// too, before and after the first baseline (R-111).
-pub fn recovered_view_word(events: &[Recorded], project: &str, repo: &Path) -> Result<(), String> {
-    let existing = registry(events)
-        .iter()
-        .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
-    if !existing {
-        return Ok(());
-    }
-    let text = std::fs::read_to_string(repo.join(".kapel/recovered.toml"))
-        .map_err(|error| format!("the recovered requirements .kapel/recovered.toml: {error}"))?;
-    let problems = check(&parse(&text)?);
-    if !problems.is_empty() {
-        return Err(format!(
-            "the recovered requirements have problems: {}",
-            problems.join("; ")
-        ));
-    }
-    let target = format!("recovered@{:x}", Sha256::digest(&text));
-    let words = words_from_events(events);
-    let accepted = |target: &str| {
-        words
-            .iter()
-            .rev()
-            .find(|word| {
-                word.kind == WordKind::View && word.subject.project == project && word.subject.target == target
-            })
-            .is_some_and(|word| word.verdict != Some(Verdict::No))
-    };
-    // Nothing asks the owner for the recovered@ word, so a baseline takes the yes on the retelling.
-    let retold = || {
-        std::fs::read_to_string(repo.join(".kapel/template/retelling.toml"))
-            .ok()
-            .and_then(|text| toml::from_str::<Retelling>(&text).ok())
-            .is_some_and(|retelling| accepted(&retelling.target()))
-    };
-    if accepted(&target) || retold() {
-        return Ok(());
-    }
-    Err(format!("no word of the owner on the recovered view {target}"))
-}
 
 /// Reads the turn lines of `session` until its result; gives the text of the result.
 async fn result_text(session: &mut Session) -> Result<String, String> {
@@ -336,14 +281,16 @@ mod tests {
     use kapel_core::core::Core;
     use kapel_journal::Who;
     use kapel_model::testdir::TestDir;
+    use kapel_project::card::ProjectKind;
     use kapel_project::connections::set_connections;
+    use kapel_project::retelling::Retelling;
     use kapel_project::steplog::step_event;
     use kapel_project::template::Step;
     use kapel_system::connection::{Connection, added_event};
     use kapel_wire::connectionchoice::set_connection_choice;
     use kapel_wire::connectionlife::set_connection_dir;
     use kapel_wire::word::record_word;
-    use kapel_word::{OwnerWord, Subject};
+    use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 
     /// A stand-in claude: answers each user message with `$ANSWER` and tells whether it saw `--tools ""`.
     fn script(answer: &str) -> String {

@@ -11,6 +11,7 @@ use crate::retellshown;
 use crate::rulesortstart::{sort_after_step, tell_sorting};
 use crate::skeletonknown::event_of;
 use crate::structureheld;
+use crate::viewconfirmed::raise_recovered;
 use crate::wire_rebaseline::{raise_waiting, record_rebaseline, view_waiting};
 use crate::wire_register::{ask_core, register_in};
 use crate::wire_secrets::secrets;
@@ -195,7 +196,11 @@ pub(crate) fn raise_item(core: &mut Core, project_dir: &Path, step: Step) -> Res
             }
             return raise_waiting(core, project, &files.requirements, &unasked);
         }
+        if progress(project, events).next() == Some(step) {
+            raise_recovered(core, project_dir)?;
+        }
     }
+    let events = core.events_after(0);
     let Some((target, title)) = waits_for_word(project_dir, events, step) else {
         return Ok(());
     };
@@ -246,7 +251,7 @@ pub(crate) fn raise_item(core: &mut Core, project_dir: &Path, step: Step) -> Res
     let item = item.map_err(|e| format!("{e:?}"))?;
     record_item(core, &item).map_err(|e| format!("{e:?}"))?;
     if step == Step::ViewConfirmation {
-        let shown = retellshown::shown_event(&project, &target, &files.requirements);
+        let shown = retellshown::shown_event(&project, &target, &files.requirements, &files.repo);
         core.record(shown).map_err(|e| format!("{e:?}"))?;
     }
     Ok(())
