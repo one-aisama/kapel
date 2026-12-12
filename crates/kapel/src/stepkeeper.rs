@@ -37,7 +37,7 @@ use crate::steprun::{Mirror, Running};
 use crate::structureheld;
 use crate::structurerun::{notice, rerun_reviewed};
 use crate::structurestale::stale;
-use crate::viewrebase::{ViewRebase, open_refusal};
+use crate::viewrebase::{ViewRebase, open_refusal, tell_owner_refused, withdraw_replaced_refusals};
 use crate::wire_projectcli::raise_item;
 use crate::wire_steps::{REVIEW_FAILED, StepEnv, structure_target, waits_for_word};
 use crate::wire_toolmiss::record_missing_tools;
@@ -302,6 +302,7 @@ impl StepKeeper {
     }
 
     fn tell_refused(&mut self, core: &mut Core, project: &str, host: &Host) {
+        withdraw_replaced_refusals(core, project);
         let refusal = open_refusal(&self.folder, core.events_after(0), project);
         let Some((seq, text, judged)) = refusal.filter(|(seq, ..)| !self.refused_told.contains(seq)) else {
             return;
@@ -312,8 +313,7 @@ impl StepKeeper {
                 session.again(project, core.events_after(0));
             }
         } else {
-            let id = format!("rebaseline-refused/{project}/{seq}");
-            gatenotice::raise(core, project, &id, &text, "requirements");
+            tell_owner_refused(core, project);
         }
         self.refused_told.insert(seq);
     }

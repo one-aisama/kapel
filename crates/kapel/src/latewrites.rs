@@ -8,10 +8,12 @@ use kapel_project::description::Description;
 use kapel_project::localproject::parse_project;
 use kapel_project::retelling::Retelling;
 use kapel_project::skeletongate::derive_gate;
-use kapel_project::stack::StackRecord;
+use kapel_project::stepcheck::Evidence;
 use kapel_project::steplog::progress;
 use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
 use kapel_wire::reqtopics::uncovered_topics;
+use kapel_wire::settingslog::settings_from_events;
+use kapel_wire::word::words_from_events;
 use kapel_word::{InboxItem, InboxKind};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -28,7 +30,7 @@ use crate::stepkeeper::latest_creation;
 use crate::stepmail::Judged;
 use crate::stepnotes::NO_REPORT;
 use crate::viewpending::pending;
-use crate::wire_steps::{evidence_file, form_report};
+use crate::wire_steps::{evidence_file, form_report, stack_record};
 
 const HELD: &str = "late_writes_held";
 const HANDLED: &str = "late_answer_handled";
@@ -99,16 +101,37 @@ fn check_one(events: &[Recorded], project: &str, repo: &Path, requirements: &str
     }
     match file.strip_prefix(".kapel/template/").unwrap_or(file) {
         ".kapel/project.toml" => read_local(repo).map(drop),
-        "description.toml" => evidence_file(repo, "description.toml", toml::from_str::<Description>).map(drop),
+        "description.toml" => {
+            let description = evidence_file(repo, "description.toml", toml::from_str::<Description>)?;
+            let why = || format!("{:?}", description.problems());
+            passed(Evidence::Description(&description), why)
+        }
         "principles.toml" => {
             let principles = corehold::principles(repo)?;
-            corehold::overview_refusal(events, project, repo, &principles).map_or(Ok(()), Err)
+            corehold::overview_refusal(events, project, repo, &principles).map_or(Ok(()), Err)?;
+            let settings = settings_from_events(events, project).map_err(|error| error.to_string())?;
+            let evidence = Evidence::Principles {
+                principles: &principles,
+                code_rules: None,
+                settings: &settings,
+            };
+            passed(evidence, || "no principle, or the rules core is over its limit".into())
         }
         "retelling.toml" => {
             let retelling = evidence_file(repo, "retelling.toml", toml::from_str::<Retelling>)?;
             retellask::refusal(events, project, &read(requirements)?, &retelling).map_or(Ok(()), Err)
         }
-        "stack.toml" => evidence_file(repo, "stack.toml", toml::from_str::<StackRecord>).map(drop),
+        "stack.toml" => {
+            let stack = stack_record(repo, events, project)?;
+            let words = words_from_events(events);
+            stack.disagreement(project, &words).map_or(Ok(()), Err)?;
+            let evidence = Evidence::Stack {
+                project,
+                record: &stack,
+                words: &words,
+            };
+            passed(evidence, || format!("{:?}", stack.problems()))
+        }
         "skeleton.toml" => derive_gate(&read(file)?)
             .map(drop)
             .map_err(|error| format!("{error:?}")),
@@ -116,6 +139,11 @@ fn check_one(events: &[Recorded], project: &str, repo: &Path, requirements: &str
             .map(drop)
             .map_err(|error| error.to_string()),
     }
+}
+
+fn passed(evidence: Evidence, why: impl FnOnce() -> String) -> Result<(), String> {
+    let refused = || format!("the check of step {} refuses it: {}", evidence.step().label(), why());
+    evidence.passes().then_some(()).ok_or_else(refused)
 }
 
 fn commit(events: &[Recorded], project: &str, repo: &Path, files: &[String]) -> Result<(), String> {
@@ -451,6 +479,18 @@ mod tests {
         Ok(())
     }
 
+    fn confirm_view(core: &mut Core) -> Outcome {
+        let block = doc::parse(VIEW).remove(0);
+        let subject = Subject {
+            project: "demo".into(),
+            target: view::target(&block).ok_or("target")?,
+        };
+        let yes = OwnerWord::new(WordKind::View, "yes".into(), subject, 1, Some(Verdict::Yes), None, None)
+            .map_err(|e| format!("{e:?}"))?;
+        kapel_wire::word::record_word(core, &yes)?;
+        Ok(())
+    }
+
     fn keeper(dir: &Dir) -> Result<StepKeeper, Box<dyn std::error::Error>> {
         let claude = stand_in(&dir.0, "pass")?.claude;
         Ok(StepKeeper::new(dir.0.clone(), claude, Limiter::default()))
@@ -488,14 +528,7 @@ mod tests {
     fn a_refused_rebaseline_goes_to_the_session_and_its_topic_line_passes_it() -> Outcome {
         let (dir, mut core) = finished("late-rebaseline", true)?;
         require_zebra(&mut core)?;
-        let block = doc::parse(VIEW).remove(0);
-        let subject = Subject {
-            project: "demo".into(),
-            target: view::target(&block).ok_or("target")?,
-        };
-        let yes = OwnerWord::new(WordKind::View, "yes".into(), subject, 1, Some(Verdict::Yes), None, None)
-            .map_err(|e| format!("{e:?}"))?;
-        kapel_wire::word::record_word(&mut core, &yes)?;
+        confirm_view(&mut core)?;
         let mut keeper = keeper(&dir)?;
         let refused = |keeper: &StepKeeper| {
             let mail = keeper.mail("creation-1");
@@ -519,12 +552,44 @@ mod tests {
     fn a_refused_rebaseline_without_a_creation_session_is_an_owner_item() -> Outcome {
         let (dir, mut core) = finished("late-no-session", false)?;
         require_zebra(&mut core)?;
+        confirm_view(&mut core)?;
         let mut keeper = keeper(&dir)?;
+        let refusal = |c: &Core| {
+            let mut found = items(c).into_iter();
+            found.find(|(id, _)| id.starts_with("rebaseline-refused/demo/"))
+        };
+        until(&mut keeper, &mut core, |_, c| refusal(c).is_some())?;
+        let (_, title) = refusal(&core).ok_or("item")?;
+        assert!(title.starts_with("The re-baseline review was refused") && title.contains("zebra"));
+        assert!(!title.contains(NO_REPORT) && !title.contains("Fix these requirements"));
+        std::fs::write(dir.0.join(REQUIREMENTS), format!("{VIEW}- Topic: zebra\n"))?;
+        core_git(
+            &dir.0,
+            &[&AS_KAPEL[..], &["commit", "-qam", "requirements: topic"]].concat(),
+        )?;
         until(&mut keeper, &mut core, |_, c| {
-            items(c)
-                .iter()
-                .any(|(id, _)| id.starts_with("rebaseline-refused/demo/"))
+            entries("demo", c.events_after(0)).len() == 2 && refusal(c).is_none()
         })
+    }
+
+    #[test]
+    fn a_late_write_the_step_check_refuses_is_not_committed() -> Outcome {
+        let description = "task = ' '\ngoal = 'g'\nin_scope = ['a']\nout_of_scope = ['b']\nconstraints = ['c']\n\
+                           unclear = []\n\
+                           scenarios = [{ text = 't', check = 'c' }]";
+        let cases = [
+            ("description", description, "MissingTask"),
+            ("principles", "principles = []", "no principle"),
+        ];
+        for (name, text, why) in cases {
+            let (dir, mut core) = finished(&format!("late-{name}"), true)?;
+            std::fs::write(dir.0.join(format!(".kapel/template/{name}.toml")), text)?;
+            settle(&mut core, &dir.0, "demo")?;
+            let found = items(&core);
+            assert!(found.len() == 1 && found[0].1.contains(why), "{found:?}");
+            assert!(!clean(&dir)?);
+        }
+        Ok(())
     }
 
     #[test]

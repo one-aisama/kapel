@@ -69,7 +69,7 @@ pub(crate) fn evidence_file<T>(
 }
 
 /// The stack record of the file, told whether the project is an existing one the program added (R-111).
-fn stack_record(repo: &Path, events: &[Recorded], project: &str) -> Result<StackRecord, String> {
+pub(crate) fn stack_record(repo: &Path, events: &[Recorded], project: &str) -> Result<StackRecord, String> {
     let mut record = evidence_file(repo, "stack.toml", toml::from_str::<StackRecord>)?;
     record.existing = added_existing(project, events);
     Ok(record)

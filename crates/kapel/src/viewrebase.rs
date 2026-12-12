@@ -1,5 +1,6 @@
 //! The desk that re-baselines the requirements after a confirmed view change or a committed edit, in a thread of its own (R-046, R-028).
 
+use crate::gatenotice;
 use crate::projectfiles::load_project_or;
 use crate::remotepull::pull_tree;
 use crate::stepattempt::commit_folder;
@@ -288,14 +289,18 @@ fn refused_since_baseline(events: &[kapel_journal::Recorded], project: &str, sha
     })
 }
 
-pub(crate) fn open_refusal(folder: &Path, events: &[Recorded], project: &str) -> Option<(u64, String, Judged)> {
+fn latest_refusal<'a>(events: &'a [Recorded], project: &str) -> Option<&'a Event> {
     let of_project = |kind: &str, e: &&Recorded| e.event().kind == kind && e.event().project == project;
     let answered = (events.iter().rev())
         .find(|e| of_project("baseline_made", e))
         .map_or(0, |e| e.event().seq);
     let refused = |e: &&Recorded| of_project("rebaseline_refused", e) && e.event().seq > answered;
-    let recorded = events.iter().rfind(refused)?;
-    let data = recorded.event().data.as_ref()?;
+    events.iter().rfind(refused).map(Recorded::event)
+}
+
+pub(crate) fn open_refusal(folder: &Path, events: &[Recorded], project: &str) -> Option<(u64, String, Judged)> {
+    let refusal = latest_refusal(events, project)?;
+    let data = refusal.data.as_ref()?;
     let (repo, file) = crate::projectfiles::read_local(folder).ok()?;
     let path = repo.join(file.requirements);
     let sha = format!("{:x}", Sha256::digest(std::fs::read(&path).ok()?));
@@ -304,7 +309,39 @@ pub(crate) fn open_refusal(folder: &Path, events: &[Recorded], project: &str) ->
     }
     let review = data["review"].as_str().unwrap_or_default();
     let text = format!("{review}\nFix these requirements; the program reviews them again.\n{NO_REPORT}");
-    Some((recorded.event().seq, text, Judged::now([path])))
+    Some((refusal.seq, text, Judged::now([path])))
+}
+
+fn refusal_items(project: &str) -> String {
+    format!("rebaseline-refused/{project}/")
+}
+
+pub(crate) fn tell_owner_refused(core: &mut Core, project: &str) {
+    let Some(refusal) = latest_refusal(core.events_after(0), project) else {
+        return;
+    };
+    let review = refusal.data.as_ref().and_then(|data| data["review"].as_str());
+    let title = format!(
+        "The re-baseline review was refused and no creation session can fix the requirements. \
+         Change and commit the requirements file; the program reviews it again.\n{}",
+        review.unwrap_or_default()
+    );
+    let id = format!("{}{}", refusal_items(project), refusal.seq);
+    gatenotice::raise(core, project, &id, &title, "requirements");
+}
+
+pub(crate) fn withdraw_replaced_refusals(core: &mut Core, project: &str) {
+    let events = core.events_after(0);
+    let head = refusal_items(project);
+    let open = latest_refusal(events, project).map(|refusal| format!("{head}{}", refusal.seq));
+    let mut replaced = waiting_from_events(events);
+    replaced.retain(|item| item.id.starts_with(&head) && Some(&item.id) != open.as_ref());
+    for item in replaced {
+        let reason = "a newer re-baseline review replaced it";
+        if let Err(error) = record_withdrawal(core, project, &item.id, reason) {
+            eprintln!("kapel: an item is not withdrawn: {error}");
+        }
+    }
 }
 
 /// Raises the question for the owner once the refusals of the text with this sha reach the rounds limit.
