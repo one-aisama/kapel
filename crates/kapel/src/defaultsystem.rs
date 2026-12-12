@@ -1472,7 +1472,7 @@ mod tests {
             std::fs::write(dir.join(".kapel/project.toml"), toml).map_err(|x| x.to_string())?;
             let out = Command::new("bash")
                 .args(["-c", script])
-                .current_dir(&dir)
+                .current_dir(&*dir)
                 .output()
                 .map_err(|x| x.to_string())?;
             Ok((out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned()))
