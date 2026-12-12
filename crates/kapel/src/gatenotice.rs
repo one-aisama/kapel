@@ -68,14 +68,6 @@ fn tell_at(core: &mut Core, (project, subject, step): (&str, &str, &str), exit: 
     }
 }
 
-/// Whether a step with no result is waiting for one of the `missed` tools of its gate, so that the tool item is the
-/// one the owner answers; `unstarted` is why the step did not start.
-pub(crate) fn of_missing_tool(missed: &[String], unstarted: Option<&str>) -> bool {
-    let lacked =
-        |text: &str| text.ends_with("is not in the gate environment") || text.ends_with("is not on this device");
-    !missed.is_empty() && unstarted.is_none_or(lacked)
-}
-
 /// Raises the owner item `id` about `subject`, unless the journal ever held it; a failure is only printed.
 pub(crate) fn raise(core: &mut Core, project: &str, id: &str, title: &str, subject: &str) {
     if last_of(core, id).is_none() {
@@ -268,8 +260,14 @@ fn last(output: &str) -> String {
 mod tests {
     use kapel_gate::steps::{Gate, StepResult};
     use kapel_runs::local::Unstarted;
+    #[cfg(target_os = "linux")]
+    use kapel_runs::local::{Limiter, Step, run_gate_report};
+    #[cfg(target_os = "linux")]
+    use kapel_runs::sandbox::{BuildDir, Sandbox};
     use kapel_wire::inbox::{record_withdrawal, waiting_from_events};
 
+    #[cfg(target_os = "linux")]
+    use crate::findingsjournal::keeping_output;
     use crate::findingsjournal::{FindingsJournal, tell_ends, tell_no_result};
     use crate::testdir::TestDir;
 
@@ -474,32 +472,63 @@ mod tests {
         let dir = TestDir::new("kapel-gatenotice", "missing-tool")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let journal = FindingsJournal::default();
-        let tools = ["coverage".to_owned()];
         let missed = [Unstarted {
             step: "test".to_owned(),
             text: "coverage is not in the gate environment".to_owned(),
         }];
+        let waits = ["test".to_owned()];
         tell_ends(
             &journal.sender(),
             ("U-1", "abc"),
             &dir,
-            (&gate(None), &missed, &tools),
-            false,
-        );
-        tell_ends(
-            &journal.sender(),
-            ("U-2", "abc"),
-            &dir,
-            (&gate(None), &[], &tools),
+            (&gate(None), &missed, &waits),
             false,
         );
         tell_no_result(&journal.sender(), ("U-3", "abc"), "mutants", "missing tool: coverage");
         journal.record(&mut core, "demo");
         let events = core.events_after(0).iter().map(|recorded| recorded.event());
-        assert_eq!(events.filter(|event| event.kind == "gate_step_output").count(), 3);
+        assert_eq!(events.filter(|event| event.kind == "gate_step_output").count(), 2);
         assert!(waiting_from_events(core.events_after(0)).is_empty());
-        assert!(!of_missing_tool(&tools, Some("a timeout")));
-        assert!(!of_missing_tool(&[], None));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_step_that_times_out_beside_a_missing_tool_still_raises_its_notice() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "beside-missing-tool")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let journal = FindingsJournal::default();
+        std::fs::create_dir(dir.join(".git"))?;
+        std::fs::create_dir(dir.join("build"))?;
+        let sandbox = Sandbox {
+            build: Some(BuildDir {
+                var: "KAPEL_BUILD".to_owned(),
+                path: dir.join("build"),
+            }),
+            prepare: Vec::new(),
+            ..Sandbox::default()
+        };
+        let step = |name: &str, run: &str| Step {
+            name: name.to_owned(),
+            run: run.to_owned(),
+            heavy: false,
+            timeout_secs: 1,
+        };
+        let audit = r#"echo 'missing-tool: coverage' > "$KAPEL_TOOL_REPORT"; exit 69"#;
+        let steps = keeping_output(vec![step("audit", audit), step("test", "sleep 5")]);
+        let run = run_gate_report(&dir, &steps, &Limiter::default(), &sandbox);
+        assert_eq!(run.missing_steps, ["audit"]);
+        tell_ends(
+            &journal.sender(),
+            ("U-1", "abc"),
+            &dir,
+            (&run.gate, &run.unstarted, &run.missing_steps),
+            false,
+        );
+        journal.record(&mut core, "demo");
+        let waiting = waiting_from_events(core.events_after(0));
+        assert_eq!(waiting.len(), 1);
+        assert!(waiting[0].title.starts_with("Gate has no result: U-1, step test"));
         Ok(())
     }
 

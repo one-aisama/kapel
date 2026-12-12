@@ -113,6 +113,7 @@ pub(crate) fn spawn_retry_gate(
             limiter_busy: false,
             unstarted: unstarted_all,
             missing_tools,
+            missing_steps: Vec::new(),
         }
     })
 }
@@ -421,6 +422,7 @@ mod tests {
                     limiter_busy: false,
                     unstarted: Vec::new(),
                     missing_tools: Vec::new(),
+                    missing_steps: Vec::new(),
                 };
                 std::thread::spawn(move || gate)
             };

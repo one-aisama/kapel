@@ -178,6 +178,8 @@ pub struct GateRun {
     pub unstarted: Vec<Unstarted>,
     /// The tools that the steps reported as missing: sorted and unique.
     pub missing_tools: Vec<String>,
+    /// The steps that have no result because a tool they need is missing.
+    pub missing_steps: Vec<String>,
 }
 
 /// A step that did not start, with what the limiter or a prepare said.
@@ -233,6 +235,7 @@ pub fn run_gate_telling(
         limiter_busy: false,
         unstarted: Vec::new(),
         missing_tools: Vec::new(),
+        missing_steps: Vec::new(),
     };
     if steps.is_empty() {
         return run;
@@ -284,11 +287,15 @@ pub fn run_gate_telling(
             drop(started.send(step.name.clone()));
         }
         let (told, report) = with_report(&listed);
+        let named_before = run.missing_tools.len();
         let mut tool_missing = false;
         let told_back = (crashed, busy, unstarted, &mut tool_missing, &mut run.missing_tools);
         result.exit = exit_of(folder, step, limiter, &told, cancel, told_back);
         if let Some(report) = report {
             run.missing_tools.extend(taken_report(&report));
+        }
+        if tool_missing && run.missing_tools.len() > named_before {
+            run.missing_steps.push(step.name.clone());
         }
         // A missing tool says nothing about the commit, so a later step can still be red.
         if result.exit != Some(0) && !tool_missing {

@@ -1366,6 +1366,7 @@ mod tests {
             limiter_busy: false,
             unstarted: Vec::new(),
             missing_tools: vec!["bandit".to_owned()],
+            missing_steps: Vec::new(),
         });
         let going = runner.going.as_mut().ok_or("no full run")?;
         drop(std::mem::replace(&mut going.thread, missed).join());

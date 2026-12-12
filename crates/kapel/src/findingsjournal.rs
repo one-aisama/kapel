@@ -203,7 +203,7 @@ pub(crate) fn tell_ends(
     to: &Sender<Told>,
     (unit, commit): (&str, &str),
     folder: &Path,
-    (gate, unstarted, missed_tools): (&Gate, &[Unstarted], &[String]),
+    (gate, unstarted, missing_steps): (&Gate, &[Unstarted], &[String]),
     cancelled: bool,
 ) {
     let first = gate.steps.iter().position(|step| step.exit != Some(0));
@@ -228,8 +228,7 @@ pub(crate) fn tell_ends(
         } else {
             step.exit
         };
-        let why = missed.map(|missed| missed.text.as_str());
-        let missing_tool = step.exit.is_none() && gatenotice::of_missing_tool(missed_tools, why);
+        let missing_tool = step.exit.is_none() && missing_steps.contains(&step.name);
         let (unit, commit, step) = (unit.to_owned(), commit.to_owned(), step.name.clone());
         // A feed that is gone journals nothing any more.
         drop(to.send(Told::Ended(StepEnd {

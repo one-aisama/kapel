@@ -812,6 +812,7 @@ mod tests {
             limiter_busy: false,
             unstarted: Vec::new(),
             missing_tools: Vec::new(),
+            missing_steps: Vec::new(),
         }
     }
 
@@ -915,6 +916,7 @@ mod tests {
                     limiter_busy: false,
                     unstarted: Vec::new(),
                     missing_tools: Vec::new(),
+                    missing_steps: Vec::new(),
                 })
             };
             while reviews.pending["U-1"].gate.is_none() {
@@ -1084,6 +1086,7 @@ mod tests {
                 limiter_busy: false,
                 unstarted: Vec::new(),
                 missing_tools: Vec::new(),
+                missing_steps: Vec::new(),
             })
         };
         while reviews.pending["U-1"].gate.is_none() {
