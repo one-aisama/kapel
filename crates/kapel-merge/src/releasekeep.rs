@@ -111,6 +111,7 @@ fn refuse_link(folder: &Path, path: &Path) -> Result<(), StoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     fn record() -> BuildRecord {
         BuildRecord {
@@ -138,18 +139,18 @@ mod tests {
 
     #[test]
     fn stored_bytes_match_the_hash() {
-        let folder = std::env::temp_dir().join(format!("kapel-store-{}", std::process::id()));
+        let folder = TestDir::new("store").unwrap();
         let files = [("bin/app".to_string(), b"abc".to_vec())];
         store(&folder, &files).unwrap();
         let stored = fs::read(folder.join("bin/app")).unwrap();
-        fs::remove_dir_all(&folder).unwrap();
+        fs::remove_dir_all(&*folder).unwrap();
         let again = keep(&[("bin/app".to_string(), stored)], record());
         assert_eq!(again.files, keep(&files, record()).files);
     }
 
     #[test]
     fn bad_path_writes_nothing() {
-        let folder = std::env::temp_dir().join(format!("kapel-refuse-{}", std::process::id()));
+        let folder = TestDir::new("refuse").unwrap();
         for bad in ["", ".", "/abs", "../up", "a/../../up"] {
             let files = [("good".to_string(), b"a".to_vec()), (bad.to_string(), b"b".to_vec())];
             assert!(store(&folder, &files).is_err(), "{bad:?}");
@@ -159,7 +160,7 @@ mod tests {
 
     #[test]
     fn clashing_paths_write_nothing() {
-        let folder = std::env::temp_dir().join(format!("kapel-clash-{}", std::process::id()));
+        let folder = TestDir::new("clash").unwrap();
         for (first, second) in [("a", "a"), ("a", "./a"), ("a", "a/b"), ("a/b", "a")] {
             let files = [
                 ("good".to_string(), b"g".to_vec()),
@@ -175,7 +176,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn link_in_the_way_writes_nothing() {
-        let root = std::env::temp_dir().join(format!("kapel-link-{}", std::process::id()));
+        let root = TestDir::new("link").unwrap();
         let folder = root.join("folder");
         let outside = root.join("outside");
         fs::create_dir_all(&folder).unwrap();
@@ -189,16 +190,15 @@ mod tests {
             assert!(!folder.join("good").exists(), "{bad:?}");
             assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "{bad:?}");
         }
-        fs::remove_dir_all(&root).unwrap();
     }
 
     #[cfg(unix)]
     #[test]
     fn failed_write_may_pass() {
-        let folder = std::env::temp_dir().join(format!("kapel-device-{}", std::process::id()));
-        std::os::unix::fs::symlink(folder.join("missing/gone"), &folder).unwrap();
+        let folder = TestDir::new("device").unwrap();
+        std::os::unix::fs::symlink(folder.join("missing/gone"), &*folder).unwrap();
         let failed = store(&folder, &[("a".to_string(), b"a".to_vec())]);
-        fs::remove_file(&folder).unwrap();
+        fs::remove_file(&*folder).unwrap();
         assert!(matches!(failed, Err(StoreError::Write(_))), "{failed:?}");
     }
 
