@@ -4,16 +4,17 @@
 pub(crate) fn existing_prompt(name: &str, folder: &str) -> String {
     format!(
         r#"The project "{name}" in the folder {folder} is an existing project: change no code. Read the code and its history, and recover the description and the requirements from the code.
-Besides docs/requirements.md write the file .kapel/recovered.toml, an array of tables `req` with id, text, mark (confirmed, assumed or gap) and code (a list of relative file paths, not needed for a gap). An example of the format, not of the content:
+Besides docs/requirements.md write the file .kapel/recovered.toml, an array of tables `req` with id, text, mark (confirmed, assumed or gap), code (a list of relative file paths, not needed for a gap) and, only for an entry that describes a requirement of docs/requirements.md, requirement = "R-NNN" naming it. The entries are numbered RC-001, RC-002 and on, their own numbering, never R- numbers. An example of the format, not of the content:
 ```toml
 [[req]]
-id = "R-001"
+id = "RC-001"
 text = "a task is added"
 mark = "confirmed"
 code = ["src/tasks.rs"]
+requirement = "R-001"
 
 [[req]]
-id = "R-002"
+id = "RC-002"
 text = "what happens to a repeated task is not defined"
 mark = "gap"
 ```
@@ -61,6 +62,8 @@ mod tests {
         let items = parse(example.ok_or("no example")?)?;
         assert_eq!(check(&items), Vec::<String>::new());
         assert_eq!(counts(&items), (1, 0, 1));
+        let named: Vec<_> = items.iter().map(|item| item.requirement.as_deref()).collect();
+        assert_eq!(named, [Some("R-001"), None]);
         Ok(())
     }
     #[test]

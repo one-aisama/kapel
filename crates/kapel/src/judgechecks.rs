@@ -25,12 +25,13 @@ pub(crate) fn judge(known: &KnownFindings, step: &str, id: &str, output: &str) -
 /// Green with a note when the red linter `output` names only tracked files the unit does not change;
 /// `None`, so the step stays red, otherwise and when the changed files cannot be told.
 pub(crate) fn judge_lint(
+    step: &str,
     output: &str,
     tracked: &[String],
     changed: Option<&[String]>,
 ) -> Option<(bool, &'static str, String)> {
-    let note = "step lint: only files the unit does not change";
-    only_old_files(output, tracked, changed?).then(|| (true, "known red", note.to_owned()))
+    let note = format!("step {step}: only files the unit does not change");
+    only_old_files(output, tracked, changed?).then_some((true, "known red", note))
 }
 
 /// Whether the step `step` that names the `failing` tests is green: all of them are quarantined or
@@ -145,10 +146,10 @@ mod tests {
         let registered =
             crate::wire_register::register_event(core.events_after(0), "demo", ProjectKind::Existing, owner)?;
         core.record(registered.ok_or("registered twice")?.1)?;
-        let old = [("lint", "finding: a.py:3 | B101 assert used\n")];
+        let old = [("scan", "finding: a.py:3 | B101 assert used\n")];
         let known = KnownFindings::from_outputs(old);
         kapel_wire::knownredlog::record_known_findings(&mut core, "demo", &commit, &known)?;
-        let name = format!("{SYSTEM_CHECK}lint");
+        let name = format!("{SYSTEM_CHECK}scan");
         let (green, red) = ([Some(0), Some(0)], [Some(1), None]);
         let known_note = format!("step {name}: only known findings");
         let new_note = format!("step {name}: new findings: b.py:1 B102 other");

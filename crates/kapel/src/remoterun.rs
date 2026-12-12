@@ -391,7 +391,10 @@ pub(crate) fn remote_gate_noting(
             (true, true) => run_windows_step(remote, folder, step, &mut text),
             (true, false) => None,
         };
-        if let Some((green, _, note)) = judge.and_then(|by| by.judge(&step.name, result.exit, &text.text)) {
+        if let Some((green, _, note)) = judge.and_then(|by| {
+            let said = (text.text.as_str(), text.cut);
+            by.judge_step((&step.name, &step.run), result.exit, said)
+        }) {
             eprintln!("kapel: {note}");
             match (green, result.exit) {
                 (true, Some(code)) if code != 0 => result.exit = Some(0),
