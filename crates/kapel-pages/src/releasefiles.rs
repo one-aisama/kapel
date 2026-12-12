@@ -22,13 +22,13 @@ pub fn card_line(events: &[Recorded], project: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use kapel_model::testdir::TestDir;
     use super::{card_line, kept_of};
     use kapel_core::core::Core;
     use kapel_env::change::Actor;
     use kapel_journal::Who;
     use kapel_merge::releasekeep::{BuildRecord, keep};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
     use kapel_system::{record::Author, system::System};
     use kapel_wire::releasekeepwire::record;
     use kapel_wire::systemword::{Asked, create_system};

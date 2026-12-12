@@ -614,7 +614,6 @@ fn coverage(events: &[Recorded], live: &mut impl Live, project: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::live::NoLive;
     use kapel_env::change::Actor;
@@ -622,6 +621,7 @@ mod tests {
     use kapel_link::{Folders, MetricFigure, MetricLine, StepState};
     use kapel_metrics::MetricId;
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
     use kapel_plan::ItemOutcome;
     use kapel_runs::list::Run;
     use kapel_runs::run::{ProjectId, Requirements, RunId, RunKind};

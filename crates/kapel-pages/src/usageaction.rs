@@ -35,7 +35,6 @@ pub fn set(core: &mut Core, system: &str, action: &str) -> Result<Done, Refusal>
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use crate::backend::Backend;
     use crate::live::NoLive;
     use kapel_core::core::Core;
@@ -46,6 +45,7 @@ mod tests {
     use kapel_journal::Who;
     use kapel_link::Action;
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
     use kapel_project::card::{ProjectKind, register};
     use kapel_project::registry::registration_event;
     use kapel_system::record::Author;

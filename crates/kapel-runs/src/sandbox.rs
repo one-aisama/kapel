@@ -319,8 +319,8 @@ fn setenv(words: &mut Vec<OsString>, name: &str, value: impl AsRef<OsStr>) {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     struct Temp(TestDir);
 

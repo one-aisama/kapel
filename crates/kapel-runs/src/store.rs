@@ -78,8 +78,8 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     struct Temp(TestDir);
 

@@ -58,8 +58,8 @@ pub fn clear(file: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     struct Temp(TestDir);
 

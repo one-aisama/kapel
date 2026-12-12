@@ -144,9 +144,9 @@ pub(crate) fn wide(units: impl Iterator<Item = u16>) -> io::Result<Vec<u16>> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::sid::Sid;
+    use kapel_model::testdir::TestDir;
 
     /// Runs `cmd.exe /d /c command` and gives the outcome and the active processes left in its job.
     fn run(name: &str, command: &str, limit: Duration) -> (Outcome, u32) {

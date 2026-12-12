@@ -127,13 +127,13 @@ pub fn set_connections(
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::card::{ProjectCard, ProjectKind, Registration};
     use crate::registry::registration_event;
     use ConnectionsError::{NoneListed, NotOwner, NotRegistered, PrimaryNotListed, Repeated, Unknown};
     use kapel_env::package::{Package, Version};
     use kapel_journal::{Journal, read_all};
+    use kapel_model::testdir::TestDir;
     use kapel_system::connection::{Connection, added_event};
 
     fn names(list: &[&str]) -> Vec<String> {

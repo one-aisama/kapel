@@ -246,12 +246,12 @@ fn deliver(core: &mut Core, live: &mut impl Live, session: &str, text: &str, dat
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::backend::Backend;
     use crate::live::NoLive;
     use kapel_core::pages::Pages;
     use kapel_link::Action;
+    use kapel_model::testdir::TestDir;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 

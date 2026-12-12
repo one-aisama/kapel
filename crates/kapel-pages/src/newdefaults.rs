@@ -23,13 +23,13 @@ pub fn defaults(events: &[Recorded], project: &str, now_ms: u64) -> SessionDefau
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::backend::Backend;
     use crate::live::{Live, NoLive};
     use kapel_core::core::Core;
     use kapel_core::pages::Refusal;
     use kapel_link::{Page, Query};
+    use kapel_model::testdir::TestDir;
     use serde_json::{Value, json};
 
     type R = Result<(), Box<dyn std::error::Error>>;

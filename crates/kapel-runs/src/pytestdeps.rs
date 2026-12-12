@@ -152,8 +152,8 @@ fn values(text: &str, pick: &dyn Fn(&str, &str) -> bool) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     fn declared(test: &str, files: &[(&str, &str)]) -> Vec<String> {
         let dir = TestDir::new(&format!("pytestdeps-{test}")).unwrap();

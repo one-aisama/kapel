@@ -60,8 +60,8 @@ fn write_command(bin: &Path, tool: &str) -> std::io::Result<()> {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     struct Venv(TestDir);

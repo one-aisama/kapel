@@ -120,9 +120,9 @@ pub(crate) fn token_sums(events: &[Recorded], project: &str) -> Vec<ModelTokens>
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_core::core::Core;
+    use kapel_model::testdir::TestDir;
     use serde_json::{Value, json};
 
     type R = Result<(), Box<dyn std::error::Error>>;

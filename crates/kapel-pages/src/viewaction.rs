@@ -58,13 +58,13 @@ pub fn confirmed(
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::backend::Backend;
     use crate::live::NoLive;
     use kapel_core::pages::Pages;
     use kapel_journal::State;
     use kapel_link::{Action, Reply};
+    use kapel_model::testdir::TestDir;
     use kapel_model::{Role, UnitStatus};
     use kapel_plan::{MoveProof, parse_plan};
     use kapel_wire::status::record_move_in;

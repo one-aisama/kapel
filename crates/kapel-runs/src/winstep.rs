@@ -180,7 +180,7 @@ mod tests {
 
     #[test]
     fn without_settings_or_with_a_missing_gate_user_no_step_runs() -> std::io::Result<()> {
-        let (root, folder, missing) = missing_user("test")?;
+        let (_root, folder, missing) = missing_user("test")?;
         for windows in [None, Some(missing)] {
             // The check that the gate user is usable fails before any prepare runs: the missing
             // manifest of the folder is not what stops the gate.
@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn a_heavy_step_behind_a_limiter_has_no_result_and_does_not_run() -> std::io::Result<()> {
-        let (root, folder, missing) = missing_user("limited")?;
+        let (_root, folder, missing) = missing_user("limited")?;
         // With no project cargo home, the way to the gate user makes an empty one before it
         // starts anything, so this folder tells whether a step went that way.
         let cargo_home = missing.gate.work_root.join("no-cargo-home");

@@ -52,7 +52,6 @@ pub fn runs_to_leave(project: &str, events: &[Recorded], queued: &[Run]) -> Vec<
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::archive::{archive_project, return_project};
     use crate::card::{ProjectKind, register};
@@ -60,6 +59,7 @@ mod tests {
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
     use kapel_journal::{Journal, Who, read_all};
+    use kapel_model::testdir::TestDir;
     use kapel_runs::run::{ProjectId, Requirements, RunKind};
     use kapel_sessions::{Effort, Permissions, RoleVariant, SessionRecord, SessionState, SystemRef};
 

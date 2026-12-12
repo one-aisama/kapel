@@ -124,10 +124,10 @@ fn is_store_name(root: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::list::Run;
     use crate::run::{ProjectId, Requirements, RunId, RunKind};
+    use kapel_model::testdir::TestDir;
 
     struct Temp(TestDir);
 

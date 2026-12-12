@@ -25,7 +25,6 @@ pub fn section(events: &[Recorded], project: &str, live: &mut impl Live) -> Envi
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::backend::Backend;
     use crate::live::NoLive;
@@ -34,6 +33,7 @@ mod tests {
     use kapel_journal::Who;
     use kapel_link::{Document, Page, Query};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
     use kapel_system::edit::Edit;
     use kapel_system::{record::Author, system::System};
     use kapel_wire::systemword::{Asked, change_system, create_system};

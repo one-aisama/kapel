@@ -55,9 +55,9 @@ pub fn project_rows(events: &[Recorded], now_ms: u64) -> Vec<ProjectRow> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_core::core::Core;
+    use kapel_model::testdir::TestDir;
     use serde_json::{Value, json};
 
     type R = Result<(), Box<dyn std::error::Error>>;

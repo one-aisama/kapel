@@ -91,8 +91,8 @@ impl Host {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     struct Temp(TestDir);
 

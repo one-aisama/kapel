@@ -91,8 +91,8 @@ fn open_kept(path: &Path) -> io::Result<File> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
     use std::ffi::OsStr;
     use std::time::Duration;
 

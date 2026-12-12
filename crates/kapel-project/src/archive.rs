@@ -90,13 +90,13 @@ fn change(project: &str, events: &[Recorded], who: Who, kind: &str) -> Result<Ev
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::card::{ProjectKind, register};
     use crate::registry::registration_event;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
     use kapel_journal::{Journal, read_all};
+    use kapel_model::testdir::TestDir;
 
     fn who(role: Role) -> Who {
         Who {

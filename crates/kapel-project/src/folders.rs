@@ -92,8 +92,8 @@ pub fn ensure_folder(path: &Path, create: bool) -> Result<(), FolderError> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     /// A temp folder with one file named "file", removed on drop.
     struct Temp(TestDir);

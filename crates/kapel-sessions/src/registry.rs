@@ -302,10 +302,10 @@ pub fn created_event(rec: &SessionRecord, project: &str) -> NewEvent {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::params::{Effort, Permissions, RoleVariant, SystemRef};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
     use serde_json::json;
 
     fn rec(number: &str, device: &str, role: Role, variant: RoleVariant) -> SessionRecord {

@@ -42,8 +42,8 @@ pub fn answer_step(
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
     use kapel_project::retelling::{Retelling, confirmed};
     use kapel_project::stack::StackRecord;
     use kapel_wire::word::words_from_events;

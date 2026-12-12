@@ -89,12 +89,12 @@ pub fn page(events: &[Recorded], project: Option<&str>, unit: Option<&str>, befo
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use crate::backend::Backend;
     use crate::live::NoLive;
     use kapel_core::core::Core;
     use kapel_core::pages::Refusal;
     use kapel_link::{JournalPage, Page, Query};
+    use kapel_model::testdir::TestDir;
     use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;

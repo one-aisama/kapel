@@ -168,13 +168,13 @@ pub fn systems(events: &[Recorded]) -> Result<Vec<SystemRow>, String> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::backend::Backend;
     use crate::live::{Job, Live, NoLive};
     use kapel_core::core::Core;
     use kapel_core::pages::Pages;
     use kapel_link::{Action, DeviceCheck, Page, Query};
+    use kapel_model::testdir::TestDir;
     use kapel_project::connections::CONNECTIONS_SET;
     use kapel_system::connection::{Connection, added_event};
     use kapel_system::envlink::{LinkKind, link_event};

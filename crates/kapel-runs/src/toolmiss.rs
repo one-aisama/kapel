@@ -39,8 +39,8 @@ pub fn read_report(path: &Path) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     fn report(tag: &str, text: &str) -> (TestDir, std::path::PathBuf) {
         let dir = TestDir::new(&format!("toolmiss-{tag}")).unwrap();

@@ -108,8 +108,8 @@ fn run(_request: &Request) -> io::Result<Option<i32>> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     /// A new folder of one test with a request file for `command_line`.
     fn prepared(name: &str, command_line: &str) -> io::Result<(TestDir, Request)> {

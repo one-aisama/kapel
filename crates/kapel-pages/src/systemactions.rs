@@ -52,11 +52,11 @@ pub fn copy(core: &mut Core, source: &str, name: &str, owner_word: Option<&str>)
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_env::change::Actor;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
+    use kapel_model::testdir::TestDir;
     use kapel_project::card::{ProjectKind, register};
     use kapel_project::projectsystem::switch_system;
     use kapel_project::registry::registration_event;

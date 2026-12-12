@@ -56,10 +56,10 @@ pub fn page(events: &[Recorded], project: &str, run: &str) -> Result<RunPage, St
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_core::core::Core;
     use kapel_link::TestState::{Failed, Passed, Pending, Running};
+    use kapel_model::testdir::TestDir;
     use serde_json::{Value, json};
 
     #[test]

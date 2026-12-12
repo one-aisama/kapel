@@ -1053,9 +1053,9 @@ fn is_set(cancel: Option<&AtomicBool>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[cfg(target_os = "linux")]
     use kapel_model::testdir::TestDir;
-    use super::*;
 
     #[test]
     fn empty_text_gives_defaults() {

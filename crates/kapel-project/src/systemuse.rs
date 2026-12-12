@@ -87,7 +87,6 @@ pub fn units_at_work(system: &str, events: &[Recorded]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::archive::{ArchiveError as ReturnError, archive_project, return_project};
     use crate::card::{ProjectKind, register};
@@ -97,6 +96,7 @@ mod tests {
     use kapel_env::package::{Package, Version};
     use kapel_journal::state::STATUS_KIND;
     use kapel_journal::{Journal, read_all};
+    use kapel_model::testdir::TestDir;
     use kapel_system::archive::ArchiveError;
     use kapel_system::record::Author;
     use kapel_system::store::SystemStore;

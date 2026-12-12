@@ -177,9 +177,9 @@ fn icacls(args: &[OsString]) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[cfg(windows)]
     use kapel_model::testdir::TestDir;
-    use super::*;
 
     const SID: &str = "S-1-5-21-1801547884-1-2-3";
 

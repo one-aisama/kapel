@@ -133,7 +133,6 @@ fn row(entry: &Entry, seen: Option<&Seen>, now_ms: u64) -> SessionRow {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::params::{Effort, Permissions, RoleVariant, SystemRef};
     use crate::record::SessionRecord;
@@ -141,6 +140,7 @@ mod tests {
     use crate::stategroup::QUESTION_TOOL;
     use crate::stream::NewEvent;
     use kapel_journal::Journal;
+    use kapel_model::testdir::TestDir;
     use serde_json::json;
 
     fn record(number: &str, role: Role) -> SessionRecord {

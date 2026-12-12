@@ -162,9 +162,9 @@ impl Connections {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use ConnectionError::{DuplicateName, Empty, LoginNotALabel, SameConnection};
+    use kapel_model::testdir::TestDir;
 
     fn connection([name, harness, login, device]: [&str; 4]) -> Connection {
         Connection {

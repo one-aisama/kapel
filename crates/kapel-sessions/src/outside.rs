@@ -67,13 +67,13 @@ pub fn outside_sessions(registry: &Registry, seen: &[SeenSession]) -> Vec<Outsid
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::params::{Effort, Permissions, RoleVariant, SystemRef};
     use crate::record::SessionRecord;
     use crate::registry::created_event;
     use kapel_journal::{Journal, Recorded};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
     use serde_json::json;
 
     /// A registry with one Kapel session whose harness id is "h-own".

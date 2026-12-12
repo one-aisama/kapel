@@ -88,8 +88,8 @@ pub fn section(core: &Core, project: &str) -> MergeSection {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
     use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;

@@ -87,7 +87,6 @@ pub fn switch_system(
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::archive::{archive_project, archived};
     use crate::card::{ProjectKind, register};
@@ -95,6 +94,7 @@ mod tests {
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
     use kapel_journal::{Journal, read_all};
+    use kapel_model::testdir::TestDir;
     use kapel_system::record::Author;
     use kapel_system::system::System;
 

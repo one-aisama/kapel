@@ -2,11 +2,11 @@
 //!
 //! Events are in journal order: the position in the slice decides, never a time.
 
-#[cfg(test)]
-use kapel_model::testdir::TestDir;
 use kapel_journal::Recorded;
 use kapel_merge::version::Version;
 use kapel_model::Role;
+#[cfg(test)]
+use kapel_model::testdir::TestDir;
 use kapel_word::{OwnerWord, WordKind};
 use serde_json::Value;
 
@@ -36,7 +36,6 @@ pub fn latest_version_word(events: &[Recorded], project: &str, version: Version)
 #[cfg(test)]
 pub(crate) fn journaled(name: &str, events: &[Value]) -> Vec<Recorded> {
     let dir = TestDir::new(&format!("releaselog-{name}")).unwrap();
-    std::fs::create_dir_all(&*dir).unwrap();
     let path = dir.join("j.jsonl");
     let mut journal = kapel_journal::Journal::open(&path).unwrap();
     for event in events {

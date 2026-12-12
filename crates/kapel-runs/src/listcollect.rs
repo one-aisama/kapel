@@ -40,8 +40,8 @@ pub fn collect(folder: &Path) -> Vec<(PathBuf, String)> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     fn folder(test: &str) -> TestDir {
         TestDir::new(&format!("listcollect-{test}")).unwrap()

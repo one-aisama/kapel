@@ -161,8 +161,8 @@ fn entry(folder: &Path, names: &[String], line: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     fn temp(test: &str, requirements: &str) -> std::io::Result<TestDir> {
         let root = TestDir::new(&format!("pyreqs-{test}"))?;

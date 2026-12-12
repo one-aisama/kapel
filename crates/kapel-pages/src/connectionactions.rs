@@ -73,7 +73,6 @@ fn refusal(error: ConnectionLifeError) -> Refusal {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use crate::backend::Backend;
     use crate::live::{Live, NoLive};
     use kapel_core::core::Core;
@@ -83,6 +82,7 @@ mod tests {
     use kapel_journal::Who;
     use kapel_link::{Action, Done, Page, Query};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
     use kapel_project::card::{ProjectCard, ProjectKind, Registration};
     use kapel_project::connections::CONNECTIONS_SET;
     use kapel_project::registry::registration_event;

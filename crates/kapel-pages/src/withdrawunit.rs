@@ -70,13 +70,13 @@ pub fn close_open_sessions(live: &mut impl Live, events: &[Recorded], project: &
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::backend::Backend;
     use kapel_core::pages::Pages;
     use kapel_journal::Recorded;
     use kapel_journal::state::STATUS_KIND;
     use kapel_link::Action;
+    use kapel_model::testdir::TestDir;
     use kapel_plan::{MoveProof, PlanFile, parse_plan};
     use kapel_runs::run::RunId;
     use kapel_wire::runevents::{record_run_queued, record_run_started};

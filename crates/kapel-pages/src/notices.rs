@@ -220,12 +220,12 @@ fn fold_held_questions(items: &mut Vec<Notification>, events: &[Recorded]) {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_core::core::Core;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
     use kapel_journal::Who;
+    use kapel_model::testdir::TestDir;
     use kapel_project::archive::{archive_project, return_project};
     use kapel_project::card::{ProjectKind, register};
     use kapel_project::registry::registration_event;

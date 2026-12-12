@@ -69,12 +69,12 @@ pub fn remark(
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::backend::Backend;
     use crate::live::NoLive;
     use kapel_core::pages::Pages;
     use kapel_link::{Action, Page, Query};
+    use kapel_model::testdir::TestDir;
     use kapel_plan::parse_plan;
     use kapel_reqs::remark::{Refusal as Kept, check_reject_without_parent};
     use kapel_wire::centerplan::with_cuts;

@@ -85,8 +85,8 @@ pub fn set(core: &mut Core, key: &str, value: &str) -> Result<Done, Refusal> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 

@@ -1,10 +1,10 @@
 //! The pages backend served over a real socket: a client link reads pages and does owner actions (R-124, R-125, R-134).
 
-use kapel_model::testdir::TestDir;
 use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_core::server::serve_pages;
 use kapel_link::{Action, Link, LinkError, Page, Query, Reply};
+use kapel_model::testdir::TestDir;
 use kapel_pages::backend::Backend;
 use kapel_pages::live::NoLive;
 use serde_json::json;

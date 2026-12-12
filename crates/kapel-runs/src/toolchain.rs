@@ -112,8 +112,8 @@ impl Pin {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     fn read(name: &str, files: &[(&str, &str)]) -> Result<Option<Pin>, PinError> {
         let dir = TestDir::new(&format!("pin-{name}")).unwrap();

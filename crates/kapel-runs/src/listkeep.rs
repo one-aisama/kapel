@@ -43,8 +43,8 @@ pub fn kept(store: &Path, name: &str, now: SystemTime) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     fn store(test: &str) -> TestDir {
         let dir = TestDir::new(&format!("listkeep-{test}")).unwrap();

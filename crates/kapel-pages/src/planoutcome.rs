@@ -94,8 +94,8 @@ pub fn give(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_model::testdir::TestDir;
     use kapel_journal::Recorded;
+    use kapel_model::testdir::TestDir;
     use kapel_plan::parse_plan;
     use serde_json::json;
 

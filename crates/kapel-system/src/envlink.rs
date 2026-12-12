@@ -150,9 +150,9 @@ impl Environments {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use LinkKind::{Connected, Disconnected};
+    use kapel_model::testdir::TestDir;
 
     /// Writes the events to a journal in a temporary folder and returns what it recorded.
     fn recorded(test: &str, events: Vec<Event>) -> Vec<Recorded> {

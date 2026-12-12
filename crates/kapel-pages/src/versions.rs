@@ -65,7 +65,6 @@ pub fn page(events: &[Recorded], project: &str) -> Result<VersionsPage, Versions
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::page;
     use crate::backend::Backend;
     use crate::live::NoLive;
@@ -76,6 +75,7 @@ mod tests {
     use kapel_link::{KeptFile, KeptRow, Page, Query, VersionRow};
     use kapel_merge::releasekeep::{BuildRecord, keep};
     use kapel_merge::version::Version;
+    use kapel_model::testdir::TestDir;
     use kapel_wire::declaredlog::override_setting;
     use kapel_wire::declaredvalue::effective_settings;
     use kapel_wire::release::release_version;

@@ -93,8 +93,8 @@ fn pyproject_declares(document: &Table) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     fn read(test: &str, files: &[(&str, &str)]) -> Result<Option<String>, DepsError> {
         let dir = TestDir::new(&format!("pydeps-{test}")).unwrap();

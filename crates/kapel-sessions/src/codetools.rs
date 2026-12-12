@@ -190,8 +190,8 @@ fn number_of(arguments: &Value, key: &str) -> Result<usize, String> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     /// A fresh temp folder holding `root/` with the given files.
     fn tools(test: &str, files: &[(&str, &str)]) -> (TestDir, CodeTools) {

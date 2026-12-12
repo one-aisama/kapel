@@ -98,9 +98,9 @@ pub fn stall(events: &[Recorded]) -> Option<Stall> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_core::core::Core;
+    use kapel_model::testdir::TestDir;
     use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;

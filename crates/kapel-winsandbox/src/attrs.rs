@@ -126,8 +126,8 @@ impl Drop for AttributeList<'_> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     #[test]
     fn handles_and_list_are_made_for_a_temp_file_and_an_empty_job() {

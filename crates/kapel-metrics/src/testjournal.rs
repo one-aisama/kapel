@@ -23,7 +23,6 @@ pub(crate) fn recorded(name: &str, events: &[Given<'_>]) -> Vec<Recorded> {
 /// Like `recorded`, for events given as JSON envelopes without `seq`, which is set here.
 pub(crate) fn appended(name: &str, envelopes: Vec<serde_json::Value>) -> Vec<Recorded> {
     let dir = TestDir::new(&format!("metrics-{name}")).unwrap();
-    std::fs::create_dir_all(&*dir).unwrap();
     let path = dir.join("journal.jsonl");
     let mut journal = Journal::open(&path).unwrap();
     for (seq, mut envelope) in (1u64..).zip(envelopes) {

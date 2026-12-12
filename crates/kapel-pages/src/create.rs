@@ -165,12 +165,12 @@ pub fn finish(core: &mut Core, project: &str, seq: u64, started: Result<(), Refu
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::backend::Backend;
     use crate::live::{CreationEnd, Job, NoLive};
     use kapel_core::pages::Pages;
     use kapel_link::{Action, DeviceFolder, Page, Query};
+    use kapel_model::testdir::TestDir;
     use kapel_project::projectfolders::project_folders;
     use kapel_system::connection::{Connection, added_event};
     use kapel_system::envlink::{LinkKind, link_event};

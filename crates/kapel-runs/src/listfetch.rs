@@ -144,9 +144,9 @@ pub fn fetch_lists(folder: &Path, dest: &Path, fetch: &dyn Fn(Request) -> Option
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::listdeps::Eco;
+    use kapel_model::testdir::TestDir;
 
     const LOCK: &str = "[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
 

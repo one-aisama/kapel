@@ -100,11 +100,14 @@ fn executable(path: &Path) -> bool {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
     use std::os::unix::fs::{PermissionsExt, symlink};
 
-    struct Temp(PathBuf, #[allow(dead_code, reason = "held so the folder lives until drop")] TestDir);
+    struct Temp(
+        PathBuf,
+        #[allow(dead_code, reason = "held so the folder lives until drop")] TestDir,
+    );
 
     impl Temp {
         /// A fresh folder, resolved, holding an empty `home`.

@@ -36,12 +36,12 @@ pub fn report(
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::backend::Backend;
     use kapel_core::pages::Pages;
     use kapel_env::violation::RULE_VIOLATED;
     use kapel_link::Action;
+    use kapel_model::testdir::TestDir;
     use kapel_plan::parse_plan;
     use kapel_wire::planjournal::record_plan_file;
     use serde_json::json;

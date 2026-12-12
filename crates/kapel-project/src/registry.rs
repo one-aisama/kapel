@@ -77,12 +77,12 @@ pub fn register_next(
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::Version;
     use kapel_journal::{Journal, read_all};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
 
     #[test]
     fn two_registered_projects_are_visible_from_the_journal() -> Result<(), Box<dyn std::error::Error>> {

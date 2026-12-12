@@ -166,9 +166,9 @@ fn run_job(active: &[Job], event: &Event) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_core::core::Core;
+    use kapel_model::testdir::TestDir;
     use serde_json::{Value, json};
 
     /// Records an event of `project` about `unit`; `more` holds the other fields of the envelope.

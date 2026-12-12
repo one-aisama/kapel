@@ -276,6 +276,7 @@ fn exit_code(status: ExitStatus) -> Option<i32> {
 
 #[cfg(all(test, windows))]
 mod windows_tests {
+    use kapel_model::testdir::TestDir;
     use std::os::windows::fs::symlink_file;
 
     use super::*;
@@ -337,8 +338,8 @@ mod windows_tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     const MANIFEST: &str = "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";

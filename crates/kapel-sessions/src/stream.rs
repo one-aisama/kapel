@@ -166,10 +166,10 @@ fn with_origin(mut data: Value, rec: &SessionRecord) -> Value {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::params::{Effort, Permissions, RoleVariant, SystemRef};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
 
     pub(crate) fn rec() -> SessionRecord {
         SessionRecord {

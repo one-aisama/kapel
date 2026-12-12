@@ -109,8 +109,8 @@ pub fn prepare(step: &OwnerStep<'_>) -> std::io::Result<Prepared> {
 
 #[cfg(all(test, windows))]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     #[test]
     fn a_preparation_writes_a_request_and_its_drop_removes_the_run_folder() -> std::io::Result<()> {

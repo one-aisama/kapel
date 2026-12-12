@@ -158,7 +158,6 @@ pub fn record(project: &str, events: &[Recorded], who: Who, evidence: &Evidence)
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::card::register;
     use crate::registry::registration_event;
@@ -171,6 +170,7 @@ mod tests {
     use kapel_env::rulescore::CoreCheck;
     use kapel_journal::{Journal, read_all};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 

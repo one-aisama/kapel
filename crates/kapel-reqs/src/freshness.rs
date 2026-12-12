@@ -49,9 +49,9 @@ pub fn reviewer_facts(events: &[Recorded], commit: &str, reviewer: &str) -> Resu
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_journal::{Journal, read_all};
+    use kapel_model::testdir::TestDir;
     use serde_json::json;
 
     /// An event of the given kind by a session: a created session carries its number, work its commit.
@@ -71,7 +71,6 @@ mod tests {
     /// Writes the events to a real journal, reads it back and asks about reviewer "2" of commit "c1".
     fn ask(name: &str, events: &[Value]) -> Result<ReviewerFacts, Refusal> {
         let dir = TestDir::new(&format!("freshness-{name}")).unwrap();
-        std::fs::create_dir_all(&*dir).unwrap();
         let path = dir.join("j.jsonl");
         let mut journal = Journal::open(&path).unwrap();
         for event in events {

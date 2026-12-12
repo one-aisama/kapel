@@ -85,8 +85,8 @@ pub fn named_by<'a>(scripts: impl IntoIterator<Item = &'a str>) -> Vec<&'static 
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
     use std::io;
 
     struct Temp(TestDir);

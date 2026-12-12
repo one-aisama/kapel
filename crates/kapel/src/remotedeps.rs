@@ -600,7 +600,6 @@ mod tests {
     #[test]
     fn a_missing_interpreter_and_a_failed_package_install_end_with_the_python_exit() {
         let dir = TestDir::new("remotedeps-exit").unwrap();
-        std::fs::create_dir_all(&*dir).unwrap();
         std::fs::write(dir.join("requirements.txt"), "demo==1\n").unwrap();
         let exit_with = |python: &str| {
             let script = script(dir.to_str().unwrap(), dir.join("deps").to_str().unwrap(), python);

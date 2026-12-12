@@ -140,7 +140,6 @@ pub fn page(events: &[Recorded], name: &str) -> Result<SystemPage, String> {
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::backend::Backend;
     use crate::live::NoLive;
@@ -150,6 +149,7 @@ mod tests {
     use kapel_journal::Who;
     use kapel_link::{Action, Page, Query};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
     use kapel_system::edit::{Edit, Section};
     use kapel_system::record::Author;
     use kapel_wire::systemlife::archive_system;

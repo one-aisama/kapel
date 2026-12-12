@@ -214,10 +214,10 @@ fn finished(plan: &PlanFile, project: &str, events: &[Recorded]) -> Vec<Finished
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::planoutcome::give;
     use kapel_core::core::Core;
+    use kapel_model::testdir::TestDir;
     use serde_json::json;
     use std::time::Duration;
 

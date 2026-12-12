@@ -46,9 +46,9 @@ pub(crate) fn answers(
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_link::Reply;
+    use kapel_model::testdir::TestDir;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 

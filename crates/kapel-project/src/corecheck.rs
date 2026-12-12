@@ -60,7 +60,6 @@ pub fn recheck_core(
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::card::{ProjectKind, register};
     use crate::registry::registration_event;
@@ -72,6 +71,7 @@ mod tests {
     use kapel_env::package::{Package, Version};
     use kapel_journal::{Event, Journal, Who, read_all};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
     use serde_json::{Value, json};
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;

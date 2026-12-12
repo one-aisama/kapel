@@ -54,17 +54,17 @@ pub fn switch(core: &mut Core, project: &str, system: &str) -> Result<Done, Refu
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
     use kapel_model::UnitStatus;
+    use kapel_model::testdir::TestDir;
     use kapel_plan::MoveProof;
     use kapel_project::card::{ProjectKind, register};
     use kapel_project::registry::registration_event;
     use kapel_wire::status::record_move_in;
     use serde_json::json;
+    use std::path::Path;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 

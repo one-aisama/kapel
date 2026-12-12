@@ -116,8 +116,8 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
     use std::time::Duration;
 
     /// Installs with a fake runner whose `npm` ends as the program `npm` does; returns the npm verbs.

@@ -74,9 +74,9 @@ pub fn oldest_open<'a>(events: &'a [Recorded], number: &str) -> Option<&'a str> 
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_journal::Journal;
+    use kapel_model::testdir::TestDir;
     use serde_json::{Value, json};
 
     type R = Result<(), Box<dyn std::error::Error>>;

@@ -113,8 +113,8 @@ pub fn wait_runner(
 
 #[cfg(test)]
 mod tests {
-    use kapel_model::testdir::TestDir;
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     #[test]
     fn base64_is_decoded_and_other_texts_are_refused() {

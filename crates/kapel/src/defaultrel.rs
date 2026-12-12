@@ -55,6 +55,7 @@ mod tests {
     use crate::defaultsystem;
     use kapel_env::checkscope::{Step, read_scope};
     use kapel_env::declared::{Value, parse_declaration};
+    #[cfg(unix)]
     use kapel_model::testdir::TestDir;
 
     #[test]
