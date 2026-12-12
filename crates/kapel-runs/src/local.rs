@@ -347,6 +347,7 @@ fn with_dependencies(
     let deadline = Instant::now() + Duration::from_secs(PREPARE_TIMEOUT_SECS);
     let run = |command: &mut Command, deadline: Instant| (!is_set(cancel)).then(|| finish(command, deadline)).flatten();
     if python {
+        crate::pylock::judge_committed(folder, &deps, &sandbox.host, deadline);
         let synced = pylist::sync(folder, &deps, &sandbox.host, deadline, run);
         own.venv = synced.map_err(|reason| failed("Python", &reason))?;
     }
@@ -364,7 +365,7 @@ fn declares_npm(folder: &Path) -> bool {
     let Ok(found) = fs::symlink_metadata(&path) else {
         return false;
     };
-    let read = found.is_file().then(|| fs::read(&path).ok()).flatten();
+    let read = found.is_file().then(|| crate::boundedread::read(&path).ok()).flatten();
     let json = read.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
     json.is_none_or(|json| {
         let declares = |key: &str| json[key].as_object().is_some_and(|names| !names.is_empty());

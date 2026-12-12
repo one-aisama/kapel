@@ -11,7 +11,7 @@ use kapel_runs::store::ProjectStore;
 
 use crate::devlife::noted;
 use crate::remoteclone::RemoteRepo;
-use crate::remotemanifests::{Declared, Manifest, fetch};
+use crate::remotemanifests::{Declared, Manifest, given_record};
 
 /// How long making the lock and its list may take.
 const MAKE_LIMIT: Duration = Duration::from_secs(600);
@@ -34,16 +34,13 @@ fn give_with(remote: &RemoteRepo, folder: &str, venv: &str, declared: &Declared,
     if declared.is_empty() {
         return None;
     }
-    let files = match fetch(remote, folder, true) {
-        Ok(files) => files,
-        Err(unread) => return Some(unread.to_string()),
-    };
+    let files = &declared.files;
     // Without a pyproject the install never takes a list.
     if !files.iter().any(|(name, _)| name == "pyproject.toml") {
         return Some("there is no project table".to_owned());
     }
     let own = files.iter().any(|(name, _)| name == pylock::NAME);
-    let given = make(remote, &files, host).and_then(|made| {
+    let given = make(remote, files, host).and_then(|made| {
         if !own {
             send_lock(remote, folder, &made.lock)?;
         }
@@ -67,14 +64,21 @@ fn make(remote: &RemoteRepo, files: &[Manifest], host: &Host) -> Result<Locked, 
     let failed = |error: std::io::Error| format!("the project store cannot be used: {error}");
     let _in_use = store.lock_in_use().map_err(failed)?;
     store.create().map_err(failed)?;
-    pylock::locked(files, &store.root().join("deps"), host, Instant::now() + MAKE_LIMIT)
+    let deps = store.root().join("deps");
+    if files.iter().any(|(name, _)| name == pylock::NAME) {
+        pylock::judge(files, &deps, host, Instant::now() + MAKE_LIMIT);
+    }
+    pylock::locked(files, &deps, host, Instant::now() + MAKE_LIMIT)
 }
 
 fn send_lock(remote: &RemoteRepo, folder: &str, lock: &[u8]) -> Result<(), String> {
+    let record = given_record(remote, folder);
+    let cache = record.rsplit_once('/').map_or("", |(cache, _)| cache);
     let script = format!(
-        r#"F={}/{}; test -L "$F" && exit 1; test -e "$F" && exit 0; set -C; cat > "$F""#,
-        quote_sh(folder),
-        pylock::NAME
+        r#"F={}; C={}; G={}; test -L "$F" && exit 1; test -e "$F" && exit 0; test -L "$C" && exit 1; mkdir -p "$C" && rm -f "$G" || exit 1; set -C; cat > "$F" && sha256sum "$F" > "$G""#,
+        quote_sh(&format!("{folder}/{}", pylock::NAME)),
+        quote_sh(cache),
+        quote_sh(&record)
     );
     send(remote, &script, lock)
 }
@@ -96,7 +100,7 @@ fn send(remote: &RemoteRepo, script: &str, input: &[u8]) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::remotedeps::script_for;
-    use crate::remotemanifests::read_declared;
+    use crate::remotemanifests::{Unread, read_declared};
     use kapel_device::sshconfig::SshDevice;
     use kapel_device::{DeviceId, Kind, Os, SshTarget};
     use kapel_model::testdir::TestDir;
@@ -293,15 +297,56 @@ mod tests {
     }
 
     #[test]
-    fn a_link_at_the_lock_on_the_device_is_refused_and_no_list_is_given() {
+    fn a_link_or_a_large_file_on_the_device_is_refused_by_name_and_no_list_is_given() {
         let bench = Bench::new("link");
         let folder = bench.folder("unit", &[("pyproject.toml", PROJECT)]);
+        let refused = || match read_declared(&bench.remote, &folder) {
+            Err(Unread::Refused(why)) => why,
+            other => format!("{other:?}"),
+        };
         symlink(bench.dir.join("aside"), bench.dir.join("unit/uv.lock")).unwrap();
-        let declared = read_declared(&bench.remote, &folder).unwrap();
-        let why = give_with(&bench.remote, &folder, &bench.venv(), &declared, &bench.host);
-        assert_eq!(why.as_deref(), Some("the device did not take the file"));
-        assert!(!bench.dir.join("aside").exists());
-        assert_eq!(bench.read("deps/gate-cache/locked"), "");
+        assert_eq!(refused(), "uv.lock is a link");
+        fs::remove_file(bench.dir.join("unit/uv.lock")).unwrap();
+        let large = " ".repeat((4 << 20) + 1);
+        fs::write(bench.dir.join("unit/requirements.txt"), large).unwrap();
+        assert_eq!(refused(), "requirements.txt is larger than 4 MiB");
+        assert!(!bench.dir.join("aside").exists() && !bench.dir.join("deps").exists());
+    }
+
+    fn git(folder: &str, args: &[&str]) {
+        let status = Command::new("git").arg("-C").arg(folder).args(args).status().unwrap();
+        assert!(status.success(), "{args:?}");
+    }
+
+    #[test]
+    fn a_reused_folder_gets_its_given_lock_replaced_and_a_tracked_one_stays() {
+        let bench = Bench::new("reused");
+        symlink("/usr/bin/git", bench.dir.join("devbin/git")).unwrap();
+        let folder = bench.folder("unit", &[("pyproject.toml", PROJECT)]);
+        assert_eq!(bench.prepare(&folder), None);
+        let lock = bench.dir.join("unit/uv.lock");
+        let given = fs::read_to_string(&lock).unwrap();
+        fs::write(
+            bench.dir.join("unit/pyproject.toml"),
+            PROJECT.replace("demo>=1", "demo>=2"),
+        )
+        .unwrap();
+        let resolved = fs::read_to_string(bench.dir.join("corebin/uv")).unwrap();
+        fs::write(
+            bench.dir.join("corebin/uv"),
+            resolved.replace(r#"version = "1.0""#, r#"version = "2.0""#),
+        )
+        .unwrap();
+        assert_eq!(bench.prepare(&folder), None);
+        let replaced = fs::read_to_string(&lock).unwrap();
+        assert_ne!(replaced, given);
+        git(&folder, &["init", "-q"]);
+        git(&folder, &["add", "uv.lock"]);
+        fs::write(bench.dir.join("unit/requirements.txt"), "extra==2\n").unwrap();
+        fs::remove_file(bench.dir.join("uv")).unwrap();
+        assert_eq!(bench.prepare(&folder), None);
+        assert_eq!(fs::read_to_string(&lock).unwrap(), replaced);
+        assert_eq!(bench.read("uv"), "lock\nexport\n");
     }
 
     #[test]

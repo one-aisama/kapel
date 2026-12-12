@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use sha2::{Digest, Sha256};
 
+use crate::boundedread;
 use crate::host::Host;
 use crate::prepare::isolated;
 
@@ -109,7 +110,7 @@ fn give_lock(copy: &Path, folder: &Path, missing: bool) {
 fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Ok(meta) if meta.is_file() => fs::read(path).map(Some).map_err(|error| error.to_string()),
+        Ok(meta) if meta.is_file() => boundedread::read(path).map(Some).map_err(|error| error.to_string()),
         _ => Err(format!("{} is a link or not a readable file", path.display())),
     }
 }

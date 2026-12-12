@@ -1,13 +1,12 @@
 //! What a Python project declares as third-party dependencies, read as data (R-077, R-110).
 
-use std::fs::{self, File};
-use std::io::Read;
+use std::fs;
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
 use toml::{Table, Value};
 
-const MAX_BYTES: u64 = 4 << 20;
+use crate::boundedread;
 
 /// Why the files cannot be used; each carries the name it is about.
 #[derive(Debug, PartialEq, Eq)]
@@ -48,13 +47,7 @@ pub fn fingerprint(folder: &Path) -> Result<Option<String>, DepsError> {
         if !meta.is_file() {
             return Err(DepsError::Linked(name));
         }
-        let mut bytes = Vec::new();
-        File::open(&path)
-            .and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes))
-            .map_err(|e| refused(&name, e.to_string()))?;
-        if bytes.len() as u64 > MAX_BYTES {
-            return Err(refused(&name, "the file is larger than 4 MiB".to_owned()));
-        }
+        let bytes = boundedread::read(&path).map_err(|e| refused(&name, e.to_string()))?;
         // The name and the length keep two different sets of files apart.
         hash.update(format!("{name}\0{}\0", bytes.len()));
         hash.update(&bytes);
@@ -69,7 +62,8 @@ pub fn fingerprint(folder: &Path) -> Result<Option<String>, DepsError> {
                 .any(|line| !line.is_empty() && !line.starts_with('#'));
         }
     }
-    declared |= !crate::pytestdeps::test_requirements(folder).is_empty();
+    let tests = crate::pytestdeps::test_requirements(folder).map_err(|why| refused(".", why))?;
+    declared |= !tests.is_empty();
     Ok(declared.then(|| format!("{:x}", hash.finalize())))
 }
 
@@ -152,7 +146,7 @@ mod tests {
 
     #[test]
     fn a_large_or_broken_file_is_refused() {
-        let large = " ".repeat(MAX_BYTES as usize + 1);
+        let large = " ".repeat(boundedread::MAX_BYTES as usize + 1);
         for (name, text) in [("uv.lock", large.as_str()), ("pyproject.toml", "[")] {
             let got = read("refused", &[(name, text)]);
             assert!(matches!(&got, Err(DepsError::Refused(n, _)) if n == name), "{got:?}");

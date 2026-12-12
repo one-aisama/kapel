@@ -2,6 +2,11 @@
 
 use kapel_device::quote_sh;
 
+use crate::remotedeps::{KILL_SECS, STEP_SECS};
+
+/// The longest the script runs: the venv and the install of bandit, then the install of eslint.
+pub(crate) const SECS: u64 = 3 * (STEP_SECS + KILL_SECS);
+
 /// The folder of the pinned bandit venv under the tools folder.
 pub(crate) const BANDIT_DIR: &str = "bandit-1.9.4";
 /// The folder of the pinned eslint under the tools folder.
@@ -38,7 +43,7 @@ pub fn script(folder: &str, tools: &str, python: &str) -> String {
         .collect();
     let py = r#"test -f "$D/pyproject.toml" || test -f "$D/setup.py" || test -f "$D/setup.cfg" || ls "$D"/requirements*.txt >/dev/null 2>&1"#;
     format!(
-        r#"D={}; T={}; B="$T/{BANDIT_DIR}"; E="$T/{ESLINT_DIR}"; if ({py}) && ! PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" command -v bandit >/dev/null && ! test -f "$B/{DONE}"; then rm -rf "$B"; mkdir -p "$T" && printf %s {} > "$T/bandit-requirements.txt" && timeout -k 5 900 {} -I -m venv "$B" && timeout -k 5 900 "$B/bin/python" -I -m pip --isolated install --require-hashes --no-cache-dir --disable-pip-version-check -r "$T/bandit-requirements.txt" && touch "$B/{DONE}" || rm -rf "$B"; fi; if test -f "$D/package.json" && command -v node >/dev/null && command -v npm >/dev/null && ! test -f "$E/{DONE}"; then rm -rf "$E"; mkdir -p "$E" && {files}(cd "$E" && HOME="$E" timeout -k 5 900 npm ci --ignore-scripts --no-audit --no-fund) && touch "$E/{DONE}" || rm -rf "$E"; fi; "#,
+        r#"D={}; T={}; B="$T/{BANDIT_DIR}"; E="$T/{ESLINT_DIR}"; if ({py}) && ! PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" command -v bandit >/dev/null && ! test -f "$B/{DONE}"; then rm -rf "$B"; mkdir -p "$T" && printf %s {} > "$T/bandit-requirements.txt" && timeout -k 5 {STEP_SECS} {} -I -m venv "$B" && timeout -k 5 {STEP_SECS} "$B/bin/python" -I -m pip --isolated install --require-hashes --no-cache-dir --disable-pip-version-check -r "$T/bandit-requirements.txt" && touch "$B/{DONE}" || rm -rf "$B"; fi; if test -f "$D/package.json" && command -v node >/dev/null && command -v npm >/dev/null && ! test -f "$E/{DONE}"; then rm -rf "$E"; mkdir -p "$E" && {files}(cd "$E" && HOME="$E" timeout -k 5 {STEP_SECS} npm ci --ignore-scripts --no-audit --no-fund) && touch "$E/{DONE}" || rm -rf "$E"; fi; "#,
         quote_sh(folder),
         quote_sh(tools),
         quote_sh(REQUIREMENTS),

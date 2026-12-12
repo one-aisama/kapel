@@ -3,6 +3,7 @@
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -10,6 +11,7 @@ use std::time::{Duration, Instant};
 use sha2::{Digest, Sha256};
 use toml::{Table, Value};
 
+use crate::boundedread;
 use crate::host::Host;
 use crate::prepare::{finish, isolated};
 use crate::pyreqs;
@@ -29,14 +31,20 @@ const EXPORT: [&str; 7] = [
     "--output-file",
 ];
 
-/// Whether `name` is a manifest that decides the dependencies of a Python project.
-fn is_manifest(name: &str) -> bool {
-    let requirements = name.starts_with("requirements") && name.ends_with(".txt");
+/// What the name of the record of a stale committed lock starts with; the digest of its content follows.
+pub const STALE: &str = "pylock-stale-";
+
+/// What uv says of a lock that no longer matches its manifests.
+const OUTDATED: &str = "needs to be updated";
+
+/// Whether `name` is one plain file name of a manifest that decides the dependencies of a Python project.
+pub fn is_manifest(name: &str) -> bool {
+    let requirements = name.starts_with("requirements") && name.ends_with(".txt") && !name.contains(['/', '\\']);
     requirements || ["pyproject.toml", "tox.ini", "setup.cfg", "setup.py", "Pipfile"].contains(&name)
 }
 
-/// The fingerprint of the manifests in `folder`, its lock file left out.
-pub fn key(folder: &Path) -> Result<String, String> {
+/// The manifests of `folder` by name, its lock file left out.
+fn read_manifests(folder: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     let unread = |error: std::io::Error| format!("cannot read the manifests: {error}");
     let mut names = Vec::new();
     for entry in fs::read_dir(folder).map_err(unread)? {
@@ -46,17 +54,34 @@ pub fn key(folder: &Path) -> Result<String, String> {
         }
     }
     names.sort();
-    let mut hash = Sha256::new();
-    for name in names {
-        let path = folder.join(&name);
-        if !fs::symlink_metadata(&path).map_err(unread)?.is_file() {
-            return Err(format!("{name} is not a plain file"));
-        }
-        let bytes = fs::read(&path).map_err(unread)?;
-        hash.update(format!("{name}\0{}\0", bytes.len()));
-        hash.update(&bytes);
+    let read = |name: String| Ok((boundedread::read(&folder.join(&name)).map_err(unread)?, name));
+    let files: Result<Vec<_>, String> = names.into_iter().map(read).collect();
+    Ok(files?.into_iter().map(|(bytes, name)| (name, bytes)).collect())
+}
+
+/// The manifests of `folder` and, if it has one, its lock file.
+pub fn manifests(folder: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut files = read_manifests(folder)?;
+    let lock = folder.join(NAME);
+    if fs::symlink_metadata(&lock).is_ok() {
+        let bytes = boundedread::read(&lock).map_err(|error| format!("cannot read the lock file: {error}"))?;
+        files.push((NAME.to_owned(), bytes));
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(files)
+}
+
+fn digest(files: &[(String, Vec<u8>)]) -> String {
+    let mut hash = Sha256::new();
+    for (name, bytes) in files {
+        hash.update(format!("{name}\0{}\0", bytes.len()));
+        hash.update(bytes);
+    }
+    format!("{:x}", hash.finalize())
+}
+
+/// The fingerprint of the manifests in `folder`, its lock file left out.
+pub fn key(folder: &Path) -> Result<String, String> {
+    Ok(digest(&read_manifests(folder)?))
 }
 
 fn kept_name(key: &str) -> String {
@@ -92,7 +117,7 @@ impl Slot {
     }
 
     pub fn read(&self) -> Result<Option<Vec<u8>>, String> {
-        match fs::read(&self.file) {
+        match boundedread::read(&self.file) {
             Ok(lock) => Ok(Some(lock)),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             Err(error) => Err(unkept(&self.file, error)),
@@ -108,47 +133,100 @@ impl Slot {
         // Removed first and made anew, so that nothing is written through a link.
         let _ = fs::remove_file(&new);
         File::create_new(&new)
-            .and_then(|mut file| file.write_all(lock))
+            .and_then(|mut file| file.write_all(lock).and_then(|()| file.sync_all()))
             .and_then(|()| fs::rename(&new, &self.file))
+            .and_then(|()| sync_folder(&self.file))
             .map_err(|error| unkept(&self.file, error))
     }
+}
+
+/// Makes the rename of `file` last through a power loss.
+#[cfg(unix)]
+fn sync_folder(file: &Path) -> std::io::Result<()> {
+    file.parent().map_or(Ok(()), |folder| File::open(folder)?.sync_all())
+}
+
+#[cfg(not(unix))]
+fn sync_folder(_: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 fn unkept(file: &Path, error: std::io::Error) -> String {
     format!("cannot keep {}: {error}", file.display())
 }
 
-/// Writes `lock` into a `folder` that has no lock file.
-pub fn give(folder: &Path, lock: &[u8]) -> Result<(), String> {
+/// Writes `lock` into a `folder` that has no lock file; whether it was written.
+pub fn give(folder: &Path, lock: &[u8]) -> Result<bool, String> {
     let path = folder.join(NAME);
     // `create_new` writes neither over a file nor through a link.
     let written = match File::create_new(&path) {
-        Ok(mut file) => file.write_all(lock),
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
+        Ok(mut file) => file.write_all(lock).map(|()| true),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(false),
         Err(error) => Err(error),
     };
     written.map_err(|error| format!("cannot write {}: {error}", path.display()))
 }
 
-/// Removes the lock file of `folder` when the store in `deps` gave it for other manifests.
+fn given_record(folder: &Path, deps: &Path) -> PathBuf {
+    let place = Sha256::digest(folder.as_os_str().as_encoded_bytes());
+    deps.join(format!("pylock-given-{place:x}"))
+}
+
+/// Records that the lock of `folder` is one the store gave or keeps, not one of the project.
+pub fn note_given(folder: &Path, deps: &Path, lock: &[u8]) -> Result<(), String> {
+    let record = given_record(folder, deps);
+    // Removed first and made anew, so that nothing is written through a link.
+    let _ = fs::remove_file(&record);
+    File::create_new(&record)
+        .and_then(|mut file| file.write_all(format!("{:x}", Sha256::digest(lock)).as_bytes()))
+        .map_err(|error| unkept(&record, error))
+}
+
+fn was_given(folder: &Path, deps: &Path, lock: &[u8]) -> bool {
+    let record = boundedread::read_text(&given_record(folder, deps));
+    record.is_ok_and(|record| record == format!("{:x}", Sha256::digest(lock)))
+}
+
+/// Whether git tracks the lock file of `folder`.
+fn is_tracked(folder: &Path) -> bool {
+    // No monitor: the config of a folder an agent writes must not run a program here.
+    Command::new("git")
+        .args(["-c", "core.fsmonitor=false", "-C"])
+        .arg(folder)
+        .args(["ls-files", "--error-unmatch", "--", NAME])
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Removes the lock file of `folder` when the store in `deps` gave it there for other manifests
+/// and git does not track it.
 pub fn drop_outdated(folder: &Path, deps: &Path) -> Result<(), String> {
     let path = folder.join(NAME);
     let plain = fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file());
     if !folder.is_absolute() || !deps.is_absolute() || !plain || deps.is_symlink() {
         return Ok(());
     }
-    let (Ok(entries), Ok(key), Ok(own)) = (fs::read_dir(deps), key(folder), fs::read(&path)) else {
+    let unread = |error: std::io::Error| format!("cannot read the lock file: {error}");
+    let own = boundedread::read(&path).map_err(unread)?;
+    if !was_given(folder, deps, &own) || is_tracked(folder) {
         return Ok(());
-    };
-    let current = kept_name(&key);
+    }
+    let current = kept_name(&key(folder)?);
     let mut outdated = false;
-    for entry in entries.flatten() {
+    for entry in fs::read_dir(deps).map_err(unread)? {
+        let entry = entry.map_err(unread)?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let stored = name.starts_with("pylock-") && name.ends_with(".uv-lock");
         if !stored || !entry.file_type().is_ok_and(|kind| kind.is_file()) {
             continue;
         }
-        if fs::read(entry.path()).is_ok_and(|lock| lock == own) {
+        if boundedread::read(&entry.path()).map_err(unread)? == own {
             if name == current {
                 return Ok(());
             }
@@ -159,6 +237,46 @@ pub fn drop_outdated(folder: &Path, deps: &Path) -> Result<(), String> {
         fs::remove_file(&path).map_err(|error| format!("cannot remove {}: {error}", path.display()))?;
     }
     Ok(())
+}
+
+/// [`judge`] for the lock file of `folder`, when it is one of the project.
+pub fn judge_committed(folder: &Path, deps: &Path, host: &Host, deadline: Instant) {
+    let Ok(files) = manifests(folder) else {
+        return;
+    };
+    let lock = files.iter().find(|(name, _)| name == NAME);
+    if lock.is_some_and(|(_, lock)| is_tracked(folder) || !was_given(folder, deps, lock)) {
+        judge(&files, deps, host, deadline);
+    }
+}
+
+/// Records in `deps` when uv judges the lock among `files` as outdated; each content is judged once.
+/// A failure for any other reason, such as no network, says nothing and is judged again later.
+pub fn judge(files: &[(String, Vec<u8>)], deps: &Path, host: &Host, deadline: Instant) {
+    let content = digest(files);
+    let judged = deps.join(format!("pylock-judged-{content}"));
+    if judged.exists() {
+        return;
+    }
+    let Ok(bench) = Bench::new(files, deps, host) else {
+        return;
+    };
+    let flags = ["--locked", "--no-build", "--no-python-downloads"];
+    let record = match bench.uv("lock", &flags, None, deadline) {
+        Ok(()) => Ok(()),
+        Err(why) if why.contains(OUTDATED) => fs::write(deps.join(format!("{STALE}{content}")), ""),
+        Err(_) => return,
+    };
+    if let Err(error) = record.and_then(|()| fs::write(&judged, "")) {
+        eprintln!("kapel: the lock file is not judged: {error}");
+    }
+}
+
+/// The lock uv resolves for the manifests among `files`, from the lock among them if there is one.
+pub fn resolve(files: &[(String, Vec<u8>)], deps: &Path, host: &Host, deadline: Instant) -> Result<Vec<u8>, String> {
+    let bench = Bench::new(files, deps, host)?;
+    bench.uv("lock", &["--no-build", "--no-python-downloads"], None, deadline)?;
+    bench.lock()
 }
 
 /// A lock of a project and the requirement list exported from it.
@@ -202,68 +320,98 @@ fn needs_files(text: &str, document: &Table) -> bool {
         || uv.is_some_and(|uv| uv.get("workspace").is_some() || uv.get("find-links").is_some())
 }
 
+/// A scratch folder under the store that holds only the manifests of one project, for uv.
+struct Bench<'a> {
+    scratch: Scratch,
+    project: PathBuf,
+    cache: PathBuf,
+    host: &'a Host,
+}
+
+impl<'a> Bench<'a> {
+    fn new(files: &[(String, Vec<u8>)], deps: &Path, host: &'a Host) -> Result<Self, String> {
+        let cache = deps.join("uv-cache");
+        if let Some(link) = [deps, &cache].into_iter().find(|path| path.is_symlink()) {
+            return Err(format!("{} is a link", link.display()));
+        }
+        if !std::env::split_paths(&host.path).any(|path| path.join("uv").is_file()) {
+            return Err("there is no uv on this device".to_owned());
+        }
+        let scratch = Scratch::new(deps)?;
+        let project = scratch.0.join("project");
+        let failed = |error: std::io::Error| format!("cannot use {}: {error}", project.display());
+        fs::create_dir(&project).map_err(failed)?;
+        for (name, bytes) in files {
+            if !is_manifest(name) && name != NAME {
+                return Err(format!("{name} is not a manifest"));
+            }
+            fs::write(project.join(name), bytes).map_err(failed)?;
+        }
+        let text = boundedread::read_text(&project.join("pyproject.toml")).map_err(|_| "there is no project table")?;
+        let document: Table = text.parse().map_err(|_| "pyproject.toml is not valid")?;
+        if !document.contains_key("project") {
+            return Err("there is no project table".to_owned());
+        }
+        if needs_files(&text, &document) {
+            return Err("resolution needs a file the scratch folder lacks".to_owned());
+        }
+        Ok(Self {
+            scratch,
+            project,
+            cache,
+            host,
+        })
+    }
+
+    fn uv(&self, verb: &str, flags: &[&str], output: Option<&Path>, deadline: Instant) -> Result<(), String> {
+        let run = self.scratch.0.join(verb);
+        let log = fresh(&run)?;
+        let mut command = isolated("uv", self.host, deadline, Some(&log)).ok_or("no time left for the lock file")?;
+        command
+            .args(["--no-config", verb, "--project"])
+            .arg(&self.project)
+            .args(flags)
+            .args(output)
+            .env("UV_CACHE_DIR", &self.cache);
+        if let Some(system) = system_python() {
+            command.args(["--python", system]);
+        }
+        step(&format!("uv {verb}"), &mut command, deadline, &run, &mut finish)
+    }
+
+    fn lock(&self) -> Result<Vec<u8>, String> {
+        boundedread::read(&self.project.join(NAME)).map_err(|error| format!("cannot use the lock file: {error}"))
+    }
+}
+
 /// The lock and requirement list of the project made of the manifests `files`: its own lock if
 /// they hold one, else the stored one, else one resolved here and stored in `deps`. The work is
 /// done in a folder under `deps` that holds only `files`, with prebuilt packages' metadata only,
 /// so no project code runs.
 pub fn locked(files: &[(String, Vec<u8>)], deps: &Path, host: &Host, deadline: Instant) -> Result<Locked, String> {
-    let cache = deps.join("uv-cache");
-    if let Some(link) = [deps, &cache].into_iter().find(|path| path.is_symlink()) {
-        return Err(format!("{} is a link", link.display()));
-    }
-    if !std::env::split_paths(&host.path).any(|path| path.join("uv").is_file()) {
-        return Err("there is no uv on this device".to_owned());
-    }
-    let scratch = Scratch::new(deps)?;
-    let project = scratch.0.join("project");
-    let failed = |error: std::io::Error| format!("cannot use {}: {error}", project.display());
-    fs::create_dir(&project).map_err(failed)?;
-    for (name, bytes) in files {
-        if !is_manifest(name) && name != NAME {
-            return Err(format!("{name} is not a manifest"));
-        }
-        fs::write(project.join(name), bytes).map_err(failed)?;
-    }
-    let text = fs::read_to_string(project.join("pyproject.toml")).map_err(|_| "there is no project table")?;
-    let document: Table = text.parse().map_err(|_| "pyproject.toml is not valid")?;
-    if !document.contains_key("project") {
-        return Err("there is no project table".to_owned());
-    }
-    if needs_files(&text, &document) {
-        return Err("resolution needs a file the scratch folder lacks".to_owned());
-    }
-    let uv = |verb: &str, flags: &[&str], output: Option<&Path>| {
-        let run = scratch.0.join(verb);
-        let log = fresh(&run)?;
-        let mut command = isolated("uv", host, deadline, Some(&log)).ok_or("no time left for the lock file")?;
-        command
-            .args(["--no-config", verb, "--project"])
-            .arg(&project)
-            .args(flags)
-            .args(output)
-            .env("UV_CACHE_DIR", &cache);
-        if let Some(system) = system_python() {
-            command.args(["--python", system]);
-        }
-        step(&format!("uv {verb}"), &mut command, deadline, &run, &mut finish)
-    };
-    let resolved = project.join(NAME);
-    let read = || fs::read(&resolved).map_err(failed);
-    if !resolved.exists() {
-        let slot = Slot::hold(deps, &key(&project)?, deadline)?;
+    let bench = Bench::new(files, deps, host)?;
+    let project = &bench.project;
+    if !project.join(NAME).exists() {
+        let slot = Slot::hold(deps, &key(project)?, deadline)?;
         match slot.read()? {
-            Some(lock) => give(&project, &lock)?,
+            Some(lock) => {
+                give(project, &lock)?;
+            }
             None => {
-                uv("lock", &["--no-build", "--no-python-downloads"], None)?;
-                slot.keep(&read()?)?;
+                bench.uv("lock", &["--no-build", "--no-python-downloads"], None, deadline)?;
+                slot.keep(&bench.lock()?)?;
             }
         }
     }
-    let listed = scratch.0.join("listed");
+    let listed = bench.scratch.0.join("listed");
+    let failed = |error: std::io::Error| format!("cannot use {}: {error}", listed.display());
     fs::create_dir(&listed).map_err(failed)?;
-    uv("export", &EXPORT, Some(&listed.join("requirements.txt")))?;
+    bench.uv("export", &EXPORT, Some(&listed.join("requirements.txt")), deadline)?;
     let list = pyreqs::list(&listed).map_err(|why| format!("the exported list cannot be used: {why}"))?;
-    Ok(Locked { lock: read()?, list })
+    Ok(Locked {
+        lock: bench.lock()?,
+        list,
+    })
 }
 
 #[cfg(all(test, unix))]
@@ -416,6 +564,7 @@ mod tests {
         slot.keep(b"first")?;
         slot.keep(b"second")?;
         assert_eq!(slot.read()?, Some(b"first".to_vec()));
+        assert!(!deps.join("pylock-k.new").exists());
         Ok(())
     }
 
@@ -428,6 +577,9 @@ mod tests {
         Slot::hold(&deps, &key(&unit)?, soon)?.keep(b"given")?;
         let left = |lock: &str| -> Result<bool, Box<dyn std::error::Error>> {
             fs::write(unit.join(NAME), lock)?;
+            if lock == "given" {
+                note_given(&unit, &deps, b"given")?;
+            }
             drop_outdated(&unit, &deps)?;
             Ok(unit.join(NAME).exists())
         };
@@ -438,6 +590,122 @@ mod tests {
         fs::write(unit.join("requirements.txt"), "other\n")?;
         assert_ne!(key(&unit)?, before);
         assert!(left("own")? && !left("given")?);
+        Ok(())
+    }
+
+    #[test]
+    fn only_one_plain_file_name_is_a_manifest() {
+        for name in ["requirements.txt", "requirements-dev.txt", "pyproject.toml"] {
+            assert!(is_manifest(name), "{name}");
+        }
+        for name in [
+            "requirements/../x.txt",
+            "requirements/dev.txt",
+            "requirements\\..\\x.txt",
+            "/requirements.txt",
+            "../pyproject.toml",
+            "..",
+        ] {
+            assert!(!is_manifest(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_large_or_linked_manifest_or_lock_is_an_error_naming_it() -> Result<(), Box<dyn std::error::Error>> {
+        let root = temp("bounded")?;
+        let (unit, deps) = (root.join("unit"), root.join("deps"));
+        let large = vec![b'a'; boundedread::MAX_BYTES as usize + 1];
+        fs::write(unit.join("pyproject.toml"), PROJECT)?;
+        fs::write(unit.join(NAME), "given")?;
+        fs::create_dir_all(&deps)?;
+        note_given(&unit, &deps, b"given")?;
+        fs::write(deps.join("pylock-old.uv-lock"), &large)?;
+        let why = drop_outdated(&unit, &deps).err().unwrap_or_default();
+        assert!(why.contains("pylock-old.uv-lock is larger than 4 MiB"), "{why}");
+        fs::write(unit.join(NAME), &large)?;
+        for why in [drop_outdated(&unit, &deps).err(), manifests(&unit).err()] {
+            let why = why.unwrap_or_default();
+            assert!(why.contains("uv.lock is larger than 4 MiB"), "{why}");
+        }
+        fs::write(unit.join("requirements.txt"), &large)?;
+        assert!(key(&unit).is_err_and(|why| why.contains("requirements.txt is larger than 4 MiB")));
+        fs::remove_file(unit.join("requirements.txt"))?;
+        fs::write(root.join("outside"), "a\n")?;
+        symlink(root.join("outside"), unit.join("requirements.txt"))?;
+        assert!(key(&unit).is_err_and(|why| why.contains("requirements.txt is not a plain file")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_kept_lock_syncs_its_folder() -> Result<(), Box<dyn std::error::Error>> {
+        let root = temp("synced")?;
+        let deps = root.join("deps");
+        let slot = Slot::hold(&deps, "k", Instant::now() + Duration::from_secs(60))?;
+        fs::set_permissions(&deps, fs::Permissions::from_mode(0o300))?;
+        let unsynced = slot.keep(b"lock");
+        fs::set_permissions(&deps, fs::Permissions::from_mode(0o755))?;
+        assert!(unsynced.is_err_and(|why| why.starts_with("cannot keep ")));
+        assert_eq!(slot.read()?, Some(b"lock".to_vec()));
+        Ok(())
+    }
+
+    fn git(folder: &Path, args: &[&str]) -> std::io::Result<()> {
+        let status = Command::new("git").arg("-C").arg(folder).args(args).status()?;
+        assert!(status.success(), "{args:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_tracked_lock_and_one_the_store_did_not_give_here_are_never_dropped() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let root = temp("committed")?;
+        let (unit, deps) = (root.join("unit"), root.join("deps"));
+        fs::write(unit.join("pyproject.toml"), PROJECT)?;
+        let soon = Instant::now() + Duration::from_secs(60);
+        Slot::hold(&deps, &key(&unit)?, soon)?.keep(b"stored")?;
+        fs::write(unit.join(NAME), "stored")?;
+        fs::write(unit.join("requirements.txt"), "other\n")?;
+        drop_outdated(&unit, &deps)?;
+        assert!(unit.join(NAME).exists());
+        note_given(&unit, &deps, b"stored")?;
+        git(&unit, &["init", "-q"])?;
+        git(&unit, &["add", NAME])?;
+        drop_outdated(&unit, &deps)?;
+        assert!(unit.join(NAME).exists());
+        git(&unit, &["rm", "-q", "--cached", NAME])?;
+        drop_outdated(&unit, &deps)?;
+        assert!(!unit.join(NAME).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_lock_uv_calls_outdated_is_recorded_and_each_content_is_judged_once()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = temp("judge")?;
+        let host = host(&root, "demo==1.0")?;
+        let deps = root.join("deps");
+        let body = format!(
+            "#!/bin/sh\necho \"$*\" >> '{0}/runs'\ncat '{0}/says'\ntest ! -s '{0}/says'\n",
+            root.display()
+        );
+        fs::write(root.join("bin/uv"), body)?;
+        let judged = |lock: &str, says: &str| -> std::io::Result<usize> {
+            fs::write(root.join("says"), says)?;
+            let mut own = files(PROJECT);
+            own.push((NAME.to_owned(), lock.as_bytes().to_vec()));
+            judge(&own, &deps, &host, Instant::now() + Duration::from_secs(60));
+            let stale = |entry: &fs::DirEntry| entry.file_name().to_string_lossy().starts_with(STALE);
+            Ok(fs::read_dir(&deps)?.flatten().filter(stale).count())
+        };
+        assert_eq!(judged("fresh", "")?, 0);
+        assert_eq!(judged("offline", "network is unreachable")?, 0);
+        let outdated = "The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.";
+        assert_eq!(judged("old", outdated)?, 1);
+        assert_eq!(judged("old", outdated)?, 1);
+        assert_eq!(judged("fresh", outdated)?, 1);
+        assert_eq!(judged("offline", outdated)?, 2);
+        assert_eq!(runs_of(&root, "lock"), 4);
+        assert!(runs(&root)[0].contains(" --locked --no-build "));
         Ok(())
     }
 }

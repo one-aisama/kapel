@@ -1,5 +1,6 @@
 //! Kapel runs: run kinds and strict requirements.
 
+pub mod boundedread;
 pub mod cleanup;
 pub mod device;
 pub mod envcommands;

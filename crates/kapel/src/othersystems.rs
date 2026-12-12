@@ -16,7 +16,7 @@ use kapel_model::RunOutcome;
 use kapel_runs::local::Step;
 use kapel_wire::inbox::{record_item, record_withdrawal};
 use kapel_wire::settingslog::device_loss_retries;
-use kapel_wire::systemgate::{record_system_mark, system_store};
+use kapel_wire::systemgate::{record_system_mark, system_store, unit_releases};
 use kapel_word::{InboxItem, InboxKind};
 use serde_json::json;
 
@@ -45,8 +45,8 @@ enum Progress {
     Running(JoinHandle<Gate>),
     /// The result is kept until the journal takes its mark or one more try.
     Ended(Gate),
-    /// The mark is recorded: the gate is not run again.
-    Recorded,
+    /// The mark is recorded at this seq: the gate runs again only after a later release of the unit.
+    Recorded(u64),
 }
 
 impl Progress {
@@ -129,19 +129,22 @@ impl OtherSystems {
             return Ok(true);
         }
         let gates = self.running.entry((unit.to_owned(), commit.to_owned())).or_default();
+        gates
+            .retain(|gating| !matches!(gating.progress, Progress::Recorded(at) if released_after(core, ctx, unit, at)));
         let found = gates
             .iter()
             .position(|gating| gating.system == system && gating.fingerprint == fingerprint);
         if let Some(index) = found {
             let gating = &mut gates[index];
-            gating.progress = std::mem::replace(&mut gating.progress, Progress::Recorded).advanced();
+            gating.progress = std::mem::replace(&mut gating.progress, Progress::Recorded(0)).advanced();
             let Progress::Ended(gate) = &gating.progress else {
                 return Ok(false);
             };
             if gate.outcome() != RunOutcome::NoResult || !retry(core, ctx, &self.fleet, (unit, commit), system)? {
                 let mark = GateMark::from_gate(gate, fingerprint.clone());
+                let at = core.next_seq()?;
                 record_system_mark(core, ctx.project, &mut store, unit, system, mark)?;
-                gating.progress = Progress::Recorded;
+                gating.progress = Progress::Recorded(at);
                 // The store keeps no mark with no result.
                 return Ok(matches!(store.decide(system, &fingerprint), RunDecision::Reuse(_)));
             }
@@ -167,6 +170,11 @@ impl OtherSystems {
         });
         Ok(false)
     }
+}
+
+fn released_after(core: &Core, ctx: &ReviewCtx, unit: &str, seq: u64) -> bool {
+    unit_releases(core.events_after(0))
+        .any(|(at, project, released)| at > seq && project == ctx.project && released == unit)
 }
 
 fn refusal_id(project: &str, unit: &str, system: Os) -> String {
@@ -265,6 +273,8 @@ mod tests {
     use super::*;
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
     use kapel_device::DeviceId;
+    use kapel_wire::inbox::record_answer;
+    use kapel_word::{Inbox, Origin, WordRecorder};
     use std::cell::Cell;
     use std::time::{Duration, Instant};
 
@@ -378,6 +388,77 @@ mod tests {
         let fingerprint = Fingerprint::of(&commit, "env-1");
         assert_eq!(data["mark"]["fingerprint"], json!(fingerprint));
         Ok(())
+    }
+
+    #[test]
+    fn a_release_of_the_unit_starts_the_gate_of_a_recorded_mark_again() -> Result<(), Box<dyn std::error::Error>> {
+        for (number, script) in ["exit 0", "exit 255"].into_iter().enumerate() {
+            let fixture = Fixture::new(&format!("othersystems-released-{number}"), script);
+            let (commit, repo) = (fixture.commit(), fixture.0.join("repo"));
+            let mut core = Core::open(&fixture.0.join("j.jsonl"))?;
+            let mut remote = fixture.remote();
+            remote.os = Os::Windows;
+            let mut others = OtherSystems::new(BTreeMap::from([("dev-a".to_owned(), Arc::new(remote))]));
+            let ctx = ReviewCtx {
+                repo: &repo,
+                project: "proj-a",
+                env_version: "env-1",
+                system: Os::Linux,
+            };
+            let spawned = Cell::new(0);
+            let steps = |_| {
+                spawned.set(spawned.get() + 1);
+                let step = Step {
+                    name: "s".into(),
+                    run: "true".into(),
+                    heavy: false,
+                    timeout_secs: 60,
+                };
+                vec![(step, true)]
+            };
+            let marks = |core: &Core| {
+                let events = core.events_after(0).iter().map(Recorded::event);
+                events.filter(|e| e.kind == "system_gate_result").count()
+            };
+            let mut tick = |core: &mut Core| {
+                let required = ([Os::Windows].as_slice(), Os::Linux);
+                others.ready(core, &ctx, ("U-1", &commit), required, (&steps, None))
+            };
+            let started = Instant::now();
+            let until_marked = |core: &mut Core, count, tick: &mut dyn FnMut(&mut Core) -> bool| {
+                while marks(core) < count {
+                    assert!(started.elapsed() < Duration::from_secs(60), "no mark {count}: {script}");
+                    tick(core);
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            };
+            until_marked(&mut core, 1, &mut tick);
+            let first = spawned.get();
+            release(&mut core, "q1", "U-2")?;
+            let green = script == "exit 0";
+            assert_eq!(tick(&mut core), green, "{script}");
+            assert_eq!(spawned.get(), first, "{script}");
+            release(&mut core, "q2", "U-1")?;
+            assert!(!tick(&mut core), "{script}");
+            assert_eq!(spawned.get(), first + 1, "{script}");
+            until_marked(&mut core, 2, &mut tick);
+            assert_eq!(tick(&mut core), green, "{script}");
+            assert_eq!(spawned.get(), first + 1, "{script}");
+        }
+        Ok(())
+    }
+
+    fn release(core: &mut Core, id: &str, unit: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let options = vec!["a".to_owned(), "b".to_owned()];
+        let item = InboxItem::question(id, "proj-a", "Which?", unit, options, 0, Some(unit.into()));
+        let item = item.map_err(|error| format!("{error:?}"))?;
+        record_item(core, &item)?;
+        let mut inbox = Inbox::default();
+        inbox.add(item).map_err(|error| format!("{error:?}"))?;
+        let origin = Origin::OwnerPanel { panel: "main".into() };
+        let mut words = WordRecorder::new();
+        let answer = inbox.answer(id, origin, Some(1), "again".into(), 5, None, None, &mut words);
+        Ok(record_answer(core, &answer.map_err(|error| format!("{error:?}"))?)?)
     }
 
     #[test]

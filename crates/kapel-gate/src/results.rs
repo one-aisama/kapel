@@ -18,12 +18,12 @@ pub enum RunDecision {
 pub enum Recorded {
     Stored,
     Same,
-    /// Same input, different outcome: the input is unstable and the red result is kept.
+    /// Same input, different outcome: the input is unstable and the newer result is kept.
     Flaky {
         first: GateMark,
         second: GateMark,
     },
-    /// A NoResult mark is never stored.
+    /// A NoResult mark is never stored; it removes the result stored for its input.
     Ignored,
 }
 
@@ -34,7 +34,7 @@ pub struct RunRef {
     pub commit: String,
 }
 
-/// One result per fingerprint: one commit, one outcome.
+/// One result per fingerprint: that of its newest run.
 #[derive(Debug, Default)]
 pub struct ResultStore {
     results: BTreeMap<Fingerprint, GateMark>,
@@ -50,21 +50,15 @@ impl ResultStore {
     }
 
     pub fn record(&mut self, mark: GateMark) -> Recorded {
+        let fp = mark.fingerprint().clone();
         if mark.outcome() == RunOutcome::NoResult {
+            self.results.remove(&fp);
             return Recorded::Ignored;
         }
-        let fp = mark.fingerprint().clone();
-        match self.results.get(&fp) {
-            None => {
-                self.results.insert(fp, mark);
-                Recorded::Stored
-            }
+        match self.results.insert(fp.clone(), mark.clone()) {
+            None => Recorded::Stored,
             Some(first) if first.outcome() == mark.outcome() => Recorded::Same,
             Some(first) => {
-                let first = first.clone();
-                if mark.outcome() == RunOutcome::Red {
-                    self.results.insert(fp.clone(), mark.clone());
-                }
                 if !self.flaky.contains(&fp) {
                     self.flaky.push(fp);
                 }
@@ -121,7 +115,7 @@ mod tests {
     }
 
     #[test]
-    fn green_then_red_is_red_and_unstable() {
+    fn the_newer_of_two_differing_results_is_reused_and_the_input_is_unstable() {
         let fp = Fingerprint::of("abc", "1");
         let mut store = ResultStore::default();
         let green = mark(&fp, Some(0));
@@ -144,15 +138,15 @@ mod tests {
             store.record(green.clone()),
             Recorded::Flaky {
                 first: red.clone(),
-                second: green
+                second: green.clone()
             }
         );
         assert_eq!(store.flaky(), std::slice::from_ref(&fp));
-        assert_eq!(store.decide(&fp), RunDecision::Reuse(red));
+        assert_eq!(store.decide(&fp), RunDecision::Reuse(green));
     }
 
     #[test]
-    fn red_then_green_stays_red_and_unstable() {
+    fn red_then_green_is_green_and_unstable() {
         let fp = Fingerprint::of("abc", "1");
         let mut store = ResultStore::default();
         let green = mark(&fp, Some(0));
@@ -161,12 +155,21 @@ mod tests {
         assert_eq!(
             store.record(green.clone()),
             Recorded::Flaky {
-                first: red.clone(),
-                second: green
+                first: red,
+                second: green.clone()
             }
         );
         assert_eq!(store.flaky(), std::slice::from_ref(&fp));
-        assert_eq!(store.decide(&fp), RunDecision::Reuse(red));
+        assert_eq!(store.decide(&fp), RunDecision::Reuse(green));
+    }
+
+    #[test]
+    fn a_newer_no_result_removes_the_stored_result() {
+        let fp = Fingerprint::of("abc", "1");
+        let mut store = ResultStore::default();
+        store.record(mark(&fp, Some(1)));
+        assert_eq!(store.record(mark(&fp, None)), Recorded::Ignored);
+        assert_eq!(store.decide(&fp), RunDecision::Start);
     }
 
     #[test]

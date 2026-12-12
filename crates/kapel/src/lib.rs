@@ -96,6 +96,7 @@ pub mod localconfig;
 pub mod localdevices;
 mod localos;
 pub mod localready;
+mod lockstale;
 pub mod logstamp;
 pub mod lostfeed;
 pub mod lostline;
