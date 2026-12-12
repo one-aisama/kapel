@@ -83,6 +83,7 @@ pub mod harness;
 pub mod host;
 pub mod hostprep;
 mod hotspotsstart;
+mod idlesessions;
 pub mod journaled;
 pub mod journalgate;
 mod judgechecks;

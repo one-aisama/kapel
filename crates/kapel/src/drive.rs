@@ -6,6 +6,7 @@ use crate::devdesk::{DeviceDesk, Verdict};
 use crate::devlist::DeviceList;
 use crate::devload::MeasuredLoads;
 use crate::host::Host;
+use crate::idlesessions::{Gate, ON_CHANGE};
 use crate::journalgate::JournalGate;
 use crate::localready::LocalWatch;
 use crate::ownerstops::OwnerStops;
@@ -337,6 +338,11 @@ pub struct Driver {
     /// The last view of `refresh_plan`, kept while the journal and `generation` stay the same (R-010).
     kept: Option<kapel_wire::planview::PlanView>,
     quiet: Quiet,
+    gates: DriveGates,
+    /// What the desk said last.
+    held: bool,
+    /// Whether the project is archived, as last folded.
+    archived: bool,
     /// One per pure record pass of `turn`: outlinecheck, fixplan, wavekeeper, deadruns, itemstatus (R-010).
     passes: [Quiet; 5],
     /// Bumped wherever `base` or `requirements` is assigned.
@@ -346,15 +352,35 @@ pub struct Driver {
     folds: usize,
 }
 
+#[derive(Default)]
+struct DriveGates {
+    reload: Gate,
+    fresh: Gate,
+    remover: Gate,
+    desk: Gate,
+    settings: Gate,
+    archived: Gate,
+    running: Gate,
+    start: Gate,
+    held: Gate,
+    substop: Gate,
+}
+
+/// The device desk collects its probes and loads, which arrive with no journal event.
+const DESK_BEAT: Duration = Duration::from_secs(5);
+
 #[cfg(test)]
 thread_local! {
     /// How many times a guarded record pass was due on this thread.
     static PASSES_RUN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Whether record pass `i` is due: its journal, the plan's unit count or its 10 s cap moved since it finished.
+/// Whether record pass `i` is due: its journal, or the plan's unit count moved since it finished.
 fn pass_due(passes: &[Quiet; 5], core: &Core, units: usize, i: usize) -> bool {
-    let due = passes[i].due(core, units as u64, Duration::from_secs(10));
+    let due = passes[i].due(core, units as u64, ON_CHANGE);
+    if due {
+        crate::idlesessions::count_pass();
+    }
     #[cfg(test)]
     if due {
         PASSES_RUN.with(|n| n.set(n.get() + 1));
@@ -410,6 +436,9 @@ impl Driver {
             notices_due: true,
             kept: None,
             quiet: Quiet::default(),
+            gates: DriveGates::default(),
+            held: false,
+            archived: false,
             passes: Default::default(),
             generation: 0,
             #[cfg(test)]
@@ -687,7 +716,7 @@ impl Driver {
 
     /// Records the plan intake and gives the plan of the journal to the executor and the feed when it changed.
     fn refresh_plan(&mut self, core: &mut Core) -> kapel_wire::planview::PlanView {
-        if !self.quiet.due(core, self.generation, Duration::from_secs(10))
+        if !self.quiet.due(core, self.generation, ON_CHANGE)
             && let Some(kept) = &self.kept
         {
             return kapel_wire::planview::PlanView {
@@ -700,6 +729,7 @@ impl Driver {
         {
             self.folds += 1;
         }
+        crate::idlesessions::count_pass();
         let view = {
             let events = core.events_of(&self.project);
             kapel_wire::planview::view(&self.base, events.iter().copied(), &self.project, &self.requirements)
@@ -747,44 +777,73 @@ impl Driver {
             return Vec::new();
         }
         part.next("reload");
-        self.reload_when_built(core);
+        let mut reload = std::mem::take(&mut self.gates.reload);
+        if self.reload.is_some() {
+            reload.pass(core, 0, ON_CHANGE, |core| self.reload_when_built(core));
+        }
+        self.gates.reload = reload;
         part.next("read_changed_plan");
         self.read_changed_plan(core);
         part.next("fresh runs");
         // A unit stopped by a start refusal gets one run per new build; its center ask is withdrawn with it.
-        match kapel_wire::freshrun::apply_fresh_runs(core, &self.project) {
-            Ok(units) => {
+        let project = &self.project;
+        let fresh = |core: &mut Core| kapel_wire::freshrun::apply_fresh_runs(core, project);
+        match self.gates.fresh.pass(core, 0, ON_CHANGE, fresh) {
+            Some(Ok(units)) => {
                 for unit in units {
                     eprintln!("kapel serve: the program changed; {unit} was given a fresh run");
                 }
             }
-            Err(e) => eprintln!("kapel serve: fresh runs of stuck units are not recorded: {e}"),
+            Some(Err(e)) => eprintln!("kapel serve: fresh runs of stuck units are not recorded: {e}"),
+            None => {}
         }
         part.next("cleaner");
         if let Some(cleaner) = &mut self.cleaner {
             cleaner.tick(core.events_after(0), &self.project, &self.settings, SystemTime::now());
         }
         part.next("remover");
-        if let Some(remover) = &mut self.remover
-            && let Err(e) = remover.tick(core, &self.project, &self.settings, (self.clock)())
-        {
-            eprintln!("kapel serve: a removal of unit folders is not recorded: {e}");
+        if let Some(remover) = &mut self.remover {
+            if remover.waits() {
+                self.gates.remover.reset();
+            }
+            let (project, settings, now) = (&self.project, &self.settings, (self.clock)());
+            let tick = |core: &mut Core| remover.tick(core, project, settings, now);
+            if let Some(Err(e)) = self.gates.remover.pass(core, 0, ON_CHANGE, tick) {
+                eprintln!("kapel serve: a removal of unit folders is not recorded: {e}");
+            }
         }
         part.next("held_by_desk");
-        let held = self.held_by_desk(core);
+        let mut desk = std::mem::take(&mut self.gates.desk);
+        let queued = self.desk.as_ref().is_some_and(|d| !d.mirror.list.runs().is_empty());
+        if self.held || queued {
+            desk.reset();
+            self.gates.start.reset();
+        }
+        if let Some(found) = desk.pass(core, 0, DESK_BEAT, |core| self.held_by_desk(core)) {
+            self.held = found;
+        }
+        self.gates.desk = desk;
+        let held = self.held;
         part.next("reading");
         let Some(reading) = self.feed.reading(core) else {
             return Vec::new();
         };
         part.next("settings refresh");
-        crate::wire_settings::refresh(core, &self.project, &mut self.settings, &mut self.settings_error);
+        let (project, settings, shown) = (&self.project, &mut self.settings, &mut self.settings_error);
+        let refresh = |core: &mut Core| crate::wire_settings::refresh(core, project, settings, shown);
+        self.gates.settings.pass(core, 0, ON_CHANGE, refresh);
         part.next("refresh_plan");
         // The intake is recorded and the accepted plan given first: the center desk must not see a rejected item.
         self.refresh_plan(core);
         part.next("feed signals");
         let mut signals = self.feed.signals(core);
         // The feed has closed the sessions of an archived project; nothing else is done for it (R-134).
-        if !gives_out(&self.project, core.events_after(0)) {
+        let project = &self.project;
+        let archived = |core: &mut Core| !gives_out(project, core.events_after(0));
+        if let Some(found) = self.gates.archived.pass(core, 0, ON_CHANGE, archived) {
+            self.archived = found;
+        }
+        if self.archived {
             return Vec::new();
         }
         if self.refused_at == Some(last_seq(core)) {
@@ -828,7 +887,11 @@ impl Driver {
             }
         }
         part.next("substop running");
-        self.running_subcenters = kapel_wire::substop::running(core.events_after(0), &self.project);
+        let project = &self.project;
+        let running = |core: &mut Core| kapel_wire::substop::running(core.events_after(0), project);
+        if let Some(found) = self.gates.running.pass(core, 0, ON_CHANGE, running) {
+            self.running_subcenters = found;
+        }
         let ctx = LoopContext {
             plan: &self.plan,
             project: &self.project,
@@ -854,11 +917,15 @@ impl Driver {
         }
         part.next("start_first");
         if let Some(desk) = self.desk.as_mut().filter(|_| !held) {
-            let waiting = start_first(desk, self.env.as_mut(), core, &ctx, executor, reading);
-            results.push(waiting);
+            let env = self.env.as_mut();
+            let key = u64::from(reading.percent);
+            let start = |core: &mut Core| start_first(desk, env, core, &ctx, executor, reading);
+            results.extend(self.gates.start.pass(core, key, DESK_BEAT, start));
         }
         if held {
-            mark_held(core, &self.project, &self.plan, &mut self.hold_error);
+            let (project, plan, error) = (&self.project, &self.plan, &mut self.hold_error);
+            let mark = |core: &mut Core| mark_held(core, project, plan, error);
+            self.gates.held.pass(core, 0, ON_CHANGE, mark);
         }
         part.next("itemstatus");
         if pass_due(&self.passes, core, self.plan.units.len(), 4) {
@@ -892,7 +959,9 @@ impl Driver {
         if let Some(host) = &self.host {
             let stop = self.settings.get("usage_stop_percent").unwrap_or(99);
             let stop = u32::try_from(stop).unwrap_or(u32::MAX);
-            if let Err(e) = crate::substop::apply(core, &self.project, host, reading.percent, stop) {
+            let (project, percent) = (&self.project, reading.percent);
+            let apply = |core: &mut Core| crate::substop::apply(core, project, host, percent, stop);
+            if let Some(Err(e)) = self.gates.substop.pass(core, u64::from(percent), ON_CHANGE, apply) {
                 eprintln!("kapel serve: a stopped sub-center is not recorded: {e}");
             }
         }

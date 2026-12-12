@@ -79,6 +79,8 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("subcenter_line_cap", 15),
     // Seconds the prompt cache of a waiting session lives before it expires (R-091).
     ("cache_ttl_secs", 3600),
+    // Minutes a hosted session with nothing to do stays open before it is closed; 0 switches this off (R-091).
+    ("session_idle_minutes", 10),
     // Identical recorded answers of the center to one signal kind that make it a script (R-091).
     ("script_after_repeats", 3),
     // Longest estimated length in seconds of one part of a listed suite (R-071).
@@ -398,6 +400,7 @@ mod tests {
             ("subcenter_line_cap", 15),
             ("cache_ttl_secs", 3600),
             ("script_after_repeats", 3),
+            ("session_idle_minutes", 10),
         ];
         let s = Settings::default();
         for (name, value) in want {

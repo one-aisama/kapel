@@ -822,6 +822,7 @@
 | `crates/kapel/src/host.rs` | The session host: one thread runs every hosted session for the synchronous build loop (R-005, R-010). |
 | `crates/kapel/src/hostprep.rs` | A session prepared off the turn before its start, one preparation per device at a time (R-010). |
 | `crates/kapel/src/hotspotsstart.rs` | The hot spots of a registered existing project, read from its history and recorded (R-111). |
+| `crates/kapel/src/idlesessions.rs` | The idle core: closes sessions that wait too long and runs journal passes only when something moved (R-016, R-091). |
 | `crates/kapel/src/journaled.rs` | The projects of the journal that `kapel serve` serves again after a restart (R-010, R-060, R-134, R-142). |
 | `crates/kapel/src/journalgate.rs` | The turn's look at the journal: a faulted journal stops the turn until it is written again (R-118). |
 | `crates/kapel/src/judgechecks.rs` | Judges the steps of a unit gate by what the project already had (R-112). |

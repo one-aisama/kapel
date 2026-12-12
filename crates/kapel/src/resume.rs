@@ -5,7 +5,6 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::time::Duration;
 
 use kapel_core::core::Core;
 use kapel_journal::State;
@@ -55,7 +54,11 @@ impl Resume {
     /// leaves the unit orphaned).
     pub fn signals(&mut self, core: &mut Core, project: &str, plan: &PlanFile) -> Vec<Signal> {
         let mut signals = Vec::new();
-        if self.recovered && !self.quiet.due(core, plan.units.len() as u64, Duration::from_secs(10)) {
+        if self.recovered
+            && !self
+                .quiet
+                .due(core, plan.units.len() as u64, crate::idlesessions::ON_CHANGE)
+        {
             return signals;
         }
         if !self.recovered {

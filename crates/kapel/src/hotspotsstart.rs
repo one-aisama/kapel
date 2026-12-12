@@ -60,6 +60,10 @@ pub(crate) struct Reader {
 }
 
 impl Reader {
+    pub(crate) fn waits(&self) -> bool {
+        !self.running.is_empty() || !self.retry_at.is_empty()
+    }
+
     /// Records the reads that have ended and starts one for each existing project that has no hot spots
     /// yet, on the device of its primary folder; never waits for a read.
     pub(crate) fn tick(&mut self, core: &mut Core) {

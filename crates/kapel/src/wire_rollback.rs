@@ -38,6 +38,10 @@ pub struct Rollbacks {
 type Running = (Version, Version, Option<RunId>, JoinHandle<Ran>);
 
 impl Rollbacks {
+    pub(crate) fn resting(&self) -> bool {
+        self.swept && self.running.is_none() && self.dirty.is_none()
+    }
+
     /// Settles a finished rollback merge, then starts the next pending rollback if none runs.
     pub fn step(
         &mut self,

@@ -113,6 +113,16 @@ pub struct FullRunner {
 const FOLD_CAP: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl FullRunner {
+    pub(crate) fn resting(&self) -> bool {
+        self.swept
+            && self.restored
+            && self.going.is_none()
+            && self.bisecting.is_none()
+            && self.rolling.is_none()
+            && self.dirty.is_none()
+            && self.unkept.is_empty()
+    }
+
     /// Ends a finished full run, or else takes a snapshot and starts its run; the signals come only
     /// after their events are written.
     pub fn advance(&mut self, core: &mut Core, parts: &FeedParts) -> Vec<Signal> {
