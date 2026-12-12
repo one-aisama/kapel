@@ -543,7 +543,7 @@ fn start(
         None => {
             let journal = quarantined(core.events_after(0), &project);
             let job = (repo, folder, head.clone(), Vec::new());
-            spawn_judged_run(job, steps, limiter, project, flag, (suites, journal))
+            spawn_judged_run(job, steps, limiter, project, flag, ((suites, journal), fleet.clone()))
         }
     };
     Going {
@@ -1126,6 +1126,30 @@ mod tests {
         let runs = events.filter(|e| e.kind == "run_started" || e.kind == "run_finished");
         let devices: Vec<_> = runs.filter_map(|e| e.device.as_deref()).collect();
         assert_eq!(devices, ["local", "local", "dev-a", "dev-a"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_full_run_placed_here_moves_to_a_fleet_device_when_the_local_limiter_is_always_busy() -> Outcome {
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        let heavy = PROJECT.replace("timeout = 60 }", "timeout = 60, heavy = true }");
+        let (temp, parts, mut core) = merged("fullrun-busy-local", &heavy, "exit 78")?;
+        let fixture = Fixture::new("fullrun-busy-local", LOCAL_SH);
+        let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
+        let mut runner = FullRunner {
+            fleet,
+            ..FullRunner::default()
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut signals = Vec::new();
+        while signals.is_empty() && Instant::now() < deadline {
+            signals = runner.advance(&mut core, &parts);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(&signals[..], [Signal::FullRun { unit, green: true }] if unit == "U-1"));
+        assert!(of_kind(&core, "full_run_no_result").is_empty());
+        let head = temp.git(&["rev-parse", "main"])?;
+        assert_eq!(fold(&core, "demo").last_green_head, Some(head));
         Ok(())
     }
 

@@ -16,7 +16,10 @@ pub(crate) struct BusySeen(BTreeMap<String, Instant>);
 
 impl BusySeen {
     pub(crate) fn note(&mut self, device: &str, now: Instant, keep: Duration) {
-        self.0.insert(device.to_owned(), now + keep);
+        let until = now
+            .checked_add(keep)
+            .unwrap_or_else(|| now + Duration::from_secs(86_400 * 365));
+        self.0.insert(device.to_owned(), until);
     }
 
     pub(crate) fn recent(&self, device: &str, now: Instant) -> bool {
@@ -62,5 +65,12 @@ mod tests {
         assert!(seen.recent("a", start + Duration::from_secs(9)));
         assert!(!seen.recent("a", start + Duration::from_secs(10)));
         assert!(!seen.recent("b", start));
+    }
+
+    #[test]
+    fn a_huge_keep_time_does_not_overflow_and_stays_recent() {
+        let (mut seen, start) = (BusySeen::default(), Instant::now());
+        seen.note("a", start, Duration::from_secs(u64::MAX));
+        assert!(seen.recent("a", start + Duration::from_secs(3600)));
     }
 }

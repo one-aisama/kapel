@@ -1,5 +1,6 @@
 //! The steps of a full run after a merge, and the reuse of an input that ran green (R-078, R-055).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -16,9 +17,13 @@ use kapel_runs::local::{GateRun, Limiter, Step};
 use kapel_wire::systemchecks::{SystemCheck, system_checks_when};
 use kapel_wire::unitclone::create_unit_folder;
 
-use crate::gatejob::{FromJournal, gate_steps, with_system_checks};
+use crate::busymove::{Candidate, run_over};
+use crate::gatejob::{FromJournal, gate_steps, tracked_files, with_system_checks};
+use crate::gatejudge::KnownJudge;
 use crate::mergejob::{merge_sandbox, run_known};
+use crate::remoteclone::RemoteRepo;
 use crate::remoteclone::core_git;
+use crate::retryplace::{LOCAL_DEVICE, SplitRun};
 use crate::suite::Suites;
 
 /// The gate steps of the project, the system checks of the merged units, then the plan check of
@@ -155,7 +160,8 @@ pub fn spawn_full_run(
     suites: Suites,
 ) -> JoinHandle<GateRun> {
     let job = (repo, folder, head, reverts);
-    spawn_judged_run(job, steps, limiter, project, waited, (suites, FromJournal::default()))
+    let by = (suites, FromJournal::default());
+    spawn_judged_run(job, steps, limiter, project, waited, (by, BTreeMap::new()))
 }
 
 /// [`spawn_full_run`] whose red steps are judged by the quarantined tests and the known red of
@@ -166,7 +172,7 @@ pub(crate) fn spawn_judged_run(
     limiter: Limiter,
     project: String,
     waited: Arc<AtomicBool>,
-    (suites, journal): (Suites, FromJournal),
+    ((suites, journal), fleet): ((Suites, FromJournal), BTreeMap<String, Arc<RemoteRepo>>),
 ) -> JoinHandle<GateRun> {
     std::thread::spawn(move || {
         let planned = |steps: &[Step]| GateRun {
@@ -183,7 +189,7 @@ pub(crate) fn spawn_judged_run(
         }
         let run = match revert_in(&folder, &reverts) {
             Ok(()) => match merge_sandbox(crate::wingate::sandbox(), &project, &folder) {
-                Some(sandbox) => {
+                Some(sandbox) if fleet.is_empty() => {
                     let by = (&suites, &journal);
                     run_known(
                         &folder,
@@ -192,6 +198,25 @@ pub(crate) fn spawn_judged_run(
                         (&limiter, &sandbox, Some(&waited)),
                         Some(Vec::new()),
                     )
+                }
+                Some(sandbox) => {
+                    let lint = journal
+                        .known
+                        .as_ref()
+                        .map(|_| (tracked_files(&folder), Some(Vec::new())));
+                    let split = SplitRun {
+                        repo: &folder,
+                        folder: &folder,
+                        unit: "full-run",
+                        commit: &head,
+                        suites: &suites,
+                        judge: KnownJudge::of(journal.clone(), lint),
+                    };
+                    let by = (&suites, &journal);
+                    let local = || run_known(&folder, &steps, by, (&limiter, &sandbox, None), Some(Vec::new()));
+                    let local: Candidate<'_> = (LOCAL_DEVICE.to_owned(), Box::new(local));
+                    let tools = (&split, &steps[..], (&limiter, &sandbox));
+                    run_over((None, &fleet), Some(local), tools, &waited)
                 }
                 None => planned(&steps),
             },
@@ -399,7 +424,7 @@ mod tests {
         };
         for (journal, want) in [(known, RunOutcome::Green), (FromJournal::default(), RunOutcome::Red)] {
             let job = (repo.clone(), temp.join("clone"), head.clone(), Vec::new());
-            let by = (Suites::default(), journal);
+            let by = ((Suites::default(), journal), BTreeMap::new());
             let thread = spawn_judged_run(
                 job,
                 vec![step.clone()],
