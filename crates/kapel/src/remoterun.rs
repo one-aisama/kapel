@@ -8,14 +8,17 @@ use kapel_device::{Os, linux_script, quote_sh};
 use kapel_gate::steps::{Gate, outcome_of};
 use kapel_model::RunOutcome;
 use kapel_project::localproject::launcher_unfit;
+use kapel_runs::envrunners;
 use kapel_runs::local::Step;
 use kapel_runs::toolmiss::{REPORT_VAR, TOOL_MISSING_EXIT, read_report};
 
 use crate::gatejudge::KnownJudge;
 use crate::remoteclone::RemoteRepo;
-use crate::remotedeps::script;
+use crate::remotedeps::{PYTHON_FAILED_EXIT, script_with_runners};
+use crate::remoteenvfit::{PYTHON, held, missing_runner, unfit_reason};
 use crate::remotelists::{drop_lists, gate_dir, make_lists};
 use crate::remotesandbox::{list_words, sandbox_words};
+use crate::remotestepjournal::Notes;
 use crate::remotetools::{self, BANDIT_DIR, DONE, ESLINT_DIR};
 use crate::stepoutput::JUDGED_BYTES;
 
@@ -118,7 +121,7 @@ pub(crate) fn step_text(remote: &RemoteRepo, folder: &str, step: &Step) -> Resul
     let code = if remote.os == Os::Windows {
         run_windows_step(remote, folder, step, &mut printed)
     } else {
-        if !prepare(remote, folder) {
+        if !prepare(remote, folder, &envrunners::named_by([step.run.as_str()])) {
             return Err(Miss::Failed("the prepare did not succeed on the device".to_owned()));
         }
         run_step_noting(remote, folder, step, &[], (&mut None, &mut printed))
@@ -218,8 +221,14 @@ fn read_back(remote: &RemoteRepo, report: &str) -> Vec<String> {
 }
 
 /// One prepare of a cargo project in `folder`, outside the sandbox and the limiter (R-077): the
-/// fetch of its dependencies. `false` if it cannot be asked or does not succeed.
-fn prepare(remote: &RemoteRepo, folder: &str) -> bool {
+/// fetch of its dependencies and the gate environment with the `runners`. `false` if it cannot be
+/// asked or does not succeed.
+fn prepare(remote: &RemoteRepo, folder: &str, runners: &[&str]) -> bool {
+    prepare_exit(remote, folder, runners) == Some(0)
+}
+
+/// [`prepare`] with the exit code of the script; `None` if the device cannot be asked.
+fn prepare_exit(remote: &RemoteRepo, folder: &str, runners: &[&str]) -> Option<i32> {
     let cargo = format!("{}/{}.cargo", remote.device.root, remote.project);
     // From `/`, never the project: cargo and rustup read config and toolchain files of the
     // working directory, which would run the agent's code outside the sandbox.
@@ -228,13 +237,13 @@ fn prepare(remote: &RemoteRepo, folder: &str) -> bool {
         "cd / && {} D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch --manifest-path \"$D/Cargo.toml\" $L || exit 1; fi; {}",
         remotetools::script(folder, &tools_folder(remote), "/usr/bin/python3"),
         quote_sh(&cargo),
-        script(folder, &deps_folder(remote, folder), "/usr/bin/python3")
+        script_with_runners(folder, &deps_folder(remote, folder), PYTHON, runners)
     );
     // The fetch (600 s), the npm install (900 s) and the longest Python install (two steps of 900 s),
     // and the two tool installs (900 s for eslint, two steps of 900 s for bandit).
     let limit = Duration::from_secs(600 + 900 + 1800 + 900 + 1800 + SHORT_SECS);
     let done = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit);
-    done.is_ok_and(|done| done.code == 0)
+    done.ok().map(|done| done.code)
 }
 
 /// Exit code of one step on a Windows device, which has no sandbox; `None` is no result.
@@ -283,30 +292,53 @@ fn windows_no_result(remote: &RemoteRepo, folder: &str) -> Option<&'static str> 
 }
 
 /// The gate of `steps` (each with its mark for Windows) in `folder` on the device. It stops at
-/// the first step that is not green. On Linux a cargo project is prepared first; on Windows a
-/// step without the mark has no result (R-064, R-133). Once `cancel` is set nothing further
-/// starts, neither the prepare nor a step, and the rest has no result (R-055). The second part
-/// is the sorted names of the tools that steps reported missing. With `judge`, the output of each
-/// step is judged: red judged green counts as exit 0 and the gate goes on, exit 0 judged red is
-/// red; the notes go to standard error (R-112).
-pub(crate) fn remote_gate(
+/// the first step that is not green. On Linux a cargo project is prepared first and the venv made
+/// with the runners the steps run; on Windows a step without the mark has no result (R-064, R-133).
+/// Once `cancel` is set nothing further starts, neither the prepare nor a step, and the rest has no
+/// result (R-055). The second part is the sorted names of the tools that steps reported missing or
+/// whose runner the venv lacks. With `judge`, the output of each step is judged: red judged green
+/// counts as exit 0 and the gate goes on, exit 0 judged red is red; the notes go to standard error
+/// (R-112). `notes` get the end of each step's output and why the device cannot make the environment.
+pub(crate) fn remote_gate_noting(
     remote: &RemoteRepo,
     folder: &str,
     steps: &[(Step, bool)],
-    cancel: &AtomicBool,
-    judge: Option<&KnownJudge>,
+    (cancel, judge): (&AtomicBool, Option<&KnownJudge>),
+    notes: &mut Notes,
 ) -> (Gate, Vec<String>) {
     let mut gate = Gate::planned(steps.iter().map(|(step, _)| step.name.as_str()));
     let windows = remote.os == Os::Windows;
     let mut tools = Vec::new();
-    if cancel.load(Ordering::Relaxed) || (!windows && !prepare(remote, folder)) {
+    let runners = if windows {
+        Vec::new()
+    } else {
+        envrunners::named_by(steps.iter().map(|(step, _)| step.run.as_str()))
+    };
+    if cancel.load(Ordering::Relaxed) {
         return (gate, tools);
+    }
+    if !windows {
+        let exit = prepare_exit(remote, folder, &runners);
+        if exit != Some(0) {
+            if exit == Some(PYTHON_FAILED_EXIT) {
+                notes.unfit = unfit_reason(remote, folder, &runners, PYTHON);
+            }
+            return (gate, tools);
+        }
+        notes.made = !runners.is_empty();
     }
     // Not red: the project's dependencies are not installed on Windows (R-110).
     if let Some(reason) = windows.then(|| windows_no_result(remote, folder)).flatten() {
         eprintln!("kapel: no result of the gate in {folder:?}: {reason}");
         return (gate, tools);
     }
+    let Some(held) = (if runners.is_empty() {
+        Some(Vec::new())
+    } else {
+        held(remote, folder, &runners)
+    }) else {
+        return (gate, tools);
+    };
     // Made outside the sandbox with the network, after the prepare, before any step.
     let lists = if windows || cancel.load(Ordering::Relaxed) {
         Vec::new()
@@ -318,7 +350,9 @@ pub(crate) fn remote_gate(
             break;
         }
         let (mut missing, mut text) = (None, Printed::default());
+        let lacking = missing_runner(&step.run, &held).filter(|_| !windows);
         result.exit = match (windows, marked) {
+            _ if lacking.is_some() => None,
             (false, _) => run_step_noting(remote, folder, step, &lists, (&mut missing, &mut text)),
             (true, true) => run_windows_step(remote, folder, step, &mut text),
             (true, false) => None,
@@ -331,7 +365,14 @@ pub(crate) fn remote_gate(
                 _ => {}
             }
         }
-        let reported = missing.is_some();
+        if !text.busy && !text.text.is_empty() {
+            notes.ended(&step.name, result.exit, &text.text);
+        }
+        if let Some(runner) = lacking {
+            notes.lacked(&step.name, runner);
+            tools.push(runner.to_owned());
+        }
+        let reported = missing.is_some() || lacking.is_some();
         tools.extend(missing.unwrap_or_default());
         if outcome_of(result.exit) != RunOutcome::Green && !reported {
             break;
@@ -341,6 +382,18 @@ pub(crate) fn remote_gate(
     tools.sort();
     tools.dedup();
     (gate, tools)
+}
+
+/// [`remote_gate_noting`] that keeps no notes.
+#[cfg(all(test, unix))]
+pub(crate) fn remote_gate(
+    remote: &RemoteRepo,
+    folder: &str,
+    steps: &[(Step, bool)],
+    cancel: &AtomicBool,
+    judge: Option<&KnownJudge>,
+) -> (Gate, Vec<String>) {
+    remote_gate_noting(remote, folder, steps, (cancel, judge), &mut Notes::default())
 }
 
 #[cfg(test)]
@@ -720,7 +773,7 @@ pub(crate) mod tests {
     #[test]
     fn prepare_installs_the_tools_and_marked_tools_reach_the_sandbox() {
         let dir = temp("tools");
-        assert!(prepare(&remote(&dir, "/home/u", "exit 0"), "/srv/root/proj-a/U-1"));
+        assert!(prepare(&remote(&dir, "/home/u", "exit 0"), "/srv/root/proj-a/U-1", &[]));
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
         assert!(log.contains("--require-hashes") && log.contains("npm ci"), "{log}");
         let prefix = sandbox_prefix(&remote(&dir, "/home/u\nbe", "exit 0"), "/srv/root/proj-a/U-1", &[]).unwrap();
@@ -743,7 +796,11 @@ pub(crate) mod tests {
         std::fs::write(bin.join("cargo"), "#!/bin/sh\nexit 1\n").unwrap();
         std::fs::set_permissions(bin.join("cargo"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let probe = format!("PATH='{}':$PATH; exec sh -c \"$last\"", bin.display());
-        assert!(!prepare(&remote(&dir, "/home/u", &probe), folder.to_str().unwrap()));
+        assert!(!prepare(
+            &remote(&dir, "/home/u", &probe),
+            folder.to_str().unwrap(),
+            &[]
+        ));
     }
 
     /// The gate of two steps whose first one prints `out` on stdout, `err` on stderr and ends with
@@ -843,5 +900,125 @@ pub(crate) mod tests {
         let steps = [(step(false, 60), true)];
         let (gate, _) = remote_gate(&remote, "/srv/x", &steps, &AtomicBool::default(), Some(&judge));
         assert_eq!(gate.steps[0].exit, Some(1));
+    }
+
+    fn lint(run: &str) -> (Step, bool) {
+        let step = Step {
+            name: "lint".into(),
+            run: run.into(),
+            ..step(false, 60)
+        };
+        (step, false)
+    }
+
+    /// The gate of `steps` on a stand-in device whose probe is `probe`, with its notes.
+    fn noted(dir: &Path, probe: &str, steps: &[(Step, bool)]) -> (Gate, Vec<String>, Notes) {
+        let mut notes = Notes::default();
+        let remote = remote(dir, "/home/u", probe);
+        let cancel = AtomicBool::default();
+        let (gate, tools) = remote_gate_noting(&remote, "/srv/root/proj-a/U-1", steps, (&cancel, None), &mut notes);
+        (gate, tools, notes)
+    }
+
+    #[test]
+    fn each_step_that_ran_keeps_its_exit_and_the_end_of_its_output() {
+        let dir = temp("ends");
+        let probe = "case \"$last\" in *mkdir*) exit 0;; *'echo green'*) echo all green; exit 0;; *pipefail*) echo E501 too long; exit 1;; esac; exit 0";
+        let first = Step {
+            name: "build".into(),
+            run: "echo green".into(),
+            ..step(false, 60)
+        };
+        let (gate, _, notes) = noted(&dir, probe, &[(first, false), lint("echo lint")]);
+        assert_eq!(gate.outcome(), RunOutcome::Red);
+        let ends: Vec<_> = notes.ends.iter().map(|end| (end.step.as_str(), end.exit)).collect();
+        assert_eq!(ends, [("build", Some(0)), ("lint", Some(1))]);
+        assert!(notes.ends[0].tail.contains("all green"), "{:?}", notes.ends[0].tail);
+        assert!(notes.ends[1].tail.contains("E501 too long"), "{:?}", notes.ends[1].tail);
+    }
+
+    #[test]
+    fn a_busy_limiter_keeps_no_end_and_a_step_not_run_none() {
+        let dir = temp("busy-ends");
+        let mut busy = ending(&dir, 78);
+        busy.device.limiter = vec!["limit".into(), "--".into()];
+        let heavy = Step {
+            heavy: true,
+            ..lint("echo lint").0
+        };
+        let mut notes = Notes::default();
+        let steps = [(heavy, false), lint("echo later")];
+        let cancel = AtomicBool::default();
+        remote_gate_noting(&busy, "/srv/root/proj-a/U-1", &steps, (&cancel, None), &mut notes);
+        assert!(notes.ends.is_empty());
+    }
+
+    #[test]
+    fn a_step_whose_runner_the_venv_lacks_is_a_missing_tool_and_does_not_run() {
+        let dir = temp("lacking");
+        let held = |held: &str| {
+            format!(
+                "case \"$last\" in *mkdir*) exit 0;; *'for r in'*) echo '{held}'; exit 0;; *pipefail*) echo ran; exit 0;; esac; exit 0"
+            )
+        };
+        let steps = [lint("ruff check .")];
+        let (gate, tools, notes) = noted(&dir, &held("pytest"), &steps);
+        assert_eq!((gate.steps[0].exit, tools), (None, vec!["ruff".to_owned()]));
+        let texts: Vec<_> = notes
+            .unstarted
+            .iter()
+            .map(|missed| (missed.step.as_str(), missed.text.as_str()))
+            .collect();
+        assert_eq!(texts, [("lint", "ruff is not in the gate environment")]);
+        assert!(notes.ends.is_empty());
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert!(!log.contains("ruff check"), "{log}");
+        let (gate, tools, notes) = noted(&temp("held"), &held("ruff"), &steps);
+        assert_eq!(
+            (gate.steps[0].exit, tools.len(), notes.unstarted.len()),
+            (Some(0), 0, 0)
+        );
+    }
+
+    #[test]
+    fn the_prepare_gets_the_runners_the_steps_run() {
+        let dir = temp("runners");
+        let steps = [lint("pytest -q && ruff check ."), lint("echo plain")];
+        noted(&dir, "exit 1", &steps);
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert!(log.contains("R=") && log.contains("pytest ruff"), "{log}");
+    }
+
+    fn prepare_ending(code: i32, reason: &str) -> String {
+        format!(
+            "case \"$last\" in *'import ensurepip'*) echo '{reason}'; exit 0;; *'cargo fetch'*) exit {code};; esac; exit 0"
+        )
+    }
+
+    #[test]
+    fn only_a_failure_of_the_python_part_of_the_prepare_says_the_device_is_unfit() {
+        let steps = [lint("ruff check .")];
+        for (name, code, reason) in [
+            ("python", PYTHON_FAILED_EXIT, "the device has no python3"),
+            (
+                "venv",
+                PYTHON_FAILED_EXIT,
+                "the python3 of the device has no venv module",
+            ),
+            (
+                "install",
+                PYTHON_FAILED_EXIT,
+                "the Python environment could not be installed on the device",
+            ),
+        ] {
+            let (gate, _, notes) = noted(&temp(name), &prepare_ending(code, reason), &steps);
+            assert_eq!(gate.outcome(), RunOutcome::NoResult);
+            assert_eq!(notes.unfit.as_deref(), Some(reason));
+        }
+        for (name, code) in [("cargo", 1), ("npm", 1), ("ssh", 255)] {
+            let (gate, _, notes) = noted(&temp(name), &prepare_ending(code, "the device has no python3"), &steps);
+            assert_eq!(gate.outcome(), RunOutcome::NoResult);
+            assert_eq!(notes.unfit, None, "{name}");
+        }
     }
 }

@@ -17,6 +17,8 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("short_run_seconds", 120),
     // Seconds a device that answered busy is tried after the others.
     ("busy_device_memory_secs", 300),
+    // Minutes a device that cannot make the Python environment of a project is left out of its placement.
+    ("device_env_unfit_minutes", 30),
     // Minutes a gate or merge run may find no place on any device before the owner is told once.
     ("gate_busy_notice_minutes", 30),
     // Initial size of the merge check window (placeholder, refinable by metrics).

@@ -37,7 +37,7 @@ const WINDOWS_COPY: &str = r".git\kapel-check-copy";
 const COPY_BYTES: u64 = 16 * 1024;
 
 /// How much of the end of the output of a red step is journaled.
-const ENDED_BYTES: u64 = 4 * 1024;
+pub(crate) const ENDED_BYTES: u64 = 4 * 1024;
 
 /// Stands for the output of a red step that cannot be read.
 const UNREADABLE: &str = "the output of the step could not be read";
@@ -138,11 +138,11 @@ pub(crate) struct TestOutcomes {
 
 /// How a step of the gate of a commit ended, and the end of its output.
 pub(crate) struct StepEnd {
-    unit: String,
-    commit: String,
-    step: String,
-    exit: Option<i32>,
-    tail: String,
+    pub(crate) unit: String,
+    pub(crate) commit: String,
+    pub(crate) step: String,
+    pub(crate) exit: Option<i32>,
+    pub(crate) tail: String,
 }
 
 /// What one red system check found in a commit of a unit.
@@ -303,19 +303,7 @@ impl FindingsJournal {
                     continue;
                 }
                 Told::Ended(end) => {
-                    let data = json!({"step": end.step, "exit": end.exit, "output": end.tail});
-                    let mut event = program_event(project, "gate_step_output", Some(&end.unit));
-                    event.data = Some(data);
-                    event.commit = Some(end.commit);
-                    // The output of the recorded event has the secrets replaced.
-                    match core.record(event) {
-                        Ok(recorded) => {
-                            let data = recorded.event().data.clone().unwrap_or_default();
-                            let output = data["output"].as_str().unwrap_or_default();
-                            gatenotice::tell(core, project, &end.unit, &end.step, end.exit, output);
-                        }
-                        Err(error) => eprintln!("kapel: an event is not recorded: {error}"),
-                    }
+                    record_end(core, project, end);
                     continue;
                 }
             };
@@ -329,6 +317,22 @@ impl FindingsJournal {
         if tested && let Err(error) = quarantine_unstable(core, project) {
             eprintln!("kapel: no quarantine of unstable tests: {error}");
         }
+    }
+}
+
+/// Journals the end of a step; the journal replaces secrets in its output, and the owner is told of it.
+pub(crate) fn record_end(core: &mut Core, project: &str, end: StepEnd) {
+    let data = json!({"step": end.step, "exit": end.exit, "output": end.tail});
+    let mut event = program_event(project, "gate_step_output", Some(&end.unit));
+    event.data = Some(data);
+    event.commit = Some(end.commit);
+    match core.record(event) {
+        Ok(recorded) => {
+            let data = recorded.event().data.clone().unwrap_or_default();
+            let output = data["output"].as_str().unwrap_or_default();
+            gatenotice::tell(core, project, &end.unit, &end.step, end.exit, output);
+        }
+        Err(error) => eprintln!("kapel: an event is not recorded: {error}"),
     }
 }
 

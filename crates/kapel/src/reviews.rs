@@ -39,6 +39,8 @@ use crate::mutantrun::MutantAsk;
 use crate::othersystems::OtherSystems;
 use crate::placer::Placer;
 use crate::remoteclone::RemoteRepo;
+use crate::remoteenvfit;
+use crate::remotestepjournal::{self, Notes};
 use crate::retryfit::place_fit;
 use crate::retryplace::{self, LOCAL_DEVICE, device_name};
 use crate::reviewanswers::{self, Answer};
@@ -87,6 +89,8 @@ struct Pending {
     cancel: Arc<AtomicBool>,
     /// The names of the steps the running gate has started and that are not journaled yet.
     started: Option<Receiver<String>>,
+    /// What the running gate on a device tells besides its result.
+    notes: Option<Receiver<Notes>>,
     /// The open entry of the running gate in the run list.
     run: Option<RunId>,
     /// The device the latest started gate runs on.
@@ -167,6 +171,7 @@ impl Reviews {
             thread: None,
             cancel: Arc::default(),
             started: None,
+            notes: None,
             run: None,
             device: LOCAL_DEVICE.to_owned(),
             wait: None,
@@ -379,7 +384,13 @@ impl Pending {
         (fleet, mutants, steps): (Placing<'_>, &Option<MutantAsk>, &SystemSteps<'_>),
         spawn: &mut SpawnGate<'_>,
     ) -> Result<(), String> {
-        let remote = place_unit(fleet, ctx.system, unit, self.attempt(events, ctx, unit));
+        let remote = place_unit(
+            fleet,
+            (events, ctx.project),
+            ctx.system,
+            unit,
+            self.attempt(events, ctx, unit),
+        );
         self.device = device_name(remote.as_deref()).to_owned();
         let Some(remote) = remote else {
             let (sender, started) = channel();
@@ -393,6 +404,8 @@ impl Pending {
         let steps = steps.into_iter().map(|(step, _)| step).collect();
         let (repo, commit) = (ctx.repo.to_path_buf(), self.commit.clone());
         let judge = self.judge(events, ctx);
+        let (told, notes) = channel();
+        self.notes = Some(notes);
         self.thread = Some(retryplace::spawn_retry_gate(
             remote,
             repo,
@@ -400,13 +413,16 @@ impl Pending {
             commit,
             steps,
             (self.cancel.clone(), judge),
-            mutants.as_ref().map(|ask| MutantAsk {
-                base: self.base.clone(),
-                commit: self.commit.clone(),
-                folder: ask.folder.join(format!("gate-{unit}-mutants")),
-                store: ask.folder.join(format!("{unit}.mutants.json")),
-                ..ask.clone()
-            }),
+            (
+                mutants.as_ref().map(|ask| MutantAsk {
+                    base: self.base.clone(),
+                    commit: self.commit.clone(),
+                    folder: ask.folder.join(format!("gate-{unit}-mutants")),
+                    store: ask.folder.join(format!("{unit}.mutants.json")),
+                    ..ask.clone()
+                }),
+                told,
+            ),
         ));
         self.started = None;
         Ok(())
@@ -483,7 +499,15 @@ impl Pending {
                     let tools = &run.missing_tools;
                     crate::wire_toolmiss::record_unit_missing_tools(core, ctx.project, unit, tools, device);
                     note_missed_steps(core, ctx.project, &run.missing_tools, &run.gate);
-                    // The local run journals its own reasons; a device run has none on the way.
+                    let notes = self.notes.take().and_then(|notes| notes.try_recv().ok());
+                    let notes = notes.unwrap_or_default();
+                    remotestepjournal::journal(core, ctx.project, (unit, &self.commit), notes.ends);
+                    if let Some(reason) = &notes.unfit {
+                        remoteenvfit::note_once(core, ctx, unit, &self.device, reason);
+                    } else if notes.made {
+                        remoteenvfit::note_made(core, ctx, unit, &self.device);
+                    }
+                    // The local run journals its own reasons; a device run has none else on the way.
                     for missed in run.unstarted.iter().filter(|_| self.device != LOCAL_DEVICE) {
                         let output = format!("no result: {}", missed.text);
                         let data = serde_json::json!({"step": missed.step, "exit": null, "output": output});
@@ -607,7 +631,10 @@ impl Pending {
         let data = serde_json::json!({"try": number});
         let mut event = program_event(ctx, gatecache::RETRIED, unit, data);
         event.commit = Some(self.commit.clone());
-        event.device = Some(device_name(place_unit(fleet, ctx.system, unit, number).as_deref()).to_owned());
+        event.device = Some(
+            device_name(place_unit(fleet, (core.events_after(0), ctx.project), ctx.system, unit, number).as_deref())
+                .to_owned(),
+        );
         record(core, event)
     }
 
@@ -618,7 +645,13 @@ impl Pending {
             &self.device,
             crate::busyseen::setting(events, ctx.project, "busy_device_memory_secs"),
         );
-        let next = place_unit(fleet, ctx.system, unit, self.attempt(events, ctx, unit));
+        let next = place_unit(
+            fleet,
+            (events, ctx.project),
+            ctx.system,
+            unit,
+            self.attempt(events, ctx, unit),
+        );
         let elsewhere = device_name(next.as_deref()) != self.device;
         let latest = || {
             let own = events.iter().rev().map(Recorded::event);
@@ -644,9 +677,16 @@ impl Pending {
 }
 
 /// The device of this try of the unit's gate, by what the unit needs.
-fn place_unit((fleet, capacity, needs): Placing<'_>, system: Os, unit: &str, number: u64) -> Option<Arc<RemoteRepo>> {
+fn place_unit(
+    (fleet, capacity, needs): Placing<'_>,
+    (events, project): (&[Recorded], &str),
+    system: Os,
+    unit: &str,
+    number: u64,
+) -> Option<Arc<RemoteRepo>> {
     let needs = needs.get(unit).cloned().unwrap_or_default();
-    place_fit(fleet, system, number, capacity, &needs)
+    let fleet = remoteenvfit::usable(fleet, events, project);
+    place_fit(&fleet, system, number, capacity, &needs)
 }
 
 fn now_secs() -> u64 {
@@ -1449,9 +1489,13 @@ mod tests {
             let told: Vec<_> = events.filter(|e| e.kind == "gate_step_output").collect();
             let told: Vec<_> = told.iter().map(|e| (e.commit.as_deref(), e.data.as_ref())).collect();
             if device {
-                let [(commit_of, Some(data))] = told.as_slice() else {
+                let [(first, Some(ran)), (commit_of, Some(data))] = told.as_slice() else {
                     return Err(format!("{told:?}").into());
                 };
+                assert_eq!(
+                    (*first, &ran["step"], &ran["exit"]),
+                    (Some(commit.as_str()), &json!("test"), &json!(0))
+                );
                 assert_eq!(
                     (*commit_of, &data["step"], &data["exit"]),
                     (Some(commit.as_str()), &json!("mutants"), &Value::Null)
