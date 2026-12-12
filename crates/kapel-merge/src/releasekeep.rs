@@ -150,7 +150,8 @@ mod tests {
 
     #[test]
     fn bad_path_writes_nothing() {
-        let folder = TestDir::new("refuse").unwrap();
+        let dir = TestDir::new("refuse").unwrap();
+        let folder = dir.join("store");
         for bad in ["", ".", "/abs", "../up", "a/../../up"] {
             let files = [("good".to_string(), b"a".to_vec()), (bad.to_string(), b"b".to_vec())];
             assert!(store(&folder, &files).is_err(), "{bad:?}");
@@ -160,7 +161,8 @@ mod tests {
 
     #[test]
     fn clashing_paths_write_nothing() {
-        let folder = TestDir::new("clash").unwrap();
+        let dir = TestDir::new("clash").unwrap();
+        let folder = dir.join("store");
         for (first, second) in [("a", "a"), ("a", "./a"), ("a", "a/b"), ("a/b", "a")] {
             let files = [
                 ("good".to_string(), b"g".to_vec()),
@@ -195,10 +197,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn failed_write_may_pass() {
-        let folder = TestDir::new("device").unwrap();
-        std::os::unix::fs::symlink(folder.join("missing/gone"), &*folder).unwrap();
+        let dir = TestDir::new("device").unwrap();
+        let folder = dir.join("store");
+        std::os::unix::fs::symlink(folder.join("missing/gone"), &folder).unwrap();
         let failed = store(&folder, &[("a".to_string(), b"a".to_vec())]);
-        fs::remove_file(&*folder).unwrap();
+        fs::remove_file(&folder).unwrap();
         assert!(matches!(failed, Err(StoreError::Write(_))), "{failed:?}");
     }
 

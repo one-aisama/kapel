@@ -219,7 +219,8 @@ mod tests {
             package: Version(1),
         };
         let registration = Registration { card, package };
-        let path = TestDir::new(&format!("project-connections-{test}"))?;
+        let dir = TestDir::new(&format!("project-connections-{test}"))?;
+        let path = dir.join("journal.jsonl");
         let mut journal = Journal::open(&path)?;
         let added = ["a", "b"].map(|name| {
             added_event(&Connection {

@@ -181,12 +181,13 @@ mod tests {
 
     /// Start the shell; returns it with the pid of its background sleep.
     async fn with_helper(name: &str) -> Result<(Process, Pid), Box<dyn std::error::Error>> {
-        let file = TestDir::new(&format!("claude-group-{name}"))?;
+        let dir = TestDir::new(&format!("claude-group-{name}"))?;
+        let file = dir.join("pid");
         let path = file.to_str().ok_or("path is not UTF-8")?;
         let process = Process::spawn("sh", &["-c".into(), HELPER.into(), path.into()])?;
         for _ in 0..100 {
-            if let Ok(text) = std::fs::read_to_string(&*file) {
-                std::fs::remove_file(&*file)?;
+            if let Ok(text) = std::fs::read_to_string(&file) {
+                std::fs::remove_file(&file)?;
                 let pid = Pid::from_raw(text.trim().parse()?).ok_or("pid is zero")?;
                 test_kill_process(pid)?;
                 return Ok((process, pid));

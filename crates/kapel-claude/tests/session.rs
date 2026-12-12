@@ -295,7 +295,8 @@ async fn gone_within_5s(file: &std::path::Path) -> Result<bool, Box<dyn std::err
 
 #[tokio::test]
 async fn after_the_closing_error_lines_left_in_the_channel_do_not_reach_the_rule() -> R {
-    let pid_file = TestDir::new("bm-u023-cap")?;
+    let dir = TestDir::new("bm-u023-cap")?;
+    let pid_file = dir.join("pid");
     let calls = Arc::new(AtomicUsize::new(0));
     let seen = calls.clone();
     let rule: Rule = Box::new(move |_| {
@@ -310,14 +311,15 @@ async fn after_the_closing_error_lines_left_in_the_channel_do_not_reach_the_rule
     assert!(timeout(Duration::from_secs(5), s.next()).await?.is_none());
     assert_eq!(calls.load(Ordering::SeqCst), 0, "the rule was called after the close");
     let gone = gone_within_5s(&pid_file).await;
-    let _ = std::fs::remove_file(&*pid_file);
+    let _ = std::fs::remove_file(&pid_file);
     assert!(gone?, "process still alive after the closing error");
     Ok(())
 }
 
 #[tokio::test]
 async fn a_read_error_closes_the_process_and_then_only_none_even_if_it_lives() -> R {
-    let pid_file = TestDir::new("bm-u023-read")?;
+    let dir = TestDir::new("bm-u023-read")?;
+    let pid_file = dir.join("pid");
     let file = pid_file.to_str().ok_or("path is not UTF-8")?;
     let args = ["pid-bad".into(), file.into()];
     let mut s = Session::start(&program()?, &args, &[], &[], Box::new(|_| None)).await?;
@@ -325,7 +327,7 @@ async fn a_read_error_closes_the_process_and_then_only_none_even_if_it_lives() -
     assert!(matches!(first, Some(Err(SessionError::Process(ProcessError::Io(_))))));
     assert!(timeout(Duration::from_secs(5), s.next()).await?.is_none());
     let gone = gone_within_5s(&pid_file).await;
-    let _ = std::fs::remove_file(&*pid_file);
+    let _ = std::fs::remove_file(&pid_file);
     assert!(gone?, "process still alive after the read error");
     Ok(())
 }
@@ -352,7 +354,8 @@ async fn the_rule_answers_an_mcp_message_and_only_mcp_fits_it() -> R {
 
 #[tokio::test]
 async fn start_in_a_missing_folder_is_an_error() -> R {
-    let missing = TestDir::new("claude-missing")?;
+    let dir = TestDir::new("claude-missing")?;
+    let missing = dir.join("absent");
     let rule: Rule = Box::new(|_| None);
     let started = Session::start_in(&program()?, &[], &[], &[], rule, Some(&missing)).await;
     assert!(matches!(started, Err(ProcessError::Io(_))));
