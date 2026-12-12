@@ -3,7 +3,7 @@
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::mem::take;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -16,6 +16,7 @@ use kapel_gate::reviewtask::parse_verdict;
 use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::{Role, RunOutcome};
+use kapel_runs::host::Host;
 use kapel_runs::local::{GateRun, Step};
 use kapel_runs::run::{Requirements, RunId};
 use kapel_sessions::RejectReason;
@@ -78,6 +79,7 @@ pub type SystemSteps<'a> = dyn Fn(Os, &str, Vec<SystemCheck>) -> Vec<(Step, bool
 struct Pending {
     commit: String,
     base: String,
+    data_home: PathBuf,
     /// The paths the commit changes against the base, read once; `None` inside when they cannot be told.
     changed: OnceCell<Option<Vec<String>>>,
     thread: Option<JoinHandle<GateRun>>,
@@ -160,6 +162,7 @@ impl Reviews {
         let review = Pending {
             commit: commit.to_owned(),
             base: base.to_owned(),
+            data_home: Host::from_env().data_home,
             changed: OnceCell::new(),
             thread: None,
             cancel: Arc::default(),
@@ -448,7 +451,7 @@ impl Pending {
                     let (names, commands): (Vec<_>, Vec<_>) = commands(events, unit).into_iter().unzip();
                     let commands =
                         crate::gatejob::keyed(commands, mutants.as_ref().map(|ask| (&ask.commands, &ask.pick)));
-                    self.input = GateInput::of(ctx, &self.base, unit, events, commands);
+                    self.input = GateInput::of(ctx, &self.base, unit, events, commands, &self.data_home);
                     let find = |input: &GateInput| input.find(events, ctx.project, &self.commit);
                     self.gate = self.input.as_ref().and_then(find);
                     if self.gate.is_none() {
@@ -520,7 +523,10 @@ impl Pending {
         };
         let checks = system_checks_at(ctx.project, unit, core.events_after(0), ctx.repo, &self.base)
             .map_err(|error| error.to_string())?;
-        let env_version = gate_env_key(ctx.env_version, &checks);
+        let env_version = match &self.input {
+            Some(input) => input.env_version().to_owned(),
+            None => gate_env_key(ctx.env_version, &checks),
+        };
         let ctx = &ReviewCtx {
             env_version: &env_version,
             ..*ctx

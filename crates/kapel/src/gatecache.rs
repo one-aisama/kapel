@@ -3,10 +3,10 @@
 use kapel_gate::steps::{Gate, StepResult};
 use kapel_journal::{Event, Recorded};
 use kapel_model::RunOutcome;
-use kapel_wire::gatefp::gate_env_key;
 use kapel_wire::settingslog::device_loss_retries;
 use kapel_wire::systemchecks::system_checks_at;
 use serde_json::{Value, json};
+use std::path::Path;
 
 use crate::reviews::ReviewCtx;
 
@@ -37,10 +37,22 @@ pub struct GateInput {
 
 impl GateInput {
     /// None when the checks of the unit's system cannot be told: nothing is reused or stored then.
-    pub fn of(ctx: &ReviewCtx, base: &str, unit: &str, events: &[Recorded], commands: Vec<String>) -> Option<Self> {
+    pub fn of(
+        ctx: &ReviewCtx,
+        base: &str,
+        unit: &str,
+        events: &[Recorded],
+        commands: Vec<String>,
+        data_home: &Path,
+    ) -> Option<Self> {
         let checks = system_checks_at(ctx.project, unit, events, ctx.repo, base).ok()?;
-        let env_version = gate_env_key(ctx.env_version, &checks);
+        let env_version = crate::gateenv::key(ctx, &checks, data_home);
         Some(Self { env_version, commands })
+    }
+
+    /// The environment key computed once for this gate.
+    pub fn env_version(&self) -> &str {
+        &self.env_version
     }
 
     /// The data of the event that stores `gate`; None for a gate without a result.
@@ -113,10 +125,21 @@ mod tests {
             core_git(&repo, &["add", "-A"])?;
             let ident = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
             core_git(&repo, &[&ident[..], &["commit", "-q", "-m", "p"]].concat())?;
-            let input = GateInput::of(&ctx, "HEAD", "U-1", core.events_after(0), Vec::new());
+            let input = GateInput::of(&ctx, "HEAD", "U-1", core.events_after(0), Vec::new(), &repo);
             Ok(input.ok_or("no checks")?.env_version)
         };
         assert_ne!(key("user_interface = false\n")?, key("user_interface = true\n")?);
+        let input = GateInput::of(&ctx, "HEAD", "U-1", core.events_after(0), Vec::new(), &repo).ok_or("no checks")?;
+        assert!(input.env_version().ends_with("+deps:unprepared"));
+        let gate = Gate::planned(["a"]);
+        let gate = Gate {
+            steps: vec![StepResult {
+                exit: Some(0),
+                ..gate.steps[0].clone()
+            }],
+        };
+        let data = input.data(&gate).ok_or("no data")?;
+        assert_eq!(data["env_version"], input.env_version());
         Ok(())
     }
 }
