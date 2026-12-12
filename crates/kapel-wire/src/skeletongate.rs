@@ -6,19 +6,26 @@ use kapel_project::registry::registry;
 use kapel_project::steplog::progress;
 use kapel_project::template::Step;
 
-/// Whether the project is registered as new, or as existing and added by the program (`project_created`, so the
-/// template runs for it), and has not passed the Skeleton step, which is journaled only after a green build,
-/// linter and tests. Unregistered projects and existing ones without that event are not gated here.
-pub fn awaits_skeleton(project: &str, events: &[Recorded]) -> bool {
+fn template_runs(project: &str, events: &[Recorded]) -> bool {
     let registered = registry(events).into_iter().find(|reg| reg.card.name == project);
-    // Plan is the only step after Skeleton; no next step means all are passed.
     let added = || {
         let mut events = events.iter().map(Recorded::event);
         events.any(|e| e.kind == "project_created" && e.project == project)
     };
     registered
         .is_some_and(|reg| reg.card.kind == ProjectKind::New || (reg.card.kind == ProjectKind::Existing && added()))
-        && !matches!(progress(project, events).next(), None | Some(Step::Plan))
+}
+
+/// Whether the template runs for the project (registered as new, or as existing and added by the program with
+/// `project_created`) and it has not passed the Skeleton step, which is journaled only after a green build, linter
+/// and tests. Unregistered projects and existing ones without that event are not gated here.
+pub fn awaits_skeleton(project: &str, events: &[Recorded]) -> bool {
+    template_runs(project, events) && !matches!(progress(project, events).next(), None | Some(Step::Plan))
+}
+
+/// Whether the template runs for the project and its next step is Plan, so the plan file is not accepted yet.
+pub fn awaits_plan(project: &str, events: &[Recorded]) -> bool {
+    template_runs(project, events) && progress(project, events).next() == Some(Step::Plan)
 }
 
 #[cfg(test)]
@@ -28,7 +35,8 @@ mod tests {
     use crate::buildloop::tests::StandIn;
     use crate::buildloop::{Signal, StepOutcome, step};
     use crate::giveout::GiveOutInputs;
-    use crate::pick::{LoopContext, enlist, give_out_ready};
+    use crate::mergeapply::finish_and_give_out;
+    use crate::pick::{LoopContext, enlist, give_out_ready, statuses};
     use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
@@ -126,6 +134,7 @@ mod tests {
         // Nothing recorded means no move, no run and no session.
         assert_eq!(core.events_after(0).len(), recorded);
         core.record(step_event("demo", Step::Skeleton, who()))?;
+        core.record(step_event("demo", Step::Plan, who()))?;
         assert_eq!(next(&mut core, &plan)?, [started()]);
         Ok(())
     }
@@ -191,6 +200,125 @@ mod tests {
         let project = "demo".into();
         assert_eq!(next(&mut core, &plan)?, [StepOutcome::AwaitingSkeleton { project }]);
         core.record(step_event("demo", Step::Skeleton, who()))?;
+        core.record(step_event("demo", Step::Plan, who()))?;
+        assert_eq!(next(&mut core, &plan)?, [started()]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_project_gets_no_product_unit_until_the_plan_step() -> Outcome {
+        let dir = TestDir::new("skeletongate", "plan")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        register(&mut core, ProjectKind::New)?;
+        for passed in Step::all().into_iter().take_while(|s| *s != Step::Plan) {
+            core.record(step_event("demo", passed, who()))?;
+        }
+        enlist(&mut core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
+        assert!(awaits_plan("demo", core.events_after(0)));
+        let recorded = core.events_after(0).len();
+        assert_eq!(next(&mut core, &plan)?, [StepOutcome::Idle]);
+        assert_eq!(core.events_after(0).len(), recorded);
+        core.record(step_event("demo", Step::Plan, who()))?;
+        assert!(!awaits_plan("demo", core.events_after(0)));
+        assert_eq!(next(&mut core, &plan)?, [started()]);
+        Ok(())
+    }
+
+    #[test]
+    fn an_added_existing_projects_rule_unit_is_given_out_before_the_plan_step() -> Outcome {
+        let dir = TestDir::new("skeletongate", "rule")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = parse_plan(&PLAN.replacen("item = \"P-1\"", "item = \"RULE-1\"", 1).replacen(
+            "{ id = \"P-1\"",
+            "{ id = \"RULE-1\"",
+            1,
+        ))
+        .map_err(|e| format!("{e:?}"))?;
+        register(&mut core, ProjectKind::Existing)?;
+        let mut created = draft_in("demo", "project_created", Role::Program, None, serde_json::json!({}));
+        created.project = "demo".into();
+        core.record(created)?;
+        for passed in Step::all().into_iter().take_while(|s| *s != Step::Plan) {
+            core.record(step_event("demo", passed, who()))?;
+        }
+        enlist(&mut core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
+        assert!(awaits_plan("demo", core.events_after(0)));
+        assert_eq!(next(&mut core, &plan)?, [started()]);
+        Ok(())
+    }
+
+    fn passed_to_plan(core: &mut Core) -> Outcome {
+        register(core, ProjectKind::New)?;
+        for passed in Step::all().into_iter().take_while(|s| *s != Step::Plan) {
+            core.record(step_event("demo", passed, who()))?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_merged_rule_unit_does_not_give_out_a_product_unit_before_the_plan_step() -> Outcome {
+        let dir = TestDir::new("skeletongate", "merged")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let both = PLAN.replacen("item = \"P-1\"", "item = \"RULE-1\"", 1).replace(
+            "[[unit]]",
+            "[[unit]]\nid = \"U-2\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = [\"b.rs\"]\nsize = 50\ncheck = \"c\"\nwhat = \"w\"\n[[unit]]",
+        );
+        let plan = parse_plan(&both.replace(
+            "[{ id = \"P-1\"",
+            "[{ id = \"RULE-1\", title = \"t\", parent = [\"R-1\"], wave = 1 }, { id = \"P-1\"",
+        ))
+        .map_err(|e| format!("{e:?}"))?;
+        passed_to_plan(&mut core)?;
+        enlist(&mut core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
+        let proof = MoveProof {
+            merged: true,
+            full_run_green: false,
+        };
+        for to in [
+            UnitStatus::Running,
+            UnitStatus::AtGate,
+            UnitStatus::InMergeQueue,
+            UnitStatus::Merged,
+        ] {
+            record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let reading = UsageReading { percent: 10 };
+        let given = finish_and_give_out(
+            &mut core,
+            "demo",
+            &plan,
+            "U-1",
+            true,
+            &inputs,
+            reading,
+            &Settings::default(),
+            &[],
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        assert!(given.is_empty());
+        assert_eq!(statuses(&core, "demo")["U-2"], UnitStatus::InList);
+        Ok(())
+    }
+
+    #[test]
+    fn a_safety_net_unit_is_given_out_before_the_plan_step() -> Outcome {
+        let dir = TestDir::new("skeletongate", "net")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = parse_plan(&PLAN.replacen(
+            "title = \"t\"\n        files",
+            "title = \"Safety net: a.rs\"\n        files",
+            1,
+        ))
+        .map_err(|e| format!("{e:?}"))?;
+        passed_to_plan(&mut core)?;
+        enlist(&mut core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
+        assert!(awaits_plan("demo", core.events_after(0)));
         assert_eq!(next(&mut core, &plan)?, [started()]);
         Ok(())
     }

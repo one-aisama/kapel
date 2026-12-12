@@ -7,7 +7,7 @@ use crate::refusals::record_refusal;
 use crate::ruleunit::{is_rule_unit, one_per_item};
 use crate::safetyheld::{SAFETY_NET_HELD, covered_spots};
 use crate::safetynet::{SAFETY_NET, spots_without_net};
-use crate::skeletongate::awaits_skeleton;
+use crate::skeletongate::{awaits_plan, awaits_skeleton};
 use crate::status::{MoveRecordError, record_move_in};
 use crate::waitslot;
 use kapel_core::core::{Core, CoreError};
@@ -87,6 +87,18 @@ fn record_waiting(core: &mut Core, ctx: &LoopContext) -> Result<(), CoreError> {
 }
 
 /// The plan without the not yet started units of held items, so that they neither start nor claim files.
+/// Whether the unit is a product unit: rule units and safety-net units are not held back by the Plan step.
+pub(crate) fn waits_for_plan(plan: &PlanFile, id: &str) -> bool {
+    let Some(unit) = plan.units.iter().find(|u| u.id == id) else {
+        return false;
+    };
+    let net_item = plan
+        .items
+        .iter()
+        .any(|i| i.id == unit.item && i.title.starts_with(SAFETY_NET));
+    !is_rule_unit(plan, id) && !net_item && !unit.title.starts_with(SAFETY_NET)
+}
+
 fn without_held(core: &Core, ctx: &LoopContext) -> PlanFile {
     let (held, known) = (held(core.events_after(0), ctx.project), statuses(core, ctx.project));
     let waiting = |id: &str| matches!(known.get(id), None | Some(UnitStatus::InList | UnitStatus::WaitsSlot));
@@ -171,7 +183,10 @@ pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading)
         return Ok(picked);
     }
     record_waiting(core, ctx)?;
-    let (rules, products): (Vec<&str>, Vec<&str>) = ready.into_iter().partition(|id| is_rule_unit(&open, id));
+    let (rules, mut products): (Vec<&str>, Vec<&str>) = ready.into_iter().partition(|id| is_rule_unit(&open, id));
+    if awaits_plan(ctx.project, core.events_after(0)) {
+        products.retain(|id| !waits_for_plan(ctx.plan, id));
+    }
     for group in [products, rules] {
         let mut usage_stop = false;
         for id in group {
