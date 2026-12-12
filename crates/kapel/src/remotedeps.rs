@@ -29,8 +29,8 @@ LC_ALL=C grep -Eq '[^ -~[:blank:]]|[$]' "$f" && exit 1;
 sed -E 's/(^|[[:space:]])#.*/ /; s/--hash=[^[:space:]\\]+//g; s/\\$//' "$f" | grep -Eq '(^|[[:space:]])-|/|@|:|\\|^[[:space:]]*[.]' && exit 1; done;
 W=; test -f "$D/pyproject.toml" && command -v uv >/dev/null && W=1;
 test -z "$U" || test -n "$W" || exit "$E";
-mkdir -p "$(dirname "$V")" && rm -f "$V.requirements" && if test -n "$W"; then printf %s "$B"; else printf %s "$Q"; fi > "$V.requirements" || exit 1;
-test -s "$V.requirements" && set -- -r "$V.requirements";
+L="$V-cache/requirements"; mkdir -p "$V-cache" && rm -f "$L" && if test -n "$W"; then printf %s "$B"; else printf %s "$Q"; fi > "$L" || exit 1;
+test -s "$L" && set -- -r "$L";
 if test -n "$W"; then F=; test -f "$D/uv.lock" && F=--frozen;
 UV_PROJECT_ENVIRONMENT="$V" UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-config sync --python "$P" --project "$D" --no-build --no-install-workspace --no-python-downloads --all-groups --all-extras --link-mode copy $F || exit "$E";
 test $# -gt 0 || test -n "$R" && { UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-config pip install --only-binary :all: --link-mode copy "$@" --python "$V/bin/python" $R || exit "$E"; };
@@ -194,7 +194,10 @@ mod tests {
     #[test]
     fn a_file_name_with_a_space_still_installs_its_requirements() {
         let log = reaches_python("requirements x.txt", "demo==1\n", None).unwrap();
-        assert!(log.contains("[-r][") && log.contains("deps.requirements]"), "{log}");
+        assert!(
+            log.contains("[-r][") && log.contains("deps-cache/requirements]"),
+            "{log}"
+        );
     }
 
     #[test]
@@ -496,7 +499,7 @@ mod tests {
                 .unwrap();
             logs.push(std::fs::read_to_string(dir.join("made")).unwrap_or_default());
         }
-        let listed = std::fs::read_to_string(dir.join("deps.requirements")).unwrap_or_default();
+        let listed = std::fs::read_to_string(dir.join("deps-cache/requirements")).unwrap_or_default();
         std::fs::remove_dir_all(&dir).unwrap();
         (logs, listed)
     }
@@ -541,10 +544,15 @@ mod tests {
     }
 
     #[test]
-    fn a_pyproject_that_needs_uv_is_refused_where_uv_is_absent() {
+    fn a_pyproject_only_uv_takes_is_synced_by_uv_and_refused_where_uv_is_absent() {
         let sources = "[project]\nname = \"demo\"\ndependencies = [\"a\"]\n[tool.uv.sources]\na = { path = \"x\" }\n";
-        let (logs, _) = route_installs(false, "pyproject.toml", sources);
-        assert!(logs[1].is_empty(), "{logs:?}");
+        let wheel = "[project]\nname = \"demo\"\ndependencies = [\"a @ https://x.test/a-1.0-py3-none-any.whl\"]\n";
+        for pyproject in [sources, wheel] {
+            let (logs, _) = route_installs(false, "pyproject.toml", pyproject);
+            assert!(logs[1].is_empty(), "{logs:?}");
+            let (logs, _) = route_installs(true, "pyproject.toml", pyproject);
+            assert!(logs[1].contains("[sync]") && logs[2].is_empty(), "{logs:?}");
+        }
     }
 
     #[test]

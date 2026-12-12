@@ -24,14 +24,14 @@ pub struct Declared {
     pub all: String,
     /// The same without the pyproject, for an install that syncs it with uv.
     pub beside: String,
-    /// The pyproject names sources that only uv resolves.
+    /// The pyproject holds what only uv takes, such as sources or a URL requirement.
     pub needs_uv: bool,
 }
 
 impl Declared {
     /// Whether nothing is declared, so no environment is needed.
     pub fn is_empty(&self) -> bool {
-        self.all.trim().is_empty() && self.beside.trim().is_empty()
+        !self.needs_uv && self.all.trim().is_empty() && self.beside.trim().is_empty()
     }
 }
 
@@ -62,7 +62,7 @@ pub fn declared_in(folder: &Path) -> Result<Declared, String> {
             beside,
             needs_uv: false,
         }),
-        Err(why) if why.ends_with("needs uv") => Ok(Declared {
+        Err(why) if why.starts_with("pyproject.toml") => Ok(Declared {
             all: beside.clone(),
             beside,
             needs_uv: true,
@@ -183,13 +183,18 @@ mod tests {
     }
 
     #[test]
-    fn a_pyproject_with_uv_sources_needs_uv_and_a_refused_line_is_refused() -> std::io::Result<()> {
+    fn a_pyproject_only_uv_takes_needs_uv_and_a_refused_requirements_line_is_refused() -> std::io::Result<()> {
         let sources = "[project]\nname = \"demo\"\ndependencies = [\"a\"]\n[tool.uv.sources]\na = { path = \"x\" }\n";
         let dir = folder("sources", &[("pyproject.toml", sources), ("requirements.txt", "b\n")])?;
         let declared = declared_in(&dir).map_err(std::io::Error::other)?;
         assert!(declared.needs_uv && declared.all == "b \n", "{declared:?}");
-        std::fs::write(dir.join("requirements.txt"), "-e .\n-r x\n")?;
-        assert!(declared_in(&dir).is_err_and(|why| why.contains("needs uv") || why.contains("cannot be used")));
+        std::fs::remove_file(dir.join("requirements.txt"))?;
+        let wheel = "[project]\ndependencies = [\"a @ https://x.test/a-1.0-py3-none-any.whl\"]\n";
+        std::fs::write(dir.join("pyproject.toml"), wheel)?;
+        let alone = declared_in(&dir).map_err(std::io::Error::other)?;
+        assert!(alone.needs_uv && !alone.is_empty(), "{alone:?}");
+        std::fs::write(dir.join("requirements.txt"), "-r x\n")?;
+        assert!(declared_in(&dir).is_err_and(|why| why.contains("requirements.txt: line 1 cannot be used")));
         let none = folder("none", &[])?;
         assert!(declared_in(&none).map_err(std::io::Error::other)?.is_empty());
         std::fs::remove_dir_all(dir)?;
