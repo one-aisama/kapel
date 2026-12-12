@@ -373,7 +373,8 @@ pub(crate) fn remote_gate_noting(
             tools.push(runner.to_owned());
         }
         let reported = missing.is_some() || lacking.is_some();
-        if reported && result.exit.is_none() {
+        let named = lacking.is_some() || missing.as_ref().is_some_and(|names| !names.is_empty());
+        if named && result.exit.is_none() {
             notes.missed_tool(&step.name);
         }
         tools.extend(missing.unwrap_or_default());
@@ -403,8 +404,11 @@ pub(crate) fn remote_gate(
 #[cfg(unix)]
 pub(crate) mod tests {
     use super::*;
+    use crate::remotestepjournal;
+    use kapel_core::core::Core;
     use kapel_device::sshconfig::SshDevice;
     use kapel_device::{DeviceId, Kind, Os, SshTarget};
+    use kapel_wire::inbox::waiting_from_events;
     use std::path::Path;
 
     /// The remote of a stand-in ssh that answers by the content of the command: the home question
@@ -981,6 +985,21 @@ pub(crate) mod tests {
             (gate.steps[0].exit, tools.len(), notes.unstarted.len()),
             (Some(0), 0, 0)
         );
+    }
+
+    #[test]
+    fn a_missing_tool_exit_with_an_empty_report_still_tells_the_owner() {
+        let dir = temp("unnamed");
+        let probe = format!(
+            "case \"$last\" in *mkdir*|*'head -c'*) exit 0;; *pipefail*) echo boom; exit {TOOL_MISSING_EXIT};; esac; exit 0"
+        );
+        let (_, tools, notes) = noted(&dir, &probe, &[lint("echo lint")]);
+        assert!(tools.is_empty(), "{tools:?}");
+        let mut core = Core::open(&dir.join("j.jsonl")).unwrap();
+        remotestepjournal::journal(&mut core, "demo", ("U-1", "abc"), notes.ends);
+        let waiting = waiting_from_events(core.events_after(0));
+        assert_eq!(waiting.len(), 1);
+        assert!(waiting[0].title.starts_with("Gate has no result: U-1, step lint"));
     }
 
     #[test]
