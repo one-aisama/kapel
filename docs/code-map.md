@@ -766,6 +766,7 @@
 | `crates/kapel/src/devcheck.rs` | The local device check before the build loop starts (R-008, R-062, R-083). |
 | `crates/kapel/src/devdesk.rs` | The device desk: the pool, the run list, upkeep and the next start decision of the loop (R-060, R-062, R-063, R-067, R-068, R-072). |
 | `crates/kapel/src/devjournal.rs` | The outcome of the local device check in the journal, with the full card (R-061, R-062, R-099). |
+| `crates/kapel/src/devlife.rs` | Signs of life that ssh runs on a device leave for the desk (R-063, R-137). |
 | `crates/kapel/src/devlist.rs` | A shared, cloneable list of the ssh devices of a running core. |
 | `crates/kapel/src/devload.rs` | Load of the devices: measured by the serve program itself on the cadence of the settings (R-067, R-072). |
 | `crates/kapel/src/devloss.rs` | A lost device: the sweep of silent devices, the return of their runs and the release of the pins (R-063, R-137). |
@@ -877,6 +878,7 @@
 | `crates/kapel/src/remoteharness.rs` | The harness of a remote device: workers are sessions that run over ssh (R-005, R-013, R-057). |
 | `crates/kapel/src/remotelaunch.rs` | The command line of a remote Claude Code session on Linux and Windows, over ssh (R-005, R-013, R-057, R-133). |
 | `crates/kapel/src/remotelists.rs` | The advisory and registry lists of a remote folder's dependencies, kept in the device's project store (R-158, R-077). |
+| `crates/kapel/src/remotemanifests.rs` | The Python manifests of a project folder on an ssh device, read as data into the requirement lists its install takes (R-077, R-110). |
 | `crates/kapel/src/remoteprep.rs` | The preparation of a unit folder on an ssh device, repeatable after a break at any step (R-005, R-061). |
 | `crates/kapel/src/remotepull.rs` | The project tree of an ssh device pulled into a local folder. |
 | `crates/kapel/src/remoteremove.rs` | Look at and removal of the folders of a unit on an ssh device: folder, judge repository, launchers (R-005, R-015, R-077). |
