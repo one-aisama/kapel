@@ -1,4 +1,4 @@
-//! A stored unit gate whose step output shows a missing tool is not stored or reused (R-055).
+//! Stored unit gates that are not reused: a gate with a missing tool, and a gate released to run again (R-055).
 
 use kapel_journal::{Event, Recorded};
 
@@ -13,6 +13,14 @@ const MISSING: [&str; 5] = [
 ];
 
 const PLANNED: &str = "gate_tests_planned";
+
+const RELEASED: &str = "inbox_item_answered";
+
+/// The place in `events` of the latest answer that releases `unit` to run again.
+pub fn released_at(events: &[Recorded], unit: &str) -> Option<usize> {
+    let released = |e: &Event| e.kind == RELEASED && e.data.as_ref().is_some_and(|d| d["unit_to_release"] == unit);
+    events.iter().rposition(|r| released(r.event()))
+}
 
 /// Whether a step output of the gate stored at `at` showed a missing module or tool, journaled before or after it.
 pub fn missing_tool_after(events: &[Recorded], at: usize, unit: &str, commit: &str) -> bool {
@@ -151,6 +159,50 @@ mod tests {
             json!({"step": "lint", "output": "style error"}),
         )?;
         assert!(input.data(&red(), core.events_after(0), "c1").is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn a_release_drops_the_stored_gate_and_a_later_gate_of_the_same_commit_is_reused() -> R {
+        let dir = TestDir::new("kapel-gatedrop", "release")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let input = input("k");
+        store(&mut core, &input)?;
+        assert!(found(&core, &input));
+        put(
+            &mut core,
+            "inbox_item_answered",
+            json!({"item_id": "i", "unit_to_release": "U-1"}),
+        )?;
+        assert!(!found(&core, &input));
+        store(&mut core, &input)?;
+        assert!(found(&core, &input));
+        Ok(())
+    }
+
+    #[test]
+    fn a_red_stored_for_an_old_environment_key_is_not_found_for_the_prepared_again_one() -> R {
+        let dir = TestDir::new("kapel-gatedrop", "live")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let deps = dir.join("deps");
+        let prepare = |version: &str, packages: &[&str]| -> R {
+            let venv = deps.join("py-abc");
+            let site = venv.join("lib/python3.12/site-packages");
+            std::fs::create_dir_all(&site)?;
+            std::fs::write(venv.join("pyvenv.cfg"), format!("version = {version}\n"))?;
+            packages
+                .iter()
+                .try_for_each(|name| std::fs::create_dir_all(site.join(format!("{name}.dist-info"))))?;
+            std::fs::write(venv.join("done"), "")?;
+            Ok(())
+        };
+        let key = || format!("deps:{}", crate::gateenv::identity(&deps));
+        prepare("3.12.1", &["pytest-8.0"])?;
+        let before = key();
+        store(&mut core, &input(&before))?;
+        assert!(found(&core, &input(&before)));
+        prepare("3.12.2", &["pytest-8.0", "ruff-0.5"])?;
+        assert!(!found(&core, &input(&key())));
         Ok(())
     }
 }

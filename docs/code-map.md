@@ -788,7 +788,7 @@
 | `crates/kapel/src/fullrunjob.rs` | The steps of a full run after a merge, and the reuse of an input that ran green (R-078, R-055). |
 | `crates/kapel/src/fullrunner.rs` | The full run on a snapshot of the main branch after merges, run in a thread of the feed (R-078, R-055). |
 | `crates/kapel/src/gatecache.rs` | A unit gate result journaled and reused for the same commit, environment and commands (R-055). |
-| `crates/kapel/src/gatedrop.rs` | A stored unit gate whose step output shows a missing tool is not stored or reused (R-055). |
+| `crates/kapel/src/gatedrop.rs` | Stored unit gates that are not reused: a gate with a missing tool, and a gate released to run again (R-055). |
 | `crates/kapel/src/gateenv.rs` | The identity of the prepared dependency environments of a project, part of the gate cache key (R-055). |
 | `crates/kapel/src/gatejob.rs` | The gate of a handed-in commit, run in its own thread on a fresh clone (R-053, R-058). |
 | `crates/kapel/src/gatejudge.rs` | The known red judgment of one gate step as one value that can be cloned and sent. |

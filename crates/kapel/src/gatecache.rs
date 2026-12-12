@@ -88,7 +88,8 @@ impl GateInput {
                 && data.is_some_and(|d| d["env_version"] == env_version && d["commands"] == commands)
         };
         let at = events.iter().rposition(|r| same(r.event()))?;
-        if gatedrop::missing_tool_after(events, at, &self.unit, commit) {
+        let dropped = gatedrop::released_at(events, &self.unit).is_some_and(|drop| drop > at);
+        if dropped || gatedrop::missing_tool_after(events, at, &self.unit, commit) {
             return None;
         }
         let steps = events[at].event().data.as_ref()?["steps"].as_array()?;
