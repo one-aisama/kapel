@@ -363,7 +363,10 @@ mod tests {
         let bench = Bench::new("own");
         let folder = bench.folder("unit", &[("pyproject.toml", PROJECT)]);
         let lock = bench.dir.join("unit/uv.lock");
-        let file = || fs::metadata(&lock).unwrap().ino();
+        let file = || {
+            let written = fs::metadata(&lock).unwrap();
+            (written.ino(), written.mtime(), written.mtime_nsec())
+        };
         assert_eq!(bench.prepare(&folder), None);
         let given = (file(), fs::read(&lock).unwrap());
         assert_eq!(bench.prepare(&folder), None);
