@@ -341,7 +341,7 @@ pub struct Driver {
     gates: DriveGates,
     /// What the desk said last.
     held: bool,
-    /// Whether the project gives out, as last folded.
+    /// Whether the project is archived, as last folded.
     archived: bool,
     /// One per pure record pass of `turn`: outlinecheck, fixplan, wavekeeper, deadruns, itemstatus (R-010).
     passes: [Quiet; 5],
@@ -375,7 +375,7 @@ thread_local! {
     static PASSES_RUN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Whether record pass `i` is due: its journal, the plan's unit count or its 10 s cap moved since it finished.
+/// Whether record pass `i` is due: its journal, or the plan's unit count moved since it finished.
 fn pass_due(passes: &[Quiet; 5], core: &Core, units: usize, i: usize) -> bool {
     let due = passes[i].due(core, units as u64, ON_CHANGE);
     if due {

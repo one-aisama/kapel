@@ -471,7 +471,7 @@ impl LocalFeed {
 impl Feed for LocalFeed {
     fn reading(&mut self, core: &mut Core) -> Option<UsageReading> {
         let _part = kapel_core::turnmark::part("feed reading");
-        // The clock and the login folders can change a reading with no event, so a quiet journal is read again after 5 s.
+        // The clock and the login folders can change a reading with no event, so a quiet journal is read again after 60 s.
         if !self.reading_quiet.due(core, 0, QUIET_CAP) {
             self.resume.reading(self.reading.as_ref());
             return self.reading;

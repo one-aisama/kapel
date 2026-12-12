@@ -150,6 +150,13 @@ mod tests {
             (vec!["no", "no"], "view_gave_up", 1),
         ];
         for (answers, outcome, items) in rows {
+            let outcomes = |core: &Core| {
+                core.events_after(0)
+                    .iter()
+                    .filter(|e| e.event().kind == outcome)
+                    .count()
+            };
+            let before = outcomes(&core);
             record_request(&mut core, "demo", "make it blue").map_err(|e| format!("{e:?}"))?;
             let request = oldest(core.events_after(0), "demo").ok_or("no request")?;
             let (number, id, nudged) = ("center-1".to_string(), request.id, false);
@@ -160,7 +167,7 @@ mod tests {
             let sent: Vec<bool> = sent.collect();
             assert_eq!(sent, [vec![true; answers.len() - 1], vec![false]].concat());
             let events = core.events_after(0);
-            assert!(events.iter().any(|e| e.event().kind == outcome));
+            assert_eq!(outcomes(&core), before + 1);
             assert_eq!(oldest(events, "demo"), None);
             let mine = |core: &Core| {
                 let id = format!("view-gave-up-{}", call.id);
