@@ -19,6 +19,7 @@ mod claudeargs;
 pub mod cleaning;
 mod commandcreation;
 mod connectionstart;
+mod corehold;
 pub mod coreremove;
 pub mod deadruns;
 #[cfg(test)]
@@ -56,6 +57,7 @@ pub mod fastselect;
 pub mod fastverdict;
 pub mod feed;
 mod findingsjournal;
+mod firstchange;
 pub mod firststart;
 pub mod fleet;
 pub mod fleetharness;

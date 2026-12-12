@@ -82,6 +82,14 @@ pub(crate) fn raise_again(core: &mut Core, project: &str, id: &str, title: &str,
     }
 }
 
+/// [`raise_again`] with `options` the owner picks from, the item id being its subject.
+pub(crate) fn raise_choice(core: &mut Core, project: &str, id: &str, title: &str, options: &[String]) {
+    if last_of(core, id).is_none_or(|kind| kind == "inbox_item_withdrawn") {
+        let options: Vec<&str> = options.iter().map(String::as_str).collect();
+        add(core, project, (id, title, id), &options);
+    }
+}
+
 /// The kind of the last event that added, answered or withdrew the item `id`.
 fn last_of<'a>(core: &'a Core, id: &str) -> Option<&'a str> {
     let events = core.events_after(0).iter().rev().map(|recorded| recorded.event());

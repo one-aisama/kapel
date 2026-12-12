@@ -17,6 +17,7 @@ use kapel_sessions::{NewEvent, Registry};
 use sha2::{Digest, Sha256};
 
 use crate::basereviewrounds::STRUCTURE_FAILED;
+use crate::corehold;
 use crate::existingcommit::LeftOut;
 use crate::findingsjournal::NOT_STARTED;
 use crate::gatejob::SYSTEM_CHECK;
@@ -140,6 +141,7 @@ impl StepKeeper {
             self.take_up(core.events_after(0), project);
             self.lost.take_if(|number| host.runs(number));
         }
+        self.carry_out_core_answer(core, project, host);
         self.tell_view(core.events_after(0), project, host);
         self.tell_refused(core.events_after(0), project, host);
         self.tell_no(core.events_after(0), project, host);
@@ -181,6 +183,18 @@ impl StepKeeper {
             self.structure_returned(core, project, run)?;
         }
         self.keep_structure(core, project, host)
+    }
+
+    fn carry_out_core_answer(&mut self, core: &mut Core, project: &str, host: &Host) {
+        let events = core.events_after(0);
+        let mirror = latest_creation(events, project).and_then(|number| self.mirror(events, number));
+        if corehold::carry_out(core, &self.folder, project, &mirror)
+            && self.take_latest(core.events_after(0), project, host)
+        {
+            for session in self.sessions.values_mut() {
+                (session.due, session.refused) = (true, None);
+            }
+        }
     }
 
     /// Commits the requirements file edited for the pending view; nothing when it is unchanged or already committed.
@@ -549,6 +563,9 @@ impl StepKeeper {
             }
             other => other,
         };
+        if step == Step::Principles && matches!(outcome, None | Some(Attempt::Done(_) | Attempt::Refused(_))) {
+            corehold::handed_in(core, &self.folder, project);
+        }
         let session = self.sessions.entry(number.clone()).or_default();
         match outcome {
             Some(Attempt::Done(event)) if progress(project, core.events_after(0)).next() == Some(step) => {
