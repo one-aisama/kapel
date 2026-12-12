@@ -11,6 +11,7 @@ use crate::basereviewrounds::{
 use crate::checkretire::deleted_later_json;
 use crate::knownredstart::{STEP_RED, excuse_tests};
 use crate::projectfiles::{known_requirements, load_project_or, read_local};
+use crate::projecttraits::keep_traits;
 use crate::retellask;
 use crate::skeletonknown::excuse;
 use crate::structureheld;
@@ -334,6 +335,7 @@ pub(crate) fn record_step_journaled(
 ) -> Result<Event, String> {
     let files = load_project_or(project_dir, |name| from_journal(events, name))?;
     let project = files.file.name.as_str();
+    let role = who.role;
     let record = |evidence: Evidence| {
         steplog::record(project, events, who, &evidence)
             .map_err(|refusal| format!("step {} refused: {refusal:?}", step.label()))
@@ -343,6 +345,7 @@ pub(crate) fn record_step_journaled(
             let description = evidence_file(&files.repo, "description.toml", toml::from_str::<Description>)?;
             let event = record(Evidence::Description(&description))?;
             keep_kinds(&files.repo, &description.kinds)?;
+            journal.extend(keep_traits(&files.repo, events, project, role, &description.kinds)?);
             Ok(event)
         }
         Step::Principles => {
@@ -1027,7 +1030,8 @@ decision = { owner = { option = 0 } }"#,
         let plain = format!("# the owner's note\n{}\n", FILES[0].1);
         let marked = plain.replace("env_version", "kinds = ['api'] # picked\nenv_version");
         let changed = marked.replace("['api']", "[\"ui\"]");
-        let added = format!("{plain}kinds = [\"ui\"]\n");
+        let changed = format!("{changed}user_interface = true\n");
+        let added = format!("{plain}kinds = [\"ui\"]\nuser_interface = true\n");
         let cases = [
             (&plain, "", &plain),
             (&plain, "kinds = ['ui']", &added),
