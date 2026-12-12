@@ -135,7 +135,7 @@ fn start_leaves_a_core_of_its_own() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn start_through_pipes_returns_while_the_core_runs() -> Result<(), Box<dyn std::error::Error>> {
-    let mut guard = Guard::new("kd pipe ")?;
+    let mut guard = Guard::new("kd pipe-")?;
     let (journal, socket) = (guard.dir.join("j j/j.jsonl"), guard.dir.join("r r/s"));
     let mut start = Command::new(env!("CARGO_BIN_EXE_kapel"));
     start.arg("start").arg("--journal").arg(&journal);
