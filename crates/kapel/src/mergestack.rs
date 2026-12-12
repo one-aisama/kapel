@@ -315,7 +315,7 @@ impl MergeStack {
             let needs = on_local_os(needs_of(&parts.plan, &unit));
             let place = place_fit(&self.fleet, local_os(), tries, self.capacity.as_ref(), &needs);
             let device = device_name(place.as_deref()).to_owned();
-            let mut running = start(parts, events, (unit, change), below.flatten(), place);
+            let mut running = start(parts, events, (unit, change), below.flatten(), (place, &self.fleet));
             running.run = noted(gaterun::begin_merge(core, name, &running.unit, &device));
             self.running.push_back(running);
         }
@@ -456,7 +456,7 @@ fn start(
     events: &[Recorded],
     (unit, change): (String, String),
     base: Option<String>,
-    place: Option<Arc<RemoteRepo>>,
+    (place, fleet): (Option<Arc<RemoteRepo>>, &BTreeMap<String, Arc<RemoteRepo>>),
 ) -> Running {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -483,7 +483,7 @@ fn start(
     let steps = steps_of_change(parts, &unit, events, changed.as_deref());
     let version = crate::wire_guard::package_version(&parts.project.name, &unit, events);
     let flag = Arc::clone(&waited);
-    let thread = spawn_merge_flagged(ask, steps, parts.limiter.clone(), version, flag, place);
+    let thread = spawn_merge_flagged(ask, steps, parts.limiter.clone(), version, flag, (place, fleet.clone()));
     Running {
         unit,
         thread,
@@ -945,7 +945,13 @@ mod tests {
         );
         let change = temp.git(&["rev-parse", "unit/U-1"])?;
         for (change, want) in [(change.as_str(), &scripts[..1]), ("no-such-commit", &scripts[..])] {
-            let run = start(&parts, core.events_after(0), ("U-1".into(), change.into()), None, None);
+            let run = start(
+                &parts,
+                core.events_after(0),
+                ("U-1".into(), change.into()),
+                None,
+                (None, &BTreeMap::new()),
+            );
             let ran = run.thread.join().map_err(|_| "the merge thread panicked")?;
             let Checked::Merged { steps, .. } = ran.result? else {
                 return Err("no merge".into());

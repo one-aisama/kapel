@@ -185,7 +185,13 @@ pub(crate) fn spawn_judged_run(
             Ok(()) => match merge_sandbox(crate::wingate::sandbox(), &project, &folder) {
                 Some(sandbox) => {
                     let by = (&suites, &journal);
-                    run_known(&folder, &steps, by, (&limiter, &sandbox, &waited), Some(Vec::new()))
+                    run_known(
+                        &folder,
+                        &steps,
+                        by,
+                        (&limiter, &sandbox, Some(&waited)),
+                        Some(Vec::new()),
+                    )
                 }
                 None => planned(&steps),
             },

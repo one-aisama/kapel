@@ -84,6 +84,19 @@ impl Suites {
         run
     }
 
+    /// One run of `steps` in `folder` with no waiting: a busy limiter gives a busy report.
+    pub(crate) fn run_once(&self, folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &Sandbox) -> GateRun {
+        let units = folder.parent().unwrap_or(folder);
+        let mut busy = false;
+        let expanded = self.expand(steps.to_vec(), folder, units, limiter, sandbox, &mut busy);
+        if busy {
+            return unrun(steps, true);
+        }
+        let run = run_gate_report(folder, &expanded, limiter, sandbox);
+        self.keep_times(folder, units);
+        run
+    }
+
     /// Keeps the times of the parts that ran in `folder`; a failure does not change the gate.
     pub(crate) fn keep_times(&self, folder: &Path, units: &Path) {
         if self.listed.is_empty() {

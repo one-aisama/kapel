@@ -376,14 +376,7 @@ impl Pending {
         (fleet, mutants, steps): (Placing<'_>, &Option<MutantAsk>, &SystemSteps<'_>),
         spawn: &mut SpawnGate<'_>,
     ) -> Result<(), String> {
-        let tries = events.iter().map(Recorded::event).filter(|e| {
-            e.kind == gatecache::RETRIED
-                && e.project == ctx.project
-                && e.unit.as_deref() == Some(unit)
-                && e.commit.as_deref() == Some(self.commit.as_str())
-        });
-        let attempt = tries.count() as u64;
-        let remote = place_unit(fleet, ctx.system, unit, attempt);
+        let remote = place_unit(fleet, ctx.system, unit, self.attempt(events, ctx, unit));
         self.device = device_name(remote.as_deref()).to_owned();
         let Some(remote) = remote else {
             let (sender, started) = channel();
@@ -414,6 +407,17 @@ impl Pending {
         ));
         self.started = None;
         Ok(())
+    }
+
+    /// The number of gate retries journaled for this commit of the unit.
+    fn attempt(&self, events: &[Recorded], ctx: &ReviewCtx, unit: &str) -> u64 {
+        let tries = events.iter().map(Recorded::event).filter(|e| {
+            e.kind == gatecache::RETRIED
+                && e.project == ctx.project
+                && e.unit.as_deref() == Some(unit)
+                && e.commit.as_deref() == Some(self.commit.as_str())
+        });
+        tries.count() as u64
     }
 
     /// The known red judgment of the gate of this unit on a device, as the unit gate has it (R-112).
@@ -486,7 +490,7 @@ impl Pending {
                     }
                     withdraw_found_tools(core, ctx.project, &run.gate);
                     if is_busy(&run) {
-                        self.slot_busy(core, ctx, unit);
+                        self.slot_busy(core, ctx, unit, fleet);
                         return Ok(None);
                     }
                     self.wait = None;
@@ -601,8 +605,14 @@ impl Pending {
     }
 
     /// A busy limiter is no gate result: the wait starts anew and is journaled once per hand-in.
-    fn slot_busy(&mut self, core: &mut Core, ctx: &ReviewCtx, unit: &str) {
+    fn slot_busy(&mut self, core: &mut Core, ctx: &ReviewCtx, unit: &str, fleet: Placing<'_>) {
         let events = core.events_after(0);
+        crate::busyseen::note_now(
+            &self.device,
+            crate::busyseen::setting(events, ctx.project, "busy_device_memory_secs"),
+        );
+        let next = place_unit(fleet, ctx.system, unit, self.attempt(events, ctx, unit));
+        let elsewhere = device_name(next.as_deref()) != self.device;
         let latest = || {
             let own = events.iter().rev().map(Recorded::event);
             let mut own = own.filter(|e| e.project == ctx.project && e.unit.as_deref() == Some(unit));
@@ -618,7 +628,11 @@ impl Pending {
         let run = run.unwrap_or(RunId(0));
         let desk = self.wait.get_or_insert_with(|| SlotDesk::new(FIRST_WAIT_SECS));
         desk.free(run);
-        desk.busy(run, now_secs());
+        if elsewhere {
+            desk.busy_at_once(run, now_secs());
+        } else {
+            desk.busy(run, now_secs());
+        }
     }
 }
 
@@ -1294,6 +1308,62 @@ mod tests {
             ];
             assert_eq!(named, want);
         }
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_unit_gate_whose_local_limiter_is_busy_goes_to_the_fleet_device_next_step_with_the_wait_due_at_once() -> R {
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        let (mut temp, fixture) = (Temp::new("moved-busy")?, Fixture::new("reviews-moved-busy", LOCAL_SH));
+        let (commit, repo) = (fixture.commit(), fixture.0.join("repo"));
+        let data = json!({"unit": "U-1", "commit": commit, "session": "1"});
+        temp.write("result_handed_in", "executor", data)?;
+        temp.write(
+            "session_created",
+            "reviewer",
+            json!({"number": "2", "role": "reviewer"}),
+        )?;
+        let ctx = ReviewCtx { repo: &repo, ..ctx() };
+        let mut reviews = Reviews::default();
+        reviews.set_fleet([("dev-a".to_owned(), Arc::new(fixture.remote()))].into());
+        reviews.handed_in("U-1", &commit, &commit);
+        reviews.answer(&mut temp.1, &ctx, "U-1", "2", Some("VERDICT: pass\nfine"));
+        let steps = |_, _: &str, _| {
+            let step = Step {
+                name: "test".into(),
+                run: "true".into(),
+                heavy: false,
+                timeout_secs: 60,
+            };
+            vec![(step, false)]
+        };
+        let mut spawned = 0;
+        let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>, _| {
+            spawned += 1;
+            std::thread::spawn(|| GateRun {
+                limiter_busy: true,
+                ..green_run()
+            })
+        };
+        let mut advance = |reviews: &mut Reviews, temp: &mut Temp| {
+            reviews.advance_reusing(&mut temp.1, &ctx, &|_, _| Vec::new(), &steps, &mut spawn)
+        };
+        assert!(advance(&mut reviews, &mut temp).is_empty());
+        while reviews.pending["U-1"].thread.is_some() {
+            assert!(advance(&mut reviews, &mut temp).is_empty());
+            std::thread::yield_now();
+        }
+        assert!(reviews.pending["U-1"].wait.is_some());
+        assert!(advance(&mut reviews, &mut temp).is_empty());
+        assert!(
+            reviews.pending["U-1"].thread.is_some(),
+            "the gate was launched without the first pause"
+        );
+        assert_eq!(reviews.pending["U-1"].device, "dev-a");
+        let events = temp.1.events_after(0).iter().map(Recorded::event);
+        assert_eq!(events.filter(|e| e.kind == "gate_retried").count(), 0);
+        assert_eq!(spawned, 1);
         Ok(())
     }
 

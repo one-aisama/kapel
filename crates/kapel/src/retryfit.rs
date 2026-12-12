@@ -33,14 +33,12 @@ pub fn place_fit(
     needs: &Requirements,
 ) -> Option<Arc<RemoteRepo>> {
     let plain = place(fleet, local, attempt);
-    let Some(placer) = capacity else { return plain };
     let turns = fleet.values().filter(|remote| remote.os == local).count() as u64 + 1;
     let fitting: Vec<_> = (attempt..attempt.saturating_add(turns))
         .map(|number| place(fleet, local, number))
         .filter(|device| {
-            device
-                .as_ref()
-                .is_none_or(|remote| placer.fits_device(remote.device.id.as_str(), needs))
+            let fits = |placer: &Placer, remote: &Arc<RemoteRepo>| placer.fits_device(remote.device.id.as_str(), needs);
+            capacity.is_none_or(|placer| device.as_ref().is_none_or(|remote| fits(placer, remote)))
         })
         .collect();
     let now = Instant::now();
@@ -107,6 +105,27 @@ mod tests {
         // A device without a view passes.
         placer.publish(Offer::default());
         assert_eq!(picked(&fleet, 2, Some(&placer)).as_deref(), Some("c"));
+        Ok(())
+    }
+
+    #[test]
+    fn this_device_remembered_busy_goes_to_the_fleet_device_and_both_remembered_go_to_the_first_fitting()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new("retryfit-busy", LOCAL_SH);
+        let mut remote = fixture.remote();
+        remote.device.id = DeviceId::new("b").map_err(|error| format!("{error:?}"))?;
+        let fleet = BTreeMap::from([("b".to_owned(), Arc::new(remote))]);
+        let placer = Placer::default();
+        placer.publish(Offer {
+            views: [view("b", 80)].into(),
+            min_free_cpu: 10,
+            ..Offer::default()
+        });
+        assert_eq!(picked(&fleet, 2, Some(&placer)), None);
+        crate::busyseen::note_now("local", 300);
+        assert_eq!(picked(&fleet, 2, Some(&placer)).as_deref(), Some("b"));
+        crate::busyseen::note_now("b", 300);
+        assert_eq!(picked(&fleet, 2, Some(&placer)), None);
         Ok(())
     }
 }

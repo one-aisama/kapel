@@ -15,7 +15,10 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("small_edit_lines", 30),
     // Run length in seconds up to which a run is short (placeholder, refinable by metrics).
     ("short_run_seconds", 120),
+    // Seconds a device that answered busy is tried after the others.
     ("busy_device_memory_secs", 300),
+    // Minutes a gate or merge run may find no place on any device before the owner is told once.
+    ("gate_busy_notice_minutes", 30),
     // Initial size of the merge check window (placeholder, refinable by metrics).
     ("merge_window", 4),
     // Merge check window after a failed merge: 0 halves it, N jumps to N (R-074).

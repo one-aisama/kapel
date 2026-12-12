@@ -27,6 +27,7 @@ use kapel_wire::settingslog::{device_loss_retries, settings_from_events};
 use kapel_wire::unitclone::create_unit_folder;
 use serde_json::json;
 
+use crate::busymove::run_over;
 use crate::feed::{FeedParts, program_event};
 use crate::fullrunjob::{commit_reverts, full_steps, reused, spawn_judged_run};
 use crate::gatejob::{FromJournal, quarantined, tracked_files};
@@ -40,7 +41,7 @@ use crate::quiet::Quiet;
 use crate::redbisect::spawn_bisect;
 use crate::remoteclone::RemoteRepo;
 use crate::retryfit::place_fit;
-use crate::retryplace::{SplitRun, device_name, run_split_gate};
+use crate::retryplace::{SplitRun, device_name};
 use crate::rollbackjob::{gave_no_result, settle_rollback, spawn_rollback};
 use crate::runneeds::needs_of_all;
 use crate::suite::{Suites, unrun};
@@ -537,7 +538,7 @@ fn start(
                 unit,
             };
             let journal = quarantined(core.events_after(0), &ask.project);
-            spawn_remote_try(remote, ask, steps, limiter, flag, (suites, journal))
+            spawn_remote_try(remote, ask, steps, limiter, flag, (suites, journal), fleet.clone())
         }
         None => {
             let journal = quarantined(core.events_after(0), &project);
@@ -578,6 +579,7 @@ pub(crate) fn spawn_remote_try(
     limiter: Limiter,
     waited: Arc<AtomicBool>,
     (suites, journal): (Suites, FromJournal),
+    fleet: BTreeMap<String, Arc<RemoteRepo>>,
 ) -> JoinHandle<GateRun> {
     std::thread::spawn(move || {
         if let Err(error) = create_unit_folder(&ask.repo, &ask.folder, "full-run", &ask.head) {
@@ -605,7 +607,12 @@ pub(crate) fn spawn_remote_try(
                             .map(|_| (tracked_files(&ask.folder), Some(Vec::new()))),
                     ),
                 };
-                run_split_gate(&remote, &job, &steps, (&limiter, &sandbox), &waited)
+                run_over(
+                    (Some(&remote), &fleet),
+                    None,
+                    (&job, &steps, (&limiter, &sandbox)),
+                    &waited,
+                )
             }
             _ => unrun(&steps, false),
         };
@@ -1161,6 +1168,7 @@ mod tests {
                 limiter,
                 waited,
                 (Suites::default(), journal),
+                Default::default(),
             );
             let run = spawned.join().map_err(|_| "the try panicked")?;
             assert_eq!(run.gate.outcome(), want);

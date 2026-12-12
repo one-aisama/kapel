@@ -1318,6 +1318,24 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn a_busy_answer_keeps_no_text_the_limiter_printed() -> std::io::Result<()> {
+        let folder = Folder::new("busy-text")?;
+        std::fs::write(
+            folder.0.join("busy.sh"),
+            "echo free memory is below the need on dev-x >&2\nexit 42\n",
+        )?;
+        let limiter = Limiter {
+            prefix: vec!["bash".to_owned(), "busy.sh".to_owned()],
+            busy_code: 42,
+            ..Limiter::default()
+        };
+        let run = run_gate_report(&folder.0, &[step("true", true)], &limiter, &Sandbox::default());
+        assert_eq!(run.unstarted[0].text, format!("{LIMITER_BUSY} (exit 42)"));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn a_step_that_did_not_start_gives_no_result() -> std::io::Result<()> {
         let folder = Folder::new("unstarted")?;
         std::fs::write(folder.0.join("fail.sh"), "exit 1\n")?;

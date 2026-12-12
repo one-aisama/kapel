@@ -573,7 +573,7 @@ impl StepKeeper {
             }
             Some(Attempt::Retry(text)) => {
                 if step == Step::Skeleton && text.lines().any(|line| line.ends_with(skeletonrun::LIMITER_BUSY)) {
-                    tell_busy_skeleton(core, project, &text);
+                    tell_busy_skeleton(core, project);
                 }
                 session.retry(text, project, core.events_after(0), self.pause);
             }
@@ -624,8 +624,8 @@ pub(crate) fn tell_skeleton(core: &mut Core, project: &str, text: &str) {
 }
 
 /// Records that the run limiter was busy for the Skeleton step; the owner is told only after a long wait.
-pub(crate) fn tell_busy_skeleton(core: &mut Core, project: &str, text: &str) {
-    let text = format!("{NOT_STARTED}{LIMITER_BUSY}\n{text}");
+pub(crate) fn tell_busy_skeleton(core: &mut Core, project: &str) {
+    let text = format!("{NOT_STARTED}{LIMITER_BUSY}");
     if let Some(output) = record_skeleton_end(core, project, None, &text) {
         gatenotice::tell(core, project, "skeleton", "Skeleton", None, &output);
     }

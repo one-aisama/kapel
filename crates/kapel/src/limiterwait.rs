@@ -16,7 +16,7 @@ pub(crate) const FIRST_WAIT_SECS: u64 = 5;
 const LONGEST_WAIT_SECS: u64 = 60;
 
 /// The pause after the first busy answer of the limiter; each later one is twice as long.
-const FIRST_PAUSE: Duration = Duration::from_secs(1);
+pub(crate) const FIRST_PAUSE: Duration = Duration::from_secs(1);
 /// No pause between two runs of a busy gate is longer than this.
 pub(crate) const LONGEST_PAUSE: Duration = Duration::from_secs(30);
 /// A gate whose limiter is still busy after this long is given up as no result.
@@ -44,6 +44,12 @@ impl SlotDesk {
         // The next wait is twice as long.
         self.threshold_secs = (self.threshold_secs * 2).min(LONGEST_WAIT_SECS);
         answer
+    }
+
+    /// Records the wait of `run` as due at once, for a run that another device can take; the threshold stays.
+    pub fn busy_at_once(&mut self, run: RunId, now: u64) -> SlotAnswer {
+        // The wait passes its threshold only after a full second.
+        self.waits.request(run, 0, now.saturating_sub(1), 0, AT_THRESHOLD)
     }
 
     /// Removes the wait of `run`.
