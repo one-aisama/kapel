@@ -18,7 +18,7 @@ use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use crate::gatejob::{gate_steps, with_system_checks};
 use crate::gatejudge::KnownJudge;
 use crate::remoteclone::{RemoteRepo, core_git, create, plain_name};
-use crate::remoterun::{remote_gate, step_text};
+use crate::remoterun::{Miss, remote_gate, step_text};
 
 /// The longest the removal of the gate folder may take.
 const REMOVE_LIMIT: Duration = Duration::from_secs(600);
@@ -92,10 +92,18 @@ pub(crate) fn system_gate(
 }
 
 /// What the plain step `step` printed when it ran green at `commit` in a new folder of the device,
-/// which is removed again; `None` when it did not.
-pub(crate) fn remote_text(remote: &RemoteRepo, repo: &Path, unit: &str, commit: &str, step: &Step) -> Option<String> {
+/// which is removed again; a busy limiter and any other failure are told apart.
+pub(crate) fn remote_text(
+    remote: &RemoteRepo,
+    repo: &Path,
+    unit: &str,
+    commit: &str,
+    step: &Step,
+) -> Result<String, Miss> {
     let run = |folder: &str| step_text(remote, folder, step);
-    in_clone(remote, repo, unit, commit, run).ok().flatten()
+    in_clone(remote, repo, unit, commit, run)
+        .map_err(Miss::Failed)
+        .and_then(|text| text)
 }
 
 /// Runs `run` in a new folder of the device at exactly `commit` and removes the folder again.

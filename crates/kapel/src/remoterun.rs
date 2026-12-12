@@ -92,22 +92,48 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str, lists: &[(String, Strin
 /// Exit code of one step run in `folder` on the device; `None` is no result (R-064). A heavy step
 /// goes through the limiter of the device; the connection is cut a little after the step's limit.
 pub fn run_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i32> {
-    run_step_noting(remote, folder, step, &[], (&mut None, &mut String::new()))
+    run_step_noting(remote, folder, step, &[], (&mut None, &mut Printed::default()))
 }
 
-/// What `step` printed when it ran green in `folder` on the device, after the prepare there; `None`
-/// when it did not run green. A heavy step goes through the limiter of the device.
-pub(crate) fn step_text(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<String> {
-    let mut text = String::new();
+/// Why a step gave no text: its limiter was busy, or it did not run green or its output was cut.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Miss {
+    Busy,
+    Failed(String),
+}
+
+/// What a step printed, whether its limiter answered busy and whether the kept text lost its start.
+#[derive(Default)]
+struct Printed {
+    text: String,
+    busy: bool,
+    cut: bool,
+}
+
+/// What `step` printed when it ran green in `folder` on the device, after the prepare there. A heavy
+/// step goes through the limiter of the device; a busy limiter is told apart from a failure, and an
+/// output longer than the kept text is a failure so a list is never read from a part.
+pub(crate) fn step_text(remote: &RemoteRepo, folder: &str, step: &Step) -> Result<String, Miss> {
+    let mut printed = Printed::default();
     let code = if remote.os == Os::Windows {
-        run_windows_step(remote, folder, step, &mut text)
+        run_windows_step(remote, folder, step, &mut printed)
     } else {
         if !prepare(remote, folder) {
-            return None;
+            return Err(Miss::Failed("the prepare did not succeed on the device".to_owned()));
         }
-        run_step_noting(remote, folder, step, &[], (&mut None, &mut text))
+        run_step_noting(remote, folder, step, &[], (&mut None, &mut printed))
     };
-    (code == Some(0)).then_some(text)
+    match code {
+        _ if printed.busy => Err(Miss::Busy),
+        Some(0) if printed.cut => Err(Miss::Failed("the output is longer than the kept text".to_owned())),
+        Some(0) => Ok(printed.text),
+        _ => Err(Miss::Failed("the step did not run green on the device".to_owned())),
+    }
+}
+
+/// Whether both streams of a step are longer than [`captured`] keeps.
+fn is_cut(done: &SshOutput) -> bool {
+    done.stdout.len() + 1 + done.stderr.len() > JUDGED_BYTES as usize
 }
 
 /// The last megabyte of both streams of a step, with a partial first line dropped (R-112).
@@ -131,7 +157,7 @@ fn run_step_noting(
     folder: &str,
     step: &Step,
     lists: &[(String, String)],
-    (missing, text): (&mut Option<Vec<String>>, &mut String),
+    (missing, text): (&mut Option<Vec<String>>, &mut Printed),
 ) -> Option<i32> {
     if step.timeout_secs == 0 {
         return None;
@@ -157,9 +183,13 @@ fn run_step_noting(
     );
     let limit = Duration::from_secs(step.timeout_secs.saturating_add(SHORT_SECS));
     let done = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit).ok()?;
-    *text = captured(&done);
     let code = done.code;
     let busy = !limiter.is_empty() && code == remote.device.busy_code;
+    *text = Printed {
+        text: captured(&done),
+        busy,
+        cut: is_cut(&done),
+    };
     *missing = (!busy && code == TOOL_MISSING_EXIT).then(|| read_back(remote, &report));
     // 124 is a timeout, 128+N a signal, 255 a lost connection.
     (!matches!(code, 124 | TOOL_MISSING_EXIT | 129..=192 | 255) && !busy).then_some(code)
@@ -208,7 +238,7 @@ fn prepare(remote: &RemoteRepo, folder: &str) -> bool {
 }
 
 /// Exit code of one step on a Windows device, which has no sandbox; `None` is no result.
-fn run_windows_step(remote: &RemoteRepo, folder: &str, step: &Step, text: &mut String) -> Option<i32> {
+fn run_windows_step(remote: &RemoteRepo, folder: &str, step: &Step, text: &mut Printed) -> Option<i32> {
     let bad = |text: &str| launcher_unfit(text).is_some();
     if step.timeout_secs == 0 || bad(&step.run) || bad(folder) {
         return None;
@@ -222,9 +252,13 @@ fn run_windows_step(remote: &RemoteRepo, folder: &str, step: &Step, text: &mut S
     let command = format!("cd /d \"{folder}\" && {words}cmd /d /s /c \"{}\" 2>&1", step.run);
     let limit = Duration::from_secs(step.timeout_secs);
     let done = sshrun::run(&remote.device.target, &command, b"", limit).ok()?;
-    *text = captured(&done);
     let code = done.code;
     let busy = !limiter.is_empty() && code == remote.device.busy_code;
+    *text = Printed {
+        text: captured(&done),
+        busy,
+        cut: is_cut(&done),
+    };
     (!busy).then_some(code)
 }
 
@@ -283,13 +317,13 @@ pub(crate) fn remote_gate(
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let (mut missing, mut text) = (None, String::new());
+        let (mut missing, mut text) = (None, Printed::default());
         result.exit = match (windows, marked) {
             (false, _) => run_step_noting(remote, folder, step, &lists, (&mut missing, &mut text)),
             (true, true) => run_windows_step(remote, folder, step, &mut text),
             (true, false) => None,
         };
-        if let Some((green, _, note)) = judge.and_then(|by| by.judge(&step.name, result.exit, &text)) {
+        if let Some((green, _, note)) = judge.and_then(|by| by.judge(&step.name, result.exit, &text.text)) {
             eprintln!("kapel: {note}");
             match (green, result.exit) {
                 (true, Some(code)) if code != 0 => result.exit = Some(0),
@@ -761,6 +795,36 @@ pub(crate) mod tests {
             assert!(text.starts_with(first) && text.ends_with("end\n"), "{}", &text[..12]);
             assert!(text.len() <= JUDGED_BYTES as usize);
         }
+    }
+
+    #[test]
+    fn a_text_longer_than_the_kept_output_is_a_miss_and_a_whole_one_is_the_text() {
+        let dir = temp("textcut");
+        let long = format!(
+            "case \"$last\" in *mkdir*) exit 0;; esac; head -c {} /dev/zero | tr '\\0' x; echo",
+            JUDGED_BYTES
+        );
+        let folder = "/srv/root/proj-a/U-1";
+        let miss = step_text(&remote(&dir, "/home/u", &long), folder, &step(false, 60));
+        assert!(matches!(miss, Err(Miss::Failed(_))), "{miss:?}");
+        let short = "case \"$last\" in *mkdir*) exit 0;; esac; echo a; echo b";
+        let text = step_text(&remote(&dir, "/home/u", short), folder, &step(false, 60));
+        assert_eq!(text.as_deref(), Ok("a\nb\n\n"));
+    }
+
+    #[test]
+    fn a_busy_limiter_is_told_apart_from_a_failed_step() {
+        let dir = temp("textbusy");
+        let folder = "/srv/root/proj-a/U-1";
+        let probe = "case \"$last\" in *mkdir*) exit 0;; esac; exit 78";
+        let mut busy = remote(&dir, "/home/u", probe);
+        busy.device.limiter = vec!["limiter".to_owned()];
+        assert_eq!(step_text(&busy, folder, &step(true, 60)), Err(Miss::Busy));
+        let plain = remote(&dir, "/home/u", probe);
+        assert!(matches!(
+            step_text(&plain, folder, &step(true, 60)),
+            Err(Miss::Failed(_))
+        ));
     }
 
     #[test]
