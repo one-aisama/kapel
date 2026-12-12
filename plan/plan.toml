@@ -42384,3 +42384,15 @@ files = ["crates/kapel/tests/tui_core_start.rs"]
 size = 60
 check = "for i in $(seq 1 50); do cargo test -q -p kapel --test tui_core_start || exit 1; done"
 what = """Fix the flaky test a_core_that_is_slow_to_open_is_waited_for_without_blocking. Cause seen in gate logs: `Text file busy (os error 26)` from begin_start. The test writes core.sh with std::fs::write and runs it at once, while the other test of the same binary spawns processes; a fork taken while the write handle is open keeps it until its exec, so starting the script fails. Write the script through a child process instead, as `write_exec` in crates/kapel/src/testdir.rs does (`sh -c 'cat > "$1" && chmod 755 "$1"'` with the text on stdin); that helper is private to the library tests, so a small one lives in this test file. Also remove all wall-clock time from the test: no `sleep 7` in the script, no `began.elapsed()` assertions, no own 60 s deadline. The script waits for a gate file in the test folder before `exec` of the kapel binary, and exits by itself if the test folder is gone (so a failed test leaves no process). The test calls begin_start while the gate is closed (its return shows the start does not wait), asserts starting_secs is some, connect is none and start_failed is none; then creates the gate and polls connect until it is some, asserting on every round that start_failed is none (the product bounds that wait itself); then asserts starting_secs is none and stops the core. A short sleep between polls is fine, it decides nothing. Product code stays unchanged: installed programs are not written while they start. Tests only; no explanatory comments beyond the one-line file header, names say what the code does."""
+
+# ---------- units added by a sub-center for item P-133: Windows check of main is red: two first-change tests use a check word that is not a program on Windows, and the piped-start test names its temp folder with a trailing space, which Windows strips
+
+[[unit]]
+id = "U-3813"
+item = "P-133"
+title = "First-change and piped-start tests run on Windows"
+deps = []
+files = ["crates/kapel/src/firstchange.rs", "crates/kapel/tests/detach.rs"]
+size = 6
+check = "cargo test -p kapel"
+what = """R-113, R-010, R-058. Two test-only fixes. 1) In crates/kapel/src/firstchange.rs the test plan helper writes check = "true"; on Windows `true` is not a program on the PATH, so the Plan step refuses the unit (crates/kapel-wire/src/checkcmd.rs, startable). Use a check that is a program on every system, `cargo test`, as the checkcmd tests do. 2) In crates/kapel/tests/detach.rs the test start_through_pipes_returns_while_the_core_runs makes its folder with Guard::new("kd pipe "). The shared TestDir puts that name at the end of the folder name, Windows strips a trailing space from it, and later paths through the folder are not found. Keep a space inside the name but do not end it with one. Change nothing else; do not switch any test off. No explanatory comments in code; the `//!` header line stays."""
