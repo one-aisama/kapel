@@ -27,6 +27,7 @@ use kapel_wire::settingslog::{device_loss_retries, settings_from_events};
 use kapel_wire::unitclone::create_unit_folder;
 use serde_json::json;
 
+use crate::busymove::run_over;
 use crate::feed::{FeedParts, program_event};
 use crate::fullrunjob::{commit_reverts, full_steps, reused, spawn_judged_run};
 use crate::gatejob::{FromJournal, quarantined, tracked_files};
@@ -40,7 +41,7 @@ use crate::quiet::Quiet;
 use crate::redbisect::spawn_bisect;
 use crate::remoteclone::RemoteRepo;
 use crate::retryfit::place_fit;
-use crate::retryplace::{SplitRun, device_name, run_split_gate};
+use crate::retryplace::{SplitRun, device_name};
 use crate::rollbackjob::{gave_no_result, settle_rollback, spawn_rollback};
 use crate::runneeds::needs_of_all;
 use crate::suite::{Suites, unrun};
@@ -537,12 +538,12 @@ fn start(
                 unit,
             };
             let journal = quarantined(core.events_after(0), &ask.project);
-            spawn_remote_try(remote, ask, steps, limiter, flag, (suites, journal))
+            spawn_remote_try(remote, ask, steps, limiter, flag, (suites, journal), fleet.clone())
         }
         None => {
             let journal = quarantined(core.events_after(0), &project);
             let job = (repo, folder, head.clone(), Vec::new());
-            spawn_judged_run(job, steps, limiter, project, flag, (suites, journal))
+            spawn_judged_run(job, steps, limiter, project, flag, ((suites, journal), fleet.clone()))
         }
     };
     Going {
@@ -578,6 +579,7 @@ pub(crate) fn spawn_remote_try(
     limiter: Limiter,
     waited: Arc<AtomicBool>,
     (suites, journal): (Suites, FromJournal),
+    fleet: BTreeMap<String, Arc<RemoteRepo>>,
 ) -> JoinHandle<GateRun> {
     std::thread::spawn(move || {
         if let Err(error) = create_unit_folder(&ask.repo, &ask.folder, "full-run", &ask.head) {
@@ -605,7 +607,12 @@ pub(crate) fn spawn_remote_try(
                             .map(|_| (tracked_files(&ask.folder), Some(Vec::new()))),
                     ),
                 };
-                run_split_gate(&remote, &job, &steps, (&limiter, &sandbox), &waited)
+                run_over(
+                    (Some(&remote), &fleet),
+                    None,
+                    (&job, &steps, (&limiter, &sandbox)),
+                    &waited,
+                )
             }
             _ => unrun(&steps, false),
         };
@@ -1123,6 +1130,30 @@ mod tests {
     }
 
     #[test]
+    fn a_full_run_placed_here_moves_to_a_fleet_device_when_the_local_limiter_is_always_busy() -> Outcome {
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        let heavy = PROJECT.replace("timeout = 60 }", "timeout = 60, heavy = true }");
+        let (temp, parts, mut core) = merged("fullrun-busy-local", &heavy, "exit 78")?;
+        let fixture = Fixture::new("fullrun-busy-local", LOCAL_SH);
+        let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
+        let mut runner = FullRunner {
+            fleet,
+            ..FullRunner::default()
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut signals = Vec::new();
+        while signals.is_empty() && Instant::now() < deadline {
+            signals = runner.advance(&mut core, &parts);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(&signals[..], [Signal::FullRun { unit, green: true }] if unit == "U-1"));
+        assert!(of_kind(&core, "full_run_no_result").is_empty());
+        let head = temp.git(&["rev-parse", "main"])?;
+        assert_eq!(fold(&core, "demo").last_green_head, Some(head));
+        Ok(())
+    }
+
+    #[test]
     fn a_remote_try_excuses_only_by_a_known_red_and_never_a_lint_red_by_the_quarantine() -> Outcome {
         use crate::remoteclone::tests::{Fixture, LOCAL_SH};
         let fixture = Fixture::new("remote-try-judged", LOCAL_SH);
@@ -1161,6 +1192,7 @@ mod tests {
                 limiter,
                 waited,
                 (Suites::default(), journal),
+                Default::default(),
             );
             let run = spawned.join().map_err(|_| "the try panicked")?;
             assert_eq!(run.gate.outcome(), want);

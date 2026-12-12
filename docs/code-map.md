@@ -739,6 +739,8 @@
 | `crates/kapel/src/basereviewrounds.rs` | Counts the failed Base version and Structure reviews of a project since that step last passed (for Structure also since structure_updated) (R-109, R-028, R-027). |
 | `crates/kapel/src/batchanswer.rs` | A batch reviewer's answer split into one answer for each of its units (R-057). |
 | `crates/kapel/src/bin/standin_claude.rs` | Stand-in claude program: plays the script stored next to this executable. |
+| `crates/kapel/src/busymove.rs` | A gate run that moves to another device when the run limiter of one is busy (R-072, R-064, R-067). |
+| `crates/kapel/src/busyseen.rs` | The memory of which device answered busy lately, so runs try the others first (R-072, R-067). |
 | `crates/kapel/src/cardversions.rs` | The Claude Code versions of the device cards, shared and following the journal (R-005, R-083). |
 | `crates/kapel/src/centerdesk.rs` | The center desk: one center session at a time answers waiting units and ended waves (R-014, R-091, R-039, R-043). |
 | `crates/kapel/src/centerlaunch.rs` | The launch of a center session on this device (R-014, R-091, R-005, R-016). |

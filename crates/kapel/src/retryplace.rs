@@ -11,15 +11,13 @@ use kapel_device::Os;
 use kapel_gate::steps::Gate;
 use kapel_gate::steps::StepResult;
 use kapel_model::RunOutcome as Outcome;
-use kapel_runs::local::{GateRun, Limiter, Step, Unstarted};
-use kapel_runs::sandbox::Sandbox;
+use kapel_runs::local::{GateRun, Step, Unstarted};
 use kapel_wire::unitclone::create_unit_folder;
 
 use crate::gatejob::mutants_step;
 use crate::gatejudge::KnownJudge;
 use crate::mutantrun::MutantAsk;
 
-use crate::limiterwait::wait_while_busy;
 use crate::remoteclone::RemoteRepo;
 use crate::suite::{Suites, unrun};
 use crate::systemsgate::system_gate;
@@ -119,38 +117,13 @@ pub(crate) struct SplitRun<'a> {
     pub(crate) judge: Option<KnownJudge>,
 }
 
-/// The gate of `steps` on `remote`. Listed suites are first split into their parts here, as for a
-/// local gate; a busy limiter is waited out, and a panic is no result (R-064, R-071).
-pub(crate) fn run_split_gate(
-    remote: &Arc<RemoteRepo>,
-    job: &SplitRun<'_>,
-    steps: &[Step],
-    (limiter, sandbox): (&Limiter, &Sandbox),
-    waited: &AtomicBool,
-) -> GateRun {
-    let units = job.folder.parent().unwrap_or(job.folder);
-    let run = || {
-        let mut busy = false;
-        let parts = job
-            .suites
-            .expand(steps.to_vec(), job.folder, units, limiter, sandbox, &mut busy);
-        if busy {
-            return unrun(&parts, true);
-        }
-        let (remote, repo) = (Arc::clone(remote), job.repo.to_path_buf());
-        let (unit, commit) = (job.unit.to_owned(), job.commit.to_owned());
-        let thread = spawn_retry_gate(
-            remote,
-            repo,
-            unit,
-            commit,
-            parts.clone(),
-            (Arc::default(), job.judge.clone()),
-            None,
-        );
-        thread.join().unwrap_or_else(|_| unrun(&parts, false))
-    };
-    wait_while_busy(run, std::thread::sleep, waited)
+/// One gate of the already expanded `parts` on `remote` with no waiting; a panic is no result (R-064, R-071).
+pub(crate) fn run_split_once(remote: &Arc<RemoteRepo>, job: &SplitRun<'_>, parts: &[Step]) -> GateRun {
+    let (remote, repo) = (Arc::clone(remote), job.repo.to_path_buf());
+    let (unit, commit) = (job.unit.to_owned(), job.commit.to_owned());
+    let judge = (Arc::default(), job.judge.clone());
+    let thread = spawn_retry_gate(remote, repo, unit, commit, parts.to_vec(), judge, None);
+    thread.join().unwrap_or_else(|_| unrun(parts, false))
 }
 
 #[cfg(test)]
@@ -161,6 +134,7 @@ mod tests {
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
     use kapel_device::DeviceId;
     use kapel_model::RunOutcome;
+    use kapel_runs::local::Limiter;
     use std::sync::atomic::Ordering;
 
     #[test]
@@ -512,14 +486,7 @@ mod tests {
                 suites: &Suites::default(),
                 judge,
             };
-            let sandbox = crate::wingate::sandbox();
-            let run = run_split_gate(
-                &remote,
-                &job,
-                std::slice::from_ref(&step),
-                (&Limiter::default(), &sandbox),
-                &AtomicBool::new(false),
-            );
+            let run = run_split_once(&remote, &job, std::slice::from_ref(&step));
             assert_eq!(run.gate.outcome(), want);
         }
         Ok(())

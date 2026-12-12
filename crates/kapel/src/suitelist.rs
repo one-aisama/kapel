@@ -46,6 +46,12 @@ pub(crate) fn test_names(
         return Err("the list is not a regular file".to_owned());
     }
     let text = fs::read_to_string(&file).map_err(|error| format!("the list cannot be read: {error}"))?;
+    clean_names(&text)
+}
+
+/// The test names in the text a list command printed, one per line; a name the shell could read as
+/// more than a word is refused, and so is a list with no name.
+pub(crate) fn clean_names(text: &str) -> Result<Vec<String>, String> {
     let names: Vec<String> = text
         .lines()
         .map(str::trim)

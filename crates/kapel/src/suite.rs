@@ -55,6 +55,25 @@ impl Suites {
         expanded.collect()
     }
 
+    /// [`Self::expand`] with the test names of each listed suite told by `names`, so a device other
+    /// than this one can list them.
+    pub(crate) fn expand_listed(
+        &self,
+        steps: Vec<Step>,
+        folder: &Path,
+        units: &Path,
+        names: &mut dyn FnMut(&GateStep) -> Result<Vec<String>, String>,
+    ) -> Vec<Step> {
+        let expanded = steps.into_iter().flat_map(|step| {
+            let same = |suite: &&GateStep| suite.name == step.name && suite.run == step.run;
+            match self.listed.iter().find(same) {
+                Some(suite) => split_steps(suite, names(suite), folder, units, &self.settings),
+                None => vec![step],
+            }
+        });
+        expanded.collect()
+    }
+
     /// The run of the merge gate and the full run: `steps` expanded in the clone `folder` and run,
     /// waiting out a busy limiter; the times are kept in the units folder that holds the clone.
     pub(crate) fn run_waiting(
@@ -80,6 +99,19 @@ impl Suites {
             run_gate_report(folder, told.as_deref().unwrap_or_default(), limiter, sandbox)
         };
         let run = wait_while_busy(run, std::thread::sleep, waited);
+        self.keep_times(folder, units);
+        run
+    }
+
+    /// One run of `steps` in `folder` with no waiting: a busy limiter gives a busy report.
+    pub(crate) fn run_once(&self, folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &Sandbox) -> GateRun {
+        let units = folder.parent().unwrap_or(folder);
+        let mut busy = false;
+        let expanded = self.expand(steps.to_vec(), folder, units, limiter, sandbox, &mut busy);
+        if busy {
+            return unrun(steps, true);
+        }
+        let run = run_gate_report(folder, &expanded, limiter, sandbox);
         self.keep_times(folder, units);
         run
     }
@@ -119,7 +151,19 @@ pub(crate) fn part_steps(
     sandbox: &Sandbox,
     busy: &mut bool,
 ) -> Vec<Step> {
-    let Ok(parts) = parts(step, folder, units, settings, limiter, sandbox, busy) else {
+    let names = test_names(step, folder, limiter, sandbox, busy);
+    split_steps(step, names, folder, units, settings)
+}
+
+/// [`part_steps`] for the test names `names` already told.
+pub(crate) fn split_steps(
+    step: &GateStep,
+    names: Result<Vec<String>, String>,
+    folder: &Path,
+    units: &Path,
+    settings: &Settings,
+) -> Vec<Step> {
+    let Ok(parts) = parts(names, folder, units, settings) else {
         return vec![Step {
             name: step.name.clone(),
             run: String::new(),
@@ -139,15 +183,11 @@ pub(crate) fn part_steps(
 
 /// The parts of the suite as its list command and the kept times give them.
 fn parts(
-    step: &GateStep,
+    names: Result<Vec<String>, String>,
     folder: &Path,
     units: &Path,
     settings: &Settings,
-    limiter: &Limiter,
-    sandbox: &Sandbox,
-    busy: &mut bool,
 ) -> Result<Vec<Part>, String> {
-    let names = test_names(step, folder, limiter, sandbox, busy);
     // Only the parts of this gate may feed the times: not what the commit or the list left here.
     let file = folder.join(DURATIONS);
     if fs::remove_file(&file).is_err() && file.symlink_metadata().is_ok() {

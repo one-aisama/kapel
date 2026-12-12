@@ -18,7 +18,7 @@ use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use crate::gatejob::{gate_steps, with_system_checks};
 use crate::gatejudge::KnownJudge;
 use crate::remoteclone::{RemoteRepo, core_git, create, plain_name};
-use crate::remoterun::remote_gate;
+use crate::remoterun::{Miss, remote_gate, step_text};
 
 /// The longest the removal of the gate folder may take.
 const REMOVE_LIMIT: Duration = Duration::from_secs(600);
@@ -75,7 +75,6 @@ pub(crate) fn system_gate(
     steps: &[(Step, bool)],
     (cancel, judge): (&AtomicBool, Option<&KnownJudge>),
 ) -> (Gate, Vec<String>) {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     let planned = || {
         (
             Gate::planned(steps.iter().map(|(step, _)| step.name.as_str())),
@@ -85,15 +84,40 @@ pub(crate) fn system_gate(
     if steps.is_empty() {
         return planned();
     }
+    let run = |folder: &str| remote_gate(remote, folder, steps, cancel, judge);
+    in_clone(remote, repo, unit, commit, run).unwrap_or_else(|error| {
+        eprintln!("kapel: no gate for unit {unit:?}: {error}");
+        planned()
+    })
+}
+
+/// What the plain step `step` printed when it ran green at `commit` in a new folder of the device,
+/// which is removed again; a busy limiter and any other failure are told apart.
+pub(crate) fn remote_text(
+    remote: &RemoteRepo,
+    repo: &Path,
+    unit: &str,
+    commit: &str,
+    step: &Step,
+) -> Result<String, Miss> {
+    let run = |folder: &str| step_text(remote, folder, step);
+    in_clone(remote, repo, unit, commit, run)
+        .map_err(Miss::Failed)
+        .and_then(|text| text)
+}
+
+/// Runs `run` in a new folder of the device at exactly `commit` and removes the folder again.
+fn in_clone<T>(
+    remote: &RemoteRepo,
+    repo: &Path,
+    unit: &str,
+    commit: &str,
+    run: impl FnOnce(&str) -> T,
+) -> Result<T, String> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
     let name = format!("gate-{unit}-{}-{number}", std::process::id());
-    let result = match create(remote, repo, &name, commit) {
-        Ok(()) => remote_gate(remote, &remote.folder(&name), steps, cancel, judge),
-        Err(error) => {
-            eprintln!("kapel: no gate for unit {unit:?}: {error}");
-            planned()
-        }
-    };
+    let result = create(remote, repo, &name, commit).map(|()| run(&remote.folder(&name)));
     // A failed removal must not change the result of the gate.
     if let Err(error) = remove(remote, repo, &name) {
         eprintln!("kapel: the gate folder {name:?} stays: {error}");

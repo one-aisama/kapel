@@ -849,8 +849,7 @@ fn exit_of(
         };
         let said = !text.trim().is_empty();
         let text = match (busy, said) {
-            (true, true) => format!("{LIMITER_BUSY} (exit {code}): {text}"),
-            (true, false) => format!("{LIMITER_BUSY} (exit {code})"),
+            (true, _) => format!("{LIMITER_BUSY} (exit {code})"),
             (false, true) => text,
             (false, false) => format!("{NOTHING_PRINTED} (exit {code})"),
         };
@@ -1314,6 +1313,24 @@ mod tests {
         assert!(!report(step("exit 42", false)).limiter_busy);
         let light = [step("exit 42", false)];
         assert_eq!(exits(&folder, &light, &limiter), [Some(42)]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_busy_answer_keeps_no_text_the_limiter_printed() -> std::io::Result<()> {
+        let folder = Folder::new("busy-text")?;
+        std::fs::write(
+            folder.0.join("busy.sh"),
+            "echo free memory is below the need on dev-x >&2\nexit 42\n",
+        )?;
+        let limiter = Limiter {
+            prefix: vec!["bash".to_owned(), "busy.sh".to_owned()],
+            busy_code: 42,
+            ..Limiter::default()
+        };
+        let run = run_gate_report(&folder.0, &[step("true", true)], &limiter, &Sandbox::default());
+        assert_eq!(run.unstarted[0].text, format!("{LIMITER_BUSY} (exit 42)"));
         Ok(())
     }
 

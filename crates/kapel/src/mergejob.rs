@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 
+use crate::busymove::{Candidate, run_over};
 use crate::findingsjournal::keeping_output;
 use crate::fullrunjob::record_merge_checked;
 use crate::gatejob::{FromJournal, judge_merge, tracked_files};
@@ -16,7 +17,7 @@ use crate::localos::local_os;
 use crate::placer::Placer;
 use crate::remoteclone::RemoteRepo;
 use crate::retryfit::place_fit;
-use crate::retryplace::{SplitRun, device_name, run_split_gate};
+use crate::retryplace::{LOCAL_DEVICE, SplitRun, device_name};
 use crate::runneeds::on_local_os;
 use crate::suite::{Suites, unrun};
 use kapel_core::core::Core;
@@ -108,22 +109,22 @@ pub enum Settled {
 /// Merges and runs `steps` on the merged tree in a new thread. The queue, the journal and the
 /// main branch are left to the caller: the core cannot be sent into a thread.
 pub fn spawn_merge(ask: MergeAsk, steps: Vec<Step>, limiter: Limiter) -> JoinHandle<Ran> {
-    spawn_merge_flagged(ask, steps, limiter, None, Arc::default(), None)
+    spawn_merge_flagged(ask, steps, limiter, None, Arc::default(), (None, BTreeMap::new()))
 }
 
 /// [`spawn_merge`] with the package `version` of the unit's system as it is now, where the thread
 /// sets `waited` when the limiter is busy (R-072). With a `place` the gate steps run on that
-/// device (R-064).
+/// device first, and a busy device moves them to this device or a device of the `fleet` (R-064).
 pub(crate) fn spawn_merge_flagged(
     ask: MergeAsk,
     steps: Vec<Step>,
     limiter: Limiter,
     version: Option<u32>,
     waited: Arc<AtomicBool>,
-    place: Option<Arc<RemoteRepo>>,
+    (place, fleet): (Option<Arc<RemoteRepo>>, BTreeMap<String, Arc<RemoteRepo>>),
 ) -> JoinHandle<Ran> {
     std::thread::spawn(move || {
-        let result = check_flagged(&ask, &steps, &limiter, version, &waited, place.as_ref());
+        let result = check_flagged(&ask, &steps, &limiter, version, &waited, (place.as_ref(), &fleet));
         let result = result.map_err(|error| error.to_string());
         Ran { ask, result }
     })
@@ -137,7 +138,14 @@ pub(crate) fn check(
     limiter: &Limiter,
     place: Option<&Arc<RemoteRepo>>,
 ) -> Result<Checked, MergeRunError> {
-    check_flagged(ask, steps, limiter, None, &AtomicBool::new(false), place)
+    check_flagged(
+        ask,
+        steps,
+        limiter,
+        None,
+        &AtomicBool::new(false),
+        (place, &BTreeMap::new()),
+    )
 }
 
 fn check_flagged(
@@ -146,7 +154,7 @@ fn check_flagged(
     limiter: &Limiter,
     version: Option<u32>,
     waited: &AtomicBool,
-    place: Option<&Arc<RemoteRepo>>,
+    (place, fleet): (Option<&Arc<RemoteRepo>>, &BTreeMap<String, Arc<RemoteRepo>>),
 ) -> Result<Checked, MergeRunError> {
     if let Err(error) = crate::unitsexclude::untrack_units(&ask.repo) {
         eprintln!("kapel merge: unit folders are not untracked: {error}");
@@ -170,23 +178,23 @@ fn check_flagged(
                 // Read before the gate: nothing the gate writes can freshen a stale map.
                 let tree = MapTree::read(&ask.folder, ask.code_map.as_deref())?;
                 let run = match merge_sandbox(crate::wingate::sandbox(), &ask.project, &ask.folder) {
-                    Some(sandbox) => match place {
-                        Some(remote) => {
-                            let changed = crate::touched::changed(&ask.folder, &old, &new);
-                            let known = ask.from_journal.known.as_ref();
-                            let lint = known.map(|_| (tracked_files(&ask.folder), changed));
-                            let job = SplitRun {
-                                repo: &ask.repo,
-                                folder: &ask.folder,
-                                unit: &ask.unit,
-                                commit: &new,
-                                suites: &ask.suites,
-                                judge: KnownJudge::of(ask.from_journal.clone(), lint),
-                            };
-                            run_split_gate(remote, &job, steps, (limiter, &sandbox), waited)
-                        }
-                        None => run_local(ask, steps, (limiter, &sandbox, waited), (&old, &new)),
-                    },
+                    Some(sandbox) => {
+                        let changed = crate::touched::changed(&ask.folder, &old, &new);
+                        let known = ask.from_journal.known.as_ref();
+                        let lint = known.map(|_| (tracked_files(&ask.folder), changed));
+                        let job = SplitRun {
+                            repo: &ask.repo,
+                            folder: &ask.folder,
+                            unit: &ask.unit,
+                            commit: &new,
+                            suites: &ask.suites,
+                            judge: KnownJudge::of(ask.from_journal.clone(), lint),
+                        };
+                        let local = || run_local(ask, steps, (limiter, &sandbox), (&old, &new));
+                        let local: Candidate<'_> = (LOCAL_DEVICE.to_owned(), Box::new(local));
+                        let tools = (&job, steps, (limiter, &sandbox));
+                        run_over((place, fleet), Some(local), tools, waited)
+                    }
                     None => unrun(steps, false),
                 };
                 let GateRun {
@@ -222,7 +230,7 @@ fn check_flagged(
 fn run_local(
     ask: &MergeAsk,
     steps: &[Step],
-    (limiter, sandbox, waited): (&Limiter, &Sandbox, &AtomicBool),
+    (limiter, sandbox): (&Limiter, &Sandbox),
     (old, new): (&str, &str),
 ) -> GateRun {
     let changed = crate::touched::changed(&ask.folder, old, new);
@@ -230,7 +238,7 @@ fn run_local(
         &ask.folder,
         steps,
         (&ask.suites, &ask.from_journal),
-        (limiter, sandbox, waited),
+        (limiter, sandbox, None),
         changed,
     )
 }
@@ -241,7 +249,7 @@ pub(crate) fn run_known(
     folder: &Path,
     steps: &[Step],
     (suites, journal): (&Suites, &FromJournal),
-    (limiter, sandbox, waited): (&Limiter, &Sandbox, &AtomicBool),
+    (limiter, sandbox, waited): (&Limiter, &Sandbox, Option<&AtomicBool>),
     changed: Option<Vec<String>>,
 ) -> GateRun {
     let tracked = tracked_files(folder);
@@ -251,7 +259,10 @@ pub(crate) fn run_known(
         if clone { Some(None) } else { open_git(folder).map(Some) }
     };
     let Some(file) = journal.judges().then(opened).flatten() else {
-        return suites.run_waiting(folder, steps, limiter, sandbox, waited);
+        return match waited {
+            Some(waited) => suites.run_waiting(folder, steps, limiter, sandbox, waited),
+            None => suites.run_once(folder, steps, limiter, sandbox),
+        };
     };
     let units = folder.parent().unwrap_or(folder);
     let lint = journal.known.is_some().then_some((tracked, changed));
@@ -267,7 +278,10 @@ pub(crate) fn run_known(
         judge_merge(&mut run, journal, (folder, &kept, limiter, sandbox), lint.clone());
         run
     };
-    let run = wait_while_busy(judged, std::thread::sleep, waited);
+    let run = match waited {
+        Some(waited) => wait_while_busy(judged, std::thread::sleep, waited),
+        None => judged(),
+    };
     suites.keep_times(folder, units);
     // The worktree is removed by git, which wants its file back.
     if let Some(file) = file {
@@ -802,7 +816,7 @@ pub(crate) mod tests {
             }
             let waited = Arc::new(AtomicBool::new(false));
             let steps = gate_steps(&project, "", 30);
-            let thread = spawn_merge_flagged(ask, steps, limiter, None, Arc::clone(&waited), None);
+            let thread = spawn_merge_flagged(ask, steps, limiter, None, Arc::clone(&waited), (None, BTreeMap::new()));
             let ran = thread.join().map_err(|_| "the merge thread panicked")?;
             let Checked::Merged { gate, steps, .. } = ran.result? else {
                 return Err("expected a merge".into());
@@ -816,6 +830,50 @@ pub(crate) mod tests {
             let times = fs::read_to_string(temp.0.join("suite.times"))?;
             assert!(!times.contains("a 100"), "{times}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_merge_whose_limiter_is_always_busy_runs_green_on_the_second_device_and_returns_no_busy_report() -> Outcome {
+        let temp = Temp::forked("moves", "unit.rs")?;
+        let fixture = Fixture::new("moves", LOCAL_SH);
+        let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
+        let ask = MergeAsk {
+            project: "demo".to_owned(),
+            repo: temp.0.join("repo"),
+            folder: temp.0.join("merge"),
+            main_branch: "main".to_owned(),
+            env_version: "1".to_owned(),
+            unit: "U-1".to_owned(),
+            change: temp.git(&["rev-parse", "unit/U-1"])?,
+            code_map: None,
+            base: None,
+            prepared: Arc::default(),
+            suites: Suites::default(),
+            trailers: None,
+            from_journal: Default::default(),
+        };
+        let asked = temp.0.join("asked").display().to_string();
+        let script = r#"echo x >> "$0"; exit 78"#;
+        let prefix = ["sh", "-c", script, &asked].map(str::to_owned).to_vec();
+        let limiter = Limiter {
+            prefix,
+            ..Limiter::default()
+        };
+        let step = Step {
+            name: "both".to_owned(),
+            run: "test -f unit.rs".to_owned(),
+            heavy: true,
+            timeout_secs: 30,
+        };
+        let waited = AtomicBool::new(false);
+        let Checked::Merged { gate, .. } = check_flagged(&ask, &[step], &limiter, None, &waited, (None, &fleet))?
+        else {
+            return Err("expected a merge".into());
+        };
+        assert_eq!(gate.outcome(), RunOutcome::Green);
+        assert_eq!(fs::read_to_string(&asked)?.lines().count(), 1);
+        assert!(waited.load(Ordering::Acquire));
         Ok(())
     }
 

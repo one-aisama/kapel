@@ -4,8 +4,6 @@ use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kapel_core::core::Core;
-use kapel_device::card::Os;
-use kapel_gate::required::system_name;
 use kapel_gate::steps::outcome_of;
 use kapel_gate::testoutcome::parse_outcomes;
 use kapel_model::RunOutcome;
@@ -17,12 +15,11 @@ use crate::findingsjournal::NOT_STARTED;
 
 const LINES: usize = 8;
 const CHARS: usize = 600;
-/// How long a step must be unable to start for a busy limiter before the owner is told.
-const BUSY_WAIT_MS: u64 = 30 * 60 * 1000;
+const BUSY_TEXT: &str = "no device of the project had a place for the run";
 
 /// Raises the notification of this failure of `step` of `subject`, unless the journal ever held it,
 /// answered or withdrawn since or not. `tail` must already be free of secrets. A busy run limiter is
-/// told only after [`BUSY_WAIT_MS`], once for each wait. A red step of a unit raises nothing.
+/// told only after the setting `gate_busy_notice_minutes`, once for each wait. A red step of a unit raises nothing.
 pub(crate) fn tell(core: &mut Core, project: &str, subject: &str, step: &str, exit: Option<i32>, tail: &str) {
     let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     let now = u64::try_from(since.as_millis()).unwrap_or(u64::MAX);
@@ -44,7 +41,8 @@ fn tell_at(core: &mut Core, (project, subject, step): (&str, &str, &str), exit: 
         let Some(since) = busy_since(core, project, subject, step) else {
             return;
         };
-        if now_ms.saturating_sub(since) < BUSY_WAIT_MS {
+        let minutes = crate::busyseen::setting(core.events_after(0), project, "gate_busy_notice_minutes");
+        if now_ms.saturating_sub(since) < minutes.saturating_mul(60_000) {
             return;
         }
         format!("busy-{since}")
@@ -52,7 +50,10 @@ fn tell_at(core: &mut Core, (project, subject, step): (&str, &str, &str), exit: 
         format!("{:016x}", fingerprint(ended, tail))
     };
     let id = format!("gate/{project}/{subject}/{step}/{mark}");
-    let title = format!("{ended}: {subject}, step {step}\n{}", last(tail));
+    let title = match exit.is_none() && is_busy(tail) {
+        true => format!("{ended}: {subject}, step {step}\n{BUSY_TEXT}"),
+        false => format!("{ended}: {subject}, step {step}\n{}", last(tail)),
+    };
     if last_of(core, &id).is_none() {
         // Every answer is an owner word, and any owner word makes the keeper try the Skeleton step again.
         let options = match subject {
@@ -152,16 +153,14 @@ fn is_busy(output: &str) -> bool {
     text.is_some_and(|text| text.starts_with(LIMITER_BUSY))
 }
 
-/// The journal time of the first busy end of `step` of `unit` since a gate run or a gate result of
-/// the unit last had a real outcome of the step. The unit `skeleton` stands for the Skeleton step of
+/// The journal time of the first busy end of `step` of `unit` since a run that was not busy: a unit
+/// gate run, a gate result or a run end, or a test list that ran `step` itself. The unit `skeleton` stands for the Skeleton step of
 /// the project, whose events name no unit; its own real end or pass ends the wait.
 pub(crate) fn busy_since(core: &Core, project: &str, unit: &str, step: &str) -> Option<u64> {
     let mut since = None;
     for recorded in core.events_after(0) {
         let event = recorded.event();
-        let Some(data) = event.data.as_ref() else {
-            continue;
-        };
+        let data = event.data.as_ref().unwrap_or(&serde_json::Value::Null);
         let skeleton = unit == "skeleton";
         let named = (!skeleton).then_some(unit);
         if event.project != project || event.unit.as_deref() != named {
@@ -176,28 +175,16 @@ pub(crate) fn busy_since(core: &Core, project: &str, unit: &str, step: &str) -> 
         if skeleton && (ended || passed) {
             since = None;
         }
-        let failed = data["failed_steps"].as_array();
-        let red = failed.is_some_and(|names| names.iter().any(|name| names_step(name.as_str(), step)));
-        if event.kind == "gate_result" && (data["outcome"] == "green" || red) {
+        if matches!(event.kind.as_str(), "unit_gate_ran" | "gate_result" | "run_finished") {
             since = None;
         }
-        // A step may run green in a gate that a later step ends red or with no result.
         let mut tests = data["tests"].as_array().into_iter().flatten();
-        let ran = tests.any(|test| test["name"] == step && !test["exit"].is_null());
-        if event.kind == "gate_tests_finished" && ran {
+        let same = tests.any(|test| test["name"] == step && !test["exit"].is_null());
+        if event.kind == "gate_tests_finished" && same {
             since = None;
         }
     }
     since
-}
-
-/// Whether the failed step `name` is `step`, alone or after the name of a system and `": "`.
-fn names_step(name: Option<&str>, step: &str) -> bool {
-    name.is_some_and(|name| {
-        let mut systems = Os::ALL.into_iter().map(system_name);
-        let bare = systems.find_map(|system| name.strip_prefix(system)?.strip_prefix(": "));
-        name == step || bare == Some(step)
-    })
 }
 
 /// What makes two failures the same one: the names of the failing tests, or else how the step ended
@@ -261,6 +248,8 @@ mod tests {
     use super::*;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    const BUSY_WAIT_MS: u64 = 30 * 60 * 1000;
 
     fn gate(exit: Option<i32>) -> Gate {
         let name = "test".to_owned();
@@ -451,7 +440,7 @@ mod tests {
         let dir = TestDir::new("kapel-gatenotice", "busy")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let journal = FindingsJournal::default();
-        let text = format!("{LIMITER_BUSY} (exit 78)");
+        let text = format!("{LIMITER_BUSY} (exit 78): free memory is below the need on dev-x");
         let missed = [Unstarted {
             step: "test".to_owned(),
             text: text.clone(),
@@ -469,12 +458,78 @@ mod tests {
             tell_at(&mut core, of, None, &output, first + BUSY_WAIT_MS + later);
         }
         assert_eq!(waiting(&core).len(), 1);
-        let title = format!("Gate has no result: U-1, step test\n{output}");
+        let title = "Gate has no result: U-1, step test\nno device of the project had a place for the run";
         assert_eq!(waiting(&core)[0].title, title);
+        assert!(!waiting(&core)[0].title.contains("dev-x") && !waiting(&core)[0].title.contains("memory"));
         let mut result = crate::recover::program_event("demo", "gate_result", Some("U-1"));
         result.data = Some(serde_json::json!({"outcome": "green", "failed_steps": []}));
         core.record(result)?;
         assert_eq!(busy_since(&core, "demo", "U-1", "test"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_busy_try_listing_an_earlier_step_does_not_end_the_wait_and_the_setting_minutes_apply() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "other-step")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let mut settings = kapel_metrics::settings::Settings::default();
+        kapel_wire::settingslog::change_setting(
+            &mut core,
+            &mut settings,
+            "demo",
+            "gate_busy_notice_minutes",
+            7,
+            "t",
+            "t",
+            0,
+        )?;
+        let output = format!("{NOT_STARTED}{LIMITER_BUSY} (exit 78)");
+        let mut busy = crate::recover::program_event("demo", "gate_step_output", Some("U-1"));
+        busy.data = Some(serde_json::json!({"step": "test", "output": output}));
+        core.record(busy)?;
+        let first = core.events_after(0).last().map_or(0, |recorded| recorded.at_ms());
+        let of = ("demo", "U-1", "test");
+        for _ in 0..2 {
+            let mut ran = crate::recover::program_event("demo", "gate_tests_finished", Some("U-1"));
+            ran.data = Some(serde_json::json!({"tests": [{"name": "lint", "exit": 0}]}));
+            core.record(ran)?;
+            let mut again = crate::recover::program_event("demo", "gate_step_output", Some("U-1"));
+            again.data = Some(serde_json::json!({"step": "test", "output": output}));
+            core.record(again)?;
+        }
+        assert_eq!(busy_since(&core, "demo", "U-1", "test"), Some(first));
+        let minute = 60_000;
+        tell_at(&mut core, of, None, &output, first + 7 * minute - 1);
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 0);
+        tell_at(&mut core, of, None, &output, first + 7 * minute);
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_that_was_not_busy_ends_the_wait_whatever_its_outcome() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "systems")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let output = format!("{NOT_STARTED}{LIMITER_BUSY}");
+        let kinds = [
+            ("unit_gate_ran", serde_json::json!({})),
+            (
+                "gate_result",
+                serde_json::json!({"outcome": "red", "failed_steps": ["other: lint"]}),
+            ),
+            ("gate_result", serde_json::json!({"outcome": "no_result"})),
+            ("run_finished", serde_json::json!({})),
+        ];
+        for (kind, data) in kinds {
+            let mut busy = crate::recover::program_event("demo", "gate_step_output", Some("U-1"));
+            busy.data = Some(serde_json::json!({"step": "test", "output": output}));
+            core.record(busy)?;
+            assert!(busy_since(&core, "demo", "U-1", "test").is_some());
+            let mut end = crate::recover::program_event("demo", kind, Some("U-1"));
+            end.data = Some(data);
+            core.record(end)?;
+            assert_eq!(busy_since(&core, "demo", "U-1", "test"), None, "{kind}");
+        }
         Ok(())
     }
 
@@ -510,13 +565,13 @@ mod tests {
         // The wait is ended by a red end, a refusal without check results and a pass.
         for (end, told) in [("refused: [Red(Build)]", 2), ("cannot pull the folder", 3), ("", 4)] {
             let before = waiting(&core);
-            tell_busy_skeleton(&mut core, "demo", "build: busy");
+            tell_busy_skeleton(&mut core, "demo");
             assert_eq!(waiting(&core), before);
             let first = busy_since(&core, "demo", "skeleton", "Skeleton").ok_or("no wait")?;
             tell_at(&mut core, of, None, &output, first + BUSY_WAIT_MS - 1);
             assert_eq!(waiting(&core), before);
             for later in [0, 1] {
-                tell_busy_skeleton(&mut core, "demo", "build: busy");
+                tell_busy_skeleton(&mut core, "demo");
                 tell_at(&mut core, of, None, &output, first + BUSY_WAIT_MS + later);
             }
             assert_eq!(waiting(&core), before + 1);
@@ -528,29 +583,6 @@ mod tests {
             assert_eq!(busy_since(&core, "demo", "skeleton", "Skeleton"), None);
             assert_eq!(waiting(&core), told, "{end}");
             std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn a_red_step_of_one_system_ends_the_wait() -> R {
-        let dir = TestDir::new("kapel-gatenotice", "systems")?;
-        let mut core = Core::open(&dir.join("j.jsonl"))?;
-        let output = format!("{NOT_STARTED}{LIMITER_BUSY}");
-        for (failed, ended) in [
-            ("other: test", false),
-            ("windows: lint", false),
-            ("linux: test", true),
-            ("windows: test", true),
-            ("macos: test", true),
-        ] {
-            let mut busy = crate::recover::program_event("demo", "gate_step_output", Some("U-1"));
-            busy.data = Some(serde_json::json!({"step": "test", "output": output}));
-            core.record(busy)?;
-            let mut result = crate::recover::program_event("demo", "gate_result", Some("U-1"));
-            result.data = Some(serde_json::json!({"outcome": "red", "failed_steps": [failed]}));
-            core.record(result)?;
-            assert_eq!(busy_since(&core, "demo", "U-1", "test").is_none(), ended, "{failed}");
         }
         Ok(())
     }

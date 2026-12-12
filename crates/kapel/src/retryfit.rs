@@ -1,7 +1,8 @@
 //! The device of a further try, skipping devices of the pool that are busy now (R-067, R-064).
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
+use std::time::Instant;
 
 use kapel_device::Os;
 use kapel_runs::device::{Fit, fit};
@@ -9,7 +10,7 @@ use kapel_runs::run::Requirements;
 
 use crate::placer::Placer;
 use crate::remoteclone::RemoteRepo;
-use crate::retryplace::place;
+use crate::retryplace::{device_name, place};
 
 impl Placer {
     /// R-067: whether the named device of the offer fits `needs` now; a device with no view is an unknown
@@ -32,16 +33,20 @@ pub fn place_fit(
     needs: &Requirements,
 ) -> Option<Arc<RemoteRepo>> {
     let plain = place(fleet, local, attempt);
-    let Some(placer) = capacity else { return plain };
     let turns = fleet.values().filter(|remote| remote.os == local).count() as u64 + 1;
-    let fitting = (attempt..attempt.saturating_add(turns))
+    let fitting: Vec<_> = (attempt..attempt.saturating_add(turns))
         .map(|number| place(fleet, local, number))
-        .find(|device| {
-            device
-                .as_ref()
-                .is_none_or(|remote| placer.fits_device(remote.device.id.as_str(), needs))
-        });
-    fitting.unwrap_or(plain)
+        .filter(|device| {
+            let fits = |placer: &Placer, remote: &Arc<RemoteRepo>| placer.fits_device(remote.device.id.as_str(), needs);
+            capacity.is_none_or(|placer| device.as_ref().is_none_or(|remote| fits(placer, remote)))
+        })
+        .collect();
+    let now = Instant::now();
+    let seen = crate::busyseen::seen().lock().unwrap_or_else(PoisonError::into_inner);
+    let calm = fitting
+        .iter()
+        .find(|device| !seen.recent(device_name(device.as_deref()), now));
+    calm.or(fitting.first()).cloned().unwrap_or(plain)
 }
 
 #[cfg(test)]
@@ -100,6 +105,27 @@ mod tests {
         // A device without a view passes.
         placer.publish(Offer::default());
         assert_eq!(picked(&fleet, 2, Some(&placer)).as_deref(), Some("c"));
+        Ok(())
+    }
+
+    #[test]
+    fn this_device_remembered_busy_goes_to_the_fleet_device_and_both_remembered_go_to_the_first_fitting()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new("retryfit-busy", LOCAL_SH);
+        let mut remote = fixture.remote();
+        remote.device.id = DeviceId::new("b").map_err(|error| format!("{error:?}"))?;
+        let fleet = BTreeMap::from([("b".to_owned(), Arc::new(remote))]);
+        let placer = Placer::default();
+        placer.publish(Offer {
+            views: [view("b", 80)].into(),
+            min_free_cpu: 10,
+            ..Offer::default()
+        });
+        assert_eq!(picked(&fleet, 2, Some(&placer)), None);
+        crate::busyseen::note_now("local", 300);
+        assert_eq!(picked(&fleet, 2, Some(&placer)).as_deref(), Some("b"));
+        crate::busyseen::note_now("b", 300);
+        assert_eq!(picked(&fleet, 2, Some(&placer)), None);
         Ok(())
     }
 }
