@@ -58,6 +58,9 @@ pub struct LocalProject {
     /// The project has a user interface, which switches on the checks that say `when: user_interface` (R-157).
     #[serde(default)]
     pub user_interface: bool,
+    /// The command that checks the user interface after WCAG 2.2; none when the key is absent (R-157).
+    #[serde(default)]
+    pub accessibility_command: Option<String>,
     pub roles: Roles,
     /// What the owner's no on a stable version does; there is no default (R-106).
     pub on_stable_no: Option<String>,
@@ -403,6 +406,7 @@ effort = "high"
             sensitive_paths: Vec::new(),
             languages: Vec::new(),
             user_interface: false,
+            accessibility_command: None,
             roles: Roles {
                 executor: role("model-a", Effort::Medium),
                 reviewer: role("model-b", Effort::High),
@@ -686,6 +690,21 @@ effort = "high"
             1,
         );
         assert_eq!(parse_project(&set)?.kinds, ["ui", "cli"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_project_file_with_an_accessibility_command_loads() -> Result<(), ProjectFileError> {
+        assert_eq!(parse_project(FULL)?.accessibility_command, None);
+        let set = FULL.replacen(
+            "env_version = \"3\"",
+            "env_version = \"3\"\nuser_interface = true\naccessibility_command = \"run-checks\"",
+            1,
+        );
+        assert_eq!(
+            parse_project(&set)?.accessibility_command.as_deref(),
+            Some("run-checks")
+        );
         Ok(())
     }
 

@@ -4,4 +4,4 @@ version = "2.2"
 [[clauses]]
 id = "accessibility"
 title = "user interface accessibility"
-elements = ["ui-access", "check-ui_accessibility"]
+elements = ["ui-access", "check-ui_accessibility", "check-ui_accessibility_declared"]

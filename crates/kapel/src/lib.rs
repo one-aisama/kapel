@@ -129,6 +129,7 @@ pub mod poolcheck;
 pub mod poolcores;
 pub mod projectfiles;
 pub mod projectkeys;
+mod projecttraits;
 mod quarantineact;
 pub mod queued;
 pub mod quiet;

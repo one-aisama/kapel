@@ -7,6 +7,7 @@ use kapel_project::template::Step;
 use kapel_wire::centerfacts::programs_note;
 use kapel_wire::checkcmd::device_programs;
 use kapel_wire::confirmgate::added_existing;
+use kapel_wire::declaredfacts::{USER_INTERFACE, recorded_fact};
 use kapel_wire::reqtopics::uncovered_topics;
 
 /// How the evidence of the Description step is written, with an example of its fields.
@@ -91,6 +92,10 @@ The placeholder test checks only that the program's package can be imported or i
 never the exit code or output of a run without arguments or any other behaviour. Its file is named with \
 `skeleton` (for example tests/test_skeleton.py). The unit that builds the real behaviour deletes the \
 placeholder test file and adds real tests.";
+
+const ACCESSIBILITY_EVIDENCE: &str = "
+The project has a user interface: write the key `accessibility_command` into .kapel/project.toml, a command that \
+checks the interface after WCAG 2.2. Its tool is declared in the project's own dependency list and it runs offline.";
 
 /// The Skeleton text of an existing project the program added: its own commands, no new files (R-111).
 const EXISTING_SKELETON_EVIDENCE: &str = "
@@ -221,8 +226,10 @@ pub(crate) fn step_note(project: &str, events: &[Recorded]) -> String {
         }
         _ => evidence(step).to_string(),
     };
+    let interface = step == Step::Skeleton && recorded_fact(events, project, USER_INTERFACE) == Some(true);
+    let accessibility = if interface { ACCESSIBILITY_EVIDENCE } else { "" };
     format!(
-        "\nThe current template step is \"{}\". Its check: {}{}{programs}{security}{topics}{NO_SHELL}\n\
+        "\nThe current template step is \"{}\". Its check: {}{}{accessibility}{programs}{security}{topics}{NO_SHELL}\n\
          Mark unclear points and ask the owner about them, never guess. The program checks the files, \
          and only the owner's word confirms the retelling: you record neither.{OWNER_QUESTIONS}",
         step.label(),
