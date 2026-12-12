@@ -1,6 +1,7 @@
 //! Kapel plan as a file: types for items and units, and parsing from TOML text.
 mod affects;
 mod asked;
+mod checkgone;
 mod cutcheck;
 mod giveout;
 mod moves;
@@ -12,6 +13,7 @@ mod wave;
 mod withdraw;
 pub use affects::affects;
 pub use asked::{Asked, asked_requirements};
+pub use checkgone::{CheckFileDeleted, check_files_deleted_later, named_files};
 pub use cutcheck::{CutRefusal, check_cut};
 pub use giveout::{Condition, GiveOutFacts, Refusal, RefusalKind, give_out_check, give_out_check_with_usage};
 pub use moves::{DoneMissing, MoveError, MoveProof, check_move};

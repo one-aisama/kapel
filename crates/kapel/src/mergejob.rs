@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 
 use crate::busymove::{Candidate, run_over};
+use crate::checkretire::record_removals;
 use crate::findingsjournal::keeping_output;
 use crate::fullrunjob::record_merge_checked;
 use crate::gatejob::{FromJournal, judge_merge, tracked_files};
@@ -467,6 +468,7 @@ fn settled(
         Ok(admitted) => {
             // A failed write only means that the full run cannot reuse this check (R-055).
             record_merge_checked(core, &ask.project, &new, &ask.env_version, &green_steps);
+            record_removals(core, &ask.project, &ask.unit, repo, &new);
             let codemap_built = ask.code_map.is_some();
             let merged = Signal::Merged {
                 admitted,

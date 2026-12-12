@@ -8,6 +8,7 @@ use crate::asvsgaps::{gaps, level_of, links};
 use crate::basereviewrounds::{
     STRUCTURE_FAILED, at_limit, failed_rounds, rebaseline_failed_rounds, structure_failed_rounds,
 };
+use crate::checkretire::deleted_later_json;
 use crate::knownredstart::{STEP_RED, excuse_tests};
 use crate::projectfiles::{known_requirements, load_project_or, read_local};
 use crate::retellask;
@@ -583,7 +584,7 @@ pub(crate) fn record_step_journaled(
                 return Err(format!("step {} refused: {}", step.label(), refused.join("; ")));
             }
             // After the step's own check: an empty plan or a step out of order is refused as such.
-            let event = record(Evidence::Plan {
+            let mut event = record(Evidence::Plan {
                 items: files.plan.items.len(),
             })?;
             let recovered = recovered_ids(events, project, &files.repo);
@@ -592,6 +593,9 @@ pub(crate) fn record_step_journaled(
             refused.extend(never_given_out(&files.plan, events, project, &files.requirements));
             if !refused.is_empty() {
                 return Err(format!("step {} refused: {}", step.label(), refused.join("; ")));
+            }
+            if let Some(data) = event.data.as_mut().and_then(serde_json::Value::as_object_mut) {
+                data.insert("check_file_deleted_later".into(), deleted_later_json(&files.plan));
             }
             Ok(event)
         }
@@ -1289,6 +1293,31 @@ decision = { owner = { option = 0 } }"#,
     }
 
     #[test]
+    fn the_plan_event_holds_the_checks_whose_file_a_later_unit_deletes() -> Outcome {
+        let mut dir = Dir::new("deleted-later")?;
+        walk(&mut dir, Step::Plan)?;
+        let unit = |id: &str, deps: &str, what: &str, check: &str| {
+            format!(
+                "[[unit]]\nid = \"{id}\"\nitem = \"P-001\"\ntitle = \"t\"\ndeps = {deps}\nfiles = [\"tests/a.py\"]\nsize = 1\nwhat = \"{what}\"\ncheck = \"{check}\"\n"
+            )
+        };
+        let plan = format!(
+            "{}\n{}{}",
+            FILES[1].1,
+            unit("U-1", "[]", "add", "cargo test tests/a.py"),
+            unit("U-2", "[\"U-1\"]", "delete the placeholder", "cargo test")
+        );
+        std::fs::write(dir.0.join("plan.toml"), plan)?;
+        let event = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
+        let want = serde_json::json!([{"unit": "U-1", "later": "U-2", "file": "tests/a.py"}]);
+        assert_eq!(
+            event.data.as_ref().map(|d| d["check_file_deleted_later"].clone()),
+            Some(want)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn without_the_plan_file_the_plan_step_takes_the_plan_of_the_journal() -> Outcome {
         let mut dir = Dir::new("rebuilt")?;
         walk(&mut dir, Step::Plan)?;
@@ -1309,7 +1338,10 @@ decision = { owner = { option = 0 } }"#,
         // The registration of the temp journal has seq 0: the events are read from the file.
         let event = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
         assert_eq!(event.project, "demo");
-        assert_eq!(event.data, Some(serde_json::json!({ "step": Step::Plan })));
+        assert_eq!(
+            event.data,
+            Some(serde_json::json!({ "step": Step::Plan, "check_file_deleted_later": [] }))
+        );
         core.record(event).map_err(|error| format!("{error:?}"))?;
         assert_eq!(progress("demo", &dir.events()?).next(), None);
         Ok(())
