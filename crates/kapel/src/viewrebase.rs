@@ -5,6 +5,7 @@ use crate::remotepull::pull_tree;
 use crate::stepattempt::commit_folder;
 use crate::stepmail::owner_words;
 use crate::steprun::Mirror;
+use crate::viewconfirmed::{NO_WORD, raise_recovered, recovered_target};
 use crate::viewpending::{pending, view_why};
 use crate::wire_rebaseline::{Made, Stop, make_rebaseline, raise_waiting};
 use crate::wire_steps::{StepEnv, rebaseline_item, set_baseline_tag};
@@ -24,8 +25,8 @@ use std::process::Command;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
-/// What a review was started for: the view id (empty for a committed edit), the sha of the requirements and the owner words of the project at the start (compared only after a review that waited for the owner).
-type Key = (String, String, usize);
+/// What a review was started for: the view id (empty for a committed edit), the sha of the requirements, the owner words of the project at the start (compared only after a review that waited for the owner) and the recovered file.
+type Key = (String, String, usize, Option<String>);
 
 /// The re-baseline review of one project, at most one at a time.
 #[derive(Default)]
@@ -61,6 +62,12 @@ impl ViewRebase {
             eprintln!("{text}");
             self.last_trace = text;
         }
+    }
+
+    /// The view id and requirements sha of the review last started.
+    fn tried_review(&self) -> (String, String) {
+        let tried = self.tried.as_ref();
+        tried.map(|key| (key.0.clone(), key.1.clone())).unwrap_or_default()
     }
 
     /// Joins a finished review and records its outcome, or starts one for the pending view or a committed edit; never waits for a review.
@@ -118,15 +125,28 @@ impl ViewRebase {
                         eprintln!("re-baseline waits, its questions failed: {error}");
                     }
                 }
+                Ok(Err(Stop::Refused(text))) if text.contains(NO_WORD) => {
+                    self.waited = true;
+                    self.trace(text.clone());
+                    let (view, sha) = self.tried_review();
+                    let told = core.events_after(0).iter().any(|r| {
+                        let data = r.event().data.as_ref();
+                        data.is_some_and(|data| data["review"].as_str() == Some(&text))
+                    });
+                    let done = raise_recovered(core, folder).and_then(|open| match open || told {
+                        true => Ok(()),
+                        false => record_refused(core, project, &view, &sha, &text),
+                    });
+                    if let Err(error) = done {
+                        eprintln!("re-baseline waits, the recovered view question failed: {error}");
+                    }
+                }
                 Ok(Err(Stop::Refused(text))) => {
                     eprintln!("{text}");
-                    let (view, sha) = self
-                        .tried
-                        .as_ref()
-                        .map_or(("", ""), |key| (key.0.as_str(), key.1.as_str()));
-                    if let Err(error) = record_refused(core, project, view, sha, &text) {
+                    let (view, sha) = self.tried_review();
+                    if let Err(error) = record_refused(core, project, &view, &sha, &text) {
                         eprintln!("re-baseline refusal not recorded: {error}");
-                    } else if let Err(error) = raise_limit(core, project, sha) {
+                    } else if let Err(error) = raise_limit(core, project, &sha) {
                         eprintln!("re-baseline limit item not raised: {error}");
                     }
                 }
@@ -192,9 +212,11 @@ impl ViewRebase {
         }
         let id = view.as_ref().map(|view| view.id.clone()).unwrap_or_default();
         let words = owner_words(project, events);
-        let key = (id, sha, words);
+        let key = (id, sha, words, recovered_target(&files.repo));
         // The word count tells keys apart only while the last review waited for the owner.
-        let same = |tried: &Key| tried.0 == key.0 && tried.1 == key.1 && (!self.waited || tried.2 == key.2);
+        let same = |tried: &Key| {
+            (&tried.0, &tried.1, &tried.3) == (&key.0, &key.1, &key.3) && (!self.waited || tried.2 == key.2)
+        };
         let refused = !self.waited && refused_since_baseline(events, project, &key.1, &key.0);
         if refused || self.tried.as_ref().is_some_and(same) {
             if !key.0.is_empty() {
@@ -257,6 +279,9 @@ fn refused_since_baseline(events: &[kapel_journal::Recorded], project: &str, sha
     mine.iter().skip(after).any(|r| {
         let data = r.event().data.as_ref();
         r.event().kind == "rebaseline_refused"
+            && data
+                .and_then(|d| d["review"].as_str())
+                .is_none_or(|text| !text.contains(NO_WORD))
             && data.and_then(|d| d["requirements_sha256"].as_str()) == Some(sha)
             && data.and_then(|d| d["view"].as_str()).is_none_or(|v| v == view)
     })

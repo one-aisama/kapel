@@ -1,5 +1,6 @@
 //! Journals the retellings shown to the owner with the views of their requirements (R-111, R-023).
 
+use crate::viewconfirmed::Snapshot;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_reqs::doc::{self, Heading};
@@ -8,8 +9,9 @@ use kapel_wire::word::words_from_events;
 use kapel_word::{OwnerWord, Verdict, WordKind};
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use std::path::Path;
 
-const SHOWN: &str = "retelling_shown";
+pub(crate) const SHOWN: &str = "retelling_shown";
 
 /// A retelling shown to the owner, read back from the journal.
 struct Shown {
@@ -22,9 +24,11 @@ fn sha(text: &str) -> String {
     format!("{:x}", Sha256::digest(text))
 }
 
-/// The event of a retelling shown to the owner: its target, the sha of the requirements and their view targets.
-pub fn shown_event(project: &str, target: &str, requirements: &str) -> Event {
-    let views: Vec<String> = doc::parse(requirements).iter().filter_map(view::target).collect();
+/// The event of a retelling shown to the owner: its target, the sha of the requirements and what was shown with it.
+pub fn shown_event(project: &str, target: &str, requirements: &str, repo: &Path) -> Event {
+    let mut data = json!(Snapshot::of(requirements, repo));
+    data["target"] = target.into();
+    data["requirements_sha256"] = sha(requirements).into();
     let who = Who {
         role: Role::Program,
         session: None,
@@ -44,7 +48,7 @@ pub fn shown_event(project: &str, target: &str, requirements: &str) -> Event {
         package_version: None,
         outcome: None,
         cause: None,
-        data: Some(json!({"target": target, "requirements_sha256": sha(requirements), "views": views})),
+        data: Some(data),
     }
 }
 
@@ -137,7 +141,7 @@ mod tests {
 
     #[test]
     fn the_event_holds_the_target_the_sha_and_the_views() {
-        let event = shown_event("p", "v1", TEXT);
+        let event = shown_event("p", "v1", TEXT, Path::new("absent"));
         let data = event.data.unwrap_or_default();
         let views: Vec<String> = doc::parse(TEXT).iter().filter_map(view::target).collect();
         assert_eq!(data["target"], "v1");
@@ -152,7 +156,10 @@ mod tests {
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut out = Vec::new();
         for (target, verdict) in steps {
-            out.push(core.record(shown_event("p", target, TEXT))?.clone());
+            out.push(
+                core.record(shown_event("p", target, TEXT, Path::new("absent")))?
+                    .clone(),
+            );
             if let Some(v) = verdict {
                 let subject = Subject {
                     project: "p".to_string(),
@@ -228,7 +235,7 @@ mod tests {
         assert_eq!(unanswered(core.events_after(0), "p", later, vec![1]), Vec::<u16>::new());
         let based = Event {
             kind: "baseline_made".into(),
-            ..shown_event("p", "v1", TEXT)
+            ..shown_event("p", "v1", TEXT, Path::new("absent"))
         };
         core.record(based)?;
         assert_eq!(unanswered(core.events_after(0), "p", later, vec![1]), vec![1]);

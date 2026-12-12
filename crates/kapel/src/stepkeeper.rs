@@ -618,6 +618,10 @@ impl StepKeeper {
                     session.refused(step, tip, words, text, project, core.events_after(0));
                 }
             }
+            Some(Attempt::Refused(text)) if step == Step::BaseVersion => {
+                raise_item(core, &self.folder, step)?;
+                session.refused(step, tip, words, text, project, core.events_after(0));
+            }
             Some(Attempt::Refused(text)) => match age {
                 Some(age) if age.only => {
                     record_skeleton_end(core, project, Some(1), &text);

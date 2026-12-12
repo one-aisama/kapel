@@ -226,6 +226,7 @@ pub mod unitgone;
 mod unitsexclude;
 pub mod usage;
 pub mod verdictfile;
+mod viewconfirmed;
 mod viewdesk;
 pub mod viewpending;
 pub mod viewrebase;

@@ -965,6 +965,8 @@
 | `crates/kapel/src/unitsexclude.rs` | Keeps the unit folders out of the repository through its own exclude file. |
 | `crates/kapel/src/usage.rs` | The usage reading of a local run: of the listed connections, else of the default login or the assumed percent (R-039, R-140). |
 | `crates/kapel/src/verdictfile.rs` | The verdict file of a unit, written by the program with the tip fingerprint (R-057). |
+| `crates/kapel/src/viewconfirmed.rs` | The recovered view the owner confirmed, what differs from it now and the one question about that (R-111). |
+| `crates/kapel/src/viewconfirmed/tests.rs` | Tests of the owner's word on a recovered view that changes after the confirmation (R-111). |
 | `crates/kapel/src/viewdesk.rs` | A view retelling call of the center: start it, record its end, ask once more or give up (R-046, R-014). |
 | `crates/kapel/src/viewpending.rs` | Which confirmed view change still waits for a baseline of the requirements (R-046, R-028). |
 | `crates/kapel/src/viewrebase.rs` | The desk that re-baselines the requirements after a confirmed view change or a committed edit, in a thread of its own (R-046, R-028). |
