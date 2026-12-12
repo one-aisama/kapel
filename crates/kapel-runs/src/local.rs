@@ -347,10 +347,13 @@ fn with_dependencies(
     let failed = |kind: &str, reason: &str| format!("the {kind} dependencies could not be installed: {reason}");
     let kind = if python { "Python" } else { "npm" };
     let deps = deps.ok_or_else(|| failed(kind, "no project store out of reach of the steps"))?;
-    let deadline = Instant::now() + Duration::from_secs(PREPARE_TIMEOUT_SECS);
+    let deadline = prepare_deadline(Instant::now, |limit| {
+        if python {
+            crate::pylock::judge_committed(folder, &deps, &sandbox.host, limit);
+        }
+    });
     let run = |command: &mut Command, deadline: Instant| (!is_set(cancel)).then(|| finish(command, deadline)).flatten();
     if python {
-        crate::pylock::judge_committed(folder, &deps, &sandbox.host, deadline);
         let synced = pylist::sync(folder, &deps, &sandbox.host, deadline, run);
         own.venv = synced.map_err(|reason| failed("Python", &reason))?;
     }
@@ -359,6 +362,15 @@ fn with_dependencies(
         own.node_modules = installed.map_err(|reason| failed("npm", &reason))?;
     }
     Ok(own)
+}
+
+/// How long judging a committed lock file may take.
+const JUDGE_LIMIT: Duration = Duration::from_secs(120);
+
+/// The deadline of the installs of a prepare, taken after `judge` had a limit of its own.
+fn prepare_deadline(mut now: impl FnMut() -> Instant, judge: impl FnOnce(Instant)) -> Instant {
+    judge(now() + JUDGE_LIMIT);
+    now() + Duration::from_secs(PREPARE_TIMEOUT_SECS)
 }
 
 /// Whether the `package.json` of `folder` declares dependencies, or is one that the install has
@@ -2571,5 +2583,24 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
         sandbox.host.path = data.to_path_buf().into();
         assert_eq!(with_clippy(&folder, &sandbox, None), None);
         Ok(())
+    }
+
+    #[test]
+    fn the_judge_has_its_own_limit_and_leaves_the_prepare_its_whole_time() {
+        let start = Instant::now();
+        let passed = std::cell::Cell::new(Duration::ZERO);
+        let mut limit = None;
+        let deadline = prepare_deadline(
+            || start + passed.get(),
+            |until| {
+                limit = Some(until);
+                passed.set(JUDGE_LIMIT);
+            },
+        );
+        assert_eq!(limit, Some(start + JUDGE_LIMIT));
+        assert_eq!(
+            deadline,
+            start + JUDGE_LIMIT + Duration::from_secs(PREPARE_TIMEOUT_SECS)
+        );
     }
 }

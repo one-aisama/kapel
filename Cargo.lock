@@ -828,6 +828,7 @@ dependencies = [
  "kapel-journal",
  "kapel-model",
  "kapel-winsandbox",
+ "libc",
  "serde",
  "serde_json",
  "sha2",

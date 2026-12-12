@@ -100,7 +100,7 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str, lists: &[(String, Strin
     let wrap = wrap.iter().map(|word| quote_sh(word)).collect::<Vec<_>>().join(" ");
     let make = format!("mkdir -p {} {}", quote_sh(&cargo), quote_sh(&build));
     let probe = ask(&format!(
-        "{make} && cd {} && timeout -k 5 30 {wrap} true",
+        "{make} && cd {} && timeout -k {KILL_SECS} 30 {wrap} true",
         quote_sh(folder)
     ))?;
     (probe.code == 0).then_some(wrap)
@@ -198,7 +198,7 @@ fn run_step_noting(
         remote.device.root, remote.project
     ));
     let script = format!(
-        "exec 2>&1; rm -f {report}; cd {} && {words}timeout -k 5 {} {wrap} bash -c {}",
+        "exec 2>&1; rm -f {report}; cd {} && {words}timeout -k {KILL_SECS} {} {wrap} bash -c {}",
         quote_sh(folder),
         step.timeout_secs,
         quote_sh(&format!("export {REPORT_VAR}={report}; set -o pipefail; {}", step.run))
@@ -261,7 +261,7 @@ fn prepare_script(remote: &RemoteRepo, folder: &str, runners: &[&str], declared:
     let dir = quote_sh(folder);
     let venv = deps_folder(remote, folder);
     format!(
-        "cd / && {} D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 {FETCH_SECS} cargo fetch --manifest-path \"$D/Cargo.toml\" $L || exit 1; fi; {}",
+        "cd / && {} D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k {KILL_SECS} {FETCH_SECS} cargo fetch --manifest-path \"$D/Cargo.toml\" $L || exit 1; fi; {}",
         remotetools::script(folder, &tools_folder(remote), "/usr/bin/python3"),
         quote_sh(&cargo),
         script_for(folder, &venv, PYTHON, runners, declared)
@@ -1121,6 +1121,22 @@ pub(crate) mod tests {
             let spent = crate::remotedeps::tests::spent(&dir, &script);
             assert_eq!(spent.len(), steps, "{uv} {spent:?}");
             assert!(spent.iter().sum::<u64>() <= PREPARE_SECS - SHORT_SECS, "{spent:?}");
+        }
+    }
+
+    #[test]
+    fn no_script_for_a_device_writes_the_kill_wait_itself() {
+        for source in [
+            include_str!("remotedeps.rs"),
+            include_str!("remotetools.rs"),
+            include_str!("remoterun.rs"),
+        ] {
+            let product = source.split("#[cfg(test)]").next().unwrap_or_default();
+            let waits: Vec<_> = product.split("timeout -k ").skip(1).collect();
+            assert!(!waits.is_empty());
+            for wait in waits {
+                assert!(!wait.starts_with(|first: char| first.is_ascii_digit()), "{wait:.40}");
+            }
         }
     }
 

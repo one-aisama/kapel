@@ -85,17 +85,26 @@ pub(crate) fn given_record(remote: &RemoteRepo, folder: &str) -> String {
     format!("{}-cache/given", deps_folder(remote, folder))
 }
 
-/// Removes a given lock that git does not track, so that it is made again for the manifests as they are;
-/// then prints each manifest and the lock file as `name size` and its bytes, and refuses a link or a
+/// The shell functions of the record of a given lock. `written` tells the file `$1` apart from any
+/// other one with its bytes, `declared` digests the manifests of the current folder, `given` is both.
+pub(crate) fn record_functions() -> String {
+    format!(
+        r#"written() {{ sha256sum "$1" && stat -c '%d %i %y %z' "$1"; }}; declared() {{ for m in {MANIFESTS}; do test -f "$m" && {{ printf '%s %s\n' "$m" "$(wc -c < "$m")"; cat -- "$m"; }}; done | sha256sum; }}; given() {{ written "$1" && declared; }}; "#
+    )
+}
+
+/// Removes a given lock that git does not track once the manifests changed, so that it is made again;
+/// only the very file that was written there, never one written again. Then prints each manifest and the lock file as `name size` and its bytes, and refuses a link or a
 /// file over the size limit.
 fn fetch_script(folder: &str, record: &str) -> String {
     let lock = quote_sh(&format!("{folder}/{}", pylock::NAME));
     format!(
-        r#"cd {} || exit 1; F={lock}; G={}; if test -f "$F" && test ! -L "$F" && test -f "$G" && test "$(sha256sum "$F")" = "$(cat "$G")" && ! git -c core.fsmonitor=false ls-files --error-unmatch -- {name} >/dev/null 2>&1; then rm -f "$F" || exit 1; fi; for n in {MANIFESTS} {name}; do
+        r#"{functions}cd {} || exit 1; F={lock}; G={}; if test -f "$F" && test ! -L "$F" && test -f "$G" && test "$(sed -n 1,2p "$G")" = "$(written "$F")" && test "$(sed -n 3p "$G")" != "$(declared)" && ! git -c core.fsmonitor=false ls-files --error-unmatch -- {name} >/dev/null 2>&1; then rm -f "$F" || exit 1; fi; for n in {MANIFESTS} {name}; do
 test -L "$n" && {{ echo "$n is a link" >&2; exit {REFUSED_EXIT}; }}; test -f "$n" || continue; s=$(wc -c < "$n"); test "$s" -le {MAX_BYTES} || {{ echo "$n is larger than 4 MiB" >&2; exit {REFUSED_EXIT}; }}; printf '%s %s\n' "$n" "$s"; cat -- "$n"; done"#,
         quote_sh(folder),
         quote_sh(record),
         name = pylock::NAME,
+        functions = record_functions(),
     )
 }
 

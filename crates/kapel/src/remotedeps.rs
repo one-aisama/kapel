@@ -7,7 +7,7 @@ use kapel_device::{linux_script, quote_sh};
 
 use crate::devlife::noted;
 use crate::remoteclone::RemoteRepo;
-use crate::remotemanifests::{Declared, read_declared};
+use crate::remotemanifests::{Declared, read_declared, record_functions};
 use crate::remoterun::deps_folder;
 
 /// The exit code of the install when the Python part itself failed: no interpreter, no venv module or a failed package install.
@@ -34,7 +34,7 @@ const SESSION_SECS: u64 = INSTALL_SECS + 600;
 /// names, so an equal one is kept. Without uv that list is installed first, then `$B` and the runners.
 const INSTALL: &str = r#"
 for n in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/tox.ini "$D"/setup.cfg "$D"/Pipfile "$D"/setup.py; do test -L "$n" && exit 1; done;
-K=$( { timeout -k 5 "$H" cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/tox.ini "$D"/setup.cfg "$D"/Pipfile "$D"/setup.py "$V-cache/locked" 2>/dev/null; printf 'runners %s' "$R"; } | sha256sum );
+K=$( { timeout -k "$J" "$H" cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/tox.ini "$D"/setup.cfg "$D"/Pipfile "$D"/setup.py "$V-cache/locked" 2>/dev/null; printf 'runners %s' "$R"; } | sha256sum );
 if test -f "$V/done" && test "$(cat "$V/key" 2>/dev/null)" = "$K"; then exit 0; fi;
 rm -rf "$V"; set --;
 for f in "$D"/requirements*.txt; do test -f "$f" || continue;
@@ -46,11 +46,11 @@ T=; test -z "$W" && test -f "$D/pyproject.toml" && test -s "$V-cache/locked" && 
 L="$V-cache/requirements"; mkdir -p "$V-cache" && rm -f "$L" && if test -n "$W$T"; then printf %s "$B"; else printf %s "$Q"; fi > "$L" || exit 1;
 test -s "$L" && set -- -r "$L";
 if test -n "$W"; then F=; test -f "$D/uv.lock" && F=--frozen;
-UV_PROJECT_ENVIRONMENT="$V" UV_CACHE_DIR="$V-cache" timeout -k 5 "$S" uv --no-config sync --python "$P" --project "$D" --no-build --no-install-workspace --no-python-downloads --all-groups --all-extras --link-mode copy $F || exit "$E";
-test -n "$F" || test ! -f "$D/uv.lock" || { rm -f "$V-cache/given" && sha256sum "$D/uv.lock" > "$V-cache/given" || exit 1; };
-test $# -gt 0 || test -n "$R" && { UV_CACHE_DIR="$V-cache" timeout -k 5 "$S" uv --no-config pip install --only-binary :all: --link-mode copy "$@" --python "$V/bin/python" $R || exit "$E"; };
-elif test $# -gt 0 || test -n "$R$T"; then I() { timeout -k 5 "$S" "$V/bin/python" -I -m pip --isolated install --only-binary=:all: --no-cache-dir --disable-pip-version-check "$@"; };
-timeout -k 5 "$S" "$P" -I -m venv "$V" && { test -z "$T" || I -r "$T"; } && { test $# = 0 && test -z "$R" || I "$@" $R; } || exit "$E";
+UV_PROJECT_ENVIRONMENT="$V" UV_CACHE_DIR="$V-cache" timeout -k "$J" "$S" uv --no-config sync --python "$P" --project "$D" --no-build --no-install-workspace --no-python-downloads --all-groups --all-extras --link-mode copy $F || exit "$E";
+test -n "$F" || test ! -f "$D/uv.lock" || { rm -f "$V-cache/given" && (cd "$D" && given "$D/uv.lock") > "$V-cache/given" || exit 1; };
+test $# -gt 0 || test -n "$R" && { UV_CACHE_DIR="$V-cache" timeout -k "$J" "$S" uv --no-config pip install --only-binary :all: --link-mode copy "$@" --python "$V/bin/python" $R || exit "$E"; };
+elif test $# -gt 0 || test -n "$R$T"; then I() { timeout -k "$J" "$S" "$V/bin/python" -I -m pip --isolated install --only-binary=:all: --no-cache-dir --disable-pip-version-check "$@"; };
+timeout -k "$J" "$S" "$P" -I -m venv "$V" && { test -z "$T" || I -r "$T"; } && { test $# = 0 && test -z "$R" || I "$@" $R; } || exit "$E";
 else exit 0; fi; touch "$V/done" && printf %s "$K" > "$V/key""#;
 
 /// The install of the Node dependencies (a lock npm resolved goes to a folder without one), with the flags of `npmdeps` and from `/`. The two
@@ -58,14 +58,14 @@ else exit 0; fi; touch "$V/done" && printf %s "$K" > "$V/key""#;
 const NODE: &str = r#"
 N="$V-cache/node"; rm -rf "$N"; if test -f "$D/package.json"; then for n in package.json package-lock.json; do test -L "$D/$n" && exit 1; done;
 mkdir -p "$N" && cp "$D/package.json" "$N/" || exit 1; X=install; test -f "$D/package-lock.json" && cp "$D/package-lock.json" "$N/" && X=ci;
-(cd "$N" && HOME="$N" timeout -k 5 "$S" npm $X --ignore-scripts --no-audit --no-fund --allow-git=none --allow-directory=none) || exit 1;
+(cd "$N" && HOME="$N" timeout -k "$J" "$S" npm $X --ignore-scripts --no-audit --no-fund --allow-git=none --allow-directory=none) || exit 1;
 test -e "$D/package-lock.json" || test -L "$D/package-lock.json" || test ! -f "$N/package-lock.json" || cp -- "$N/package-lock.json" "$D/package-lock.json" || exit 1; fi;"#;
 
 /// The script for the project in `folder` that declares `declared`, with its venv in `deps` made by the interpreter
 /// `python`; the venv also holds the `runners`, which are names of `envrunners::RUNNERS`.
 pub fn script_for(folder: &str, deps: &str, python: &str, runners: &[&str], declared: &Declared) -> String {
     format!(
-        "D={}; V={}; P={}; R={}; Q={}; B={}; U={}; E={PYTHON_FAILED_EXIT}; S={STEP_SECS}; H={KEY_SECS};{}{}",
+        "D={}; V={}; P={}; R={}; Q={}; B={}; U={}; E={PYTHON_FAILED_EXIT}; S={STEP_SECS}; H={KEY_SECS}; J={KILL_SECS}; {}{}{}",
         quote_sh(folder),
         quote_sh(deps),
         quote_sh(python),
@@ -73,6 +73,7 @@ pub fn script_for(folder: &str, deps: &str, python: &str, runners: &[&str], decl
         quote_sh(&declared.all),
         quote_sh(&declared.beside),
         if declared.needs_uv { "1" } else { "''" },
+        record_functions(),
         NODE.replace('\n', " "),
         INSTALL.replace('\n', " ")
     )
@@ -163,11 +164,44 @@ pub(crate) mod tests {
         }
     }
 
+    /// A path of `dir` alone: its `bin` and links to the plain tools the scripts need, so that
+    /// what the machine has installed changes nothing.
+    pub(crate) fn own_path(dir: &std::path::Path) -> String {
+        let plain = dir.join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        for tool in [
+            "sh",
+            "cat",
+            "sha256sum",
+            "stat",
+            "timeout",
+            "rm",
+            "mkdir",
+            "touch",
+            "cp",
+            "grep",
+            "sed",
+            "wc",
+            "ls",
+            "dirname",
+        ] {
+            let found = ["/usr/bin", "/bin"]
+                .iter()
+                .map(|at| std::path::Path::new(at).join(tool))
+                .find(|path| path.exists());
+            if !plain.join(tool).exists() {
+                symlink(found.unwrap(), plain.join(tool)).unwrap();
+            }
+        }
+        format!("{}:{}", dir.join("bin").display(), plain.display())
+    }
+
     /// The seconds each step of `script` may take with the stand-ins of [`stand_in_steps`].
     pub(crate) fn spent(dir: &std::path::Path, script: &str) -> Vec<u64> {
-        let path = format!("{}:/usr/bin:/bin", dir.join("bin").display());
+        let path = own_path(dir);
+        let script = script.replace(crate::remotetools::STEPS_PATH, &path);
         let status = std::process::Command::new("sh")
-            .args(["-c", script])
+            .args(["-c", &script])
             .env("PATH", path)
             .env("HOME", dir)
             .status()
@@ -205,7 +239,7 @@ pub(crate) mod tests {
         let script = script(dir.to_str().unwrap(), deps.to_str().unwrap(), python.to_str().unwrap());
         let mut run = std::process::Command::new("sh");
         run.args(["-c", &script])
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", own_path(&dir))
             .env("M", dir.join("made"));
         run.status().unwrap();
         let reached = std::fs::read_to_string(dir.join("made")).ok();
@@ -281,8 +315,9 @@ pub(crate) mod tests {
             "/usr/bin/python3",
         );
         let mut run = std::process::Command::new("sh");
-        let path = format!("{}:/usr/bin:/bin", dir.join("bin").display());
-        run.args(["-c", &script]).env("PATH", path).env("M", dir.join("made"));
+        run.args(["-c", &script])
+            .env("PATH", own_path(&dir))
+            .env("M", dir.join("made"));
         run.status().unwrap();
         let made = std::fs::read_to_string(dir.join("made")).ok();
         let modules = dir.join("deps-cache/node/node_modules").is_dir();
@@ -316,10 +351,9 @@ pub(crate) mod tests {
                 dir.join("deps").to_str().unwrap(),
                 "/usr/bin/python3",
             );
-            let path = format!("{}:/usr/bin:/bin", dir.join("bin").display());
             std::process::Command::new("sh")
                 .args(["-c", &script])
-                .env("PATH", path)
+                .env("PATH", own_path(&dir))
                 .status()
                 .unwrap();
             let lock = std::fs::read_to_string(dir.join("package-lock.json")).unwrap();
@@ -343,10 +377,11 @@ pub(crate) mod tests {
         use kapel_device::sshconfig::SshDevice;
         use kapel_device::{DeviceId, Kind, SshTarget};
         std::fs::create_dir_all(dir.join("bin")).unwrap();
+        own_path(dir);
         let tools = [
             (
                 "ssh",
-                "for last; do :; done\nHOME=\"$(dirname \"$0\")\" PATH=\"$(dirname \"$0\")/bin:$PATH\" exec sh -c \"$last\"",
+                "for last; do :; done\nHOME=\"$(dirname \"$0\")\" PATH=\"$(dirname \"$0\")/bin:$(dirname \"$0\")/plain\" exec sh -c \"$last\"",
             ),
             (
                 "bin/uv",
@@ -425,6 +460,15 @@ pub(crate) mod tests {
         assert!(session_words(&remote, folder.to_str().unwrap()).is_err());
     }
 
+    /// [`own_path`], without the folder of the stand-ins when `uv` is not to be found.
+    fn path_with(dir: &std::path::Path, uv: bool) -> String {
+        let path = own_path(dir);
+        match uv {
+            true => path,
+            false => dir.join("plain").display().to_string(),
+        }
+    }
+
     /// What the stand-ins recorded in each of the runs of the install of a project made of `declared`, a
     /// file by name and text, in one folder, once for each list of `runners`; with `uv`, a stand-in `uv` is first on `PATH`.
     fn runs_with(declared: Option<(&str, &str)>, uv: bool, runners: &[&[&str]]) -> Vec<String> {
@@ -451,11 +495,7 @@ pub(crate) mod tests {
         }
         let python = dir.join("bin/python3");
         let deps = dir.join("deps");
-        let path = if uv {
-            format!("{}:/usr/bin:/bin", dir.join("bin").display())
-        } else {
-            "/usr/bin:/bin".to_owned()
-        };
+        let path = path_with(&dir, uv);
         let mut logs = Vec::new();
         for list in runners {
             drop(std::fs::remove_file(dir.join("made")));
@@ -515,11 +555,7 @@ pub(crate) mod tests {
         for (file, body) in ROUTES {
             std::fs::write(dir.join(file), body).unwrap();
         }
-        let path = if uv {
-            format!("{}:/usr/bin:/bin", dir.join("bin").display())
-        } else {
-            "/usr/bin:/bin".to_owned()
-        };
+        let path = path_with(&dir, uv);
         let python = dir.join("bin/python3");
         let mut logs = Vec::new();
         for round in 0..3 {
@@ -672,7 +708,8 @@ pub(crate) mod tests {
         std::fs::write(dir.join("requirements.txt"), "demo==1\n").unwrap();
         let exit_with = |python: &str| {
             let script = script(dir.to_str().unwrap(), dir.join("deps").to_str().unwrap(), python);
-            let status = std::process::Command::new("sh").args(["-c", &script]).status().unwrap();
+            let mut run = std::process::Command::new("sh");
+            let status = run.args(["-c", &script]).env("PATH", own_path(&dir)).status().unwrap();
             status.code()
         };
         assert_eq!(exit_with("/none/python3"), Some(PYTHON_FAILED_EXIT));

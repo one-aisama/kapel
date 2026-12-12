@@ -11,7 +11,7 @@ use kapel_runs::store::ProjectStore;
 
 use crate::devlife::noted;
 use crate::remoteclone::RemoteRepo;
-use crate::remotemanifests::{Declared, Manifest, given_record};
+use crate::remotemanifests::{Declared, Manifest, given_record, record_functions};
 
 /// How long making the lock and its list may take.
 const MAKE_LIMIT: Duration = Duration::from_secs(600);
@@ -75,7 +75,9 @@ fn send_lock(remote: &RemoteRepo, folder: &str, lock: &[u8]) -> Result<(), Strin
     let record = given_record(remote, folder);
     let cache = record.rsplit_once('/').map_or("", |(cache, _)| cache);
     let script = format!(
-        r#"F={}; C={}; G={}; test -L "$F" && exit 1; test -e "$F" && exit 0; test -L "$C" && exit 1; mkdir -p "$C" && rm -f "$G" || exit 1; set -C; cat > "$F" && sha256sum "$F" > "$G""#,
+        r#"{}cd {} || exit 1; F={}; C={}; G={}; test -L "$F" && exit 1; test -e "$F" && exit 0; test -L "$C" && exit 1; mkdir -p "$C" && rm -f "$G" || exit 1; set -C; cat > "$F" && given "$F" > "$G""#,
+        record_functions(),
+        quote_sh(folder),
         quote_sh(&format!("{folder}/{}", pylock::NAME)),
         quote_sh(cache),
         quote_sh(&record)
@@ -134,6 +136,7 @@ mod tests {
                 "sh",
                 "cat",
                 "sha256sum",
+                "stat",
                 "timeout",
                 "rm",
                 "mkdir",
@@ -347,6 +350,29 @@ mod tests {
         assert_eq!(bench.prepare(&folder), None);
         assert_eq!(fs::read_to_string(&lock).unwrap(), replaced);
         assert_eq!(bench.read("uv"), "lock\nexport\n");
+    }
+
+    #[test]
+    fn a_current_given_lock_stays_and_one_written_again_is_never_removed() {
+        use std::os::unix::fs::MetadataExt;
+        let bench = Bench::new("own");
+        let folder = bench.folder("unit", &[("pyproject.toml", PROJECT)]);
+        let lock = bench.dir.join("unit/uv.lock");
+        let file = || {
+            let written = fs::metadata(&lock).unwrap();
+            (written.ino(), written.mtime(), written.mtime_nsec())
+        };
+        assert_eq!(bench.prepare(&folder), None);
+        let given = (file(), fs::read(&lock).unwrap());
+        assert_eq!(bench.prepare(&folder), None);
+        assert_eq!(file(), given.0);
+        fs::write(bench.dir.join("unit/new"), &given.1).unwrap();
+        fs::rename(bench.dir.join("unit/new"), &lock).unwrap();
+        let agents = file();
+        let changed = PROJECT.replace("demo>=1", "demo>=2");
+        fs::write(bench.dir.join("unit/pyproject.toml"), changed).unwrap();
+        assert_eq!(bench.prepare(&folder), None);
+        assert_eq!((file(), fs::read(&lock).unwrap()), (agents, given.1));
     }
 
     #[test]

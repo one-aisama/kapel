@@ -13,6 +13,7 @@ use crate::host::Host;
 use crate::prepare::isolated;
 use crate::pydeps::fingerprint;
 use crate::pylock::{self, Slot};
+use crate::pylockgiven::note_given;
 use crate::pyreqs::beside_pyproject;
 
 /// Written last into the venv: one without it is half made.
@@ -53,7 +54,7 @@ pub fn sync(
     if let Some(lock) = &stored
         && pylock::give(folder, lock)?
     {
-        pylock::note_given(folder, deps, lock)?;
+        note_given(folder, deps, lock)?;
     }
     if is_done(&venv) {
         return Ok(Some(venv));
@@ -77,7 +78,7 @@ pub fn sync(
     if !locked && resolved.is_file() {
         let lock = boundedread::read(&resolved).map_err(failed)?;
         slot.keep(&lock)?;
-        pylock::note_given(folder, deps, &lock)?;
+        note_given(folder, deps, &lock)?;
     }
     let mut beside = beside_pyproject(folder)?;
     beside.extend(envrunners::wanted(deps).iter().map(|name| format!("{name}\n")));
