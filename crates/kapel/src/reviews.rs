@@ -1577,6 +1577,50 @@ mod tests {
     }
 
     #[test]
+    fn the_gated_env_version_equals_the_key_stored_before_the_run_prepared_an_environment() -> R {
+        let mut temp = Temp::new("stored-key")?;
+        temp.hand_in()?;
+        temp.write(
+            "session_created",
+            "reviewer",
+            json!({"number": "2", "role": "reviewer"}),
+        )?;
+        let home = temp.0.join("home");
+        let mut reviews = handed_in();
+        reviews.pending.get_mut("U-1").ok_or("no review")?.data_home = home.clone();
+        let ctx = ReviewCtx { repo: &temp.0, ..ctx() };
+        let store = kapel_runs::store::ProjectStore::new(&home, ctx.project.as_ref()).ok_or("no store")?;
+        let venv = store.root().join("deps/py-x");
+        let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>| {
+            let venv = venv.clone();
+            std::thread::spawn(move || {
+                let site = venv.join("lib/python3.12/site-packages/pytest.dist-info");
+                let made = std::fs::create_dir_all(site).and_then(|()| std::fs::write(venv.join("done"), ""));
+                assert!(made.is_ok());
+                green_run()
+            })
+        };
+        assert_eq!(
+            reviews.answer(&mut temp.1, &ctx, "U-1", "2", Some("VERDICT: pass\nfine")),
+            None
+        );
+        let gated = loop {
+            if let [Signal::Gated { env_version, .. }] = reviews.advance(&mut temp.1, &ctx, &mut spawn).as_slice() {
+                break env_version.clone();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        let mut events = temp.1.events_after(0).iter().map(Recorded::event);
+        let stored = events.rfind(|e| e.kind == "unit_gate_ran");
+        let stored = stored.and_then(|e| e.data.as_ref()).ok_or("no stored gate")?;
+        let checks = system_checks_at("p", "U-1", temp.1.events_after(0), &temp.0, "b0")?;
+        let after = crate::gateenv::key(&ctx, &checks, &home);
+        assert_eq!(stored["env_version"], gated);
+        assert_ne!(gated, after);
+        Ok(())
+    }
+
+    #[test]
     fn a_changed_check_text_gives_another_gate_fingerprint() -> R {
         use kapel_env::change::{Actor, Change};
         use kapel_env::class::{Class, Element, ElementKind, Topic};
