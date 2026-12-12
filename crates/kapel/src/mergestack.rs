@@ -122,6 +122,7 @@ impl MergeStack {
             self.swept = noted(gaterun::end_left_merges(core, &parts.project.name)).is_some();
         }
         crate::dirtyanswer::carry_out(core, parts, &self.fleet);
+        crate::lockstale::turn(core, parts, &self.fleet);
         self.release(core, parts, held);
         let asked = self.device_at.is_none_or(|at| at.elapsed() >= RECHECK);
         if !self.swept_device || (self.device_dirty.is_some() && asked) {

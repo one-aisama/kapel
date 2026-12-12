@@ -224,17 +224,16 @@ pub(crate) fn handed_in(core: &mut Core, folder: &Path, project: &str) {
     }
 }
 
-/// The latest answered item of the project's core that is not carried out yet, with the option picked.
-fn unhandled(events: &[Recorded], project: &str) -> Option<(String, String)> {
-    let head = format!("core/{project}/");
+/// The latest answered item under `head` with no `handled` event yet, with the option picked.
+pub(crate) fn unhandled(events: &[Recorded], head: &str, handled: &'static str) -> Option<(String, String)> {
     let all = || events.iter().map(Recorded::event);
     let of = |kind: &'static str, key: &'static str, id: String| {
         all().filter(move |e| e.kind == kind && e.data.as_ref().is_some_and(|d| d[key] == id.as_str()))
     };
     all().rev().filter(|e| e.kind == "inbox_item_answered").find_map(|e| {
         let data = e.data.as_ref()?;
-        let id = data["item_id"].as_str().filter(|id| id.starts_with(&head))?;
-        if of(HANDLED, "item_id", id.to_owned()).next().is_some() {
+        let id = data["item_id"].as_str().filter(|id| id.starts_with(head))?;
+        if of(handled, "item_id", id.to_owned()).next().is_some() {
             return None;
         }
         let choice = usize::try_from(data["choice"].as_u64()?).ok()?;
@@ -291,7 +290,8 @@ fn raise_limit(core: &mut Core, project: &str, lines: usize) -> Result<(), Strin
 
 /// Carries out an answered item of the core; true when the step is to be tried again.
 pub(crate) fn carry_out(core: &mut Core, folder: &Path, project: &str, mirror: &Mirror) -> bool {
-    let Some((id, option)) = unhandled(core.events_after(0), project) else {
+    let head = format!("core/{project}/");
+    let Some((id, option)) = unhandled(core.events_after(0), &head, HANDLED) else {
         return false;
     };
     let done = read_local(folder).and_then(|(repo, _)| {

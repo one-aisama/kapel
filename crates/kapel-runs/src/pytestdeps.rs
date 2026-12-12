@@ -1,24 +1,23 @@
 //! The test dependencies a Python project declares in tox.ini, setup.cfg, Pipfile and setup.py, read as data.
 
-use std::fs;
-use std::io::Read;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use toml::{Table, Value};
 
-const MAX_BYTES: u64 = 4 << 20;
+use crate::boundedread;
 
 /// The `extras_require` keys that name test dependencies.
 const GROUPS: [&str; 4] = ["test", "tests", "testing", "dev"];
 
 /// The requirement specs of the declared test dependencies, the first of each package.
-pub fn test_requirements(folder: &Path) -> Vec<String> {
-    let tox = read(&folder.join("tox.ini"));
-    let cfg = read(&folder.join("setup.cfg"));
+pub fn test_requirements(folder: &Path) -> Result<Vec<String>, String> {
+    let tox = read(&folder.join("tox.ini"))?;
+    let cfg = read(&folder.join("setup.cfg"))?;
     let extra = |section: &str, key: &str| section == "options.extras_require" && GROUPS.contains(&key);
     let found = [
-        pipfile(&read(&folder.join("Pipfile"))),
-        setup_py(&read(&folder.join("setup.py"))),
+        pipfile(&read(&folder.join("Pipfile"))?),
+        setup_py(&read(&folder.join("setup.py"))?),
         values(&tox, &|section, key| section == "testenv" && key == "deps"),
         values(&tox, &|section, key| section.starts_with("testenv:") && key == "deps"),
         values(&cfg, &|section, key| section == "options" && key == "tests_require"),
@@ -39,7 +38,7 @@ pub fn test_requirements(folder: &Path) -> Vec<String> {
             specs.push(line.clone());
         }
     }
-    specs
+    Ok(specs)
 }
 
 /// The `[dev-packages]` of a Pipfile: a name alone, or with a version that starts with an operator.
@@ -108,19 +107,13 @@ fn literals(body: &str) -> Vec<(String, usize, Option<char>)> {
     found
 }
 
-/// The text of a regular file within the size limit, empty otherwise.
-fn read(path: &Path) -> String {
-    if !fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()) {
-        return String::new();
+/// The text of a manifest, empty when there is none or it is not text.
+fn read(path: &Path) -> Result<String, String> {
+    match boundedread::read_text(path) {
+        Ok(text) => Ok(text),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => Ok(String::new()),
+        Err(error) => Err(error.to_string()),
     }
-    let mut bytes = Vec::new();
-    let read = fs::File::open(path)
-        .ok()
-        .and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok());
-    if read.is_none() || bytes.len() as u64 > MAX_BYTES {
-        return String::new();
-    }
-    String::from_utf8(bytes).unwrap_or_default()
 }
 
 /// The value lines of every key `pick(section, key)` accepts, in file order.
@@ -153,6 +146,7 @@ fn values(text: &str, pick: &dyn Fn(&str, &str) -> bool) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn declared(test: &str, files: &[(&str, &str)]) -> Vec<String> {
         let dir = std::env::temp_dir().join(format!("kapel-pytestdeps-{}-{test}", std::process::id()));
@@ -160,7 +154,7 @@ mod tests {
         for (file, text) in files {
             fs::write(dir.join(file), text).unwrap();
         }
-        let got = test_requirements(&dir);
+        let got = test_requirements(&dir).unwrap();
         fs::remove_dir_all(&dir).unwrap();
         got
     }
