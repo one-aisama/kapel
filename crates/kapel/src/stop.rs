@@ -67,28 +67,11 @@ fn stop_within(socket: &Path, out: &mut impl Write, wait: Duration) -> i32 {
 mod tests {
     use super::*;
     use kapel_core::channel::{UnixListener, UnixStream, admit, owner_only, remove};
+    use kapel_model::testdir::TestDir;
     use std::io::{self, BufRead, BufReader};
     use std::net::Shutdown;
-    use std::path::PathBuf;
 
     const SHORT: Duration = Duration::from_millis(200);
-
-    /// A temp folder that is removed when dropped, also when an assert fails.
-    struct Dir(PathBuf);
-
-    impl Dir {
-        fn new(name: &str) -> io::Result<Self> {
-            let dir = std::env::temp_dir().join(format!("kapel-stop-{}-{name}", std::process::id()));
-            std::fs::create_dir_all(&dir)?;
-            Ok(Self(dir))
-        }
-    }
-
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     /// Longest the stand-in waits for a connection or for data on one; also the stop's wait where it must not expire.
     const PATIENCE: Duration = Duration::from_secs(30);
@@ -128,8 +111,8 @@ mod tests {
     /// end of a stream. The socket file stays unless `then` removes it. `wait` is the stop's wait: `SHORT` only where it
     /// is to expire. Returns the exit code and stdout.
     fn against(name: &str, then: Then, wait: Duration) -> io::Result<(i32, String)> {
-        let dir = Dir::new(name)?;
-        let socket = dir.0.join("s.sock");
+        let dir = TestDir::new(&format!("stop-{name}"))?;
+        let socket = dir.join("s.sock");
         let listener = UnixListener::bind(&socket)?;
         owner_only(&socket)?;
         listener.set_nonblocking(true)?;
@@ -179,8 +162,8 @@ mod tests {
 
     #[test]
     fn no_listener_is_not_running() -> io::Result<()> {
-        let dir = Dir::new("none")?;
-        let socket = dir.0.join("s.sock");
+        let dir = TestDir::new("stop-none")?;
+        let socket = dir.join("s.sock");
         let mut out = Vec::new();
         assert_eq!(stop_within(&socket, &mut out, SHORT), 3);
         assert_eq!(out, b"kapel core is not running\n");

@@ -68,6 +68,7 @@ pub fn default_mutants(folder: &Path) -> Option<Mutants> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     /// Runs the script with a fake cargo that prints `body`; returns the exit code, the output and the report.
     fn run(name: &str, body: &str) -> Result<(i32, String, String), String> {
@@ -76,7 +77,7 @@ mod tests {
 
     /// Runs `script` the same way with the fake cargo.
     fn run_script(script: &str, name: &str, body: &str) -> Result<(i32, String, String), String> {
-        let dir = std::env::temp_dir().join(format!("kapel-mutants-{}-{name}", std::process::id()));
+        let dir = TestDir::new(&format!("mutants-{name}")).map_err(|x| x.to_string())?;
         std::fs::create_dir_all(dir.join("bin")).map_err(|x| x.to_string())?;
         crate::testdir::write_exec(&dir.join("bin/cargo"), &format!("#!/bin/sh\n{body}\n"))
             .map_err(|x| x.to_string())?;
@@ -88,13 +89,13 @@ mod tests {
         crate::testdir::write_exec(&dir.join("bin/npx"), &format!("#!/bin/sh\n{body}\n")).map_err(|x| x.to_string())?;
         let out = std::process::Command::new("/bin/bash")
             .args(["-c", script])
-            .current_dir(&dir)
+            .current_dir(&*dir)
             .env("PATH", format!("{}:/usr/bin:/bin", dir.join("bin").display()))
             .env("KAPEL_TOOL_REPORT", dir.join("report"))
             .output()
             .map_err(|x| x.to_string())?;
         let report = std::fs::read_to_string(dir.join("report")).unwrap_or_default();
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&*dir);
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         Ok((out.status.code().unwrap_or(-1), text, report))
     }
@@ -191,7 +192,7 @@ mod tests {
 
     #[test]
     fn a_c8_on_path_is_called_without_npx() -> Result<(), String> {
-        let dir = std::env::temp_dir().join(format!("kapel-mutants-{}-c8path", std::process::id()));
+        let dir = TestDir::new("mutants-c8path").map_err(|x| x.to_string())?;
         std::fs::create_dir_all(dir.join("bin")).map_err(|x| x.to_string())?;
         let c8 = "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\necho \"$*\" >>\"$KAPEL_TOOL_REPORT\"\nfor a in \"$@\"; do case $a in --reports-dir=*) d=${a#*=};; esac; done\nmkdir -p \"$d\"\nprintf 'SF:a.ts\\nDA:4,1\\n' >\"$d/lcov.info\"\n";
         crate::testdir::write_exec(&dir.join("bin/c8"), c8).map_err(|x| x.to_string())?;
@@ -199,13 +200,13 @@ mod tests {
         crate::testdir::write_exec(&dir.join("bin/npm"), "#!/bin/sh\nexit 0\n").map_err(|x| x.to_string())?;
         let out = std::process::Command::new("/bin/bash")
             .args(["-c", TYPESCRIPT_COVERAGE])
-            .current_dir(&dir)
+            .current_dir(&*dir)
             .env("PATH", format!("{}:/usr/bin:/bin", dir.join("bin").display()))
             .env("KAPEL_TOOL_REPORT", dir.join("report"))
             .output()
             .map_err(|x| x.to_string())?;
         let report = std::fs::read_to_string(dir.join("report")).unwrap_or_default();
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&*dir);
         assert_eq!(String::from_utf8_lossy(&out.stdout), "a.ts:4\n");
         assert!(report.starts_with("--reporter=lcovonly "), "{report}");
         Ok(())
@@ -419,11 +420,10 @@ mod tests {
 
     #[test]
     fn a_cargo_folder_gives_the_three_quoted_commands() -> Result<(), String> {
-        let dir = std::env::temp_dir().join(format!("kapel-defmut-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let dir = TestDir::new("defmut").map_err(|x| x.to_string())?;
         std::fs::write(dir.join("Cargo.toml"), "").map_err(|x| x.to_string())?;
         let found = default_mutants(&dir);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&*dir);
         let mutants = found.ok_or("no commands")?;
         for (command, script) in [
             (&mutants.coverage, RUST_COVERAGE),
@@ -438,13 +438,11 @@ mod tests {
 
     /// The default commands of a fresh folder holding the named files.
     fn commands_for(name: &str, files: &[&str]) -> Result<Option<Mutants>, String> {
-        let dir = std::env::temp_dir().join(format!("kapel-defmut-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let dir = TestDir::new(&format!("defmut-{name}")).map_err(|x| x.to_string())?;
         for file in files {
             std::fs::write(dir.join(file), "").map_err(|x| x.to_string())?;
         }
         let found = default_mutants(&dir);
-        let _ = std::fs::remove_dir_all(&dir);
         Ok(found)
     }
 
@@ -496,10 +494,9 @@ mod tests {
 
     #[test]
     fn an_empty_folder_gives_none() -> Result<(), String> {
-        let dir = std::env::temp_dir().join(format!("kapel-defmut-none-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let dir = TestDir::new("defmut-none").map_err(|x| x.to_string())?;
         let found = default_mutants(&dir);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&*dir);
         assert!(found.is_none());
         Ok(())
     }

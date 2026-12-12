@@ -139,21 +139,22 @@ mod tests {
     use kapel_device::DeviceId;
     use kapel_metrics::settings::Settings;
     use kapel_model::RunOutcome;
+    use kapel_model::testdir::TestDir;
     use kapel_runs::run::Os;
     use kapel_wire::device::device_event;
     use kapel_wire::runevents::{record_run_finished, record_run_queued, record_run_queued_with, record_run_started};
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
-    fn journal(name: &str) -> Result<Core, Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-runmirror-{}-{name}.jsonl", std::process::id()));
-        let _gone = std::fs::remove_file(&path);
-        Ok(Core::open(&path)?)
+    fn journal(name: &str) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
+        let dir = TestDir::new(&format!("runmirror-{name}"))?;
+        let core = Core::open(&dir.join("journal.jsonl"))?;
+        Ok((dir, core))
     }
 
     #[test]
     fn a_started_run_goes_on_its_device_and_a_finished_one_leaves() -> R {
-        let mut core = journal("life")?;
+        let (_dir, mut core) = journal("life")?;
         let mut mirror = RunMirror::from_events(core.events_after(0), "p");
         let pool = kapel_device::Pool::new();
         record_run_queued(&mut core, "p", RunId(1), "U-1")?;
@@ -173,7 +174,7 @@ mod tests {
 
     #[test]
     fn the_mirror_of_all_projects_holds_the_runs_of_both() -> R {
-        let mut core = journal("all")?;
+        let (_dir, mut core) = journal("all")?;
         record_run_queued(&mut core, "p", RunId(1), "U-1")?;
         record_run_queued(&mut core, "q", RunId(2), "U-2")?;
         record_run_queued(&mut core, "q", RunId(3), "U-3")?;
@@ -189,7 +190,7 @@ mod tests {
 
     #[test]
     fn a_restart_gives_the_same_list_and_an_unpin_event_is_replayed() -> R {
-        let mut core = journal("restart")?;
+        let (_dir, mut core) = journal("restart")?;
         record_run_queued(&mut core, "p", RunId(1), "U-1")?;
         record_run_queued(&mut core, "p", RunId(2), "U-2")?;
         record_run_started(&mut core, "p", RunId(2), "U-2", "a")?;
@@ -210,7 +211,7 @@ mod tests {
 
     #[test]
     fn a_returned_run_waits_after_a_restart_until_it_is_finished_or_the_device_is_confirmed() -> R {
-        let mut core = journal("returned")?;
+        let (_dir, mut core) = journal("returned")?;
         let pool = kapel_device::Pool::new();
         let a = DeviceId::new("a").map_err(|e| e.to_string())?;
         record_run_queued(&mut core, "p", RunId(1), "U-1")?;
@@ -234,7 +235,7 @@ mod tests {
 
     #[test]
     fn queued_runs_keep_their_kind_and_requirements_also_after_a_rebuild() -> R {
-        let mut core = journal("needs")?;
+        let (_dir, mut core) = journal("needs")?;
         let pool = kapel_device::Pool::new();
         let mut live = RunMirror::from_events(core.events_after(0), "p");
         let windows = Requirements {
@@ -274,7 +275,7 @@ mod tests {
 
     #[test]
     fn a_cancelled_waiting_run_leaves_the_list_also_after_a_replay() -> R {
-        let mut core = journal("cancelled")?;
+        let (_dir, mut core) = journal("cancelled")?;
         let pool = kapel_device::Pool::new();
         record_run_queued(&mut core, "p", RunId(1), "U-1")?;
         record_run_queued(&mut core, "p", RunId(2), "U-2")?;
@@ -294,7 +295,7 @@ mod tests {
 
     #[test]
     fn a_cancel_of_another_project_does_not_touch_the_list_of_one_project() -> R {
-        let mut core = journal("foreign-cancel")?;
+        let (_dir, mut core) = journal("foreign-cancel")?;
         record_run_queued(&mut core, "p", RunId(1), "U-1")?;
         cancel(&mut core, "other", serde_json::json!({"run": 1}))?;
         let own = RunMirror::from_events(core.events_after(0), "p");
@@ -304,7 +305,7 @@ mod tests {
 
     #[test]
     fn a_windows_run_on_a_linux_pool_asks_for_the_device_at_the_first_tick() -> R {
-        let mut core = journal("windows")?;
+        let (_dir, mut core) = journal("windows")?;
         let id = DeviceId::new("local").map_err(|e| e.to_string())?;
         let data = serde_json::json!({
             "os": "linux", "os_version": "1", "memory_mib": 8000, "cores": 4, "cpu_model": "m",

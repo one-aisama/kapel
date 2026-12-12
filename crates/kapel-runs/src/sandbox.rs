@@ -320,23 +320,17 @@ fn setenv(words: &mut Vec<OsString>, name: &str, value: impl AsRef<OsStr>) {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
 
-    struct Temp(PathBuf);
+    struct Temp(TestDir);
 
     impl Temp {
         /// A fresh folder holding the step folder `unit` and a folder `build` beside it.
         fn new(test: &str) -> std::io::Result<Self> {
-            let name = format!("kapel-sandbox-{}-{test}", std::process::id());
-            let root = Self(std::env::temp_dir().join(name));
+            let root = Self(TestDir::new(&format!("sandbox-{test}"))?);
             fs::create_dir_all(root.0.join("unit"))?;
             fs::create_dir_all(root.0.join("build"))?;
             Ok(root)
-        }
-    }
-
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.0));
         }
     }
 
@@ -604,7 +598,7 @@ mod tests {
     fn a_uv_managed_python_of_the_tools_is_shown_read_only() -> std::io::Result<()> {
         use std::os::unix::fs::symlink;
         let temp = Temp::new("managed")?;
-        let root = fs::canonicalize(&temp.0)?;
+        let root = fs::canonicalize(&*temp.0)?;
         let install = root.join("uv/python/cpython-3.12.1");
         let named = root.join("uv/python/cpython-3.12");
         let bin = root.join("installed/bin");
@@ -631,7 +625,7 @@ mod tests {
     fn a_system_link_to_a_uv_python_adds_no_bind_over_its_folder() -> std::io::Result<()> {
         use std::os::unix::fs::symlink;
         let temp = Temp::new("systemlink")?;
-        let root = fs::canonicalize(&temp.0)?;
+        let root = fs::canonicalize(&*temp.0)?;
         let install = root.join("uv/python/cpython-3.12.1");
         let (system, bin) = (root.join("system/bin"), root.join("installed/bin"));
         fs::create_dir_all(install.join("bin"))?;
@@ -649,7 +643,7 @@ mod tests {
     fn a_uv_in_a_user_folder_is_bound_read_only() -> std::io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         let temp = Temp::new("uv")?;
-        let root = fs::canonicalize(&temp.0)?;
+        let root = fs::canonicalize(&*temp.0)?;
         let bin = root.join("home/.local/bin");
         fs::create_dir_all(&bin)?;
         let uv = bin.join("uv");
@@ -670,7 +664,7 @@ mod tests {
     fn a_link_under_a_system_folder_is_not_made() -> std::io::Result<()> {
         use std::os::unix::fs::{PermissionsExt, symlink};
         let temp = Temp::new("system-link")?;
-        let root = fs::canonicalize(&temp.0)?;
+        let root = fs::canonicalize(&*temp.0)?;
         let (bin, real) = (root.join("bin"), root.join("uv-real"));
         fs::create_dir_all(&bin)?;
         fs::create_dir_all(root.join("home"))?;

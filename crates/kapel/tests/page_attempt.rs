@@ -6,8 +6,8 @@ use kapel_journal::state::STATUS_KIND;
 use kapel_journal::{Recorded, read_all};
 use kapel_link::StepState::{Current, Done, Pending};
 use kapel_link::{AttemptPage, Link, Page, Query, RunPage, TestRow, TestState};
+use kapel_model::testdir::TestDir;
 use serde_json::{Value, json};
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -58,8 +58,8 @@ const SETUP: &str = r#"printf '%s' "$1" > ../bin/claude && chmod +x ../bin/claud
 const STACK: &str = r#"mkdir -p node_modules/.bin && echo '{}' > package.json &&
     echo '#!/bin/sh' > node_modules/.bin/eslint && chmod +x node_modules/.bin/eslint"#;
 
-/// The served program and its temp folder; both go away also after a failed assert.
-struct Served(Option<Child>, PathBuf);
+/// The served program goes away also after a failed assert.
+struct Served(Option<Child>);
 
 impl Drop for Served {
     fn drop(&mut self) {
@@ -67,7 +67,6 @@ impl Drop for Served {
             drop(child.kill());
             drop(child.wait());
         }
-        drop(std::fs::remove_dir_all(&self.1));
     }
 }
 
@@ -110,8 +109,8 @@ fn states(tests: &[TestRow]) -> Vec<(&str, TestState)> {
 
 #[test]
 fn the_attempt_and_run_pages_show_the_running_test_of_a_unit_and_then_the_outcome() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-page-attempt-{}", std::process::id()));
-    let mut served = Served(None, dir.clone());
+    let dir = TestDir::new("page_attempt")?;
+    let mut served = Served(None);
     let repo = dir.join("repo");
     for folder in [repo.join(".kapel"), dir.join("kapel"), dir.join("bin")] {
         std::fs::create_dir_all(folder)?;
@@ -142,8 +141,8 @@ fn the_attempt_and_run_pages_show_the_running_test_of_a_unit_and_then_the_outcom
         .arg("--project")
         .arg(&repo)
         .env("PATH", format!("{}:{path}", dir.join("bin").display()))
-        .env("HOME", &dir)
-        .env("XDG_CONFIG_HOME", &dir)
+        .env("HOME", &*dir)
+        .env("XDG_CONFIG_HOME", &*dir)
         .env("XDG_DATA_HOME", dir.join("data"))
         .stdout(Stdio::null())
         .stderr(log)

@@ -43,25 +43,16 @@ pub fn answer_step(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
     use kapel_project::retelling::{Retelling, confirmed};
     use kapel_project::stack::StackRecord;
     use kapel_wire::word::words_from_events;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
-    /// A temp folder that is removed on drop.
-    struct TestDir(std::path::PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
-
     fn core(name: &str) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-stepword-{name}-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new(&format!("pages-stepword-{name}"))?;
+        let core = Core::open(&dir.join("j.jsonl"))?;
         Ok((dir, core))
     }
 

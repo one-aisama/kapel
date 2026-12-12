@@ -154,11 +154,10 @@ mod tests {
 
     #[test]
     fn only_a_folder_with_a_dependency_list_declares() -> std::io::Result<()> {
-        let folder = std::env::temp_dir().join(format!("kapel-sessionenv-{}", std::process::id()));
-        std::fs::create_dir_all(&folder)?;
+        let folder = kapel_model::testdir::TestDir::new("sessionenv-declares")?;
         assert!(!declares(&folder));
         std::fs::write(folder.join("package.json"), "{}")?;
         assert_eq!(declares(&folder), cfg!(target_os = "linux"));
-        std::fs::remove_dir_all(&folder)
+        Ok(())
     }
 }

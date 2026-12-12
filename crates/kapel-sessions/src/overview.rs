@@ -140,6 +140,7 @@ mod tests {
     use crate::stategroup::QUESTION_TOOL;
     use crate::stream::NewEvent;
     use kapel_journal::Journal;
+    use kapel_model::testdir::TestDir;
     use serde_json::json;
 
     fn record(number: &str, role: Role) -> SessionRecord {
@@ -171,14 +172,8 @@ mod tests {
 
     /// Append the events, each with its unit, to a temp journal; their times differ.
     fn journal(items: Vec<(NewEvent, Option<&str>)>) -> Vec<Recorded> {
-        let file = format!(
-            "kapel-overview-{}-{:?}.jsonl",
-            std::process::id(),
-            std::thread::current().id()
-        );
-        let path = std::env::temp_dir().join(file);
-        drop(std::fs::remove_file(&path));
-        let mut journal = Journal::open(&path).unwrap();
+        let dir = TestDir::new("overview").unwrap();
+        let mut journal = Journal::open(&dir.join("test.jsonl")).unwrap();
         let events = items
             .into_iter()
             .zip(1u64..)
@@ -190,7 +185,6 @@ mod tests {
             })
             .collect();
         drop(journal);
-        drop(std::fs::remove_file(&path));
         events
     }
 

@@ -84,6 +84,7 @@ pub fn give(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
     use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -93,8 +94,7 @@ mod tests {
         let unparsed = json!({"name": "merge_window"});
         let unknown = json!({"name": "nope", "was": 1, "became": 2, "who": "owner", "why": "x", "at_ms": 1});
         for (name, data) in [("unparsed", unparsed), ("unreplayed", unknown)] {
-            let dir = std::env::temp_dir().join(format!("kapel-pages-ownerword-{name}-{}", std::process::id()));
-            std::fs::create_dir_all(&dir)?;
+            let dir = TestDir::new(&format!("pages-ownerword-{name}"))?;
             let mut core = Core::open(&dir.join("j.jsonl"))?;
             let package = json!({"version": 1, "elements": [], "docs": []});
             let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
@@ -114,7 +114,6 @@ mod tests {
             let refusal = give(&mut core, "p", "project_weight", "3", &blank, 1);
             assert!(matches!(&refusal, Err(Refusal::Refused(why)) if why == "the word has no text"));
             assert_eq!(core.events_after(0).len(), before);
-            std::fs::remove_dir_all(&dir)?;
         }
         Ok(())
     }

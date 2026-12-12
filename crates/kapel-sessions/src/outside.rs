@@ -73,6 +73,7 @@ mod tests {
     use crate::registry::created_event;
     use kapel_journal::{Journal, Recorded};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
     use serde_json::json;
 
     /// A registry with one Kapel session whose harness id is "h-own".
@@ -97,15 +98,14 @@ mod tests {
         let mut init = created_event(&record, "p");
         init.kind = "session_init".into();
         init.data = json!({"harness_session": "h-own"});
-        let path = std::env::temp_dir().join(format!("kapel-outside-{}.jsonl", std::process::id()));
-        drop(std::fs::remove_file(&path));
+        let path_dir = TestDir::new("outside").unwrap();
+        let path = path_dir.join("test.jsonl");
         let mut journal = Journal::open(&path).unwrap();
         let events: Vec<Recorded> = [created_event(&record, "p"), init]
             .into_iter()
             .zip(1u64..)
             .map(|(event, seq)| journal.append(event.into_event(seq)).unwrap())
             .collect();
-        drop(std::fs::remove_file(&path));
         Registry::from_events(&events)
     }
 

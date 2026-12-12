@@ -127,13 +127,13 @@ mod tests {
     use super::*;
     use crate::list::Run;
     use crate::run::{ProjectId, Requirements, RunId, RunKind};
+    use kapel_model::testdir::TestDir;
 
-    struct Temp(PathBuf);
+    struct Temp(TestDir);
 
     impl Temp {
         fn new(test: &str) -> Self {
-            let name = format!("kapel-cleanup-{}-{test}", std::process::id());
-            Self(std::env::temp_dir().join(name))
+            Self(TestDir::new(&format!("cleanup-{test}")).unwrap())
         }
 
         fn made(&self, key: &str) -> io::Result<ProjectStore> {
@@ -141,12 +141,6 @@ mod tests {
             let store = store.ok_or_else(|| io::Error::other("no store"))?;
             store.create()?;
             Ok(store)
-        }
-    }
-
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.0));
         }
     }
 

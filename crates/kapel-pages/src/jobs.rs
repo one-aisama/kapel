@@ -168,17 +168,8 @@ fn run_job(active: &[Job], event: &Event) -> Option<usize> {
 mod tests {
     use super::*;
     use kapel_core::core::Core;
+    use kapel_model::testdir::TestDir;
     use serde_json::{Value, json};
-    use std::path::PathBuf;
-
-    /// A temp folder that is removed on drop.
-    struct TestDir(PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     /// Records an event of `project` about `unit`; `more` holds the other fields of the envelope.
     fn put(core: &mut Core, project: &str, kind: &str, unit: Option<&str>, more: Value) -> Result<(), String> {
@@ -194,9 +185,8 @@ mod tests {
 
     #[test]
     fn queued_running_returned_and_cancelled_runs_and_the_project_filter() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-jobs-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let dir = TestDir::new("pages-jobs")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         for (project, run, unit) in [("p", "1", "U-1"), ("q", "2", "U-2"), ("p", "3", "U-3")] {
             put(&mut core, project, "run_queued", Some(unit), json!({"run": run}))?;
         }
@@ -228,9 +218,8 @@ mod tests {
 
     #[test]
     fn a_queued_run_names_the_session_that_started_it() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-jobs-session-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let dir = TestDir::new("pages-jobs-session")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let named = json!({"run": "1", "data": {"unit": "U-1", "session": "2"}});
         put(&mut core, "p", "run_queued", None, named)?;
         put(&mut core, "p", "run_queued", Some("U-2"), json!({"run": "2"}))?;
@@ -246,9 +235,8 @@ mod tests {
 
     #[test]
     fn a_queued_run_shows_why_it_waits_until_it_starts() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-jobs-waits-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let dir = TestDir::new("pages-jobs-waits")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         put(&mut core, "p", "run_queued", Some("U-1"), json!({"run": "1"}))?;
         let busy = json!({"run": "1", "data": {"reason": "busy"}});
         put(&mut core, "p", "run_waits", Some("U-1"), busy.clone())?;
@@ -265,9 +253,8 @@ mod tests {
 
     #[test]
     fn finished_runs_enter_the_journal_newest_first_by_outcome_and_project() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-jobs-done-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let dir = TestDir::new("pages-jobs-done")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let runs = [("p", "1", "green"), ("q", "2", "red"), ("p", "3", "no_result")];
         for (project, run, _) in runs {
             put(&mut core, project, "run_queued", Some("U-1"), json!({"run": run}))?;
@@ -301,9 +288,8 @@ mod tests {
 
     #[test]
     fn a_merge_opens_on_the_queue_and_closes_as_done_failed_or_gone() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-jobs-merge-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let dir = TestDir::new("pages-jobs-merge")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let queued = json!({"data": {"status": "in_merge_queue"}});
         put(&mut core, "p", "run_queued", Some("U-1"), json!({"run": "1"}))?;
         for unit in ["U-1", "U-2", "U-3", "U-4"] {
@@ -343,9 +329,8 @@ mod tests {
     #[test]
     fn a_merge_gate_run_is_listed_under_its_merge_row_which_takes_its_state() -> Result<(), Box<dyn std::error::Error>>
     {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-jobs-under-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let dir = TestDir::new("pages-jobs-under")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let queued = json!({"data": {"status": "in_merge_queue"}});
         put(&mut core, "p", "status", Some("U-1"), queued.clone())?;
         put(&mut core, "p", "status", Some("U-2"), queued)?;

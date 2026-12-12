@@ -87,6 +87,7 @@ pub fn sync(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
     use std::os::unix::fs::symlink;
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
@@ -95,7 +96,7 @@ mod tests {
     #[test]
     fn pip_installs_without_uv_and_uv_without_a_pyproject() -> std::io::Result<()> {
         for uv in [false, true] {
-            let root = std::env::temp_dir().join(format!("kapel-pylist-{}-{uv}", std::process::id()));
+            let root = TestDir::new(&format!("pylist-{uv}"))?;
             fs::create_dir_all(root.join("unit"))?;
             fs::create_dir_all(root.join("bin"))?;
             fs::write(root.join("unit/requirements.txt"), "demo\n")?;
@@ -135,14 +136,13 @@ mod tests {
             let secs = |run: usize| seen[run].split(' ').nth(2).and_then(|secs| secs.parse::<u64>().ok());
             assert!(secs(1) < secs(0));
             assert!(seen[1].ends_with(&format!("-r {}", list.display())));
-            fs::remove_dir_all(root)?;
         }
         Ok(())
     }
 
     #[test]
     fn a_wanted_runner_is_installed_into_a_venv_of_another_name() -> std::io::Result<()> {
-        let root = std::env::temp_dir().join(format!("kapel-pylist-runner-{}", std::process::id()));
+        let root = TestDir::new("pylist-runner")?;
         fs::create_dir_all(root.join("unit"))?;
         fs::write(root.join("unit/requirements.txt"), "demo\n")?;
         let mut host = Host::from_env();
@@ -165,7 +165,7 @@ mod tests {
             fs::read_to_string(wanted.with_extension("requirements"))?,
             "demo \npytest\n"
         );
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
@@ -203,7 +203,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
                 eprintln!("skipped the pip route: python3 without venv or pip");
                 continue;
             }
-            let root = std::env::temp_dir().join(format!("kapel-pylist-real-{}-{uv}", std::process::id()));
+            let root = TestDir::new(&format!("pylist-real-{uv}"))?;
             // A path of only these programs: the pip route must not see an installed uv.
             let bin = root.join("bin");
             fs::create_dir_all(&bin)?;
@@ -229,7 +229,6 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
                 .flatten()
                 .any(|lib| lib.path().join("site-packages/demo/__init__.py").is_file());
             assert!(installed && is_done(&venv), "uv: {uv}");
-            fs::remove_dir_all(root)?;
         }
         Ok(())
     }

@@ -110,10 +110,11 @@ pub fn prepare(step: &OwnerStep<'_>) -> std::io::Result<Prepared> {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     #[test]
     fn a_preparation_writes_a_request_and_its_drop_removes_the_run_folder() -> std::io::Result<()> {
-        let root = std::env::temp_dir().join(format!("kapel-winprepare-{}", std::process::id()));
+        let root = TestDir::new("winprepare")?;
         let (work, folder, cargo_home) = (root.join("work"), root.join("step"), root.join("cargo"));
         for made in [&work, &folder, &cargo_home] {
             std::fs::create_dir_all(made)?;
@@ -159,6 +160,6 @@ mod tests {
         assert!(request.result.starts_with(run.join("result")) && request.output.starts_with(run.join("result")));
         drop(prepared);
         assert!(!run.exists());
-        std::fs::remove_dir_all(root)
+        Ok(())
     }
 }

@@ -8,9 +8,9 @@ use kapel_claude::outgoing::allow_tool;
 use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_link::{Action, Link, LinkError, Page, Query, Reply};
+use kapel_model::testdir::TestDir;
 use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, SystemRef};
 use serde_json::{Value, json};
-use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -42,9 +42,8 @@ const CLAUDE: &str = r#"while read -r line; do case "$line" in
     *'"type":"control_response"'*) printf '%s\n' "$line" >> "$0" ;;
 esac; done"#;
 
-/// The serving thread and its temp folder; both go away also after a failed assert.
+/// The serving thread; it goes away also after a failed assert.
 struct Served {
-    dir: PathBuf,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<std::io::Result<()>>>,
 }
@@ -63,7 +62,6 @@ impl Drop for Served {
     fn drop(&mut self) {
         // A failed test already reports its own error.
         drop(self.end());
-        drop(std::fs::remove_dir_all(&self.dir));
     }
 }
 
@@ -80,9 +78,8 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) -> R {
 
 #[test]
 fn the_owners_allow_reaches_the_session_once() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-owner-answer-{}", std::process::id()));
+    let dir = TestDir::new("owner_answer")?;
     let mut served = Served {
-        dir: dir.clone(),
         stop: Arc::new(AtomicBool::new(false)),
         thread: None,
     };

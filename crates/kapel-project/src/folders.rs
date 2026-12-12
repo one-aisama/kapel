@@ -93,23 +93,17 @@ pub fn ensure_folder(path: &Path, create: bool) -> Result<(), FolderError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     /// A temp folder with one file named "file", removed on drop.
-    struct Temp(PathBuf);
+    struct Temp(TestDir);
 
     impl Temp {
         fn new(name: &str) -> Result<Self, Error> {
-            let dir = std::env::temp_dir().join(format!("kapel-project-folders-{name}-{}", std::process::id()));
-            fs::create_dir_all(&dir)?;
+            let dir = TestDir::new(&format!("project-folders-{name}"))?;
             let temp = Self(dir);
             fs::write(temp.0.join("file"), "text")?;
             Ok(temp)
-        }
-    }
-
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 
@@ -144,8 +138,8 @@ mod tests {
             assert_eq!(create_folder(&temp.0, name), Err(FolderError::BadName), "{name:?}");
         }
         for (parent, name, error) in [
-            (temp.0.clone(), "new", FolderError::Exists),
-            (temp.0.clone(), "file", FolderError::Exists),
+            (temp.0.to_path_buf(), "new", FolderError::Exists),
+            (temp.0.to_path_buf(), "file", FolderError::Exists),
             (PathBuf::from("new"), "x", FolderError::NotAbsolute),
             (temp.0.join("none"), "x", FolderError::Missing),
             (temp.0.join("file"), "x", FolderError::NotAFolder),

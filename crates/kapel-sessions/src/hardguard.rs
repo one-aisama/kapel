@@ -280,6 +280,7 @@ impl SubcenterStart {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use std::collections::HashMap;
 
     use kapel_env::coderules::CodeRules;
@@ -562,21 +563,21 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
     }
 
     /// A read limit of 3 lines over a fresh temp folder with a file at the limit and one over it.
-    fn read_guard(test: &str) -> ReadGuard {
-        let folder = std::env::temp_dir().join(format!("kapel-readguard-{}-{test}", std::process::id()));
-        fs::create_dir_all(&folder).expect("folder");
+    fn read_guard(test: &str) -> (TestDir, ReadGuard) {
+        let folder = TestDir::new(&format!("readguard-{test}")).unwrap();
         fs::write(folder.join("short.rs"), "a\nb\nc\n").expect("short");
         fs::write(folder.join("long.rs"), "a\nb\nc\nd\n").expect("long");
-        ReadGuard {
+        let guard = ReadGuard {
             limit_lines: 3,
-            folder,
+            folder: folder.to_path_buf(),
             counter: None,
-        }
+        };
+        (folder, guard)
     }
 
     #[test]
     fn a_whole_read_over_the_limit_is_refused_and_noted() {
-        let guard = read_guard("refused");
+        let (_dir, guard) = read_guard("refused");
         let absolute = guard.folder.join("long.rs").to_string_lossy().into_owned();
         let extras = SessionExtras {
             read: Some(guard),
@@ -630,7 +631,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
                 answer
             }))
         };
-        let mut guard = read_guard("counter");
+        let (_dir, mut guard) = read_guard("counter");
         let notes = Notes::default();
         let whole = json!({ "file_path": "remote.rs" });
         guard.limit_lines = 100;
@@ -664,8 +665,9 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         }];
         let got = start_reviewer(req, "p", "U-001", &plan(), &parents, "b0", "c1").expect("started");
         assert!(got.write_roots.is_empty());
+        let (_dir, guard) = read_guard("launch");
         let extras = SessionExtras {
-            read: Some(read_guard("launch")),
+            read: Some(guard),
             ..SessionExtras::default()
         };
         let mut launch = got.launch_with(HOST, allow_all(), extras).expect("launch");

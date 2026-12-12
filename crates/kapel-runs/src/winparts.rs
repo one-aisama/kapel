@@ -114,6 +114,7 @@ pub fn wait_runner(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     #[test]
     fn base64_is_decoded_and_other_texts_are_refused() {
@@ -133,8 +134,7 @@ mod tests {
 
     #[test]
     fn a_run_folder_holds_its_parts_and_is_removed_on_drop() -> io::Result<()> {
-        let work = std::env::temp_dir().join(format!("kapel-winparts-{}", std::process::id()));
-        std::fs::create_dir_all(&work)?;
+        let work = TestDir::new("winparts")?;
         let program = std::env::current_exe()?;
         let run = RunFolder::create(&work, "one", &program)?;
         for inner in ["temp", "profile", "result"] {
@@ -146,21 +146,20 @@ mod tests {
         assert!(run.runner().is_file());
         assert!(RunFolder::create(&work, "two", &work.join("missing")).is_err());
         drop(run);
-        assert_eq!(std::fs::read_dir(&work)?.count(), 0);
-        std::fs::remove_dir(work)
+        assert_eq!(std::fs::read_dir(&*work)?.count(), 0);
+        std::fs::remove_dir(&*work)
     }
 
     #[test]
     fn dropping_a_guard_of_a_removed_folder_returns_at_once() -> io::Result<()> {
-        let work = std::env::temp_dir().join(format!("kapel-winparts-gone-{}", std::process::id()));
-        std::fs::create_dir_all(&work)?;
+        let work = TestDir::new("winparts-gone")?;
         let run = RunFolder::create(&work, "gone", &std::env::current_exe()?)?;
         std::fs::remove_dir_all(run.path())?;
         let begun = std::time::Instant::now();
         drop(run);
         // Retrying would take about ten seconds.
         assert!(begun.elapsed() < Duration::from_secs(5), "{:?}", begun.elapsed());
-        std::fs::remove_dir(work)
+        std::fs::remove_dir(&*work)
     }
 
     #[cfg(windows)]

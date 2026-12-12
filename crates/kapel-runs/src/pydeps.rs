@@ -88,15 +88,15 @@ fn pyproject_declares(document: &Table) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     fn read(test: &str, files: &[(&str, &str)]) -> Result<Option<String>, DepsError> {
-        let dir = std::env::temp_dir().join(format!("kapel-pydeps-{}-{test}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new(&format!("pydeps-{test}")).unwrap();
         for (file, text) in files {
             fs::write(dir.join(file), text).unwrap();
         }
         let got = fingerprint(&dir);
-        fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&*dir).unwrap();
         got
     }
 
@@ -156,12 +156,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_link_or_a_folder_is_an_error_with_its_name() {
-        let dir = std::env::temp_dir().join(format!("kapel-pydeps-{}-link", std::process::id()));
+        let dir = TestDir::new("pydeps-link").unwrap();
         fs::create_dir_all(dir.join("requirements.txt")).unwrap();
         let folder = fingerprint(&dir);
         std::os::unix::fs::symlink("nowhere", dir.join("pyproject.toml")).unwrap();
         let link = fingerprint(&dir);
-        fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&*dir).unwrap();
         assert_eq!(folder, Err(DepsError::Linked("requirements.txt".to_owned())));
         assert_eq!(link, Err(DepsError::Linked("pyproject.toml".to_owned())));
     }

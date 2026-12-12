@@ -44,11 +44,10 @@ pub fn kept(store: &Path, name: &str, now: SystemTime) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
 
-    fn store(test: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("kapel-listkeep-{test}-{}", std::process::id()));
-        drop(fs::remove_dir_all(&dir));
-        fs::create_dir_all(&dir).unwrap_or_default();
+    fn store(test: &str) -> TestDir {
+        let dir = TestDir::new(&format!("listkeep-{test}")).unwrap();
         fs::write(dir.join("fetched"), "new").unwrap_or_default();
         dir
     }

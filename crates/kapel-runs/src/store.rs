@@ -79,23 +79,17 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
 
-    struct Temp(PathBuf);
+    struct Temp(TestDir);
 
     impl Temp {
         fn new(test: &str) -> Self {
-            let name = format!("kapel-store-{}-{test}", std::process::id());
-            Self(std::env::temp_dir().join(name))
+            Self(TestDir::new(&format!("store-{test}")).unwrap())
         }
 
         fn store(&self) -> io::Result<ProjectStore> {
             ProjectStore::new(&self.0, OsStr::new("demo")).ok_or_else(|| io::Error::other("no store"))
-        }
-    }
-
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.0));
         }
     }
 
@@ -154,7 +148,7 @@ mod tests {
         let temp = Temp::new("link");
         let store = temp.store()?;
         fs::create_dir_all(store.root())?;
-        std::os::unix::fs::symlink(&temp.0, store.build())?;
+        std::os::unix::fs::symlink(&*temp.0, store.build())?;
         assert!(store.create().is_err());
         assert!(!store.cargo_home().exists());
         Ok(())
@@ -166,7 +160,7 @@ mod tests {
         let temp = Temp::new("merge-link");
         let store = temp.store()?;
         fs::create_dir_all(store.root())?;
-        std::os::unix::fs::symlink(&temp.0, store.merge_build())?;
+        std::os::unix::fs::symlink(&*temp.0, store.merge_build())?;
         assert!(store.create().is_err());
         assert!(!store.cargo_home().exists());
         assert!(!store.build().exists());

@@ -45,6 +45,7 @@ mod tests {
     use kapel_journal::Who;
     use kapel_link::Action;
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
     use kapel_project::card::{ProjectKind, register};
     use kapel_project::registry::registration_event;
     use kapel_system::record::Author;
@@ -55,8 +56,7 @@ mod tests {
     #[test]
     fn the_action_set_through_act_is_read_back_and_a_refusal_records_nothing() -> Result<(), Box<dyn std::error::Error>>
     {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-usageact-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-usageact")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let who = |role| Who {
             role,
@@ -124,7 +124,6 @@ mod tests {
             assert!(matches!(answer, Err(Refusal::Refused(_))), "{answer:?}");
         }
         assert_eq!(core.events_after(0).len(), before);
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 }

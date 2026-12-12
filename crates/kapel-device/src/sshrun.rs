@@ -46,15 +46,14 @@ pub fn run(target: &SshTarget, command: &str, input: &[u8], limit: Duration) -> 
 #[cfg(unix)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use kapel_model::testdir::TestDir;
 
     /// A stand-in ssh that runs its last argument in the local sh.
-    struct FakeSsh(PathBuf);
+    struct FakeSsh(TestDir);
 
     impl FakeSsh {
         fn new(name: &str) -> Self {
-            let folder = std::env::temp_dir().join(format!("kapel-sshrun-{}-{name}", std::process::id()));
-            std::fs::create_dir_all(&folder).unwrap();
+            let folder = TestDir::new(&format!("sshrun-{name}")).unwrap();
             let fake = Self(folder);
             // A child sh writes the script, so this process never holds it open for writing.
             let script = "#!/bin/sh\nfor last; do :; done\nexec sh -c \"$last\"";
@@ -74,12 +73,6 @@ mod tests {
             let target = SshTarget::new("builder", "host.example", key, None).unwrap();
             let target = target.with_program(self.0.join("ssh").to_str().unwrap());
             run(&target, command, input, Duration::from_secs(10))
-        }
-    }
-
-    impl Drop for FakeSsh {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 

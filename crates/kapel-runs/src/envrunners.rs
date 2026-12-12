@@ -86,23 +86,16 @@ pub fn named_by<'a>(scripts: impl IntoIterator<Item = &'a str>) -> Vec<&'static 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
     use std::io;
-    use std::path::PathBuf;
 
-    struct Temp(PathBuf);
+    struct Temp(TestDir);
 
     impl Temp {
         fn new(test: &str) -> io::Result<Self> {
-            let name = format!("kapel-envrunners-{}-{test}", std::process::id());
-            let root = Self(std::env::temp_dir().join(name));
-            fs::create_dir_all(&root.0)?;
+            let root = Self(TestDir::new(&format!("envrunners-{test}"))?);
+            fs::create_dir_all(&*root.0)?;
             Ok(root)
-        }
-    }
-
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.0));
         }
     }
 

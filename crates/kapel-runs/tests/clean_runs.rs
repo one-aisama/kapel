@@ -1,5 +1,6 @@
 //! End-to-end check that gate runs of two projects on one device share no files and no cache (R-070).
 
+use kapel_model::testdir::TestDir;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
@@ -65,7 +66,8 @@ fn a_second_project_sees_no_file_no_cache_and_no_key_of_the_first() -> io::Resul
         eprintln!("skipped: bwrap cannot run on this machine");
         return Ok(());
     }
-    let name = format!("clean-runs-{}", std::process::id());
+    let unique = TestDir::new("clean-runs")?;
+    let name = unique.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let base = Base(Path::new(env!("CARGO_TARGET_TMPDIR")).join(name));
     let (first, second) = (unit(&base.0, "first")?, unit(&base.0, "second")?);
     let mut sandbox = Sandbox::default();
@@ -73,7 +75,7 @@ fn a_second_project_sees_no_file_no_cache_and_no_key_of_the_first() -> io::Resul
     let store = ProjectStore::new(&sandbox.host.data_home, OsStr::new("one")).ok_or(io::ErrorKind::InvalidInput)?;
     let key = base.0.join("key-of-one");
     fs::write(&key, "sample")?;
-    let mark = format!("mark-of-one-{}", std::process::id());
+    let mark = format!("mark-of-one-{}", name.to_string_lossy());
 
     let writes = format!(r#"touch "$CARGO_TARGET_DIR/{mark}" "$TMPDIR/{mark}" "$HOME/{mark}""#);
     green_gate(&sandbox, "one", &first, &[writes]);

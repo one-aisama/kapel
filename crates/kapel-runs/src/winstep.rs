@@ -140,6 +140,7 @@ mod report_tests {
 
 #[cfg(all(test, windows))]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use std::collections::BTreeMap;
 
     use super::*;
@@ -147,8 +148,8 @@ mod tests {
 
     /// A new work folder and step folder under a new root, with settings that name a gate user
     /// that does not exist.
-    fn missing_user(name: &str) -> std::io::Result<(PathBuf, PathBuf, Windows)> {
-        let root = std::env::temp_dir().join(format!("kapel-winstep-{name}-{}", std::process::id()));
+    fn missing_user(name: &str) -> std::io::Result<(TestDir, PathBuf, Windows)> {
+        let root = TestDir::new(&format!("winstep-{name}"))?;
         let (work, folder) = (root.join("work"), root.join("step"));
         fs::create_dir_all(&work)?;
         fs::create_dir_all(&folder)?;
@@ -179,7 +180,7 @@ mod tests {
 
     #[test]
     fn without_settings_or_with_a_missing_gate_user_no_step_runs() -> std::io::Result<()> {
-        let (root, folder, missing) = missing_user("test")?;
+        let (_root, folder, missing) = missing_user("test")?;
         for windows in [None, Some(missing)] {
             // The check that the gate user is usable fails before any prepare runs: the missing
             // manifest of the folder is not what stops the gate.
@@ -193,12 +194,12 @@ mod tests {
             }
         }
         assert!(!folder.join("made").exists());
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
     fn a_heavy_step_behind_a_limiter_has_no_result_and_does_not_run() -> std::io::Result<()> {
-        let (root, folder, missing) = missing_user("limited")?;
+        let (_root, folder, missing) = missing_user("limited")?;
         // With no project cargo home, the way to the gate user makes an empty one before it
         // starts anything, so this folder tells whether a step went that way.
         let cargo_home = missing.gate.work_root.join("no-cargo-home");
@@ -229,6 +230,6 @@ mod tests {
             None
         );
         assert!(cargo_home.exists());
-        fs::remove_dir_all(root)
+        Ok(())
     }
 }

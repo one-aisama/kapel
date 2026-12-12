@@ -276,6 +276,7 @@ fn exit_code(status: ExitStatus) -> Option<i32> {
 
 #[cfg(all(test, windows))]
 mod windows_tests {
+    use kapel_model::testdir::TestDir;
     use std::os::windows::fs::symlink_file;
 
     use super::*;
@@ -283,9 +284,8 @@ mod windows_tests {
     const MANIFEST: &str = "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
 
     /// A fresh folder holding an empty project folder `unit`.
-    fn temp(test: &str) -> std::io::Result<PathBuf> {
-        let name = format!("kapel-prepare-{}-{test}", std::process::id());
-        let root = std::env::temp_dir().join(name);
+    fn temp(test: &str) -> std::io::Result<TestDir> {
+        let root = TestDir::new(&format!("prepare-{test}"))?;
         fs::create_dir_all(root.join("unit/src"))?;
         Ok(root)
     }
@@ -296,7 +296,7 @@ mod windows_tests {
         let (unit, host) = (root.join("unit"), Host::from_env());
         assert_eq!(Prepare::CargoFetch.run(&unit, &host, 60), Some(0));
         assert_eq!(Prepare::CargoFetch.run(&unit, &host, 0), None);
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
@@ -311,7 +311,7 @@ mod windows_tests {
         let code = Prepare::CargoFetch.run_logged(&unit, &host, 300, &log);
         assert_eq!(code, Some(0), "{}", fs::read_to_string(&log)?);
         assert!(unit.join("Cargo.lock").is_file());
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
@@ -323,7 +323,7 @@ mod windows_tests {
         if symlink_file(&target, root.join("unit/Cargo.toml")).is_ok() {
             assert_eq!(Prepare::CargoFetch.run(&root.join("unit"), &Host::from_env(), 60), None);
         }
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
@@ -339,6 +339,7 @@ mod windows_tests {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     const MANIFEST: &str = "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
@@ -348,7 +349,7 @@ mod tests {
 
     const PIN: &str = "[toolchain]\nchannel = \"1.90.0\"\ncomponents = [\"clippy\"]\n";
 
-    struct Temp(PathBuf);
+    struct Temp(TestDir);
 
     /// An executable shell script at `path`.
     fn fake(path: &Path, body: &str) -> std::io::Result<()> {
@@ -366,8 +367,7 @@ mod tests {
     impl Temp {
         /// A fresh folder holding an empty project folder `unit`.
         fn new(test: &str) -> std::io::Result<Self> {
-            let name = format!("kapel-prepare-{}-{test}", std::process::id());
-            let root = Self(std::env::temp_dir().join(name));
+            let root = Self(TestDir::new(&format!("prepare-{test}"))?);
             fs::create_dir_all(root.0.join("unit/src"))?;
             Ok(root)
         }
@@ -382,7 +382,7 @@ mod tests {
             Ok(Host {
                 path,
                 lang: None,
-                home: self.0.clone(),
+                home: self.0.to_path_buf(),
                 cargo_home: self.0.join("cargo-home"),
                 rustup_home: caller.rustup_home,
                 data_home: self.0.join("data"),
@@ -438,12 +438,6 @@ mod tests {
 
         fn fetch_logged(&self, log: &Path) -> std::io::Result<Option<i32>> {
             Ok(Prepare::CargoFetch.run_logged(&self.0.join("unit"), &self.host()?, 60, log))
-        }
-    }
-
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.0));
         }
     }
 

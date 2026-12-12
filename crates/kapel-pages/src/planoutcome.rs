@@ -95,24 +95,15 @@ pub fn give(
 mod tests {
     use super::*;
     use kapel_journal::Recorded;
+    use kapel_model::testdir::TestDir;
     use kapel_plan::parse_plan;
     use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
-    /// A temp folder that is removed on drop.
-    struct TestDir(std::path::PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
-
     fn setup(name: &str) -> Result<(TestDir, Core, PlanFile), Box<dyn std::error::Error>> {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-planoutcome-{name}-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new(&format!("pages-planoutcome-{name}"))?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
         let data = json!({"card": card, "package": {"version": 1, "elements": [], "docs": []}});
         let registration = json!({"seq": 0, "kind": "project_registered", "project": "p", "unit": null,
@@ -122,7 +113,7 @@ mod tests {
             "wave=1\n[[item]]\nid='V'\ntitle='seen'\nwave=1\nview=true\n[[item]]\nid='T'\ntitle='tech'\nwave=1\n";
         let unit = |id, item| format!("[[unit]]\nid='{id}'\nitem='{item}'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n");
         let plan = parse_plan(&format!("{text}{}{}", unit("U-1", "V"), unit("U-2", "T")));
-        Ok((TestDir(dir.0.clone()), core, plan.map_err(|e| format!("{e:?}"))?))
+        Ok((dir, core, plan.map_err(|e| format!("{e:?}"))?))
     }
 
     fn last(core: &Core, kind: &str) -> Option<serde_json::Value> {

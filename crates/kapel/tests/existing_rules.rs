@@ -7,6 +7,7 @@ use kapel::wire_register::register_in;
 use kapel::wire_steps::StepEnv;
 use kapel_core::core::Core;
 use kapel_journal::Event;
+use kapel_model::testdir::TestDir;
 use kapel_project::card::ProjectKind;
 use kapel_project::retelling::Retelling;
 use kapel_project::rulesort::Place;
@@ -16,7 +17,7 @@ use kapel_wire::rulesortlog::{RemoveError, remove_outdated};
 use kapel_wire::word::record_word;
 use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
@@ -43,15 +44,6 @@ const FILES: [(&str, &str); 5] = [
 
 const RETELLING: &str = "number = 1\ntext = \"a list\"\n";
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 fn write(repo: &Path, file: &str, text: &str) -> R {
     let path = repo.join(file);
     std::fs::create_dir_all(path.parent().ok_or("no parent")?)?;
@@ -76,14 +68,14 @@ fn old_rules() -> String {
 
 #[test]
 fn the_old_rules_of_an_added_repository_are_sorted_when_its_view_is_confirmed() -> R {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-existing-rules-{}", std::process::id())));
-    let repo = dir.0.join("ordinary");
+    let dir = TestDir::new("existing-rules")?;
+    let repo = dir.join("ordinary");
     write(&repo, "src/main.rs", "fn main() {}\n")?;
     let start = "git init -q -b main && git add -A && git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start";
     let made = Command::new("sh").args(["-c", start]).current_dir(&repo).output()?;
     assert!(made.status.success(), "{made:?}");
 
-    let journal = dir.0.join("journal.jsonl");
+    let journal = dir.join("journal.jsonl");
     let mut core = Core::open(&journal)?;
     prepare(&mut core)?;
     register_in(&mut core, &repo, ProjectKind::Existing)?;
@@ -102,7 +94,7 @@ fn the_old_rules_of_an_added_repository_are_sorted_when_its_view_is_confirmed() 
         limiter: Limiter::default(),
         review_timeout: Duration::from_secs(60),
     };
-    let socket = dir.0.join("none.sock");
+    let socket = dir.join("none.sock");
     for name in ["description", "principles", "requirements"] {
         cli_step(&journal, &socket, &repo, name, &env)?;
     }

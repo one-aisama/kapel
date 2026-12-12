@@ -146,16 +146,16 @@ fn values(text: &str, pick: &dyn Fn(&str, &str) -> bool) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
     use std::fs;
 
     fn declared(test: &str, files: &[(&str, &str)]) -> Vec<String> {
-        let dir = std::env::temp_dir().join(format!("kapel-pytestdeps-{}-{test}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new(&format!("pytestdeps-{test}")).unwrap();
         for (file, text) in files {
             fs::write(dir.join(file), text).unwrap();
         }
         let got = test_requirements(&dir).unwrap();
-        fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&*dir).unwrap();
         got
     }
 
@@ -202,21 +202,17 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn a_link_is_refused_by_name() {
-        let dir = std::env::temp_dir().join(format!("kapel-pytestdeps-{}-link", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("pytestdeps-link").unwrap();
         fs::write(dir.join("real.ini"), "[testenv]\ndeps = pytest\n").unwrap();
         std::os::unix::fs::symlink("real.ini", dir.join("tox.ini")).unwrap();
         assert!(test_requirements(&dir).is_err_and(|why| why == "tox.ini is not a plain file"));
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_large_file_is_an_error_naming_it() {
-        let dir = std::env::temp_dir().join(format!("kapel-pytestdeps-{}-large", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("pytestdeps-large").unwrap();
         let cfg = format!("[options]\ntests_require = a\n{}", " ".repeat(5 << 20));
         fs::write(dir.join("setup.cfg"), cfg).unwrap();
         assert!(test_requirements(&dir).is_err_and(|why| why == "setup.cfg is larger than 4 MiB"));
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

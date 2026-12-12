@@ -7,8 +7,9 @@ use kapel::serve::{ServeOptions, build_driver, pages};
 use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_link::{Action, Link, Page, Query};
+use kapel_model::testdir::TestDir;
 use kapel_sessions::SessionRecord;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, atomic::AtomicBool, atomic::Ordering::SeqCst};
 use std::thread::JoinHandle;
@@ -40,13 +41,13 @@ const SESSION: &str = r#"{"number": "7", "device": "local", "folder": "f", "role
     "effort": "low", "permissions": "default", "system": {"name": "sample", "package_version": "1"},
     "variant": "executor", "resumes": null}"#;
 
-/// The temp folder, the stop flag and the serving thread; the drop ends them also after a failed assert.
-struct Served(PathBuf, Arc<AtomicBool>, Option<JoinHandle<std::io::Result<()>>>);
+/// The stop flag and the serving thread; the drop ends them also after a failed assert.
+struct Served(Arc<AtomicBool>, Option<JoinHandle<std::io::Result<()>>>);
 
 impl Served {
     fn end(&mut self) -> R {
-        self.1.store(true, SeqCst);
-        let ended = self.2.take().map(|t| t.join().map_err(|_| "server thread panicked"));
+        self.0.store(true, SeqCst);
+        let ended = self.1.take().map(|t| t.join().map_err(|_| "server thread panicked"));
         Ok(ended.transpose()?.transpose().map(drop)?)
     }
 }
@@ -54,7 +55,7 @@ impl Served {
 impl Drop for Served {
     fn drop(&mut self) {
         // A failed test already reports its own error.
-        drop((self.end(), std::fs::remove_dir_all(&self.0)));
+        drop(self.end());
     }
 }
 
@@ -68,8 +69,8 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 
 #[test]
 fn an_archive_over_the_socket_ends_the_session_without_losing_it() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-page-archive-{}", std::process::id()));
-    let mut served = Served(dir.clone(), Arc::default(), None);
+    let dir = TestDir::new("page_archive")?;
+    let mut served = Served(Arc::default(), None);
     let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     std::fs::write(repo.join(".kapel/project.toml"), PROJECT)?;
@@ -104,8 +105,8 @@ fn an_archive_over_the_socket_ends_the_session_without_losing_it() -> R {
         notes: Default::default(),
     })?;
     let live = pages(Some(&driver));
-    let (path, stop, every) = (socket.clone(), served.1.clone(), Duration::from_millis(20));
-    served.2 = Some(std::thread::spawn(move || {
+    let (path, stop, every) = (socket.clone(), served.0.clone(), Duration::from_millis(20));
+    served.1 = Some(std::thread::spawn(move || {
         serve_loop(core, &path, stop, every, Some(driver), live)
     }));
 

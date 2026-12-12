@@ -96,6 +96,7 @@ mod tests {
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
     use kapel_journal::{Journal, read_all};
+    use kapel_model::testdir::TestDir;
 
     fn who(role: Role) -> Who {
         Who {
@@ -121,8 +122,7 @@ mod tests {
             docs: vec![],
         };
         let reg = register(1, "p", ProjectKind::New, &default).map_err(|e| format!("{e:?}"))?;
-        let dir = std::env::temp_dir().join(format!("kapel-project-archive-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("project-archive")?;
         let path = dir.join("journal.jsonl");
         let _ = std::fs::remove_file(&path);
         let mut journal = Journal::open(&path)?;
@@ -178,7 +178,6 @@ mod tests {
             assert_eq!(archived("p", &events), state);
             assert_eq!(registry(&events), std::slice::from_ref(&reg));
         }
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }

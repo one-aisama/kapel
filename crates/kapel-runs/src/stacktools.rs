@@ -101,17 +101,20 @@ fn executable(path: &Path) -> bool {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
     use std::os::unix::fs::{PermissionsExt, symlink};
 
-    struct Temp(PathBuf);
+    struct Temp(
+        PathBuf,
+        #[allow(dead_code, reason = "held so the folder lives until drop")] TestDir,
+    );
 
     impl Temp {
         /// A fresh folder, resolved, holding an empty `home`.
         fn new(test: &str) -> std::io::Result<Self> {
-            let name = format!("kapel-stacktools-{}-{test}", std::process::id());
-            let root = std::env::temp_dir().join(name);
+            let root = TestDir::new(&format!("stacktools-{test}"))?;
             fs::create_dir_all(root.join("home"))?;
-            Ok(Self(fs::canonicalize(root)?))
+            Ok(Self(fs::canonicalize(&*root)?, root))
         }
 
         /// An executable file at `path`, with its folders.
@@ -126,12 +129,6 @@ mod tests {
         fn shown(&self, folder: &str) -> Shown {
             let path = self.0.join(folder);
             stack_tools(path.as_os_str(), &self.0.join("home"), &[])
-        }
-    }
-
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.0));
         }
     }
 

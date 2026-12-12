@@ -217,20 +217,11 @@ mod tests {
     use super::*;
     use crate::planoutcome::give;
     use kapel_core::core::Core;
+    use kapel_model::testdir::TestDir;
     use serde_json::json;
-    use std::path::PathBuf;
     use std::time::Duration;
 
     type R = Result<(), Box<dyn std::error::Error>>;
-
-    /// A temp folder that is removed on drop.
-    struct TestDir(PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     /// Records a status event and returns its time; the pause makes the next time a later one.
     fn put(core: &mut Core, unit: &str, status: &str) -> Result<u64, Box<dyn std::error::Error>> {
@@ -242,9 +233,8 @@ mod tests {
 
     #[test]
     fn a_finished_work_moves_to_the_journal_and_part_states_follow_the_works() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-structure-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-structure")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut text = "wave = 1\n".to_string();
         for (id, title) in [("P-2", "Second"), ("P-1", "First")] {
             text += &format!("[[item]]\nid = '{id}'\ntitle = '{title}'\nwave = 1\n");
@@ -296,9 +286,8 @@ mod tests {
 
     #[test]
     fn withdrawn_and_deferred_items_are_journalled_with_their_outcome_unless_lifted() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-structure-held-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-structure-held")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut text = "wave = 1\n".to_string();
         for id in ["P-1", "P-2", "P-3"] {
             text += &format!("[[item]]\nid = '{id}'\ntitle = 'I {id}'\nwave = 1\n");
@@ -336,9 +325,8 @@ mod tests {
 
     #[test]
     fn a_part_of_an_item_with_the_owner_view_is_marked_also_when_held() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-structure-view-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-structure-view")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut text = "wave = 1\n".to_string();
         for (id, view) in [("P-1", "view = true\n"), ("P-2", ""), ("P-3", "view = true\n")] {
             text += &format!("[[item]]\nid = '{id}'\ntitle = '{id}'\nwave = 1\n{view}");
@@ -358,9 +346,8 @@ mod tests {
 
     #[test]
     fn the_owner_word_on_a_work_is_on_the_page_of_a_reopened_core() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-structure-word-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let journal = dir.0.join("j.jsonl");
+        let dir = TestDir::new("pages-structure-word")?;
+        let journal = dir.join("j.jsonl");
         let mut core = Core::open(&journal)?;
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
         let data = json!({"card": card, "package": {"version": 1, "elements": [], "docs": []}});
@@ -392,9 +379,8 @@ mod tests {
 
     #[test]
     fn a_work_that_waits_for_an_answer_or_for_a_run_says_so() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-structure-waits-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-structure-waits")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut text = "wave = 1\n[[item]]\nid = 'P-1'\ntitle = 'I'\nwave = 1\n".to_string();
         text += "[[unit]]\nid = 'U-1'\nitem = 'P-1'\ntitle = 'T'\nfiles = []\nsize = 1\nwhat = 'w'\n";
         let plan = kapel_plan::parse_plan(&text).map_err(|e| format!("{e:?}"))?;
