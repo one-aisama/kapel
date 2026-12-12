@@ -36,6 +36,7 @@ pub fn report(
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::backend::Backend;
     use kapel_core::pages::Pages;
@@ -55,8 +56,7 @@ mod tests {
 
     #[test]
     fn a_violation_action_leaves_the_record_found_by_the_owner() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-violation-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-violation")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut backend = Backend::new(Rules);
         let action = Action::ReportViolation {
@@ -80,7 +80,6 @@ mod tests {
         let found = events.find(|e| e.kind == RULE_VIOLATED).and_then(|e| e.data.clone());
         let want = json!({"rule": "size", "place": "U-1", "who": "too long", "found_by": "owner"});
         assert_eq!(found, Some(want));
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }

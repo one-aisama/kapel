@@ -22,6 +22,7 @@ pub fn card_line(events: &[Recorded], project: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use kapel_model::testdir::TestDir;
     use super::{card_line, kept_of};
     use kapel_core::core::Core;
     use kapel_env::change::Actor;
@@ -34,8 +35,7 @@ pub(crate) mod tests {
     use serde_json::json;
 
     pub(crate) fn project(tag: &str, default: &str) -> Result<Core, Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-{tag}-{default}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new(&format!("pages-{tag}-{default}"))?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let text = format!(
             "name = 'release_files'\ngroup = 'release'\ndomain = {{ values = ['off', 'stable', 'all'] }}\n\

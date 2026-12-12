@@ -165,6 +165,7 @@ pub fn finish(core: &mut Core, project: &str, seq: u64, started: Result<(), Refu
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::backend::Backend;
     use crate::live::{CreationEnd, Job, NoLive};
@@ -176,15 +177,6 @@ mod tests {
     use serde_json::{Value, json};
 
     type R = Result<(), Box<dyn std::error::Error>>;
-
-    /// A temp folder that is removed on drop.
-    struct TestDir(std::path::PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     fn put(core: &mut Core, kind: &str, device: Option<&str>, data: Value) -> R {
         let event = json!({"seq": 0, "kind": kind, "project": "k", "who": {"role": "center", "session": "s1"}, "device": device, "data": data});
@@ -204,9 +196,8 @@ mod tests {
 
     #[test]
     fn choices_leave_out_what_cannot_be_used() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-create-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-create")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let package = json!({"version": 1, "elements": [], "docs": []});
         for name in ["web", "old", "default", "alpha"] {
             let content = json!({"name": name, "logic": "l", "steps": [], "rules": [], "utilities": [], "hooks": [],
@@ -242,9 +233,8 @@ mod tests {
 
     #[test]
     fn choices_of_two_accounts_of_one_harness_give_their_devices_and_labels() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-accounts-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-accounts")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         for (name, login, device) in [("conn-a", "work", "d1"), ("conn-b", "home", "d2")] {
             core.record(added_event(&Connection {
                 name: name.into(),
@@ -271,9 +261,8 @@ mod tests {
 
     #[test]
     fn choices_leave_out_claude_on_this_device_while_it_is_missing() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-missing-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-missing")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         for (name, device) in [("here", "local"), ("there", "d1")] {
             core.record(added_event(&Connection {
                 name: name.into(),
@@ -301,9 +290,8 @@ mod tests {
 
     #[test]
     fn the_refusal_of_a_blank_step_names_it() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-blank-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-blank")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let full = NewProject {
             name: "p".into(),
             connection: "conn-a".into(),
@@ -387,9 +375,8 @@ mod tests {
 
     #[test]
     fn the_project_is_journaled_before_the_deferred_start_and_a_failed_start_after_it() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-deferred-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-deferred")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         web_system(&mut core)?;
         add(&mut core, "conn-a")?;
         core.record(link_event(LinkKind::Connected, "claude_code"))?;
@@ -468,9 +455,8 @@ mod tests {
 
     #[test]
     fn a_folder_that_does_not_fit_leaves_the_journal_without_the_project() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-unfit-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-unfit")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         web_system(&mut core)?;
         add(&mut core, "conn-a")?;
         core.record(link_event(LinkKind::Connected, "claude_code"))?;
@@ -496,9 +482,8 @@ mod tests {
 
     #[test]
     fn a_created_project_shows_and_a_bad_step_journals_nothing() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-created-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-created")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         web_system(&mut core)?;
         let new = NewProject {
             name: "p".into(),

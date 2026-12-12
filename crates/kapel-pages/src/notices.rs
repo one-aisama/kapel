@@ -220,6 +220,7 @@ fn fold_held_questions(items: &mut Vec<Notification>, events: &[Recorded]) {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_core::core::Core;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
@@ -230,18 +231,8 @@ mod tests {
     use kapel_project::registry::registration_event;
     use kapel_system::store::SystemStore;
     use serde_json::json;
-    use std::path::PathBuf;
 
     type R = Result<(), Box<dyn std::error::Error>>;
-
-    /// A temp folder that is removed on drop.
-    struct TestDir(PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     /// Records an event of `project`; with a session number it carries that session's record.
     fn put(core: &mut Core, project: &str, session: Option<&str>, kind: &str, extra: Value) -> R {
@@ -260,9 +251,8 @@ mod tests {
 
     #[test]
     fn open_items_of_the_inbox_and_the_sessions_are_listed() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-notices-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-notices")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let item = |id: &str, kind: &str| json!({"id": id, "project": "p", "kind": kind, "title": "t", "options": ["a", "b"], "recommended": 1});
         put(&mut core, "p", None, "inbox_item_added", item("i1", "version_release"))?;
         put(
@@ -302,9 +292,8 @@ mod tests {
 
     #[test]
     fn blocking_items_come_first_and_each_group_lists_the_newest_first_with_nothing_cut() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-notices-order-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-notices-order")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         for n in 0..50 {
             let id = if n == 3 {
                 "dirty-main-early".to_owned()
@@ -324,9 +313,8 @@ mod tests {
 
     #[test]
     fn an_item_of_a_held_request_and_its_session_are_one_row() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-notices-held-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-notices-held")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let security = "permission request of class \"security\": Bash";
         let question = "center's question";
         for (number, tool, role) in [("1", QUESTION_TOOL, "center"), ("2", "Bash", "executor")] {
@@ -365,9 +353,8 @@ mod tests {
 
     #[test]
     fn the_item_of_a_question_after_a_finished_turn_is_the_session_row_without_seen() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-notices-again-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-notices-again")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         for kind in ["session_created", "session_init", "session_result", "session_init"] {
             put(&mut core, "p", Some("11"), kind, json!({"role": "center"}))?;
         }
@@ -384,9 +371,8 @@ mod tests {
 
     #[test]
     fn the_items_of_an_archived_project_are_listed_again_after_its_return() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-notices-archive-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-notices-archive")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let package = Package {
             version: Version(1),
             elements: vec![Element {
@@ -430,9 +416,8 @@ mod tests {
         asks: &[(&str, &str, &str, &str)],
         answer: Option<&str>,
     ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-notices-same-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-notices-same").map_err(|x| x.to_string())?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         for (id, title, subject, options) in asks {
             let options: Vec<&str> = options.split(',').filter(|o| !o.is_empty()).collect();
             let item = json!({"id": id, "project": "p", "kind": "view_question", "title": title, "subject": subject, "options": options});

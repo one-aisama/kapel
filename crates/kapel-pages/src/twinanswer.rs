@@ -46,6 +46,7 @@ pub(crate) fn answers(
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_link::Reply;
 
@@ -57,8 +58,7 @@ mod tests {
 
     #[test]
     fn an_answer_to_a_question_answers_its_open_twins_and_leaves_others() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-twins-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-twins")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let both = || vec!["a".to_string(), "b".to_string()];
         let asks = [
@@ -85,7 +85,6 @@ mod tests {
         assert_eq!(released.collect::<Vec<_>>(), [Some("U-1"), Some("U-2")]);
         let words = core.events_after(0).iter().filter(|r| r.event().kind == "owner_word");
         assert_eq!(words.count(), 2);
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }

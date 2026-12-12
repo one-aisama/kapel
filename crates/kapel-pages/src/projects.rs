@@ -55,21 +55,12 @@ pub fn project_rows(events: &[Recorded], now_ms: u64) -> Vec<ProjectRow> {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_core::core::Core;
     use serde_json::{Value, json};
-    use std::path::PathBuf;
 
     type R = Result<(), Box<dyn std::error::Error>>;
-
-    /// A temp folder that is removed on drop.
-    struct TestDir(PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     /// Records an event of `project`; `who` is the role and, for a session's event, its number.
     fn put(
@@ -88,9 +79,8 @@ mod tests {
 
     #[test]
     fn two_projects_give_two_rows_with_their_counts() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-projects-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-projects")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let program = ("program", None);
         for (number, name) in [(1, "p"), (2, "q")] {
             let package = json!({"version": 1, "elements": [], "docs": []});

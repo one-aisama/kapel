@@ -614,6 +614,7 @@ fn coverage(events: &[Recorded], live: &mut impl Live, project: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::live::NoLive;
     use kapel_env::change::Actor;
@@ -633,20 +634,10 @@ mod tests {
     use kapel_wire::systemword::{Asked, create_system};
     use kapel_wire::word::words_from_events;
     use serde_json::json;
-    use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     type R = Result<(), Box<dyn std::error::Error>>;
-
-    /// A temp folder that is removed on drop.
-    struct TestDir(PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     fn put(core: &mut Core, kind: &str, device: Option<&str>, data: serde_json::Value) -> R {
         let who = json!({"role": "program"});
@@ -678,9 +669,8 @@ mod tests {
 
     #[test]
     fn the_coverage_page_shows_the_gap_and_the_untested_requirement() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-coverage-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-coverage")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         let setting = "name = 'req_characteristics'\ngroup = 'r'\ndomain = { values = ['off', 'on'] }\n\
                        default = 'on'\nreason = 'x'";
@@ -765,9 +755,8 @@ mod tests {
 
     #[test]
     fn the_metrics_of_a_project_come_from_its_own_and_the_kapel_wide_events() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-metrics-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-metrics")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let empty = metrics::lines(&[], "p", 0, &[]).map_err(|e| format!("{e:?}"))?;
         assert_eq!(empty.len(), MetricId::ALL.len());
         let no_data = |line: &MetricLine| line.entries.iter().all(|e| e.figure == MetricFigure::NoData);
@@ -793,9 +782,8 @@ mod tests {
 
     #[test]
     fn a_corrupt_setting_record_makes_the_metrics_query_unavailable() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-metrics-bad-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-metrics-bad")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         let who = json!({"role": "program"});
         let data = json!({"name": "merge_window"});
@@ -809,9 +797,8 @@ mod tests {
 
     #[test]
     fn a_registered_project_is_answered_and_an_unknown_one_refused() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         let mut backend = Backend::new(NoLive);
         assert!(matches!(backend.page_at(&core, &Query::Projects, 0), Ok(Page::Projects(rows)) if rows.len() == 1));
@@ -849,9 +836,8 @@ mod tests {
 
     #[test]
     fn the_attempt_page_of_a_unit_shows_its_runs_and_status_and_unknown_names_are_refused() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-attempt-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-attempt")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         for (project, kind, unit, mut event) in [
             ("p", "run_queued", Some("U-1"), json!({"run": "1"})),
@@ -920,9 +906,8 @@ mod tests {
 
     #[test]
     fn the_places_set_through_act_are_journaled_and_shown_and_zero_is_refused() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-places-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-places")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         put(&mut core, "device_added", Some("d1"), json!({}))?;
         let mut backend = Backend::new(NoLive);
         let set = |places| Action::SetDevicePlaces {
@@ -946,9 +931,8 @@ mod tests {
 
     #[test]
     fn withdrawn_and_deferred_items_show_their_reason_and_an_overridden_one_its_new_title() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-held-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-held")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         let mut text = "wave = 1\n".to_string();
         for id in ["P-1", "P-2", "P-3"] {
@@ -997,9 +981,8 @@ mod tests {
 
     #[test]
     fn a_unit_is_withdrawn_on_the_journals_plan_without_a_live_one() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-withdraw-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-withdraw")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         let text = "wave=1\nunit=[{id='U-1',item='P-1',title='t',files=[],size=1,what='w'}]\n";
         let plan = kapel_plan::parse_plan(text).map_err(|e| format!("{e:?}"))?;
@@ -1026,9 +1009,8 @@ mod tests {
 
     #[test]
     fn a_plan_item_outcome_through_act_is_recorded_shown_and_a_blank_reason_changes_nothing() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-outcome-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-outcome")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         let mut text = "wave = 1\n".to_string();
         for n in [1, 2] {
@@ -1076,9 +1058,8 @@ mod tests {
 
     #[test]
     fn without_any_plan_the_structure_page_a_withdrawal_and_a_remark_are_refused() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-noplan-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-noplan")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         let before = core.events_after(0).len();
         let mut backend = Backend::new(NoLive);
@@ -1126,9 +1107,8 @@ mod tests {
 
     #[test]
     fn the_device_hooks_are_handed_the_events_of_the_core() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-handed-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-handed")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         put(&mut core, "device_retired", Some("d1"), json!({}))?;
         let all: Vec<_> = core.events_after(0).iter().map(|r| r.event().seq).collect();
@@ -1182,9 +1162,8 @@ mod tests {
 
     #[test]
     fn an_archive_cancels_the_waiting_runs_the_live_gives() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-runs-a-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-runs-a")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         let mut backend = Backend::new(Runs);
         let action = Action::ArchiveProject { project: "p".into() };
@@ -1196,9 +1175,8 @@ mod tests {
 
     #[test]
     fn a_withdraw_unpins_the_waiting_run_the_live_gives() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-runs-w-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-runs-w")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         put(&mut core, "device_added", Some("d1"), json!({}))?;
         let mut backend = Backend::new(Runs);
@@ -1220,9 +1198,8 @@ mod tests {
 
     #[test]
     fn the_outside_sessions_of_the_hook_appear_only_on_their_own_query() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-outside-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-outside")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         let data = json!({
             "number": "1", "device": "d", "folder": "f", "role": "center", "model": "m",
@@ -1301,9 +1278,8 @@ mod tests {
 
     #[test]
     fn the_later_page_runs_the_jobs_and_equals_the_page_answered_at_once() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-later-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-later")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         let card = json!({"number": 2, "name": "q", "kind": "new", "package": 1});
         let data = json!({"card": card, "package": {"version": 1, "elements": [], "docs": []}});
@@ -1348,9 +1324,8 @@ mod tests {
 
     #[test]
     fn a_folder_is_created_by_the_job_of_the_hook_after_act_later() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-folder-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-folder")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut backend = Backend::new(Deferred::default());
         let create = |path: &str| Action::CreateFolder {
             device: "d".into(),
@@ -1380,9 +1355,8 @@ mod tests {
 
     #[test]
     fn each_connect_of_an_environment_rechecks_the_local_device_once_even_when_refused() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-recheck-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-recheck")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut backend = Backend::new(Rechecks::default());
         for (name, calls) in [("claude_code", 1), ("no_such_environment", 2)] {
             let done = backend.act(&mut core, &Action::ConnectEnvironment { name: name.into() });
@@ -1411,9 +1385,8 @@ mod tests {
 
     #[test]
     fn an_added_project_reaches_the_hook_and_its_refusal_comes_back() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-add-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-add")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut backend = Backend::new(Added::default());
         let add = Action::AddProject {
             folder: "f".into(),
@@ -1447,9 +1420,8 @@ mod tests {
 
     #[test]
     fn an_archive_of_a_system_through_act_reaches_the_journal_and_ends_its_sessions() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-sys-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-sys")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let package = kapel_env::package::Package {
             version: kapel_env::package::Version(1),
             elements: vec![],
@@ -1510,8 +1482,7 @@ mod tests {
 
     #[test]
     fn a_networked_fact_reaches_the_journal_through_act() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-backend-networked-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-backend-networked")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         let mut backend = Backend::new(NoLive);
@@ -1527,7 +1498,6 @@ mod tests {
             [kapel_env::declared::Fact::New, kapel_env::declared::Fact::Networked]
         );
         assert!(backend.act(&mut core, &set("nope")).is_err());
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
@@ -1547,9 +1517,8 @@ mod tests {
 
     #[test]
     fn the_settings_page_names_a_declared_language_without_type_signs() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-types-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-types")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         let query = Query::ProjectSettings { project: "p".into() };
         let page = Backend::new(Declares).page_at(&core, &query, 0);
@@ -1562,9 +1531,8 @@ mod tests {
 
     #[test]
     fn the_settings_page_shows_the_networked_fact_as_it_is_declared() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-netpage-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-netpage")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         let mut backend = Backend::new(NoLive);
         let shown = |core: &Core, backend: &mut Backend<NoLive>| -> Result<bool, String> {
@@ -1589,8 +1557,7 @@ mod tests {
 
     #[test]
     fn a_step_word_reaches_the_journal_and_an_unknown_step_is_refused() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-backend-step-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-backend-step")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut backend = Backend::new(NoLive);
         let step = |step: &str| Action::AnswerStep {
@@ -1608,15 +1575,13 @@ mod tests {
             matches!(&refused, Err(Refusal::Refused(m)) if m.contains("nonsense")),
             "{refused:?}"
         );
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
     #[test]
     fn a_connection_choice_through_act_shows_on_both_pages_and_a_bad_effort_changes_nothing() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-choice-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-choice")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         core.record(kapel_system::connection::added_event(&Connection {
             name: "a".into(),
@@ -1683,15 +1648,14 @@ mod tests {
 
     #[test]
     fn each_of_the_four_kinds_is_recorded_and_the_weight_setting_changes() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-word-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-word")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         for kind in ownerword::KINDS {
             give_word(&mut core, kind.machine_name(), "3", yes()).map_err(|e| format!("{e:?}"))?;
         }
         drop(core);
-        let core = Core::open(&dir.0.join("j.jsonl"))?;
+        let core = Core::open(&dir.join("j.jsonl"))?;
         let words = words_from_events(core.events_after(0));
         assert_eq!(words.iter().map(|w| w.kind).collect::<Vec<_>>(), ownerword::KINDS);
         for word in words {
@@ -1706,9 +1670,8 @@ mod tests {
 
     #[test]
     fn a_version_word_and_a_bad_weight_record_nothing() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-badword-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-badword")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         let before = core.events_after(0).len();
         let no = kapel_link::Reply::No { reason: "no".into() };
@@ -1747,9 +1710,8 @@ mod tests {
 
     #[test]
     fn admit_device_reaches_the_hook_with_its_fields_and_a_refusal_comes_back() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-admit-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-admit")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let mut backend = Backend::new(Admit(seen.clone()));
         let admit = |device: &str| Action::AdmitDevice {
@@ -1773,9 +1735,8 @@ mod tests {
 
     #[test]
     fn the_stall_page_names_the_blocked_file_and_is_empty_while_a_unit_runs() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-stall-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-backend-stall")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         register(&mut core)?;
         put(&mut core, "merge_blocked", None, json!({"files": ["a.rs"]}))?;
         let page = Backend::new(NoLive).page_at(&core, &Query::Stall, 0);

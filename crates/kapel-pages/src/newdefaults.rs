@@ -23,6 +23,7 @@ pub fn defaults(events: &[Recorded], project: &str, now_ms: u64) -> SessionDefau
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::backend::Backend;
     use crate::live::{Live, NoLive};
@@ -30,18 +31,8 @@ mod tests {
     use kapel_core::pages::Refusal;
     use kapel_link::{Page, Query};
     use serde_json::{Value, json};
-    use std::path::PathBuf;
 
     type R = Result<(), Box<dyn std::error::Error>>;
-
-    /// A temp folder that is removed on drop.
-    struct TestDir(PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     fn put(core: &mut Core, kind: &str, who: Value, data: Value) -> R {
         let event = json!({"seq": 0, "kind": kind, "project": "p", "who": who, "data": data});
@@ -51,9 +42,8 @@ mod tests {
 
     /// A core with the registered project "p".
     fn registered(name: &str) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-{name}-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new(&format!("pages-{name}"))?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let package = json!({"version": 1, "elements": [], "docs": []});
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
         let data = json!({"card": card, "package": package});

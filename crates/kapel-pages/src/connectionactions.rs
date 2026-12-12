@@ -73,6 +73,7 @@ fn refusal(error: ConnectionLifeError) -> Refusal {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use crate::backend::Backend;
     use crate::live::{Live, NoLive};
     use kapel_core::core::Core;
@@ -92,8 +93,7 @@ mod tests {
 
     #[test]
     fn an_added_connection_is_offered_and_a_refused_one_writes_nothing() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-connection-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-connection")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         for (kind, id) in [
             ("device_added", "d1"),
@@ -134,15 +134,13 @@ mod tests {
             assert!(matches!(got, Err(Refusal::Refused(_))), "{got:?}");
         }
         assert_eq!(core.events_after(0).len(), before);
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
     #[test]
     fn the_owner_changes_the_connections_of_a_project_and_its_page_shows_them() -> Result<(), Box<dyn std::error::Error>>
     {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-listing-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-listing")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         for name in ["a", "b", "c"] {
             core.record(added_event(&Connection {
@@ -206,7 +204,6 @@ mod tests {
             .map(|r| (r.name.as_str(), r.connected))
             .collect();
         assert_eq!(rows, [("c", true), ("b", true)]);
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
@@ -224,8 +221,7 @@ mod tests {
     #[test]
     fn a_login_folder_is_recorded_and_told_to_the_hook_and_a_refused_one_is_not()
     -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-dir-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-dir")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         core.record(added_event(&Connection {
             name: "a".into(),
@@ -254,15 +250,13 @@ mod tests {
         }
         assert_eq!(core.events_after(0).len(), before);
         assert_eq!(*calls.lock().map_err(|e| e.to_string())?, told);
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
     #[test]
     fn a_choice_shows_on_the_connection_row_and_a_refused_one_writes_nothing() -> Result<(), Box<dyn std::error::Error>>
     {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-choice-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-choice")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let row = |core: &Core| {
             let rows = crate::connect::connections(core.events_after(0));
@@ -287,15 +281,13 @@ mod tests {
             assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
         }
         assert_eq!(core.events_after(0).len(), before);
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
     #[test]
     fn a_choice_for_an_added_connection_shows_on_the_choices_and_the_settings() -> Result<(), Box<dyn std::error::Error>>
     {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-added-choice-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-added-choice")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let added = Connection {
             name: "a".into(),
@@ -355,7 +347,6 @@ mod tests {
             (shown[0].connected, (shown[0].model.clone(), shown[0].effort.clone())),
             (true, want)
         );
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }

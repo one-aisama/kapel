@@ -89,6 +89,7 @@ pub fn page(events: &[Recorded], project: Option<&str>, unit: Option<&str>, befo
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use crate::backend::Backend;
     use crate::live::NoLive;
     use kapel_core::core::Core;
@@ -120,8 +121,7 @@ mod tests {
 
     #[test]
     fn the_journal_page_keeps_the_order_filters_and_pages() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-journal-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-journal")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
         let data = json!({"card": card, "package": {"version": 1, "elements": [], "docs": []}});
@@ -162,14 +162,12 @@ mod tests {
         assert_eq!((seqs(&rest), rest.older), (numbers[..3].to_vec(), false));
         let exact = shown(&core, None, None, Some(numbers[200])).ok_or("no page")?;
         assert_eq!((seqs(&exact), exact.older), (numbers[..200].to_vec(), false));
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
     #[test]
     fn the_notes_come_from_the_whole_journal_newest_first() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-notes-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-notes")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let add = |core: &mut Core, project: &str, kind: &str, what: &str| -> R {
             let event = json!({"seq": 0, "kind": kind, "project": project, "who": {"role": "program"},
@@ -196,14 +194,12 @@ mod tests {
         }
         let full = super::page(core.events_after(0), Some("p"), None, None);
         assert_eq!((full.notes.len(), full.note_count), (200, 202));
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
     #[test]
     fn a_gate_result_line_names_its_no_result_steps_and_reasons() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-noresult-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-noresult")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let steps = json!([{"step": "mutants", "reason": "a mutant command did not run: x"}]);
         let event = json!({"seq": 0, "kind": "gate_result", "project": "p", "who": {"role": "program"},
@@ -215,14 +211,12 @@ mod tests {
             ["mutants: a mutant command did not run: x"]
         );
         assert_eq!(page.lines[0].check, None);
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
     #[test]
     fn only_a_check_trigger_line_names_its_check() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-check-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-check")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         for kind in ["check_triggered", "k"] {
             let event = json!({"seq": 0, "kind": kind, "project": "p", "who": {"role": "program"},
@@ -232,7 +226,6 @@ mod tests {
         let page = super::page(core.events_after(0), Some("p"), None, None);
         let checks: Vec<_> = page.lines.iter().map(|l| l.check.as_deref()).collect();
         assert_eq!(checks, [Some("c"), None]);
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }

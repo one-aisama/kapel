@@ -65,6 +65,7 @@ pub fn page(events: &[Recorded], project: &str) -> Result<VersionsPage, Versions
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::page;
     use crate::backend::Backend;
     use crate::live::NoLive;
@@ -86,8 +87,7 @@ mod tests {
 
     #[test]
     fn two_published_versions_one_released_are_answered_newest_first() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-versions-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-versions")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
         let data = json!({"card": card, "package": {"version": 1, "elements": [], "docs": []}});
@@ -114,7 +114,7 @@ mod tests {
         release_version(&mut core, "p", &mut channels, &first).map_err(|e| format!("{e:?}"))?;
         let query = Query::ProjectVersions { project: "p".into() };
         let answer = Backend::new(NoLive).page_at(&core, &query, 0);
-        drop(std::fs::remove_dir_all(&dir));
+        drop(std::fs::remove_dir_all(&*dir));
         let Ok(Page::ProjectVersions(page)) = answer else {
             return Err(format!("{answer:?}").into());
         };
@@ -140,8 +140,7 @@ mod tests {
     #[test]
     fn a_restored_version_is_a_stable_row_with_the_version_and_commit_it_holds()
     -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-restored-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-restored")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
         let data = json!({"card": card, "package": {"version": 1, "elements": [], "docs": []}});
@@ -171,7 +170,7 @@ mod tests {
         restore_version(&mut core, "p", bad, first)?;
         let query = Query::ProjectVersions { project: "p".into() };
         let answer = Backend::new(NoLive).page_at(&core, &query, 0);
-        drop(std::fs::remove_dir_all(&dir));
+        drop(std::fs::remove_dir_all(&*dir));
         let Ok(Page::ProjectVersions(page)) = answer else {
             return Err(format!("{answer:?}").into());
         };
@@ -195,8 +194,7 @@ mod tests {
 
     #[test]
     fn a_version_answered_no_is_declined_until_a_later_yes() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-declined-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-declined")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
         let data = json!({"card": card, "package": {"version": 1, "elements": [], "docs": []}});
@@ -228,7 +226,7 @@ mod tests {
         answer(&versions[0], Verdict::Yes)?;
         answer(&versions[1], Verdict::No)?;
         let found = page(core.events_after(0), "p")?;
-        drop(std::fs::remove_dir_all(&dir));
+        drop(std::fs::remove_dir_all(&*dir));
         let declined: Vec<bool> = found.versions.iter().map(|row| row.declined).collect();
         assert_eq!(declined, [false, true, false]);
         Ok(())

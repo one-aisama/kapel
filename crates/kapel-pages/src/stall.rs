@@ -98,6 +98,7 @@ pub fn stall(events: &[Recorded]) -> Option<Stall> {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_core::core::Core;
     use serde_json::json;
@@ -113,8 +114,7 @@ mod tests {
 
     #[test]
     fn a_running_unit_gives_none_and_the_rest_is_counted_and_a_clean_checkout_drops_the_files() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-stall-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-stall")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         put(&mut core, STATUS_KIND, Some("U-1"), json!({"status": "running"}))?;
         assert_eq!(stall(core.events_after(0)), None);
@@ -146,14 +146,12 @@ mod tests {
         put(&mut core, "checkout_clean", None, json!({}))?;
         let after = stall(core.events_after(0)).ok_or("no stall")?;
         assert_eq!((after.held, after.waits_owner, after.stuck), (vec![], 1, 1));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn units_waiting_for_a_slot_for_another_reason_than_the_limiter_are_named() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-stall-slot-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-stall-slot")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         for unit in ["U-1", "U-2"] {
             put(&mut core, STATUS_KIND, Some(unit), json!({"status": "waits_slot"}))?;
@@ -172,14 +170,12 @@ mod tests {
         put(&mut core, "run_waits", Some("U-2"), json!({"reason": "busy"}))?;
         put(&mut core, STATUS_KIND, Some("U-3"), json!({"status": "running"}))?;
         assert_eq!(stall(core.events_after(0)), None);
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn units_held_by_a_wait_of_the_project_are_named_by_that_reason() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-stall-line-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-stall-line")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         for unit in ["U-1", "U-2"] {
             put(&mut core, STATUS_KIND, Some(unit), json!({"status": "waits_slot"}))?;
@@ -195,7 +191,6 @@ mod tests {
         assert_eq!(stall(core.events_after(0)), Some(want));
         put(&mut core, "run_waits", None, json!({"reason": "limiter busy"}))?;
         assert_eq!(stall(core.events_after(0)), None);
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 }

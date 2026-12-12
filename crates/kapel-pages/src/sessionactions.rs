@@ -246,6 +246,7 @@ fn deliver(core: &mut Core, live: &mut impl Live, session: &str, text: &str, dat
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::backend::Backend;
     use crate::live::NoLive;
@@ -319,9 +320,8 @@ mod tests {
     }
 
     /// A fresh journal that holds the registered project `p`.
-    fn core_with_project(test: &str) -> Result<(std::path::PathBuf, Core), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-{test}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+    fn core_with_project(test: &str) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
+        let dir = TestDir::new(&format!("pages-{test}"))?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let package = json!({"version": 1, "elements": [], "docs": []});
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
@@ -332,7 +332,7 @@ mod tests {
 
     #[test]
     fn new_session_parameters_are_accepted_or_refused() -> R {
-        let (dir, mut core) = core_with_project("newsession")?;
+        let (_dir, mut core) = core_with_project("newsession")?;
         let good = Texts {
             project: "p",
             device: "d",
@@ -388,13 +388,12 @@ mod tests {
         }
         put(&mut core, "project_archived", "p", None, json!({}))?;
         assert!(matches!(check(core.events_after(0), good), Err(Refusal::Refused(_))));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn a_closed_session_reaches_the_hook_and_each_refusal_reaches_none() -> R {
-        let (dir, mut core) = core_with_project("sessionactions")?;
+        let (_dir, mut core) = core_with_project("sessionactions")?;
         for (number, project) in [("1", "p"), ("2", "p"), ("3", "unknown")] {
             let record = json!({
                 "number": number, "device": "d", "folder": "f", "role": "executor", "model": "m",
@@ -428,13 +427,12 @@ mod tests {
             assert!(matches!(refusal, Err(Refusal::Refused(_))), "{refusal:?}");
         }
         assert_eq!(backend.live.0.len(), 2);
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn a_new_session_reaches_the_hook_and_a_refused_one_does_not() -> R {
-        let (dir, mut core) = core_with_project("startsession")?;
+        let (_dir, mut core) = core_with_project("startsession")?;
         let new = |device: &str| Action::NewSession {
             project: "p".into(),
             device: device.into(),
@@ -467,13 +465,12 @@ mod tests {
         assert_eq!(slow.live.0, 1);
         let unserved = Backend::new(NoLive).act(&mut core, &new("d"));
         assert!(matches!(unserved, Err(Refusal::Unavailable(_))), "{unserved:?}");
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn a_message_reaches_the_hook_and_only_its_length_is_recorded() -> R {
-        let (dir, mut core) = core_with_project("saysession")?;
+        let (_dir, mut core) = core_with_project("saysession")?;
         let record = json!({
             "number": "1", "device": "d", "folder": "f", "role": "executor", "model": "m",
             "effort": "low", "permissions": "plan", "variant": "executor",
@@ -503,7 +500,6 @@ mod tests {
         let unserved = Backend::new(NoLive).act(&mut core, &send("1", "on"));
         assert_eq!(unserved, Err(Refusal::Unavailable("no live session host".into())));
         assert_eq!(core.events_after(0).len(), count);
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
@@ -546,7 +542,6 @@ mod tests {
         assert_eq!(backend.live.2.len(), 3);
         assert_eq!(core.events_after(0).len(), count);
         assert!(!std::fs::read_to_string(dir.join("j.jsonl"))?.contains("topsecret"));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
@@ -567,7 +562,7 @@ mod tests {
 
     #[test]
     fn only_an_open_session_is_interrupted_or_closed() -> R {
-        let (dir, mut core) = core_with_project("stopsession")?;
+        let (_dir, mut core) = core_with_project("stopsession")?;
         for number in ["1", "2", "3", "4"] {
             let record = json!({
                 "number": number, "device": "d", "folder": "f", "role": "executor", "model": "m",
@@ -616,7 +611,6 @@ mod tests {
         assert_eq!(backend.live.1, ["1", "4"]);
         let unserved = Backend::new(NoLive).act(&mut core, &interrupt("3"));
         assert!(matches!(unserved, Err(Refusal::Unavailable(_))), "{unserved:?}");
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 }

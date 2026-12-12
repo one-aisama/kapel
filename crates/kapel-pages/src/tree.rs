@@ -117,18 +117,10 @@ fn details(Entry { record, .. }: &Entry) -> SessionDetails {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_core::core::Core;
     use serde_json::json;
-
-    /// A temp folder that is removed on drop.
-    struct TestDir(std::path::PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -152,9 +144,8 @@ mod tests {
 
     #[test]
     fn sessions_are_a_tree_under_their_center_and_finished_ones_are_apart() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-tree-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-tree")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let sessions = [
             ("p", "1", "executor", None),
             ("p", "2", "center", None),
@@ -198,9 +189,8 @@ mod tests {
 
     #[test]
     fn context_is_the_latest_report_of_the_session_in_its_project() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-context-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-context")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         for number in ["1", "2"] {
             put(&mut core, "p", number, "session_created", None, "center")?;
             put(&mut core, "p", number, "session_init", None, "center")?;

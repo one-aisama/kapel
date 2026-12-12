@@ -70,6 +70,7 @@ pub fn close_open_sessions(live: &mut impl Live, events: &[Recorded], project: &
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::backend::Backend;
     use kapel_core::pages::Pages;
@@ -82,15 +83,6 @@ mod tests {
     use kapel_wire::status::record_move_in;
 
     type R = Result<(), Box<dyn std::error::Error>>;
-
-    /// A temp folder that is removed on drop.
-    struct TestDir(std::path::PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     /// Gives its plan and keeps the units that left the queue and the sessions to close.
     struct Spy(Option<PlanFile>, Vec<String>, Vec<String>);
@@ -109,9 +101,8 @@ mod tests {
 
     #[test]
     fn a_queued_running_unit_is_withdrawn_and_refusals_record_nothing() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-withdrawunit-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-withdrawunit")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
         let data = json!({"card": card, "package": {"version": 1, "elements": [], "docs": []}});
         let registration = json!({"seq": 0, "kind": "project_registered", "project": "p", "unit": null,

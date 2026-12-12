@@ -52,6 +52,7 @@ pub fn copy(core: &mut Core, source: &str, name: &str, owner_word: Option<&str>)
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_env::change::Actor;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
@@ -65,8 +66,7 @@ mod tests {
 
     #[test]
     fn a_system_is_archived_and_one_in_use_is_refused_with_its_project() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-sysact-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-sysact")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let who = |role| Who {
             role,
@@ -130,14 +130,12 @@ mod tests {
             matches!(&refused, Err(Refusal::Refused(r)) if r == "the system builds these projects: shop"),
             "{refused:?}"
         );
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[test]
     fn a_copy_is_listed_and_a_copy_onto_a_taken_name_is_refused() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-syscopy-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pages-syscopy")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let package = Package {
             version: Version(1),
@@ -176,7 +174,6 @@ mod tests {
         assert!(store.get("web2").is_some());
         let refused = copy(&mut core, "web", "web2", None);
         assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 }

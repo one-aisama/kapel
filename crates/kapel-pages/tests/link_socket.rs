@@ -1,5 +1,6 @@
 //! The pages backend served over a real socket: a client link reads pages and does owner actions (R-124, R-125, R-134).
 
+use kapel_model::testdir::TestDir;
 use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_core::server::serve_pages;
@@ -21,8 +22,7 @@ fn record(core: &mut Core, kind: &str, data: serde_json::Value) -> R {
 
 #[test]
 fn a_client_answers_and_archives_over_the_socket() -> R {
-    let dir = std::env::temp_dir().join(format!("kapel-pages-link-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = TestDir::new("pages-link")?;
     let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
     let mut core = Core::open(&journal)?;
     let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
@@ -73,6 +73,5 @@ fn a_client_answers_and_archives_over_the_socket() -> R {
         journal.contains("project_archived") && journal.contains("inbox_item_answered"),
         "{journal}"
     );
-    std::fs::remove_dir_all(&dir)?;
     Ok(())
 }

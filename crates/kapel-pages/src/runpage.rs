@@ -56,26 +56,16 @@ pub fn page(events: &[Recorded], project: &str, run: &str) -> Result<RunPage, St
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use kapel_core::core::Core;
     use kapel_link::TestState::{Failed, Passed, Pending, Running};
     use serde_json::{Value, json};
-    use std::path::PathBuf;
-
-    /// A temp folder that is removed on drop.
-    struct TestDir(PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     #[test]
     fn a_run_shows_its_state_device_outcome_and_the_tests_of_its_attempt() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-runpage-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-runpage")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut put = |kind: &str, unit: Option<&str>, mut event: Value| {
             event["seq"] = 0.into();
             event["kind"] = kind.into();

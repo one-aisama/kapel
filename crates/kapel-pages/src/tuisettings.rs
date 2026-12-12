@@ -85,18 +85,10 @@ pub fn set(core: &mut Core, key: &str, value: &str) -> Result<Done, Refusal> {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
 
     type R = Result<(), Box<dyn std::error::Error>>;
-
-    /// A temp folder that is removed on drop.
-    struct TestDir(std::path::PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     fn value(core: &Core, key: &str) -> Option<String> {
         rows(core.events_after(0))
@@ -107,9 +99,8 @@ mod tests {
 
     #[test]
     fn settings_default_change_refuse_and_survive_reopening() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-tuiset-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let path = dir.0.join("j.jsonl");
+        let dir = TestDir::new("pages-tuiset")?;
+        let path = dir.join("j.jsonl");
         let mut core = Core::open(&path)?;
         assert_eq!(value(&core, "language").as_deref(), Some("ru"));
         assert!(

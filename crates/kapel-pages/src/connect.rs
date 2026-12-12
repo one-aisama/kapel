@@ -168,6 +168,7 @@ pub fn systems(events: &[Recorded]) -> Result<Vec<SystemRow>, String> {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::backend::Backend;
     use crate::live::{Job, Live, NoLive};
@@ -178,18 +179,8 @@ mod tests {
     use kapel_system::connection::{Connection, added_event};
     use kapel_system::envlink::{LinkKind, link_event};
     use serde_json::{Value, json};
-    use std::path::PathBuf;
 
     type R = Result<(), Box<dyn std::error::Error>>;
-
-    /// A temp folder that is removed on drop.
-    struct TestDir(PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     /// Records an event of `project` made by `role`, about `device` when there is one.
     fn put(core: &mut Core, project: &str, kind: &str, role: &str, device: Option<&str>, data: Value) -> R {
@@ -201,9 +192,8 @@ mod tests {
 
     #[test]
     fn a_rejected_device_and_its_missing_claude_show_until_confirmed() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-rejected-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-rejected")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         core.record(link_event(LinkKind::Connected, "claude_code"))?;
         let missing = "memory_overstated,claude_missing";
         for (kind, device, reason, state, connected) in [
@@ -234,9 +224,8 @@ mod tests {
 
     #[test]
     fn a_device_card_fills_the_row_and_a_device_without_one_stays_empty() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-connect-card-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-connect-card")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         for device in ["d1", "d2"] {
             put(&mut core, "kapel", "device_added", "program", Some(device), json!({}))?;
         }
@@ -266,9 +255,8 @@ mod tests {
 
     #[test]
     fn the_rows_follow_the_journal() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-connect-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-connect")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         for step in ["added e", "vanished c", "confirmed b", "retired a", "reconnected d"] {
             let (kind, device) = step.split_once(' ').ok_or("no device")?;
             let kind = format!("device_{kind}");
@@ -337,9 +325,8 @@ mod tests {
 
     #[test]
     fn the_connection_records_of_a_project_show_its_listed_ones_the_primary_first() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-records-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-records")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let package = json!({"version": 1, "elements": [], "docs": []});
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
         let data = json!({"card": card, "package": package});
@@ -387,9 +374,8 @@ mod tests {
 
     #[test]
     fn a_connection_without_a_record_or_a_connected_harness_shows_as_not_connected() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-unconnected-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-unconnected")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let package = json!({"version": 1, "elements": [], "docs": []});
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
         let data = json!({"card": card, "package": package});
@@ -451,9 +437,8 @@ mod tests {
 
     #[test]
     fn a_filled_draft_is_probed_and_a_blank_field_is_refused() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-check-device-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-check-device")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut backend = Backend::new(Probe);
         let draft = DeviceDraft {
             name: "n".into(),

@@ -88,20 +88,11 @@ pub fn section(core: &Core, project: &str) -> MergeSection {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use serde_json::json;
-    use std::path::PathBuf;
 
     type R = Result<(), Box<dyn std::error::Error>>;
-
-    /// A temp folder that is removed on drop.
-    struct TestDir(PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     fn put(core: &mut Core, project: &str, kind: &str, unit: Option<&str>, more: Value) -> R {
         let mut event = more;
@@ -116,9 +107,8 @@ mod tests {
 
     #[test]
     fn each_project_is_answered_with_its_own_queue_merges_and_red_head() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-merge-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-merge")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let queued = json!({"data": {"status": "in_merge_queue"}});
         let blocked = |why: &str| json!({"data": {"reason": why}});
         put(
@@ -179,9 +169,8 @@ mod tests {
 
     #[test]
     fn a_merged_unit_names_the_first_full_run_that_took_it() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-fullrun-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-fullrun")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let queued = |run: &str, number: u64| json!({"run": run, "data": {"snapshot": number}});
         let ended = |number: u64, units: &[&str]| json!({"data": {"number": number, "units": units}});
         let taken = |core: &Core| -> Vec<Option<TakenBy>> {
@@ -206,9 +195,8 @@ mod tests {
 
     #[test]
     fn a_rolled_back_unit_leaves_the_merged_list_until_merged_again() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-rollback-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-rollback")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         for (project, unit, commit) in [("p", "U-1", "c1"), ("p", "U-2", "c2"), ("q", "U-1", "q1")] {
             put(&mut core, project, "merged", Some(unit), json!({"commit": commit}))?;
         }
