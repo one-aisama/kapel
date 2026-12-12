@@ -34,6 +34,7 @@ use crate::fullrunjob::{commit_reverts, full_steps, reused, spawn_judged_run};
 use crate::gatejob::{FromJournal, quarantined, tracked_files};
 use crate::gatejudge::KnownJudge;
 use crate::gaterun;
+use crate::latewrites;
 use crate::localos::local_os;
 use crate::mergejob::{Checked, MergeAsk, Ran, Settled, merge_sandbox};
 use crate::mergestack::{tell, withdraw_notice};
@@ -314,6 +315,7 @@ impl FullRunner {
             match still_stops_move(&parts.repo, &parts.project.main_branch, &files) {
                 Ok(false) => {
                     withdraw_notice(core, name);
+                    latewrites::withdraw_if_clean(core, &parts.repo, name);
                     self.revert(core, parts, runs, number, unit, change);
                     return;
                 }
@@ -1480,7 +1482,7 @@ mod tests {
         assert!(runner.rolling.is_none());
         assert!(of_kind(&core, "rollback_failed").is_empty());
         assert_eq!(of_kind(&core, "merge_blocked")[0]["files"], json!(["shared"]));
-        assert!(of_kind(&core, "inbox_item_added").is_empty());
+        assert_eq!(of_kind(&core, "inbox_item_added").len(), 1);
         assert_eq!(temp.git(&["rev-parse", "main"])?, head);
         temp.git(&["checkout", "-q", "shared"])?;
         while of_kind(&core, "fix_unit_needed").is_empty() && Instant::now() < deadline {
