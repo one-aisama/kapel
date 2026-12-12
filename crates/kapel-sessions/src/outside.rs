@@ -67,6 +67,7 @@ pub fn outside_sessions(registry: &Registry, seen: &[SeenSession]) -> Vec<Outsid
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::params::{Effort, Permissions, RoleVariant, SystemRef};
     use crate::record::SessionRecord;
@@ -97,15 +98,14 @@ mod tests {
         let mut init = created_event(&record, "p");
         init.kind = "session_init".into();
         init.data = json!({"harness_session": "h-own"});
-        let path = std::env::temp_dir().join(format!("kapel-outside-{}.jsonl", std::process::id()));
-        drop(std::fs::remove_file(&path));
+        let path_dir = TestDir::new("outside").unwrap();
+        let path = path_dir.join("test.jsonl");
         let mut journal = Journal::open(&path).unwrap();
         let events: Vec<Recorded> = [created_event(&record, "p"), init]
             .into_iter()
             .zip(1u64..)
             .map(|(event, seq)| journal.append(event.into_event(seq)).unwrap())
             .collect();
-        drop(std::fs::remove_file(&path));
         Registry::from_events(&events)
     }
 

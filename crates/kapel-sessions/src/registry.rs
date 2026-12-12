@@ -302,6 +302,7 @@ pub fn created_event(rec: &SessionRecord, project: &str) -> NewEvent {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::params::{Effort, Permissions, RoleVariant, SystemRef};
     use kapel_model::Role;
@@ -327,14 +328,12 @@ mod tests {
         }
     }
 
-    /// A temp folder that is emptied on creation and deleted on drop.
-    struct TmpDir(std::path::PathBuf);
+    /// A temp folder of one test.
+    struct TmpDir(TestDir);
 
     impl TmpDir {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("kapel-registry-{}-{name}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = TestDir::new(&format!("registry-{name}")).unwrap();
             Self(dir)
         }
     }
@@ -344,12 +343,6 @@ mod tests {
 
         fn deref(&self) -> &std::path::Path {
             &self.0
-        }
-    }
-
-    impl Drop for TmpDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
         }
     }
 
