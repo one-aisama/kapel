@@ -96,6 +96,7 @@ pub fn project_folders(project: &str, events: &[Recorded]) -> Option<ProjectFold
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::card::{ProjectKind, register};
     use crate::registry::registration_event;
@@ -188,8 +189,7 @@ mod tests {
             let wanted = folders(("a", folder), &[("b", "/q")]);
             folders_event(project, who(Role::Owner), &wanted).map_err(|e| format!("{e:?}"))
         };
-        let dir = std::env::temp_dir().join(format!("kapel-project-folders-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("project-folders")?;
         let path = dir.join("journal.jsonl");
         let _ = std::fs::remove_file(&path);
         let mut journal = Journal::open(&path)?;
@@ -224,7 +224,6 @@ mod tests {
             forged(json!({"primary": {"device": "a", "folder": "/p"}, "others": [], "more": 1})),
         ];
         assert_eq!(after(ignored)?, second);
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }

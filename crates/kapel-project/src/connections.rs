@@ -127,6 +127,7 @@ pub fn set_connections(
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::card::{ProjectCard, ProjectKind, Registration};
     use crate::registry::registration_event;
@@ -218,7 +219,7 @@ mod tests {
             package: Version(1),
         };
         let registration = Registration { card, package };
-        let path = std::env::temp_dir().join(format!("kapel-project-connections-{}-{test}", std::process::id()));
+        let path = TestDir::new(&format!("project-connections-{test}"))?;
         let mut journal = Journal::open(&path)?;
         let added = ["a", "b"].map(|name| {
             added_event(&Connection {
@@ -233,7 +234,6 @@ mod tests {
             journal.append(event)?;
         }
         let events = read_all(&path)?.events;
-        std::fs::remove_file(&path)?;
         Ok(events)
     }
 

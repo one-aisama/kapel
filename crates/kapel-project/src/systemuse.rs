@@ -87,6 +87,7 @@ pub fn units_at_work(system: &str, events: &[Recorded]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::archive::{ArchiveError as ReturnError, archive_project, return_project};
     use crate::card::{ProjectKind, register};
@@ -147,8 +148,7 @@ mod tests {
     #[test]
     fn units_at_work_are_named_by_the_system_of_their_latest_give_out() -> Result<(), Box<dyn std::error::Error>> {
         let (package, _, store) = two_systems()?;
-        let dir = std::env::temp_dir().join(format!("kapel-project-unitsatwork-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("project-unitsatwork")?;
         let path = dir.join("journal.jsonl");
         let _ = std::fs::remove_file(&path);
         let mut journal = Journal::open(&path)?;
@@ -196,15 +196,13 @@ mod tests {
         assert_eq!(units_at_work("docs", &events), ["p/U-again"]);
         events = append(archive_project("gone", &events, who(Role::Owner)).map_err(|e| format!("{e:?}"))?)?;
         assert_eq!(units_at_work("web", &events), ["p/U-merged", "p/U-queue", "p/U-run"]);
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
     #[test]
     fn units_at_work_do_not_mix_projects_sharing_a_unit_id() -> Result<(), Box<dyn std::error::Error>> {
         let (package, _, store) = two_systems()?;
-        let dir = std::env::temp_dir().join(format!("kapel-project-sharedunit-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("project-sharedunit")?;
         let path = dir.join("journal.jsonl");
         let _ = std::fs::remove_file(&path);
         let mut journal = Journal::open(&path)?;
@@ -230,7 +228,6 @@ mod tests {
             })?;
         }
         assert_eq!(units_at_work("web", &events), ["a/U-1"]);
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
@@ -238,8 +235,7 @@ mod tests {
     fn a_switch_is_followed_from_the_next_give_out() -> Result<(), Box<dyn std::error::Error>> {
         let (package, author, mut store) = two_systems()?;
 
-        let dir = std::env::temp_dir().join(format!("kapel-project-systemuse-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("project-systemuse")?;
         let path = dir.join("journal.jsonl");
         let _ = std::fs::remove_file(&path);
         let mut journal = Journal::open(&path)?;
@@ -325,7 +321,6 @@ mod tests {
         events = append(moved)?;
         events = append(back(&events, &store).map_err(|e| format!("{e:?}"))?)?;
         assert_eq!(users_of("docs", &events), ["p", "gone", "moved", "q"]);
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }

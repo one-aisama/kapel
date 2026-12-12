@@ -60,6 +60,7 @@ pub fn recheck_core(
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::card::{ProjectKind, register};
     use crate::registry::registration_event;
@@ -103,8 +104,7 @@ mod tests {
             Ok(registration_event(&reg, who())?)
         };
         let registrations = [registered(1, "p")?, registered(2, "r")?];
-        let dir = std::env::temp_dir().join(format!("kapel-project-recheck-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new(&format!("project-recheck-{name}"))?;
         let path = dir.join("journal.jsonl");
         let _ = std::fs::remove_file(&path);
         let mut journal = Journal::open(&path)?;
@@ -112,7 +112,6 @@ mod tests {
             journal.append(event)?;
         }
         let read = read_all(&path)?.events;
-        std::fs::remove_dir_all(&dir)?;
         Ok(read)
     }
 

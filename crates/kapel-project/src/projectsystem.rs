@@ -87,6 +87,7 @@ pub fn switch_system(
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::archive::{archive_project, archived};
     use crate::card::{ProjectKind, register};
@@ -128,8 +129,7 @@ mod tests {
             data: Some(json!({"system": system, "from": null})),
             ..p.clone()
         };
-        let dir = std::env::temp_dir().join(format!("kapel-project-system-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("project-system")?;
         let path = dir.join("journal.jsonl");
         let _ = std::fs::remove_file(&path);
         let mut journal = Journal::open(&path)?;
@@ -224,7 +224,6 @@ mod tests {
         let events = read_all(&path)?.events;
         let first = switch_system("r", &events, who(Role::Owner), "web", &store).map_err(|e| format!("{e:?}"))?;
         assert_eq!(first.data, Some(json!({"system": "web", "from": null})));
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }
