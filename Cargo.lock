@@ -631,6 +631,7 @@ name = "kapel-claude"
 version = "0.1.0"
 dependencies = [
  "filedescriptor",
+ "kapel-model",
  "rustix",
  "serde_json",
  "sysinfo",
@@ -643,6 +644,7 @@ name = "kapel-code"
 version = "0.1.0"
 dependencies = [
  "kapel-gate",
+ "kapel-model",
  "serde",
  "serde_json",
  "sha2",
@@ -670,6 +672,7 @@ dependencies = [
 name = "kapel-device"
 version = "0.1.0"
 dependencies = [
+ "kapel-model",
  "serde",
  "serde_json",
  "toml",
@@ -879,6 +882,7 @@ dependencies = [
 name = "kapel-winsandbox"
 version = "0.1.0"
 dependencies = [
+ "kapel-model",
  "windows-sys",
 ]
 
