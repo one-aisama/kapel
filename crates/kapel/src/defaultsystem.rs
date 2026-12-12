@@ -1462,4 +1462,64 @@ mod tests {
         }
         std::fs::remove_dir_all(&dir).map_err(|x| x.to_string())
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn both_accessibility_checks_read_the_command_the_same_way() -> Result<(), String> {
+        use std::process::Command;
+        let all = elements();
+        let text = |id: &str| all.iter().find(|e| e.id == id).map(|e| e.text.clone());
+        let gate = text("check-ui_accessibility").ok_or("the gate check is missing")?;
+        let skeleton = text("check-ui_accessibility_declared").ok_or("the skeleton check is missing")?;
+        let dir = std::env::temp_dir().join(format!("kapel-ui-quoting-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".kapel")).map_err(|x| x.to_string())?;
+        let run = |script: &str, line: &str| -> Result<(Option<i32>, String), String> {
+            let toml = format!("user_interface = true\n{line}\n");
+            std::fs::write(dir.join(".kapel/project.toml"), toml).map_err(|x| x.to_string())?;
+            let out = Command::new("bash")
+                .args(["-c", script])
+                .current_dir(&dir)
+                .output()
+                .map_err(|x| x.to_string())?;
+            Ok((out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned()))
+        };
+        for (value, code) in [
+            (r#"'sh -c "exit 7"'"#, 7),
+            (r#""sh -c \"exit 5\"""#, 5),
+            (r#""exit 3" # the check"#, 3),
+            (r#"'exit 4'# the 'quoted' check"#, 4),
+            (r#"'test "a # b" = "a # b"'"#, 0),
+            (r#""test $(printf %s 'a\\b' | wc -c) -eq 3""#, 0),
+            (r#"'test $(printf %s "a\b" | wc -c) -eq 3'"#, 0),
+        ] {
+            let line = format!("accessibility_command = {value}");
+            assert_eq!(run(&skeleton, &line)?, (Some(0), String::new()), "{value}");
+            assert_eq!(run(&gate, &line)?.0, Some(code), "{value}");
+        }
+        let unreadable = [
+            "",
+            r#""""#,
+            "''",
+            r#""   ""#,
+            "'  '",
+            r#""""true""""#,
+            "'''true'''",
+            "true",
+            r#""true"#,
+            "'true",
+            r#""true" extra"#,
+            "'true' 'more'",
+            r#""printf a\tb""#,
+        ];
+        let lines = unreadable.map(|value| format!("accessibility_command = {value}"));
+        for line in lines.iter().map(String::as_str).chain([""]) {
+            let (code, finding) = run(&skeleton, line)?;
+            assert_eq!(code, Some(1), "{line}");
+            assert!(finding.starts_with("finding: .kapel/project.toml | "), "{finding}");
+            let forms = r#"as "command" (escapes \" and \\ only) or 'command'"#;
+            assert!(finding.contains(forms), "{finding}");
+            assert_eq!(run(&gate, line)?, (code, finding), "{line}");
+        }
+        std::fs::remove_dir_all(&dir).map_err(|x| x.to_string())
+    }
 }
