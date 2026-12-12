@@ -1,87 +1,177 @@
-//! Application security level and the security rules not yet linked to it.
+//! Application security level of a project: which requirements a security rule holds and which stay open.
 
-use serde::Deserialize;
+use std::collections::BTreeMap;
 
-/// A security rule linked to a requirement of a level.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Link {
-    pub rule: String,
-    pub level: u8,
+use kapel_env::class::Element;
+use kapel_env::declared::Value;
+use kapel_env::normmark::{Mark, mark_norms};
+use kapel_journal::Recorded;
+use kapel_project::projectsystem::current_system;
+use kapel_wire::declaredvalue::effective_settings;
+use kapel_wire::systemword::systems_from_journal;
+
+const LEVEL_SETTING: &str = "asvs_level";
+
+/// The application security level in force for the project (R-158), then the requirements of the level
+/// that rules of its system hold and the open ones by chapter; empty without a system.
+pub(crate) fn security_level_note(project: &str, events: &[Recorded]) -> String {
+    let Ok(settings) = effective_settings(events, project) else {
+        return String::new();
+    };
+    let current = settings.into_iter().map(|e| e.setting);
+    let values: BTreeMap<String, Value> = current.map(|s| (s.declaration.name, s.current)).collect();
+    let level = match values.get(LEVEL_SETTING) {
+        Some(Value::Text(text)) => text.as_str(),
+        _ => "none",
+    };
+    let note = format!("\napplication security level: {level}\n");
+    let Ok(level) = level.parse::<u32>() else {
+        return note;
+    };
+    let name = current_system(project, events).unwrap_or_default();
+    let store = systems_from_journal(events).ok();
+    let Some(entry) = store.as_ref().and_then(|store| store.get(&name)) else {
+        return note;
+    };
+    note + &requirements(level, &mark_norms(&entry.system().package, &values).norms)
 }
 
-#[derive(Deserialize)]
-struct File {
-    links: Vec<Link>,
-}
-
-/// The level of a setting value: none gives `None`, 1 to 3 give the number.
-pub fn level_of(value: &str) -> Option<u8> {
-    match value {
-        "1" => Some(1),
-        "2" => Some(2),
-        "3" => Some(3),
-        _ => None,
-    }
-}
-
-/// The shipped links.
-pub fn links() -> Result<Vec<Link>, String> {
-    let text = include_str!("../../../templates/default-system/asvs-links.toml");
-    toml::from_str::<File>(text)
-        .map(|f| f.links)
-        .map_err(|e| format!("asvs-links.toml: {e}"))
-}
-
-/// The security rules with no link at a level up to the chosen one.
-pub fn gaps(level: u8, security_rules: &[String], links: &[Link]) -> Vec<String> {
-    security_rules
+fn requirements(level: u32, norms: &[(kapel_env::norms::Norm, Vec<Mark<'_>>)]) -> String {
+    let chosen = norms
         .iter()
-        .filter(|r| !links.iter().any(|l| &l.rule == *r && l.level <= level))
-        .cloned()
-        .collect()
+        .filter(|(norm, _)| norm.level.as_deref() == Some(LEVEL_SETTING));
+    let mut held = String::new();
+    let mut open: Vec<(String, Vec<&str>)> = Vec::new();
+    for (clause, mark) in chosen.flat_map(|(norm, marks)| norm.clauses.iter().zip(marks)) {
+        if clause.min_level.is_none_or(|lowest| lowest > level) {
+            continue;
+        }
+        if let Mark::Held(holders) = mark {
+            let ids: Vec<&str> = holders.iter().map(|e: &&Element| e.id.as_str()).collect();
+            held.push_str(&format!("held: {} by {}\n", clause.id, ids.join(", ")));
+            continue;
+        }
+        let number = clause.id.split('.').next().unwrap_or_default();
+        let title = clause.title.split(':').next().unwrap_or_default();
+        let chapter = format!("{number} {title}");
+        match open.iter_mut().find(|(name, _)| *name == chapter) {
+            Some((_, ids)) => ids.push(&clause.id),
+            None => open.push((chapter, vec![&clause.id])),
+        }
+    }
+    let open = open
+        .into_iter()
+        .map(|(chapter, ids)| format!("open in {chapter}: {}\n", ids.join(", ")));
+    held + &open.collect::<String>()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_env::class::ElementKind;
+    use kapel_env::norms::{Norm, parse_norm};
+    use kapel_env::package::Package;
 
-    fn rules() -> Vec<String> {
-        vec!["sec-a".to_string(), "sec-b".to_string()]
+    fn shipped() -> Result<(Package, Norm), String> {
+        let package = crate::wire_register::default_package()?;
+        let element = package.elements.iter().find(|e| e.id == "norm-owasp-asvs");
+        let norm = parse_norm(&element.ok_or("norm missing")?.text).map_err(|e| format!("{e:?}"))?;
+        Ok((package, norm))
+    }
+
+    fn note_at(level: u32) -> Result<String, String> {
+        let (package, _) = shipped()?;
+        Ok(requirements(level, &mark_norms(&package, &BTreeMap::new()).norms))
+    }
+
+    fn open_ids(note: &str) -> Vec<&str> {
+        let lines = note.lines().filter(|line| line.starts_with("open in "));
+        let ids = lines.filter_map(|line| line.split_once(": "));
+        ids.flat_map(|(_, ids)| ids.split(", ")).collect()
     }
 
     #[test]
-    fn level_of_cases() {
-        assert_eq!(level_of("none"), None);
-        assert_eq!(level_of("1"), Some(1));
-        assert_eq!(level_of("2"), Some(2));
-        assert_eq!(level_of("3"), Some(3));
-        assert_eq!(level_of("4"), None);
-        assert_eq!(level_of(""), None);
+    fn the_norm_declares_every_requirement_with_its_level() -> Result<(), String> {
+        let (_, norm) = shipped()?;
+        assert_eq!(norm.version, "5.0.0");
+        assert_eq!(norm.level.as_deref(), Some(LEVEL_SETTING));
+        let count = |level| norm.clauses.iter().filter(|c| c.min_level == Some(level)).count();
+        assert_eq!([count(1), count(2), count(3)], [70, 183, 92]);
+        assert_eq!(norm.clauses.len(), 345);
+        Ok(())
     }
 
     #[test]
-    fn data_file_parses_and_is_empty() {
-        assert_eq!(links(), Ok(Vec::new()));
-    }
-
-    #[test]
-    fn shipped_list_leaves_every_rule_a_gap() {
-        let shipped = links().unwrap_or_default();
-        assert_eq!(gaps(3, &rules(), &shipped), rules());
-    }
-
-    #[test]
-    fn a_link_closes_the_rule_at_its_level_and_above() {
-        let l = |level| {
-            vec![Link {
-                rule: "sec-a".to_string(),
-                level,
-            }]
-        };
-        for level in 1..=3 {
-            assert_eq!(gaps(level, &rules(), &l(1)), vec!["sec-b".to_string()]);
+    fn every_element_of_a_clause_is_a_security_rule_of_the_system() -> Result<(), String> {
+        let (package, norm) = shipped()?;
+        let named: Vec<&String> = norm.clauses.iter().flat_map(|c| &c.elements).collect();
+        assert!(!named.is_empty());
+        for id in named {
+            assert!(id.starts_with("sec-"), "{id}");
+            let found = package.elements.iter().find(|e| &e.id == id);
+            assert_eq!(found.map(|e| e.kind), Some(ElementKind::Rule), "{id}");
         }
-        assert_eq!(gaps(1, &rules(), &l(2)), rules());
-        assert_eq!(gaps(2, &rules(), &l(2)), vec!["sec-b".to_string()]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_requirement_with_a_rule_is_held_and_one_without_is_open() -> Result<(), String> {
+        let note = note_at(1)?;
+        assert!(note.contains("held: V1.2.4 by sec-sql\n"), "{note}");
+        let open = open_ids(&note);
+        assert!(open.contains(&"V1.2.5") && !open.contains(&"V1.2.4"), "{note}");
+        assert!(
+            note.contains("open in V1 Encoding and Sanitization: V1.2.1, "),
+            "{note}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_requirement_whose_rule_is_switched_off_is_open() -> Result<(), String> {
+        let (mut package, _) = shipped()?;
+        for element in package.elements.iter_mut().filter(|e| e.id == "sec-sql") {
+            element.enabled = false;
+        }
+        let note = requirements(1, &mark_norms(&package, &BTreeMap::new()).norms);
+        assert!(
+            !note.contains("sec-sql") && open_ids(&note).contains(&"V1.2.4"),
+            "{note}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_level_lists_only_the_requirements_up_to_it() -> Result<(), String> {
+        let (_, norm) = shipped()?;
+        for level in 1..=3 {
+            let note = note_at(level)?;
+            let held = note.lines().filter_map(|line| line.strip_prefix("held: "));
+            let mut listed: Vec<&str> = held.filter_map(|line| line.split(' ').next()).collect();
+            listed.extend(open_ids(&note));
+            listed.sort_unstable();
+            let asked = norm
+                .clauses
+                .iter()
+                .filter(|c| c.min_level.is_some_and(|min| min <= level));
+            let mut asked: Vec<&str> = asked.map(|c| c.id.as_str()).collect();
+            asked.sort_unstable();
+            assert_eq!(listed, asked, "level {level}");
+        }
+        let (package, _) = shipped()?;
+        let values = BTreeMap::from([(LEVEL_SETTING.to_string(), Value::Text("1".into()))]);
+        let marks = mark_norms(&package, &values);
+        let (norm, marks) = marks
+            .norms
+            .iter()
+            .find(|(n, _)| n.name == "owasp-asvs")
+            .ok_or("no marks")?;
+        let gaps = norm.clauses.iter().zip(marks).filter(|(_, mark)| **mark == Mark::Gap);
+        let levels: Vec<_> = gaps.map(|(clause, _)| clause.min_level).collect();
+        assert!(
+            !levels.is_empty() && levels.iter().all(|min| *min == Some(1)),
+            "{levels:?}"
+        );
+        Ok(())
     }
 }

@@ -1199,11 +1199,6 @@ mod tests {
                 "prompt-injection" => Some("data-not-instructions"),
                 _ => None,
             };
-            if name == "owasp-asvs" {
-                assert_eq!(norm.level.as_deref(), Some("asvs_level"));
-                let levels: Vec<_> = norm.clauses.iter().map(|c| c.min_level).collect();
-                assert_eq!(levels, [Some(1), Some(2), Some(3)]);
-            }
             if let Some(rule) = held {
                 assert!(norm.clauses.iter().any(|c| c.elements.iter().any(|e| e == rule)));
                 let holder = package.elements.iter().find(|e| e.id == rule);

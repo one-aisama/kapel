@@ -1,6 +1,6 @@
 //! What the creation session is told about the current template step and its evidence (R-023, R-109).
 
-use crate::wire_steps::security_level_note;
+use crate::asvsgaps::security_level_note;
 use kapel_journal::Recorded;
 use kapel_project::steplog;
 use kapel_project::template::Step;
@@ -605,11 +605,17 @@ mod tests {
     }
 
     #[test]
-    fn the_principles_note_tells_the_level_and_the_gaps() -> Result<(), Box<dyn std::error::Error>> {
+    fn the_principles_note_tells_the_level_and_its_requirements() -> Result<(), Box<dyn std::error::Error>> {
         let networked = section(true, None)?;
-        assert!(networked.contains("application security level: 1\n") && networked.contains("gap: sec-secrets\n"));
+        assert!(
+            networked.contains("application security level: 1\n") && networked.contains("held: V1.2.4 by sec-sql\n")
+        );
         let local = section(false, None)?;
-        assert!(local.contains("application security level: none") && !local.contains("gap:"));
+        assert!(
+            local.contains("application security level: none\n")
+                && !local.contains("held:")
+                && !local.contains("open in ")
+        );
         assert!(section(true, Some("2"))?.contains("application security level: 2\n"));
         Ok(())
     }
