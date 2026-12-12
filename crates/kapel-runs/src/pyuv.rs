@@ -383,7 +383,7 @@ mod tests {
         let slot = Slot::hold(&root.join("deps"), &print, soon).map_err(std::io::Error::other)?;
         slot.keep(b"same").map_err(std::io::Error::other)?;
         drop(slot);
-        fs::write(root.join("unit/requirements.txt"), "other\n")?;
+        fs::write(root.join("unit/requirements.txt"), "# changed\n")?;
         assert!(fake(&root, 0).0.is_ok());
         assert_eq!(fs::read_to_string(root.join("unit/uv.lock"))?, "same");
         fs::remove_dir_all(root)
