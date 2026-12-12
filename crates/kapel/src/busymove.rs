@@ -53,6 +53,23 @@ pub(crate) fn run_moving(
     }
 }
 
+/// `steps` with listed suites expanded through this device's limiter; a busy listing notes only this
+/// device busy and leaves the suites whole.
+fn listed_parts(job: &SplitRun<'_>, steps: &[Step], (limiter, sandbox): (&Limiter, &Sandbox)) -> Vec<Step> {
+    let units = job.folder.parent().unwrap_or(job.folder);
+    let mut busy = false;
+    let listed = job
+        .suites
+        .expand(steps.to_vec(), job.folder, units, limiter, sandbox, &mut busy);
+    if !busy {
+        return listed;
+    }
+    let keep = Duration::from_secs(Settings::default_of("busy_device_memory_secs").unwrap_or_default());
+    let mut memory = seen().lock().unwrap_or_else(PoisonError::into_inner);
+    memory.note(LOCAL_DEVICE, Instant::now(), keep);
+    steps.to_vec()
+}
+
 /// [`run_moving`] over the placed device, then `local` (this device, when it can run the gate), then the
 /// other fleet devices of this system, each as a split gate of `job`. Listed suites are expanded once
 /// here through this device's limiter; when that is busy only this device is noted busy and the fleet
@@ -63,20 +80,15 @@ pub(crate) fn run_over(
     (job, steps, tools): (&SplitRun<'_>, &[Step], (&Limiter, &Sandbox)),
     waited: &AtomicBool,
 ) -> GateRun {
-    let units = job.folder.parent().unwrap_or(job.folder);
-    let mut busy = false;
-    let listed = job
-        .suites
-        .expand(steps.to_vec(), job.folder, units, tools.0, tools.1, &mut busy);
-    let parts = if busy {
-        let keep = Duration::from_secs(Settings::default_of("busy_device_memory_secs").unwrap_or_default());
-        seen()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .note(LOCAL_DEVICE, Instant::now(), keep);
-        steps.to_vec()
+    let system = local_os();
+    let others = fleet
+        .values()
+        .filter(|other| other.os == system && place.is_none_or(|placed| placed.device.id != other.device.id));
+    let others: Vec<_> = others.collect();
+    let parts = if place.is_some() || !others.is_empty() {
+        listed_parts(job, steps, tools)
     } else {
-        listed
+        Vec::new()
     };
     let remote = |remote: &Arc<RemoteRepo>| -> Candidate<'_> {
         let remote = Arc::clone(remote);
@@ -84,13 +96,9 @@ pub(crate) fn run_over(
         let parts = parts.clone();
         (name, Box::new(move || run_split_once(&remote, job, &parts)))
     };
-    let system = local_os();
-    let others = fleet
-        .values()
-        .filter(|other| other.os == system && place.is_none_or(|placed| placed.device.id != other.device.id));
     let mut all: Vec<Candidate<'_>> = place.map(remote).into_iter().collect();
     all.extend(local);
-    all.extend(others.map(remote));
+    all.extend(others.into_iter().map(remote));
     if all.is_empty() {
         return unrun(steps, false);
     }
