@@ -1,6 +1,6 @@
 //! The ssh devices of `kapel serve`: the `--device` driver and the wiring of a fleet (R-005, R-060, R-061).
 
-use crate::devbeat::{Alive, LocalAlive, SshAlive};
+use crate::devbeat::{Alive, SshAlive};
 use crate::drive::Driver;
 use crate::feed::LocalFeed;
 use crate::fleet::FleetAlive;
@@ -85,11 +85,9 @@ pub fn wire(
     )
 }
 
-/// The desk's sign of life of a serve without a pinned device: the fleet's when the driver places lines (R-063).
+/// The desk's sign of life of a serve without a pinned device: every ssh device of the pool is probed, whether or
+/// not the driver places lines (R-063).
 pub fn desk_alive(driver: &Driver) -> Box<dyn Alive + Send> {
-    if !driver.places() {
-        return Box::new(LocalAlive);
-    }
     let devices = driver.device_list();
     Box::new(FleetAlive {
         ssh: SshAlive { devices },
@@ -136,9 +134,8 @@ esac"#;
             config_text: config.clone(),
             claude: "claude".into(),
         };
-        // Configured but never connected: the desk does not ask the device, though it would answer.
         let mut alive = desk_alive(&build_driver(&mut core, options())?);
-        assert!(alive.alive("local") && !alive.alive("dev-a"));
+        assert!(alive.alive("local") && alive.alive("dev-a") && !alive.alive("unknown"));
         let id = kapel_device::DeviceId::new("dev-a").map_err(|error| format!("{error:?}"))?;
         let card = serde_json::json!({"os": "linux", "os_version": "6", "memory_mib": 4096, "cores": 8,
             "cpu_model": "m", "programs": {}, "env_version": "3", "projects": ["demo"], "kind": "own"});

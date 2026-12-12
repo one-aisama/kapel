@@ -166,6 +166,7 @@ impl DeviceDesk {
         let probe = setting(settings, "device_probe_secs");
         self.beater.tick(&mut self.pool.pool, self.alive.as_mut(), now, probe);
         self.take_back(core, &vanished)?;
+        self.beater.spare(&mut self.pool.pool, now);
         sweep(core, &mut self.pool.pool, &mut self.mirror, now, silent)?;
         if let Some(checks) = &mut self.pool_check {
             let every = setting(settings, "device_check_secs");

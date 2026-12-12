@@ -94,6 +94,10 @@ impl Beater {
         }
         let ids: Vec<String> = pool.all_ids().into_iter().map(String::from).collect();
         for id in ids {
+            if crate::devlife::took(&id) {
+                self.silent.remove(&id);
+                record(pool, &id, now);
+            }
             let due = self
                 .last_probe
                 .get(&id)
@@ -116,6 +120,18 @@ impl Beater {
             }
             if self.unanswered.contains(&id) && pool.state(&device) != Some(PoolState::Vanished) {
                 record(pool, &id, now);
+            }
+        }
+    }
+
+    /// Counts every device whose probes did not fail as alive now, so that the sweep reaches only the silent ones.
+    pub fn spare(&self, pool: &mut Pool, now: u64) {
+        let ids: Vec<String> = pool.all_ids().into_iter().map(String::from).collect();
+        for id in ids.iter().filter(|id| !self.silent(id)) {
+            let vanished =
+                DeviceId::new(id.as_str()).is_ok_and(|device| pool.state(&device) == Some(PoolState::Vanished));
+            if !vanished {
+                record(pool, id, now);
             }
         }
     }
@@ -204,6 +220,41 @@ mod tests {
         assert!(!beater.pending.is_running("a"), "the probe did not end in time");
         beater.tick(&mut pool, &mut alive, 3000, u64::MAX);
         assert_eq!((alive.1, pool.last_seen(&id)), (1, Some(3000)));
+    }
+
+    #[test]
+    fn only_a_device_whose_probe_failed_is_swept() {
+        let (mut pool, id) = pool_with("a", PoolState::InPool);
+        let mut beater = Beater::default();
+        beater.spare(&mut pool, 5000);
+        assert!(sweep(&mut pool, 5000, 60).is_empty() && pool.last_seen(&id) == Some(5000));
+        beater.tick(&mut pool, &mut Answers(vec![]), 5000, 10);
+        beater.spare(&mut pool, 5100);
+        assert_eq!(sweep(&mut pool, 5100, 60).len(), 1);
+        assert_eq!(pool.state(&id), Some(PoolState::Vanished));
+    }
+
+    #[test]
+    fn an_answering_probe_keeps_the_device_through_many_thresholds() {
+        let (mut pool, id) = pool_with("a", PoolState::InPool);
+        let mut beater = Beater::default();
+        for now in (1000..10_000).step_by(30) {
+            beater.tick(&mut pool, &mut Answers(vec!["a"]), now, 30);
+            beater.spare(&mut pool, now);
+            assert!(sweep(&mut pool, now, 120).is_empty(), "{now}");
+        }
+        assert_eq!(pool.state(&id), Some(PoolState::InPool));
+    }
+
+    #[test]
+    fn a_run_on_the_device_is_a_sign_of_life_even_when_the_probe_failed() {
+        let (mut pool, id) = pool_with("signed", PoolState::InPool);
+        let mut beater = Beater::default();
+        beater.tick(&mut pool, &mut Answers(vec![]), 100, 1000);
+        assert!(beater.silent("signed"));
+        crate::devlife::reached(&id);
+        beater.tick(&mut pool, &mut Answers(vec![]), 200, 1000);
+        assert!(!beater.silent("signed") && pool.last_seen(&id) == Some(200));
     }
 
     #[test]

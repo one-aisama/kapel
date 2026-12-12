@@ -5,28 +5,35 @@ use std::time::Duration;
 use kapel_device::sshrun;
 use kapel_device::{linux_script, quote_sh};
 
+use crate::devlife::noted;
 use crate::remoteclone::RemoteRepo;
+use crate::remotemanifests::{Declared, read_declared};
 use crate::remoterun::deps_folder;
 
 /// The exit code of the install when the Python part itself failed: no interpreter, no venv module or a failed package install.
 pub const PYTHON_FAILED_EXIT: i32 = 87;
 
 /// The install, outside the sandbox and from `/`. `$D` is the project folder, `$V` the venv folder, `$R` the
-/// runner names the gate steps run themselves. Links among the manifests are refused, as is a requirements
+/// runner names the gate steps run themselves, `$Q` the requirements every manifest declares, `$B` those beside
+/// the pyproject, `$U` set when the pyproject needs uv. Links among the manifests are refused, as is a requirements
 /// line that is not a plain requirement (an option other than `--hash`, a URL or a path). Only prebuilt
 /// packages are taken and the project is never installed, so none of its code runs. `$V/done` marks a whole
-/// venv and `$V/key` holds what it was made from: the manifests and the runner names, so an equal one is kept.
+/// venv and `$V/key` holds what it was made from: every manifest and the runner names, so an equal one is kept.
 const INSTALL: &str = r#"
-for n in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt; do test -L "$n" && exit 1; done;
-K=$( { timeout -k 5 60 cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt 2>/dev/null; printf 'runners %s' "$R"; } | sha256sum );
+for n in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/tox.ini "$D"/setup.cfg "$D"/Pipfile "$D"/setup.py; do test -L "$n" && exit 1; done;
+K=$( { timeout -k 5 60 cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/tox.ini "$D"/setup.cfg "$D"/Pipfile "$D"/setup.py 2>/dev/null; printf 'runners %s' "$R"; } | sha256sum );
 if test -f "$V/done" && test "$(cat "$V/key" 2>/dev/null)" = "$K"; then exit 0; fi;
 rm -rf "$V"; set --;
-for f in "$D"/requirements*.txt; do test -f "$f" || continue; set -- "$@" -r "$f";
+for f in "$D"/requirements*.txt; do test -f "$f" || continue;
 LC_ALL=C grep -Eq '[^ -~[:blank:]]|[$]' "$f" && exit 1;
 sed -E 's/(^|[[:space:]])#.*/ /; s/--hash=[^[:space:]\\]+//g; s/\\$//' "$f" | grep -Eq '(^|[[:space:]])-|/|@|:|\\|^[[:space:]]*[.]' && exit 1; done;
-if test -f "$D/pyproject.toml" && command -v uv >/dev/null; then F=; test -f "$D/uv.lock" && F=--frozen;
+W=; test -f "$D/pyproject.toml" && command -v uv >/dev/null && W=1;
+test -z "$U" || test -n "$W" || exit "$E";
+mkdir -p "$(dirname "$V")" && rm -f "$V.requirements" && if test -n "$W"; then printf %s "$B"; else printf %s "$Q"; fi > "$V.requirements" || exit 1;
+test -s "$V.requirements" && set -- -r "$V.requirements";
+if test -n "$W"; then F=; test -f "$D/uv.lock" && F=--frozen;
 UV_PROJECT_ENVIRONMENT="$V" UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-config sync --python "$P" --project "$D" --no-build --no-install-workspace --no-python-downloads --all-groups --all-extras --link-mode copy $F || exit "$E";
-test -z "$R" || UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-config pip install --only-binary :all: --link-mode copy --python "$V/bin/python" $R || exit "$E";
+test $# -gt 0 || test -n "$R" && { UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-config pip install --only-binary :all: --link-mode copy "$@" --python "$V/bin/python" $R || exit "$E"; };
 elif test $# -gt 0 || test -n "$R"; then timeout -k 5 900 "$P" -I -m venv "$V" && timeout -k 5 900 "$V/bin/python" -I -m pip --isolated install --only-binary=:all: --no-cache-dir --disable-pip-version-check "$@" $R || exit "$E";
 else exit 0; fi; touch "$V/done" && printf %s "$K" > "$V/key""#;
 
@@ -38,19 +45,18 @@ mkdir -p "$N" && cp "$D/package.json" "$N/" || exit 1; X=install; test -f "$D/pa
 (cd "$N" && HOME="$N" timeout -k 5 900 npm $X --ignore-scripts --no-audit --no-fund --allow-git=none --allow-directory=none) || exit 1;
 test -e "$D/package-lock.json" || test -L "$D/package-lock.json" || test ! -f "$N/package-lock.json" || cp -- "$N/package-lock.json" "$D/package-lock.json" || exit 1; fi;"#;
 
-/// The script for the project in `folder` with its venv in `deps`, made by the interpreter `python`.
-pub fn script(folder: &str, deps: &str, python: &str) -> String {
-    script_with_runners(folder, deps, python, &[])
-}
-
-/// [`script`] whose venv also holds the `runners`, which are names of `envrunners::RUNNERS`.
-pub fn script_with_runners(folder: &str, deps: &str, python: &str, runners: &[&str]) -> String {
+/// The script for the project in `folder` that declares `declared`, with its venv in `deps` made by the interpreter
+/// `python`; the venv also holds the `runners`, which are names of `envrunners::RUNNERS`.
+pub fn script_for(folder: &str, deps: &str, python: &str, runners: &[&str], declared: &Declared) -> String {
     format!(
-        "D={}; V={}; P={}; R={}; E={PYTHON_FAILED_EXIT};{}{}",
+        "D={}; V={}; P={}; R={}; Q={}; B={}; U={}; E={PYTHON_FAILED_EXIT};{}{}",
         quote_sh(folder),
         quote_sh(deps),
         quote_sh(python),
         quote_sh(&runners.join(" ")),
+        quote_sh(&declared.all),
+        quote_sh(&declared.beside),
+        if declared.needs_uv { "1" } else { "''" },
         NODE.replace('\n', " "),
         INSTALL.replace('\n', " ")
     )
@@ -61,8 +67,8 @@ pub fn script_with_runners(folder: &str, deps: &str, python: &str, runners: &[&s
 /// (only when nothing is there) and keeps it out of the commits. It prints the `PATH` of the
 /// device, then `v` for a whole venv and `n` for installed `node_modules`.
 const SESSION: &str = r#"
-for f in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/package.json "$D"/package-lock.json; do if test -L "$f" || { test -e "$f" && ! test -f "$f"; }; then exit 1; fi; done;
-M="$V-cache/node/node_modules"; F=$(cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/package.json "$D"/package-lock.json 2>/dev/null | sha256sum);
+for f in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/tox.ini "$D"/setup.cfg "$D"/Pipfile "$D"/setup.py "$D"/package.json "$D"/package-lock.json; do if test -L "$f" || { test -e "$f" && ! test -f "$f"; }; then exit 1; fi; done;
+M="$V-cache/node/node_modules"; F=$(cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/tox.ini "$D"/setup.cfg "$D"/Pipfile "$D"/setup.py "$D"/package.json "$D"/package-lock.json 2>/dev/null | sha256sum);
 if test "$(cat "$V.fp" 2>/dev/null)" != "$F"; then rm -f "$V.fp"; L=; test -e "$D/uv.lock" || L=1; K=; test -e "$D/package-lock.json" || K=1; ( INSTALL ) >&2; R=$?; if test -n "$L"; then rm -f "$D/uv.lock"; fi; if test -n "$K"; then rm -f "$D/package-lock.json"; fi; test $R = 0 || exit $R; mkdir -p "$(dirname "$V")" && printf %s "$F" > "$V.fp" || exit 1; fi;
 if test -d "$M"; then for n in .git .git/info .git/info/exclude; do test -L "$D/$n" && exit 1; done;
 if ! test -e "$D/node_modules" && ! test -L "$D/node_modules"; then cp -a -- "$M" "$D/node_modules" || { rm -rf "$D/node_modules"; exit 1; }; fi;
@@ -75,11 +81,16 @@ printf '%s\n' "$PATH"; test -f "$V/done" && echo v; test -d "$M" && echo n; exit
 /// (R-077, R-057). Nothing declared gives none. It blocks for the install: call it off the core's turn.
 pub fn session_words(remote: &RemoteRepo, folder: &str) -> Result<Vec<(String, String)>, String> {
     let venv = deps_folder(remote, folder);
-    let install = script(folder, &venv, "/usr/bin/python3");
+    let declared = read_declared(remote, folder).map_err(|unread| unread.to_string())?;
+    let install = script_for(folder, &venv, "/usr/bin/python3", &[], &declared);
     let text = SESSION.replace('\n', " ").replace("INSTALL", &install);
     let text = format!("cd / && D={}; V={}; {text}", quote_sh(folder), quote_sh(&venv));
     let limit = Duration::from_secs(900 + 1800 + 600);
-    let done = sshrun::run(&remote.device.target, &linux_script(&text), b"", limit).map_err(|e| e.to_string())?;
+    let done = noted(
+        &remote.device.id,
+        sshrun::run(&remote.device.target, &linux_script(&text), b"", limit),
+    )
+    .map_err(|e| e.to_string())?;
     if done.code != 0 {
         return Err(format!(
             "the session dependencies could not be prepared: {}",
@@ -113,8 +124,18 @@ pub fn session_words(remote: &RemoteRepo, folder: &str) -> Result<Vec<(String, S
 #[cfg(unix)]
 mod tests {
     use super::*;
+    use crate::remotemanifests::declared_in;
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn script(folder: &str, deps: &str, python: &str) -> String {
+        script_with_runners(folder, deps, python, &[])
+    }
+
+    fn script_with_runners(folder: &str, deps: &str, python: &str, runners: &[&str]) -> String {
+        let declared = declared_in(std::path::Path::new(folder)).unwrap_or_default();
+        script_for(folder, deps, python, runners, &declared)
+    }
 
     /// What a stand-in interpreter recorded for the install of a project whose requirements file
     /// `name` holds `lines` (and with a link `link` to a file): `None` if it was never reached.
@@ -171,9 +192,9 @@ mod tests {
     }
 
     #[test]
-    fn a_file_name_with_a_space_stays_one_argument() {
+    fn a_file_name_with_a_space_still_installs_its_requirements() {
         let log = reaches_python("requirements x.txt", "demo==1\n", None).unwrap();
-        assert!(log.contains("[-r][") && log.contains("/requirements x.txt]"), "{log}");
+        assert!(log.contains("[-r][") && log.contains("deps.requirements]"), "{log}");
     }
 
     #[test]
@@ -416,6 +437,114 @@ mod tests {
             "{logs:?}"
         );
         assert!(logs[0].contains("[--only-binary=:all:]"), "{logs:?}");
+    }
+
+    const ROUTES: [(&str, &str); 6] = [
+        (
+            "pyproject.toml",
+            "[project]\nname = \"demo\"\ndependencies = [\"tabulate>=0.9\"]\n",
+        ),
+        ("requirements.txt", "requests==2\n"),
+        ("tox.ini", "[testenv]\ndeps =\n    pytest-cov\n"),
+        ("setup.cfg", "[options]\ntests_require = hypothesis\n"),
+        ("Pipfile", "[dev-packages]\nfreezegun = \"*\"\n"),
+        ("setup.py", "setup(tests_require=[\"mock\"])\n"),
+    ];
+
+    /// The log of each of three installs of the project of [`ROUTES`] where the manifest `name` has `text` from the
+    /// second install on, and the requirements file the last one wrote; the third install changes nothing.
+    fn route_installs(uv: bool, name: &str, text: &str) -> (Vec<String>, String) {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("kapel-remotedeps-routes-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let record = "printf '[%s]' \"$@\" >> \"$M\"\necho >> \"$M\"\n";
+        let make = "if [ \"$3\" = venv ]; then mkdir -p \"$4/bin\"; cp \"$0\" \"$4/bin/python\"; fi\n";
+        let uv_body = "test -z \"$UV_PROJECT_ENVIRONMENT\" || mkdir -p \"$UV_PROJECT_ENVIRONMENT\"\n";
+        for (file, body) in [
+            ("bin/python3", format!("{make}{record}")),
+            ("bin/uv", format!("{uv_body}{record}")),
+        ] {
+            std::fs::write(dir.join(file), format!("#!/bin/sh\n{body}")).unwrap();
+            std::fs::set_permissions(dir.join(file), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        for (file, body) in ROUTES {
+            std::fs::write(dir.join(file), body).unwrap();
+        }
+        let path = if uv {
+            format!("{}:/usr/bin:/bin", dir.join("bin").display())
+        } else {
+            "/usr/bin:/bin".to_owned()
+        };
+        let python = dir.join("bin/python3");
+        let mut logs = Vec::new();
+        for round in 0..3 {
+            if round == 1 {
+                std::fs::write(dir.join(name), text).unwrap();
+            }
+            drop(std::fs::remove_file(dir.join("made")));
+            let script = script(
+                dir.to_str().unwrap(),
+                dir.join("deps").to_str().unwrap(),
+                python.to_str().unwrap(),
+            );
+            let mut run = std::process::Command::new("sh");
+            run.args(["-c", &script])
+                .env("PATH", &path)
+                .env("M", dir.join("made"))
+                .status()
+                .unwrap();
+            logs.push(std::fs::read_to_string(dir.join("made")).unwrap_or_default());
+        }
+        let listed = std::fs::read_to_string(dir.join("deps.requirements")).unwrap_or_default();
+        std::fs::remove_dir_all(&dir).unwrap();
+        (logs, listed)
+    }
+
+    #[test]
+    fn without_uv_every_route_is_installed_a_changed_manifest_installs_again_and_an_equal_one_does_not() {
+        let (logs, listed) = route_installs(false, "tox.ini", "[testenv]\ndeps =\n    pytest-cov\n    coverage\n");
+        for name in [
+            "tabulate>=0.9",
+            "requests==2",
+            "pytest-cov",
+            "coverage",
+            "hypothesis",
+            "freezegun",
+            "mock",
+        ] {
+            assert!(listed.contains(name), "{name}: {listed}");
+        }
+        let installed: Vec<bool> = logs.iter().map(|log| log.contains("[pip]")).collect();
+        assert_eq!(installed, [true, true, false], "{logs:?}");
+        assert!(logs[0].contains("[--only-binary=:all:]"), "{logs:?}");
+    }
+
+    #[test]
+    fn with_uv_the_pyproject_is_synced_and_the_other_routes_are_installed_after_it() {
+        let (logs, listed) = route_installs(true, "setup.cfg", "[options]\ntests_require = hypothesis, nose2\n");
+        assert!(
+            logs[0].lines().next().is_some_and(|line| line.contains("[sync]")),
+            "{logs:?}"
+        );
+        let pip = logs[0].lines().nth(1).unwrap_or_default();
+        assert!(
+            pip.contains("[pip][install][--only-binary][:all:]") && pip.contains("[-r]["),
+            "{logs:?}"
+        );
+        for name in ["requests==2", "pytest-cov", "hypothesis", "freezegun", "mock"] {
+            assert!(listed.contains(name), "{name}: {listed}");
+        }
+        assert!(!listed.contains("tabulate"), "{listed}");
+        let installed: Vec<bool> = logs.iter().map(|log| !log.is_empty()).collect();
+        assert_eq!(installed, [true, true, false], "{logs:?}");
+    }
+
+    #[test]
+    fn a_pyproject_that_needs_uv_is_refused_where_uv_is_absent() {
+        let sources = "[project]\nname = \"demo\"\ndependencies = [\"a\"]\n[tool.uv.sources]\na = { path = \"x\" }\n";
+        let (logs, _) = route_installs(false, "pyproject.toml", sources);
+        assert!(logs[1].is_empty(), "{logs:?}");
     }
 
     #[test]

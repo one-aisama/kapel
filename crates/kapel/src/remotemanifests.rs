@@ -1,0 +1,210 @@
+//! The Python manifests of a project folder on an ssh device, read as data into the requirement lists its install takes (R-077, R-110).
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use kapel_device::quote_sh;
+use kapel_runs::pyreqs;
+
+use crate::devlife::noted;
+use crate::remoteclone::RemoteRepo;
+
+/// The most bytes of one manifest that is read.
+const MAX_BYTES: usize = 4 << 20;
+
+/// How long reading the manifests may take.
+const LIMIT: Duration = Duration::from_secs(120);
+
+/// What the manifests of a folder declare, as the local install reads them.
+#[derive(Debug, Default, PartialEq)]
+pub struct Declared {
+    /// The requirement lines of every route: requirements files, pyproject, tox, setup.cfg, Pipfile, setup.py.
+    pub all: String,
+    /// The same without the pyproject, for an install that syncs it with uv.
+    pub beside: String,
+    /// The pyproject names sources that only uv resolves.
+    pub needs_uv: bool,
+}
+
+impl Declared {
+    /// Whether nothing is declared, so no environment is needed.
+    pub fn is_empty(&self) -> bool {
+        self.all.trim().is_empty() && self.beside.trim().is_empty()
+    }
+}
+
+/// Why the manifests could not be read.
+#[derive(Debug, PartialEq)]
+pub enum Unread {
+    /// The device could not be asked or gave no manifests.
+    Device,
+    /// A manifest declares what the install refuses.
+    Refused(String),
+}
+
+impl fmt::Display for Unread {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Unread::Device => out.write_str("the manifests of the project could not be read on the device"),
+            Unread::Refused(why) => write!(out, "the dependencies cannot be installed: {why}"),
+        }
+    }
+}
+
+/// The declarations of the manifests in `folder`; what a requirement line may be is decided by the local reader.
+pub fn declared_in(folder: &Path) -> Result<Declared, String> {
+    let beside = pyreqs::beside_pyproject(folder)?;
+    match pyreqs::list(folder) {
+        Ok(all) => Ok(Declared {
+            all,
+            beside,
+            needs_uv: false,
+        }),
+        Err(why) if why.ends_with("needs uv") => Ok(Declared {
+            all: beside.clone(),
+            beside,
+            needs_uv: true,
+        }),
+        Err(why) => Err(why),
+    }
+}
+
+/// Prints each manifest that is a plain file within the size limit as `name size` and its bytes.
+fn fetch_script(folder: &str) -> String {
+    format!(
+        r#"cd {} || exit 1; for n in pyproject.toml requirements*.txt tox.ini setup.cfg Pipfile setup.py; do
+test -f "$n" && test ! -L "$n" || continue; s=$(wc -c < "$n"); test "$s" -le {MAX_BYTES} || exit 2; printf '%s %s\n' "$n" "$s"; cat -- "$n"; done"#,
+        quote_sh(folder)
+    )
+}
+
+/// Splits what [`fetch_script`] printed into the name and the bytes of each manifest.
+fn split_manifests(mut bytes: &[u8]) -> Option<Vec<(String, &[u8])>> {
+    let mut found = Vec::new();
+    while !bytes.is_empty() {
+        let end = bytes.iter().position(|byte| *byte == b'\n')?;
+        let head = std::str::from_utf8(&bytes[..end]).ok()?;
+        let (name, size) = head.rsplit_once(' ')?;
+        let size: usize = size.parse().ok()?;
+        let body = bytes.get(end + 1..end + 1 + size)?;
+        found.push((name.to_owned(), body));
+        bytes = &bytes[end + 1 + size..];
+    }
+    Some(found)
+}
+
+/// A manifest name the install reads and that cannot leave its folder.
+fn known(name: &str) -> bool {
+    let requirements = name.starts_with("requirements") && name.ends_with(".txt");
+    (requirements || ["pyproject.toml", "tox.ini", "setup.cfg", "Pipfile", "setup.py"].contains(&name))
+        && !name.contains('/')
+}
+
+fn scratch() -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("kapel-manifests-{}-{number}", std::process::id()))
+}
+
+/// What the manifests in `folder` on the device declare. Nothing of the project runs: the files are read as data.
+pub fn read_declared(remote: &RemoteRepo, folder: &str) -> Result<Declared, Unread> {
+    let script = kapel_device::linux_script(&fetch_script(folder));
+    let done = noted(
+        &remote.device.id,
+        kapel_device::sshrun::run(&remote.device.target, &script, b"", LIMIT),
+    )
+    .map_err(|_| Unread::Device)?;
+    if done.code != 0 {
+        return Err(Unread::Device);
+    }
+    let files = split_manifests(&done.stdout).filter(|files| files.iter().all(|(name, _)| known(name)));
+    let files = files.ok_or(Unread::Device)?;
+    let local = scratch();
+    let written = std::fs::create_dir_all(&local).and_then(|()| {
+        files
+            .iter()
+            .try_for_each(|(name, body)| std::fs::write(local.join(name), body))
+    });
+    let declared = written
+        .map_err(|_| Unread::Device)
+        .and_then(|()| declared_in(&local).map_err(Unread::Refused));
+    drop(std::fs::remove_dir_all(&local));
+    declared
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str, files: &[(&str, &str)]) -> std::io::Result<PathBuf> {
+        let dir = std::env::temp_dir().join(format!("kapel-manifests-test-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        for (file, text) in files {
+            std::fs::write(dir.join(file), text)?;
+        }
+        Ok(dir)
+    }
+
+    #[test]
+    fn every_route_of_the_local_install_is_read() -> std::io::Result<()> {
+        let dir = folder(
+            "routes",
+            &[
+                (
+                    "pyproject.toml",
+                    "[project]\nname = \"demo\"\ndependencies = [\"tabulate>=0.9\"]\n",
+                ),
+                ("requirements.txt", "requests==2\n"),
+                ("tox.ini", "[testenv]\ndeps =\n    pytest-cov\n"),
+                ("setup.cfg", "[options]\ntests_require = hypothesis\n"),
+                ("Pipfile", "[dev-packages]\nfreezegun = \"*\"\n"),
+                ("setup.py", "setup(tests_require=[\"mock\"])\n"),
+            ],
+        )?;
+        let declared = declared_in(&dir).map_err(std::io::Error::other)?;
+        for name in [
+            "tabulate>=0.9",
+            "requests==2",
+            "pytest-cov",
+            "hypothesis",
+            "freezegun",
+            "mock",
+        ] {
+            assert!(declared.all.contains(name), "{name}: {declared:?}");
+        }
+        assert!(
+            !declared.beside.contains("tabulate") && declared.beside.contains("requests"),
+            "{declared:?}"
+        );
+        assert!(!declared.needs_uv && !declared.is_empty());
+        std::fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn a_pyproject_with_uv_sources_needs_uv_and_a_refused_line_is_refused() -> std::io::Result<()> {
+        let sources = "[project]\nname = \"demo\"\ndependencies = [\"a\"]\n[tool.uv.sources]\na = { path = \"x\" }\n";
+        let dir = folder("sources", &[("pyproject.toml", sources), ("requirements.txt", "b\n")])?;
+        let declared = declared_in(&dir).map_err(std::io::Error::other)?;
+        assert!(declared.needs_uv && declared.all == "b \n", "{declared:?}");
+        std::fs::write(dir.join("requirements.txt"), "-e .\n-r x\n")?;
+        assert!(declared_in(&dir).is_err_and(|why| why.contains("needs uv") || why.contains("cannot be used")));
+        let none = folder("none", &[])?;
+        assert!(declared_in(&none).map_err(std::io::Error::other)?.is_empty());
+        std::fs::remove_dir_all(dir)?;
+        std::fs::remove_dir_all(none)
+    }
+
+    #[test]
+    fn the_printed_manifests_are_split_by_size_and_a_broken_print_is_refused() {
+        let printed = b"pyproject.toml 3\nabcrequirements x.txt 2\nd\n";
+        let found = split_manifests(printed);
+        let expected: Vec<(String, &[u8])> =
+            vec![("pyproject.toml".into(), b"abc"), ("requirements x.txt".into(), b"d\n")];
+        assert_eq!(found, Some(expected));
+        assert!(split_manifests(b"pyproject.toml 9\nabc").is_none());
+        assert!(split_manifests(b"pyproject.toml x\nabc").is_none());
+        assert!(known("requirements-dev.txt") && !known("../pyproject.toml") && !known("evil.sh"));
+    }
+}

@@ -10,6 +10,7 @@ use kapel_device::{linux_script, quote_sh};
 use kapel_journal::Recorded;
 use kapel_runs::envrunners;
 
+use crate::devlife::noted;
 use crate::remoteclone::RemoteRepo;
 use crate::remoterun::deps_folder;
 use crate::reviews::{ReviewCtx, program_event, record};
@@ -20,6 +21,9 @@ pub(crate) const UNFIT: &str = "device_env_unfit";
 /// The interpreter the device makes the gate environment with.
 pub(crate) const PYTHON: &str = "/usr/bin/python3";
 
+/// Why a step has no result when the environment its project needs is not there.
+pub(crate) const ENVIRONMENT_MISSING: &str = "the gate environment of the project is missing or unusable on the device";
+
 /// How long the questions to the device may take.
 const ASK_SECS: u64 = 120;
 
@@ -28,7 +32,7 @@ const ASK_SECS: u64 = 120;
 pub(crate) fn unfit_reason(remote: &RemoteRepo, folder: &str, runners: &[&str], python: &str) -> Option<String> {
     let script = format!(
         r#"cd / && D={}; R={}; P={};
-if test -z "$R"; then M=; for f in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt; do test -e "$f" && M=1; done; test -n "$M" || exit 0; fi;
+if test -z "$R"; then M=; for f in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/tox.ini "$D"/setup.cfg "$D"/Pipfile "$D"/setup.py; do test -e "$f" && M=1; done; test -n "$M" || exit 0; fi;
 test -x "$P" || {{ echo 'the device has no python3'; exit 0; }};
 if ! {{ test -f "$D/pyproject.toml" && command -v uv >/dev/null; }} && ! "$P" -I -c 'import ensurepip, venv' 2>/dev/null; then echo 'the python3 of the device has no venv module'; exit 0; fi;
 echo 'the Python environment could not be installed on the device'"#,
@@ -45,6 +49,26 @@ echo 'the Python environment could not be installed on the device'"#,
     .ok()?;
     let reason = String::from_utf8_lossy(&done.stdout).trim().to_owned();
     (done.code == 0 && !reason.is_empty()).then_some(reason)
+}
+
+/// Whether the environment of the gate in `folder` is whole on the device, when the project `needed` one;
+/// a device that cannot be asked has none.
+pub(crate) fn environment_ready(remote: &RemoteRepo, folder: &str, needed: bool) -> bool {
+    if !needed {
+        return true;
+    }
+    let venv = quote_sh(&deps_folder(remote, folder));
+    let script = format!("test -f {venv}/done && test -d {venv}/bin");
+    let asked = noted(
+        &remote.device.id,
+        sshrun::run(
+            &remote.device.target,
+            &linux_script(&script),
+            b"",
+            Duration::from_secs(ASK_SECS),
+        ),
+    );
+    asked.is_ok_and(|done| done.code == 0)
 }
 
 /// The `runners` that the venv of the gate in `folder` holds as files; `None` if the device cannot be asked.
