@@ -58,7 +58,7 @@ mod tests {
         format!(
             "wave = 1\n[[item]]\nid = \"P-001\"\ntitle = \"buy\"\nparent = [\"R-001\"]\nwave = 1\n\
              [[unit]]\nid = \"U-001\"\nitem = \"P-001\"\ntitle = \"buy\"\nwhat = \"soap\"\nfiles = {files}\n\
-             size = 40\ncheck = \"true\"\nkind = \"feature\"\nchange = \"Soap\"\nchange_group = \"added\"\n"
+             size = 40\ncheck = \"cargo test\"\nkind = \"feature\"\nchange = \"Soap\"\nchange_group = \"added\"\n"
         )
     }
 
