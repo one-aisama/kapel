@@ -102,23 +102,31 @@ pub(crate) fn usable_at(
     project: &str,
     now_ms: u64,
 ) -> BTreeMap<String, Arc<RemoteRepo>> {
-    let window_ms = crate::busyseen::setting(events, project, UNFIT_MINUTES).saturating_mul(60_000);
-    let told = |name: &str| {
-        let mut own = events.iter().rev();
-        let latest = own.find_map(|recorded| {
-            let e = recorded.event();
-            let mine = e.project == project && e.device.as_deref() == Some(name);
-            match e.kind.as_str() {
-                "core_started" => Some(None),
-                MADE if mine => Some(None),
-                UNFIT if mine => Some(Some(recorded.at_ms())),
-                _ => None,
-            }
-        });
-        latest.flatten().is_some_and(|at| now_ms.saturating_sub(at) < window_ms)
-    };
-    let kept = fleet.iter().filter(|(_, remote)| !told(remote.device.id.as_str()));
+    let kept = fleet
+        .iter()
+        .filter(|(_, remote)| active(events, project, remote.device.id.as_str(), now_ms).is_none());
     kept.map(|(name, remote)| (name.clone(), Arc::clone(remote))).collect()
+}
+
+/// The reason `device` is left out of the placement for `project` at `now_ms`, by its latest record of
+/// it, when no core start or record of a made environment follows and the setting [`UNFIT_MINUTES`] has not run out.
+fn active(events: &[Recorded], project: &str, device: &str, now_ms: u64) -> Option<String> {
+    let window_ms = crate::busyseen::setting(events, project, UNFIT_MINUTES).saturating_mul(60_000);
+    let latest = events.iter().rev().find_map(|recorded| {
+        let e = recorded.event();
+        let mine = e.project == project && e.device.as_deref() == Some(device);
+        match e.kind.as_str() {
+            "core_started" => Some(None),
+            MADE if mine => Some(None),
+            UNFIT if mine => Some(Some(recorded)),
+            _ => None,
+        }
+    });
+    let recorded = latest
+        .flatten()
+        .filter(|r| now_ms.saturating_sub(r.at_ms()) < window_ms)?;
+    let reason = recorded.event().data.as_ref().and_then(|data| data["reason"].as_str());
+    Some(reason.unwrap_or_default().to_owned())
 }
 
 /// Journals that `device` made the environment of the project, when it was told unfit before.
@@ -139,11 +147,14 @@ pub(crate) fn note_made(core: &mut Core, ctx: &ReviewCtx, unit: &str, device: &s
 /// Journals why `device` cannot make the environment of the project, unless its latest record of
 /// this holds the same reason.
 pub(crate) fn note_once(core: &mut Core, ctx: &ReviewCtx, unit: &str, device: &str, reason: &str) {
-    let events = core.events_after(0).iter().rev().map(Recorded::event);
-    let mut told =
-        events.filter(|e| e.kind == UNFIT && e.project == ctx.project && e.device.as_deref() == Some(device));
-    let last = told.find_map(|e| e.data.as_ref().and_then(|data| data["reason"].as_str()));
-    if last == Some(reason) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX));
+    note_once_at(core, ctx, unit, device, reason, now);
+}
+
+fn note_once_at(core: &mut Core, ctx: &ReviewCtx, unit: &str, device: &str, reason: &str, now_ms: u64) {
+    if active(core.events_after(0), &ctx.project, device, now_ms).as_deref() == Some(reason) {
         return;
     }
     let mut event = program_event(
@@ -301,6 +312,38 @@ mod tests {
         assert_eq!(usable(&core, minute), 0);
         core.record(crate::recover::program_event("", "core_started", None))?;
         assert_eq!(usable(&core, minute), 1, "after a core start");
+        Ok(())
+    }
+
+    #[test]
+    fn a_reason_is_journaled_again_after_the_time_or_a_core_start() -> R {
+        let dir = TestDir::new("kapel-envfit", "again")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let ctx = ReviewCtx {
+            repo: &dir,
+            project: "demo",
+            env_version: "1",
+            system: Os::Linux,
+        };
+        let reason = "the device has no python3";
+        let count = |core: &Core| core.events_after(0).iter().filter(|r| r.event().kind == UNFIT).count();
+        note_once(&mut core, &ctx, "U-1", "dev-a", reason);
+        let told = core.events_after(0).last().map_or(0, Recorded::at_ms);
+        let minute = 60_000;
+        note_once_at(&mut core, &ctx, "U-1", "dev-a", reason, told + 29 * minute);
+        assert_eq!(count(&core), 1, "still excluded");
+        note_once_at(&mut core, &ctx, "U-1", "dev-a", reason, told + 31 * minute);
+        assert_eq!(count(&core), 2, "after the time");
+        core.record(crate::recover::program_event("", "core_started", None))?;
+        let now = core.events_after(0).last().map_or(0, Recorded::at_ms);
+        note_once_at(&mut core, &ctx, "U-1", "dev-a", reason, now);
+        assert_eq!(count(&core), 3, "after a core start");
+        let remote = Arc::new(Fixture::new("envfit-again", LOCAL_SH).remote());
+        let device = remote.device.id.as_str().to_owned();
+        let fleet = BTreeMap::from([(device.clone(), remote)]);
+        note_once_at(&mut core, &ctx, "U-1", &device, reason, now);
+        let at = core.events_after(0).last().map_or(0, Recorded::at_ms);
+        assert!(usable_at(&fleet, core.events_after(0), "demo", at + minute).is_empty());
         Ok(())
     }
 
