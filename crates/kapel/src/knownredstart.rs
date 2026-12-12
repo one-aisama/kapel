@@ -93,8 +93,7 @@ fn record_run(core: &mut Core, run: FirstRun) -> Result<String, String> {
         log,
     } = run;
     let name = &files.file.name;
-    let failed = parse_outcomes(&log).into_iter().filter(|(_, pass)| !pass);
-    let names: BTreeSet<String> = failed.map(|(failing, _)| failing).collect();
+    let names = failing_tests(&log);
     if outcome == RunOutcome::NoResult || (outcome == RunOutcome::Red && names.is_empty()) {
         return Err(format!("the test run is {outcome:?} and names no known red"));
     }
@@ -120,6 +119,44 @@ fn record_names(core: &mut Core, name: &str, wave: &Value, tip: &str, names: &[S
     Ok(format!("known red: {}", names.len()))
 }
 
+/// The names of the tests whose outcome lines in `log` say they failed.
+pub(crate) fn failing_tests(log: &str) -> BTreeSet<String> {
+    let failed = parse_outcomes(log).into_iter().filter(|(_, pass)| !pass);
+    failed.map(|(failing, _)| failing).collect()
+}
+
+/// Whether the test runner of `command` ran to its own end: exit 0 or 1, or 101 of cargo test with no signal.
+pub(crate) fn ended_normally(command: &str, exit: Option<i32>, log: &str) -> bool {
+    match exit {
+        Some(0 | 1) => true,
+        Some(101) => command.contains("cargo test") && !log.contains("(signal: "),
+        _ => false,
+    }
+}
+
+/// How many failing tests the note of the tests part names.
+const NAMED: usize = 20;
+
+/// Says in the note of the red tests part that only tests failed, which ones and what happens to them.
+pub(crate) fn note_failing_tests(notes: &mut [String], names: &BTreeSet<String>) {
+    let tests = notes.iter_mut().find(|note| note.starts_with("tests: red"));
+    let Some(note) = tests.filter(|_| !names.is_empty()) else {
+        return;
+    };
+    let mut named: Vec<&str> = names.iter().take(NAMED).map(String::as_str).collect();
+    let more = format!("and {} more", names.len().saturating_sub(NAMED));
+    if names.len() > NAMED {
+        named.push(&more);
+    }
+    let text = format!(
+        "the run ended with failing tests only: {}; they will be recorded as known red once the other parts pass; \
+         do not change the test command to hide the exit code",
+        named.join(", ")
+    );
+    let at = note.find('\n').unwrap_or(note.len());
+    note.insert_str(at, &format!("\n{text}"));
+}
+
 /// The key of the Skeleton step event that holds what [`record_step_event`] records as known red.
 pub(crate) const STEP_RED: &str = "known_red";
 
@@ -142,8 +179,7 @@ pub(crate) fn excuse_tests(
     let (Some(tests), Some(log)) = (&mut skeleton.tests, log) else {
         return Ok(None);
     };
-    let failed = parse_outcomes(log).into_iter().filter(|(_, pass)| !pass);
-    let names: BTreeSet<String> = failed.map(|(failing, _)| failing).collect();
+    let names = failing_tests(log);
     if names.is_empty() {
         return Ok(None);
     }
@@ -250,6 +286,72 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn only_a_runner_that_ended_normally_has_its_failing_tests_excused() -> Result<(), Box<dyn std::error::Error>> {
+        for (tag, exit, passes) in [
+            ("one", 1, true),
+            ("two", 2, false),
+            ("signal", 139, false),
+            ("cargo", 101, false),
+        ] {
+            let dir = Dir::new(&format!("known-red-exit-{tag}"))?;
+            let tests = format!("echo 'test-outcome: a | fail'; exit {exit}");
+            commit_skeleton(&dir.0, ["true", "true", &tests])?;
+            let result = skeleton_step(&dir)?;
+            assert_eq!(result.is_ok(), passes, "{tag}: {result:?}");
+        }
+        assert!(ended_normally("cargo test -q", Some(101), "test a ... FAILED"));
+        assert!(!ended_normally(
+            "cargo test",
+            Some(101),
+            "process didn't exit successfully (signal: 11)"
+        ));
+        assert!(!ended_normally("pytest", None, ""));
+        Ok(())
+    }
+
+    #[test]
+    fn the_refusal_says_only_tests_failed_when_the_build_is_red_too() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir::new("known-red-note")?;
+        commit_skeleton(&dir.0, ["exit 1", "true", "echo 'test-outcome: a | fail'; exit 1"])?;
+        let Err(refused) = skeleton_step(&dir)? else {
+            return Err("a red build passed".into());
+        };
+        let note = "tests: red\nthe run ended with failing tests only: a; they will be recorded as known red once the \
+                    other parts pass; do not change the test command to hide the exit code\n";
+        assert!(refused.contains(note), "{refused}");
+        let crashed = Dir::new("known-red-note-crashed")?;
+        commit_skeleton(&crashed.0, ["exit 1", "true", "echo 'test-outcome: a | fail'; exit 2"])?;
+        let Err(refused) = skeleton_step(&crashed)? else {
+            return Err("a red build passed".into());
+        };
+        assert!(!refused.contains("failing tests only"), "{refused}");
+        Ok(())
+    }
+
+    /// The Skeleton step of the committed existing project in `dir`.
+    fn skeleton_step(dir: &Dir) -> Result<Result<Event, String>, Box<dyn std::error::Error>> {
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register_in(&mut core, &dir.0, ProjectKind::Existing)?;
+        let created = json!({"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}});
+        core.record(serde_json::from_value(created)?)?;
+        let who = Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        };
+        for step in Template::all().into_iter().take_while(|s| *s != Template::Skeleton) {
+            core.record(step_event("demo", step, who.clone()))?;
+        }
+        let env = StepEnv {
+            claude: "claude".into(),
+            limiter: Limiter::default(),
+            review_timeout: Duration::from_secs(1),
+        };
+        Ok(record_step(&dir.0, core.events_after(0), who, Template::Skeleton, &env))
     }
 
     #[test]

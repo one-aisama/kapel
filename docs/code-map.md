@@ -218,6 +218,7 @@
 | `crates/kapel-pages/src/remarkaction.rs` | The owner's remark about the product: it is recorded verbatim and becomes a plan item (R-033). |
 | `crates/kapel-pages/src/runpage.rs` | The Run page of one run: its unit, device, state, outcome and tests, from the journal (R-104). |
 | `crates/kapel-pages/src/sessionactions.rs` | The owner's new session, continuation of a closed one and message, interrupt and close of a session, validated for the live host (R-004, R-125). |
+| `crates/kapel-pages/src/slotjobs.rs` | Waits for a run place as waiting jobs: the busy answers of the run limiter since the current wait began (R-072). |
 | `crates/kapel-pages/src/stall.rs` | Why nothing moves, folded from the journal: held merges and what waits (R-124, R-041). |
 | `crates/kapel-pages/src/stepword.rs` | The owner's answer to a template step that waits for the word, recorded as an owner word (R-108, R-110, R-124). |
 | `crates/kapel-pages/src/structure.rs` | The Structure tab of a project: its parts, their works and the journal of finished works (R-127). |
@@ -793,6 +794,7 @@
 | `crates/kapel/src/envcheck.rs` | The environment package held on this device and the version check before work is given out. |
 | `crates/kapel/src/existingcommit.rs` | The program's commit of an existing project holds only the Kapel files (R-111). |
 | `crates/kapel/src/existingprompt.rs` | What the creation session of an added existing project is told first (R-111). |
+| `crates/kapel/src/failuresummary.rs` | The notice text of a red step: each failed command by name with the first informative lines of its failure (R-017). |
 | `crates/kapel/src/fastdesk.rs` | The desk of pending fast checks by session: start, forget, and what follows an ended job (R-050). |
 | `crates/kapel/src/fastjob.rs` | The fast checks of a commit: the ask, the listed steps, their run on a fresh clone (R-050, R-052, R-053). |
 | `crates/kapel/src/fastselect.rs` | Runs the project's test selection on a change and names the test step to run (R-053). |

@@ -7,7 +7,9 @@ use kapel_link::{Action, Ask, Conversation, ConversationEntry, OpenAsk, Page, Qu
 use super::Live;
 use super::marks::Marks;
 use crate::data::Refusal;
-use crate::data::work::{Message, SessionDraft, WorkSource};
+use crate::data::processes::ProcessSource;
+use crate::data::work::{Background, Message, SessionDraft, WorkSource};
+use crate::sample::processes::background;
 use crate::text::{fill, t};
 
 /// The labels chosen so far for the questions of one ask, by question text.
@@ -104,6 +106,10 @@ impl WorkSource for Live {
                 question(ask, given, &self.marks.borrow())
             }))
             .collect()
+    }
+
+    fn background(&self) -> Background {
+        background(&ProcessSource::jobs(self))
     }
 
     fn journal_fault(&self) -> Option<String> {

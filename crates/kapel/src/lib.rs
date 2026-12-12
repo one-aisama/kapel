@@ -53,6 +53,7 @@ mod dropped;
 pub mod envcheck;
 mod existingcommit;
 mod existingprompt;
+mod failuresummary;
 pub mod fastdesk;
 pub mod fastjob;
 pub mod fastselect;

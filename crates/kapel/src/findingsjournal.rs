@@ -46,8 +46,7 @@ const UNREADABLE: &str = "the output of the step could not be read";
 /// How much of the end of the output of a step is read for test outcomes.
 const OUTCOME_BYTES: u64 = 256 * 1024;
 
-/// How the journaled output of a step that did not start begins.
-pub(crate) const NOT_STARTED: &str = "step did not start: ";
+pub(crate) use kapel_runs::local::NOT_STARTED;
 
 /// `steps` where each step sends both its streams to its own file of [`output_of`]; its exit code stays.
 pub(crate) fn keeping_output(steps: Vec<Step>) -> Vec<Step> {

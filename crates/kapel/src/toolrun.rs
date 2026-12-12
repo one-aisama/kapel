@@ -250,8 +250,10 @@ mod tests {
         let mut core = Core::open(&path)?;
         want_runner(&mut core, &data, "p", "pytest");
         want_runner(&mut core, &data, "p", "nonesuch");
+        assert_eq!(kapel_env::toolneed::install_command("setuptools"), Some(&[][..]));
+        want_runner(&mut core, &data, "p", "setuptools");
         let store = ProjectStore::new(&data, "p".as_ref()).ok_or("no store")?;
-        assert_eq!(envrunners::wanted(&store.root().join("deps")), ["pytest"]);
+        assert_eq!(envrunners::wanted(&store.root().join("deps")), ["pytest", "setuptools"]);
         let events = ended(&path)?;
         assert_eq!(events[0].0, "tool_install_started");
         assert_eq!(events[1].1, json!({"tool": "pytest", "ok": true}));

@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::data::processes::{Job, JobState, Machine};
 use crate::data::sessions::{SessionInfo, SessionState};
-use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, item};
+use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, item, text};
 use crate::draw::view::{View, hints};
 use crate::draw::widgets::width;
 use crate::pages::{Page, PageImpl, Win};
@@ -62,12 +62,25 @@ fn rows_of(machines: &[Machine]) -> Vec<Row> {
     rows
 }
 
-/// The state of a job as drawn: a waiting job with a known reason shows it after the state.
+/// A longer reason would push the time out of the row, so it gets a line of its own.
+const INLINE_REASON: u16 = 32;
+
+fn reason_of(job: &Job) -> Option<&str> {
+    job.waits.as_deref().filter(|_| job.state == JobState::Queued)
+}
+
+/// The state of a job as drawn: a waiting job with a short known reason shows it after the state.
 pub(crate) fn state_text(job: &Job) -> String {
-    match &job.waits {
-        Some(reason) if job.state == JobState::Queued => format!("{}: {reason}", job.state.label()),
+    match reason_of(job) {
+        Some(reason) if width(reason) <= INLINE_REASON => format!("{}: {reason}", job.state.label()),
         _ => job.state.label(),
     }
+}
+
+/// The line under a job that holds a reason too long for its state.
+pub(crate) fn reason_row(job: &Job) -> Option<Row> {
+    let long = reason_of(job).filter(|reason| width(reason) > INLINE_REASON);
+    long.map(|reason| text(format!("    {reason}")))
 }
 
 /// The width of the state column: the usual one, or that of the longest state of these jobs.
@@ -115,6 +128,7 @@ fn job_rows(jobs: &[Job], under: impl Fn(&Job) -> Vec<Row>) -> Vec<Row> {
     let mut rows = vec![blank(), head(t("processes.head_jobs")), columns];
     for job in live_jobs(jobs) {
         rows.push(item(job_cells(job)).t(&table));
+        rows.extend(reason_row(job));
         rows.extend(under(job));
     }
     rows.extend([blank(), head(t("processes.head_journal"))]);
@@ -211,6 +225,22 @@ pub(crate) mod tests {
         };
         let table = rows.iter().filter(|r| matches!(r.kind, Kind::Item | Kind::Info));
         table.map(line).collect()
+    }
+
+    #[test]
+    fn a_long_reason_stands_under_its_job_and_the_time_stays_in_the_row() {
+        let mut jobs = sample_app().source.jobs();
+        jobs.retain(|j| j.id == "207");
+        let reason = "no device had a place for the run: the run limiter was busy, step test";
+        jobs[0].waits = Some(reason.to_owned());
+        jobs[0].time = "12 min".to_owned();
+        let rows = job_rows(&jobs, |_| Vec::new());
+        let lines = drawn(&rows);
+        assert!(lines[0].contains("12 min"), "{lines:?}");
+        assert!(
+            rows.iter()
+                .any(|row| row.cells.iter().any(|cell| cell.text.ends_with(reason)))
+        );
     }
 
     #[test]

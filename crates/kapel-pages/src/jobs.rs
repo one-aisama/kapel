@@ -1,5 +1,6 @@
 //! Jobs of the Jobs tab and the Processes page: the active runs (R-120, R-127).
 
+use crate::slotjobs;
 use kapel_journal::{Event, KAPEL_WIDE, Recorded};
 use kapel_link::{FinishedJob, Job, JobKind, JobOutcome, JobState, Jobs};
 use kapel_model::{RunOutcome, UnitStatus};
@@ -118,6 +119,7 @@ pub fn jobs(events: &[Recorded], project: Option<&str>) -> Jobs {
             _ => {}
         }
     }
+    slotjobs::add(&mut active, events);
     active.retain(|job| project.is_none_or(|name| name == job.project));
     journal.retain(|job| project.is_none_or(|name| name == job.project));
     journal.reverse();
