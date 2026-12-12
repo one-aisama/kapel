@@ -659,7 +659,7 @@ roles.reviewer = { model = "model-b", effort = "high" }
         };
         launch_research(&parts, &[], "research-2".into(), "center-1".into(), "look".into())?;
         let deadline = Instant::now() + LIMIT;
-        while !seen_file.exists() && Instant::now() < deadline {
+        while !std::fs::read_to_string(&seen_file).is_ok_and(|text| text.ends_with('\n')) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
         let seen = std::fs::read_to_string(&seen_file)?;
@@ -761,7 +761,7 @@ roles.reviewer = { model = "model-b", effort = "high" }
         };
         launch_center(&parts, &[], &case, None, None)?;
         let deadline = Instant::now() + LIMIT;
-        while !seen_file.exists() && Instant::now() < deadline {
+        while !std::fs::read_to_string(&seen_file).is_ok_and(|text| text.ends_with('\n')) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
         let seen = std::fs::read_to_string(&seen_file)?;

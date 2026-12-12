@@ -36,14 +36,14 @@ item = [{ id = "P-1", title = "t", parent = ["R-001"], wave = 1 }]
 unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, check = "test -f b.txt", what = "w" }]
 "#;
 
-/// Executor and reviewer sessions that find their marker missing touch it and never end their turn.
+/// The executor of U-1 and the reviewer that find their marker missing touch it and never end their turn.
 const CLAUDE: &str = r#"#!/bin/sh
 while read -r line; do
     case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
     case "$line" in
         *VERDICT*) test -f REVIEW || { touch REVIEW; exec sleep 600; }; answer='VERDICT: pass\nfine' ;;
         *)
-            test -f EXEC || { touch EXEC; exec sleep 600; }
+            case $PWD in */U-1) test -f EXEC || { touch EXEC; exec sleep 600; } ;; esac
             echo b > b.txt && git add -A &&
                 { git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm work || true; }
             answer=done ;;

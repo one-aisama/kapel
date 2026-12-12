@@ -72,6 +72,8 @@ fn serve_client(
         ..Session::default()
     };
     let mut line = Vec::new();
+    // Raised while a received line is still unanswered, so that a tick at a yield point does not take the core back.
+    let mut queued = None;
     while !stop.load(Ordering::Relaxed) {
         // A partial line stays in `line` for the next round.
         let (complete, idle) = match reader.read_until(b'\n', &mut line) {
@@ -87,6 +89,8 @@ fn serve_client(
             let text = std::str::from_utf8(&line).unwrap_or("invalid utf-8\n");
             // Lock order: always the core first, then the hook.
             let mut core = lock_core(core, waiting)?;
+            let next = reader.buffer().contains(&b'\n').then(|| Waiting::new(waiting));
+            drop(std::mem::replace(&mut queued, next));
             let mut pages = pages.lock().map_err(busy)?;
             let _request = turnmark::part("request");
             answer = answer_line(&mut core, &mut session, text, pages.as_mut());
@@ -149,14 +153,28 @@ thread_local! {
     static CORE_LOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// One request counted in `waiting` while it lives.
+struct Waiting<'a>(&'a AtomicUsize);
+
+impl<'a> Waiting<'a> {
+    fn new(waiting: &'a AtomicUsize) -> Self {
+        waiting.fetch_add(1, Ordering::SeqCst);
+        Waiting(waiting)
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Locks the core for a request; while it waits, `waiting` is raised so that a tick at a yield point lets it in.
 fn lock_core<'a>(core: &'a Mutex<Core>, waiting: &AtomicUsize) -> io::Result<MutexGuard<'a, Core>> {
     #[cfg(test)]
     CORE_LOCKS.with(|n| n.set(n.get() + 1));
-    waiting.fetch_add(1, Ordering::SeqCst);
-    let locked = core.lock();
-    waiting.fetch_sub(1, Ordering::SeqCst);
-    locked.map_err(busy)
+    let _waiting = Waiting::new(waiting);
+    core.lock().map_err(busy)
 }
 
 /// The core as a tick holds it: locked, and let go at the yield points of the tick (R-125).
@@ -337,7 +355,13 @@ mod tests {
 
     /// Starts a server on a journal that holds unit U-1.
     fn start(name: &str) -> Result<Live, Box<dyn std::error::Error>> {
-        start_with(name, serve)
+        let live = start_with(name, serve)?;
+        // The socket file is there before the socket listens.
+        let started = Instant::now();
+        while channel::connect(&live.1).is_err() && started.elapsed() < WAIT {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(live)
     }
 
     fn start_with(
@@ -436,16 +460,17 @@ mod tests {
 
     #[test]
     fn parts_are_balanced_after_a_request() -> R {
-        let (live, seqs) = start_recording("parts", Duration::from_secs(3600))?;
-        seqs.recv_timeout(WAIT)?;
-        request(&live.1, STATE, WAIT)?;
-        finish(live)?;
-        // Servers of other tests share the global marker: wait until their parts end too.
-        let started = Instant::now();
-        while !turnmark::Marker::global().stand().is_empty() && started.elapsed() < WAIT {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert_eq!(turnmark::Marker::global().stand(), []);
+        // The marker is shared by every server of this process: only this thread's parts are this test's.
+        let marker = turnmark::Marker::global();
+        let served = serve_here("parts")?;
+        assert_eq!(marker.stand_here(), []);
+        let (stop, mut ticked) = (AtomicBool::new(false), false);
+        run_ticks(&served.core, &AtomicUsize::new(0), &stop, Duration::ZERO, |_| {
+            ticked = !marker.stand_here().is_empty();
+            stop.store(true, Ordering::Relaxed);
+        });
+        assert!(ticked);
+        assert_eq!(marker.stand_here(), []);
         Ok(())
     }
 
@@ -547,10 +572,14 @@ mod tests {
         finish(live)
     }
 
-    /// A request line waits for a long tick once: it takes the core lock once, for its answer and its events.
-    #[test]
-    fn a_request_waits_for_a_long_tick_once() -> R {
-        let dir = TmpDir::new("server", "waits")?;
+    struct Served {
+        core: Mutex<Core>,
+        lines: Vec<String>,
+    }
+
+    /// Serves one client, which sends a `state` request, on the calling thread.
+    fn serve_here(name: &str) -> Result<Served, Box<dyn std::error::Error>> {
+        let dir = TmpDir::new("server", name)?;
         let mut core = Core::open_quiet(&dir.join("j.jsonl"))?;
         let unit = serde_json::json!({"seq": 1, "kind": "status", "project": "kapel", "who": {"role": "program"},
             "unit": "U-1", "data": {"status": "running"}});
@@ -565,10 +594,17 @@ mod tests {
         let (stream, _) = listener.accept()?;
         let (core, pages) = (Mutex::new(core), Mutex::new(Box::new(NoPages) as Box<dyn Pages>));
         let (waiting, stop) = (AtomicUsize::new(0), AtomicBool::new(false));
-        let before = CORE_LOCKS.get();
         serve_client(&core, &pages, &waiting, stream, &socket, &stop)?;
-        let locks = CORE_LOCKS.get() - before;
         let lines = BufReader::new(client).lines().collect::<io::Result<Vec<_>>>()?;
+        Ok(Served { core, lines })
+    }
+
+    /// A request line waits for a long tick once: it takes the core lock once, for its answer and its events.
+    #[test]
+    fn a_request_waits_for_a_long_tick_once() -> R {
+        let before = CORE_LOCKS.get();
+        let lines = serve_here("waits")?.lines;
+        let locks = CORE_LOCKS.get() - before;
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(lines[1].contains("U-1"), "{lines:?}");
         assert_eq!(locks, 2);
@@ -739,6 +775,50 @@ mod tests {
         assert_eq!(lines.len(), 2, "{lines:?}");
         finish(live)?;
         Ok(lines[1].clone())
+    }
+
+    /// Its pages note how many requests are counted as waiting while each is answered.
+    struct Counting(Arc<AtomicUsize>, Arc<Mutex<Vec<usize>>>);
+
+    impl Pages for Counting {
+        fn page(&mut self, _core: &mut Core, _query: &Query) -> Result<Page, Refusal> {
+            if let Ok(mut seen) = self.1.lock() {
+                seen.push(self.0.load(Ordering::SeqCst));
+            }
+            Ok(Page::Sessions(Vec::new()))
+        }
+
+        fn act(&mut self, _core: &mut Core, _action: &Action) -> Result<Done, Refusal> {
+            Err(Refusal::Refused("no".to_string()))
+        }
+    }
+
+    #[test]
+    fn a_received_line_counts_as_waiting_until_it_is_answered() -> R {
+        let dir = TmpDir::new("server", "queued")?;
+        let socket = dir.join("s.sock");
+        let listener = UnixListener::bind(&socket)?;
+        channel::owner_only(&socket)?;
+        let mut client = channel::connect(&socket)?;
+        let page = serde_json::to_string(&Request::Page { query: Query::Sessions })?;
+        let text = format!("{{\"type\":\"hello\",\"version\":{PROTOCOL_VERSION}}}\n{page}\n{page}\n");
+        client.write_all(text.as_bytes())?;
+        client.shutdown(std::net::Shutdown::Write)?;
+        let (stream, _) = listener.accept()?;
+        let (waiting, seen) = (Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(Vec::new())));
+        let counting = Box::new(Counting(waiting.clone(), seen.clone())) as Box<dyn Pages>;
+        let core = Mutex::new(Core::open_quiet(&dir.join("j.jsonl"))?);
+        serve_client(
+            &core,
+            &Mutex::new(counting),
+            &waiting,
+            stream,
+            &socket,
+            &AtomicBool::new(false),
+        )?;
+        assert_eq!(*seen.lock().map_err(|_| "poisoned")?, [1, 0]);
+        assert_eq!(waiting.load(Ordering::SeqCst), 0);
+        Ok(())
     }
 
     /// Starts a server whose tick is two parts of 400 ms, with a yield between them if `yields` (then the first part
