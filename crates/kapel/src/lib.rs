@@ -59,6 +59,7 @@ pub mod fleetpackages;
 pub mod fullrunjob;
 pub mod fullrunner;
 pub mod gatecache;
+pub mod gateenv;
 pub mod gatejob;
 mod gatejudge;
 pub mod gatekeep;
