@@ -8,9 +8,10 @@ use kapel_wire::systemchecks::system_checks_at;
 use serde_json::{Value, json};
 use std::path::Path;
 
+use crate::gatedrop;
 use crate::reviews::ReviewCtx;
 
-const KIND: &str = "unit_gate_ran";
+pub(crate) const KIND: &str = "unit_gate_ran";
 
 /// The kind of the event that starts a unit gate without a result again.
 pub const RETRIED: &str = "gate_retried";
@@ -32,6 +33,7 @@ pub fn next_try(events: &[Recorded], project: &str, unit: &str, commit: &str) ->
 /// What a unit gate runs on besides the commit.
 pub struct GateInput {
     env_version: String,
+    unit: String,
     commands: Vec<String>,
 }
 
@@ -47,7 +49,15 @@ impl GateInput {
     ) -> Option<Self> {
         let checks = system_checks_at(ctx.project, unit, events, ctx.repo, base).ok()?;
         let env_version = crate::gateenv::key(ctx, &checks, data_home);
-        Some(Self { env_version, commands })
+        Some(Self::new(&env_version, unit, commands))
+    }
+
+    pub(crate) fn new(env_version: &str, unit: &str, commands: Vec<String>) -> Self {
+        Self {
+            env_version: env_version.to_owned(),
+            unit: unit.to_owned(),
+            commands,
+        }
     }
 
     /// The environment key computed once for this gate.
@@ -55,9 +65,11 @@ impl GateInput {
         &self.env_version
     }
 
-    /// The data of the event that stores `gate`; None for a gate without a result.
-    pub fn data(&self, gate: &Gate) -> Option<Value> {
-        if gate.outcome() == RunOutcome::NoResult {
+    /// The data of the event that stores `gate`; None for a gate without a result or with a missing tool in `events`.
+    pub fn data(&self, gate: &Gate, events: &[Recorded], commit: &str) -> Option<Value> {
+        if gate.outcome() == RunOutcome::NoResult
+            || gatedrop::missing_tool_after(events, events.len(), &self.unit, commit)
+        {
             return None;
         }
         let steps = gate.steps.iter();
@@ -68,15 +80,18 @@ impl GateInput {
     /// The latest stored gate of the project for `commit` on this input.
     pub fn find(&self, events: &[Recorded], project: &str, commit: &str) -> Option<Gate> {
         let (env_version, commands) = (json!(self.env_version), json!(self.commands));
-        let mut events = events.iter().rev().map(Recorded::event);
-        let same = |e: &&Event| {
+        let same = |e: &Event| {
             let data = e.data.as_ref();
             e.kind == KIND
                 && e.project == project
                 && e.commit.as_deref() == Some(commit)
                 && data.is_some_and(|d| d["env_version"] == env_version && d["commands"] == commands)
         };
-        let steps = events.find(same)?.data.as_ref()?["steps"].as_array()?;
+        let at = events.iter().rposition(|r| same(r.event()))?;
+        if gatedrop::missing_tool_after(events, at, &self.unit, commit) {
+            return None;
+        }
+        let steps = events[at].event().data.as_ref()?["steps"].as_array()?;
         let step = |s: &Value| {
             let name = s["name"].as_str()?.to_owned();
             let exit = s["exit"].as_i64().and_then(|code| i32::try_from(code).ok());
@@ -138,7 +153,7 @@ mod tests {
                 ..gate.steps[0].clone()
             }],
         };
-        let data = input.data(&gate).ok_or("no data")?;
+        let data = input.data(&gate, core.events_after(0), "c").ok_or("no data")?;
         assert_eq!(data["env_version"], input.env_version());
         Ok(())
     }

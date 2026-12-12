@@ -501,7 +501,8 @@ impl Pending {
                     }
                     crate::wire_guard::record_crashes(core, ctx.project, unit, self.version, &run.crashed);
                     crate::wire_help::record_triggers(core, ctx.project, &run.gate);
-                    if let Some(data) = self.input.as_ref().and_then(|input| input.data(&run.gate)) {
+                    let stored = |input: &GateInput| input.data(&run.gate, core.events_after(0), &self.commit);
+                    if let Some(data) = self.input.as_ref().and_then(stored) {
                         let mut event = program_event(ctx, "unit_gate_ran", unit, data);
                         event.commit = Some(self.commit.clone());
                         event.device = Some(self.device.clone());
