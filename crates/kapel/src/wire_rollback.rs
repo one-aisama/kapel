@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::gatejob::quarantined;
 use crate::gaterun;
+use crate::latewrites;
 use crate::mergejob::{Checked, MergeAsk, Ran, Settled, settle, spawn_merge};
 use crate::mergestack::{tell, withdraw_notice};
 use crate::retryplace::device_name;
@@ -78,7 +79,7 @@ impl Rollbacks {
                 Settled::Dirty(why, files) => {
                     let data = json!({"reason": why, "files": &files, "version": bad.to_string()});
                     note(core, &project.name, "merge_blocked", data);
-                    tell(core, &project.name, &files);
+                    tell(core, repo, &project.name, &files);
                     self.dirty = Some(files);
                     return;
                 }
@@ -94,6 +95,7 @@ impl Rollbacks {
                     let data = json!({"version": bad.to_string()});
                     note(core, &project.name, "rollback_merged", data);
                     withdraw_notice(core, &project.name);
+                    latewrites::withdraw_if_clean(core, repo, &project.name);
                 }
                 Err(reason) => failed_note(core, &project.name, bad, &reason),
             }
@@ -104,8 +106,11 @@ impl Rollbacks {
         if let Some(files) = &self.dirty {
             match still_stops_move(repo, &project.main_branch, files) {
                 // A merge that moved main takes the shared notice back.
-                Ok(true) => return tell(core, &project.name, files),
-                Ok(false) => withdraw_notice(core, &project.name),
+                Ok(true) => return tell(core, repo, &project.name, files),
+                Ok(false) => {
+                    withdraw_notice(core, &project.name);
+                    latewrites::withdraw_if_clean(core, repo, &project.name);
+                }
                 Err(error) => return eprintln!("kapel: the checkout of main cannot be asked: {error}"),
             }
             self.dirty = None;
@@ -323,8 +328,7 @@ mod tests {
             let dirty = waiting.filter(|w| w.id == "dirty-main-p");
             dirty.map(|w| w.title).collect::<Vec<_>>()
         };
-        // The hold is young: the owner is not told yet.
-        assert!(notices(&core).is_empty());
+        assert_eq!(notices(&core).len(), 1);
         git(&repo, &["checkout", "-q", "x.txt"])?;
         let pool = kapel_device::Pool::new();
         let mut mirror = RunMirror::from_events(core.events_after(0), "p");

@@ -2,6 +2,7 @@
 
 #[macro_use]
 mod logline;
+mod latewrites;
 
 mod addedrefusal;
 pub mod adoptfolder;
