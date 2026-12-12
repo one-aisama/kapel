@@ -119,6 +119,21 @@ mod tests {
     }
 
     #[test]
+    fn no_data_is_stored_for_a_red_whose_missing_tool_output_is_journaled_first() -> R {
+        let dir = TestDir::new("kapel-gatedrop", "unstored")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let input = input("k");
+        put(&mut core, "gate_tests_planned", json!({"tests": ["lint"]}))?;
+        put(
+            &mut core,
+            "gate_step_output",
+            json!({"step": "lint", "output": "No module named ruff"}),
+        )?;
+        assert!(input.data(&red(), core.events_after(0), "c1").is_none());
+        Ok(())
+    }
+
+    #[test]
     fn data_is_stored_for_a_red_without_a_missing_tool_output_in_its_window() -> R {
         let dir = TestDir::new("kapel-gatedrop", "stored")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
