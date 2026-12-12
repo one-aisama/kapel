@@ -44,10 +44,18 @@ pub fn sort_rule(rule: &OldRule, core_lines_used: usize, core_limit: usize) -> P
 
 /// The places of all rules in input order, counting the core lines of the rules placed in Core so far.
 pub fn sort_all(rules: &[OldRule], core_limit: usize) -> Vec<(String, Place)> {
+    sort_within(rules, core_limit, |_| false)
+}
+
+/// [`sort_all`] into the free `room` of a core; a rule that is `kept_out` goes to Skill where it would go to Core.
+pub fn sort_within(rules: &[OldRule], room: usize, kept_out: impl Fn(&str) -> bool) -> Vec<(String, Place)> {
     let mut used = 0;
     let mut sorted = Vec::with_capacity(rules.len());
     for rule in rules {
-        let place = sort_rule(rule, used, core_limit);
+        let mut place = sort_rule(rule, used, room);
+        if place == Place::Core && kept_out(&rule.text) {
+            place = Place::Skill;
+        }
         if place == Place::Core {
             used += rule.text.lines().count();
         }
@@ -91,6 +99,16 @@ mod tests {
         let sorted = sort_all(&rules, 2);
         assert_eq!(sorted[1].1, Place::Core);
         assert_eq!(sorted[2].1, Place::Skill);
+    }
+
+    #[test]
+    fn a_kept_out_rule_goes_to_skill_and_takes_no_room() {
+        let overview = OldRule {
+            text: "## Layout".to_string(),
+            ..rule(1)
+        };
+        let sorted = sort_within(&[overview, rule(2)], 1, |text| text.starts_with('#'));
+        assert_eq!((sorted[0].1, sorted[1].1), (Place::Skill, Place::Core));
     }
 
     #[test]

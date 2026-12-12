@@ -22,6 +22,7 @@ pub mod parts;
 pub mod prepare;
 pub mod pydeps;
 pub mod pylist;
+pub mod pylock;
 pub mod pyreqs;
 pub mod pytestdeps;
 pub mod pyuv;

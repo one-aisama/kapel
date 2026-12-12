@@ -1,6 +1,6 @@
 //! Template step evidence read from the project folder and checked for the journal (R-109, R-023).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 
@@ -9,6 +9,8 @@ use crate::basereviewrounds::{
     STRUCTURE_FAILED, at_limit, failed_rounds, rebaseline_failed_rounds, structure_failed_rounds,
 };
 use crate::checkretire::deleted_later_json;
+use crate::corehold;
+use crate::firstchange;
 use crate::knownredstart::{STEP_RED, excuse_tests};
 use crate::projectfiles::{known_requirements, load_project_or, read_local};
 use crate::projecttraits::keep_traits;
@@ -40,6 +42,7 @@ use kapel_reqs::{form, recovered, tracegate};
 use kapel_runs::local::Limiter;
 use kapel_sessions::NewEvent;
 use kapel_wire::checkcmd::startable_in;
+use kapel_wire::confirmgate::added_existing;
 use kapel_wire::declaredvalue::effective_settings;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::reqtopics::uncovered_topics;
@@ -68,11 +71,7 @@ pub(crate) fn evidence_file<T>(
 /// The stack record of the file, told whether the project is an existing one the program added (R-111).
 fn stack_record(repo: &Path, events: &[Recorded], project: &str) -> Result<StackRecord, String> {
     let mut record = evidence_file(repo, "stack.toml", toml::from_str::<StackRecord>)?;
-    let mut added = events.iter().map(Recorded::event);
-    record.existing = added.any(|e| e.kind == "project_created" && e.project == project)
-        && registry(events)
-            .iter()
-            .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
+    record.existing = added_existing(project, events);
     Ok(record)
 }
 
@@ -349,10 +348,10 @@ pub(crate) fn record_step_journaled(
             Ok(event)
         }
         Step::Principles => {
-            let parse = toml::from_str::<BTreeMap<String, Vec<String>>>;
-            let mut keys = evidence_file(&files.repo, "principles.toml", parse)?;
-            let principles = keys.remove("principles").filter(|_| keys.is_empty());
-            let principles = principles.ok_or("principles.toml: the only key must be principles")?;
+            let principles = corehold::principles(&files.repo)?;
+            if let Some(reason) = corehold::overview_refusal(events, project, &files.repo, &principles) {
+                return Err(format!("step {} refused: {reason}", step.label()));
+            }
             let settings = settings_from_events(events, project).map_err(|error| error.to_string())?;
             record(Evidence::Principles {
                 principles: &principles,
@@ -593,6 +592,7 @@ pub(crate) fn record_step_journaled(
             let mut refused = unplanned(&files.requirements, &files.plan.items, &recovered);
             refused.extend(unnamed(&files.requirements, &files.plan));
             refused.extend(never_given_out(&files.plan, events, project, &files.requirements));
+            refused.extend(firstchange::refusal(events, project, &files.repo, &files.plan));
             if !refused.is_empty() {
                 return Err(format!("step {} refused: {}", step.label(), refused.join("; ")));
             }
