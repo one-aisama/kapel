@@ -58,23 +58,15 @@ mod tests {
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
     use kapel_model::UnitStatus;
+    use kapel_model::testdir::TestDir;
     use kapel_plan::MoveProof;
     use kapel_project::card::{ProjectKind, register};
     use kapel_project::registry::registration_event;
     use kapel_wire::status::record_move_in;
     use serde_json::json;
-    use std::path::PathBuf;
+    use std::path::Path;
 
     type R = Result<(), Box<dyn std::error::Error>>;
-
-    /// A temp folder that is removed on drop.
-    struct TestDir(PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     /// Remembers which sessions it was told to close.
     struct Spy(Vec<String>, Vec<String>);
@@ -89,9 +81,8 @@ mod tests {
     }
 
     /// A journal with the project "p" and its open session "1".
-    fn journal(dir: &TestDir) -> Result<Core, Box<dyn std::error::Error>> {
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+    fn journal(dir: &Path) -> Result<Core, Box<dyn std::error::Error>> {
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let element = Element {
             id: "a".into(),
             kind: ElementKind::Guard,
@@ -122,7 +113,7 @@ mod tests {
 
     #[test]
     fn archive_tells_live_which_units_left_the_merge_queue() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-leftqueue-{}", std::process::id())));
+        let dir = TestDir::new("pages-leftqueue")?;
         let mut core = journal(&dir)?;
         let queued = json!({"seq": 0, "kind": "run_queued", "project": "p", "unit": "U-1", "who": {"role": "program"}, "data": {}});
         core.record(serde_json::from_value(queued)?)?;
@@ -146,7 +137,7 @@ mod tests {
 
     #[test]
     fn archive_and_return_follow_the_owner_and_a_bad_switch_journals_nothing() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-lifecycle-{}", std::process::id())));
+        let dir = TestDir::new("pages-lifecycle")?;
         let mut core = journal(&dir)?;
         let (mut list, mut spy) = (RunList::default(), Spy(Vec::new(), Vec::new()));
         let archived = archive(&mut core, &mut list, &mut spy, "p").map_err(|e| format!("{e:?}"))?;

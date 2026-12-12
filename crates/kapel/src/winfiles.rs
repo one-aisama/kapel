@@ -112,8 +112,9 @@ mod tests {
     }
 
     #[test]
-    fn only_long_arguments_are_written_to_files() {
-        let dir = std::env::temp_dir().join(format!("kapel-winfiles-{}", std::process::id()));
+    fn only_long_arguments_are_written_to_files() -> std::io::Result<()> {
+        let root = kapel_model::testdir::TestDir::new("winfiles-long")?;
+        let dir = root.join("args");
         let args = strings(&["-p", "--append-system-prompt", "rules"]);
         assert_eq!(short_args(&args, &dir, "s1"), Ok(args.clone()));
         assert!(!dir.exists());
@@ -124,6 +125,6 @@ mod tests {
         assert_eq!(out[2], "--append-system-prompt-file");
         assert_eq!(std::fs::read_to_string(&out[1]).ok().as_deref(), Some("{}"));
         assert_eq!(std::fs::read_to_string(&out[3]).ok(), Some(text));
-        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
     }
 }

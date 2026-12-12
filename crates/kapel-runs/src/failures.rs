@@ -59,22 +59,15 @@ pub fn clear(file: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use kapel_model::testdir::TestDir;
 
-    struct Temp(PathBuf);
+    struct Temp(TestDir);
 
     impl Temp {
         fn new(test: &str) -> io::Result<Self> {
-            let name = format!("kapel-failures-{}-{test}", std::process::id());
-            let root = Self(std::env::temp_dir().join(name));
-            fs::create_dir_all(&root.0)?;
+            let root = Self(TestDir::new(&format!("failures-{test}"))?);
+            fs::create_dir_all(&*root.0)?;
             Ok(root)
-        }
-    }
-
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.0));
         }
     }
 

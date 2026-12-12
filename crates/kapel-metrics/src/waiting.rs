@@ -147,16 +147,14 @@ pub fn rework_share(events: &[EventView]) -> MetricValue {
 mod tests {
     use super::*;
     use kapel_journal::{Event, Journal, read_all};
+    use kapel_model::testdir::TestDir;
 
-    /// Temp folder removed when dropped, so a test leaves nothing behind.
-    struct TmpDir(std::path::PathBuf);
+    /// A temp folder of one test.
+    struct TmpDir(TestDir);
 
     impl TmpDir {
-        /// Makes `<temp>/kapel-<name>-<pid>`, emptied first.
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("kapel-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = TestDir::new(name).unwrap();
             Self(dir)
         }
     }
@@ -166,12 +164,6 @@ mod tests {
 
         fn deref(&self) -> &std::path::Path {
             &self.0
-        }
-    }
-
-    impl Drop for TmpDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
         }
     }
 

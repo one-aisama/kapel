@@ -8,9 +8,10 @@ use kapel_core::core::Core;
 use kapel_device::DeviceId;
 use kapel_device::fit::Load;
 use kapel_metrics::settings::Settings;
+use kapel_model::testdir::TestDir;
 use kapel_wire::device::device_event;
 use kapel_wire::settingslog::change_setting;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -72,15 +73,6 @@ printf '### R-001 One\n- What: a thing\n' > reqs.md && git init -q -b main && gi
 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails; that also ends a waiting stand-in.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// The calls the stand-in ssh of a device noted, sorted.
 fn calls(dir: &Path, name: &str) -> Vec<String> {
     let text = std::fs::read_to_string(dir.join(format!("{name}.calls"))).unwrap_or_default();
@@ -109,15 +101,15 @@ fn kinds(core: &Core, from: usize, device: &str) -> Vec<String> {
 
 #[test]
 fn turns_return_while_ssh_waits_and_the_answers_are_acted_on_later() -> R {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-device-slow-{}", std::process::id())));
+    let dir = TestDir::new("device-slow")?;
     let mut sh = Command::new("sh");
-    sh.args(["-c", SETUP, "sh"]).arg(&dir.0).args([PROJECT, PLAN, SSH]);
+    sh.args(["-c", SETUP, "sh"]).arg(&*dir).args([PROJECT, PLAN, SSH]);
     assert!(sh.status()?.success());
     let table = |id: &str, ssh: &str| {
         format!(
             "[[ssh_device]]\nid = '{id}'\nuser = 'builder'\naddress = 'host.example'\nkey = '{0}/test-key'\n\
              ssh = '{0}/{ssh}'\nroot = '/work'\nprojects = ['sample']\nenv_version = '0.1'\n",
-            dir.0.display()
+            dir.display()
         )
     };
     // The usage is at its limit, so that no unit starts and only the devices move.
@@ -126,7 +118,7 @@ fn turns_return_while_ssh_waits_and_the_answers_are_acted_on_later() -> R {
         table("dev-a", "ssh-a"),
         table("dev-b", "ssh-b")
     );
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     connect_device(&mut core, &config, "dev-a", "sample")?;
     connect_device(&mut core, &config, "dev-b", "sample")?;
     let mut settings = Settings::default();
@@ -134,7 +126,7 @@ fn turns_return_while_ssh_waits_and_the_answers_are_acted_on_later() -> R {
         change_setting(&mut core, &mut settings, "sample", name, 1, "owner", "test", 1)?;
     }
     let options = ServeOptions {
-        project: dir.0.join("repo"),
+        project: dir.join("repo"),
         config_text: config.clone(),
         claude: "claude".into(),
     };
@@ -148,9 +140,9 @@ fn turns_return_while_ssh_waits_and_the_answers_are_acted_on_later() -> R {
     core.record(device_event("device_vanished", &gone, serde_json::json!({})))?;
     let mut driver = with_local_desk(&mut core, driver, "sample", &config)?;
     let loads = driver.measured_loads().ok_or("no desk")?;
-    std::fs::remove_file(dir.0.join("release"))?;
+    std::fs::remove_file(dir.join("release"))?;
     for name in ["ssh-a.calls", "ssh-b.calls"] {
-        std::fs::remove_file(dir.0.join(name))?;
+        std::fs::remove_file(dir.join(name))?;
     }
     let before = core.events_after(0).len();
 
@@ -158,19 +150,19 @@ fn turns_return_while_ssh_waits_and_the_answers_are_acted_on_later() -> R {
     // longer until every stand-in has noted its call.
     let expected_a = ["load", "probe", "probe", "probe"];
     let expected_b = ["probe", "probe"];
-    let noted = || calls(&dir.0, "ssh-a").len() >= expected_a.len() && calls(&dir.0, "ssh-b").len() >= expected_b.len();
+    let noted = || calls(&dir, "ssh-a").len() >= expected_a.len() && calls(&dir, "ssh-b").len() >= expected_b.len();
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(4) || (!noted() && started.elapsed() < LIMIT) {
         turn(&mut core, &mut driver);
     }
     // The device in the pool is asked for its load, a sign of life and the check of its card (R-062);
     // every device of the fleet is asked for its package (R-083).
-    assert_eq!(calls(&dir.0, "ssh-a"), expected_a);
-    assert_eq!(calls(&dir.0, "ssh-b"), expected_b);
+    assert_eq!(calls(&dir, "ssh-a"), expected_a);
+    assert_eq!(calls(&dir, "ssh-b"), expected_b);
     assert!(!loads.snapshot().contains_key("dev-a"));
     assert!(kinds(&core, before, "dev-a").is_empty() && kinds(&core, before, "dev-b").is_empty());
 
-    std::fs::write(dir.0.join("release"), "")?;
+    std::fs::write(dir.join("release"), "")?;
     let deadline = Instant::now() + LIMIT;
     let arrived = |core: &Core| loads.snapshot().contains_key("dev-a") && kinds(core, before, "dev-b").len() >= 2;
     while !arrived(&core) && Instant::now() < deadline {

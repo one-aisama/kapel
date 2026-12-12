@@ -82,6 +82,7 @@ mod tests {
     use kapel_env::package::Version;
     use kapel_journal::{Journal, read_all};
     use kapel_model::Role;
+    use kapel_model::testdir::TestDir;
 
     #[test]
     fn two_registered_projects_are_visible_from_the_journal() -> Result<(), Box<dyn std::error::Error>> {
@@ -126,8 +127,7 @@ mod tests {
         let zero = RegisterError::ZeroNumber.to_string();
         assert_eq!(zero, "there is no free number for the project");
 
-        let dir = std::env::temp_dir().join(format!("kapel-project-registry-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("project-registry")?;
         let path = dir.join("journal.jsonl");
         let _ = std::fs::remove_file(&path);
         let mut journal = Journal::open(&path)?;
@@ -152,7 +152,7 @@ mod tests {
         journal.append(foreign)?;
         journal.append(unparsable)?;
         let events = read_all(&path)?.events;
-        std::fs::remove_dir_all(&dir)?;
+        std::fs::remove_dir_all(&*dir)?;
 
         let stored = events.first().map(Recorded::event).ok_or("empty journal")?;
         assert_eq!(stored.kind, "project_registered");

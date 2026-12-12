@@ -146,6 +146,7 @@ pub(crate) fn wide(units: impl Iterator<Item = u16>) -> io::Result<Vec<u16>> {
 mod tests {
     use super::*;
     use crate::sid::Sid;
+    use kapel_model::testdir::TestDir;
 
     /// Runs `cmd.exe /d /c command` and gives the outcome and the active processes left in its job.
     fn run(name: &str, command: &str, limit: Duration) -> (Outcome, u32) {
@@ -154,8 +155,8 @@ mod tests {
         let everyone = Sid::from_text("S-1-1-0").unwrap();
         let token = Token::write_restricted(&[&made_up, &logon, &everyone], &[&logon, &made_up]).unwrap();
         let job = Job::kill_on_close().unwrap();
-        let folder = std::env::temp_dir();
-        let path = folder.join(format!("kapel-spawn-{name}-{}.out", std::process::id()));
+        let folder = TestDir::new(&format!("spawn-{name}")).unwrap();
+        let path = folder.join("out");
         let std = StdHandles::new(&path).unwrap();
         let root = std::env::var("SystemRoot").unwrap();
         let start = Start {

@@ -148,7 +148,8 @@ When the scenarios name commands the product is run with, one unit wires them in
 (replacing the skeleton's placeholder entry point) and lists in deps every unit whose code it calls.";
 
 /// What an added existing project is told in their place (R-111, R-113).
-const EXISTING_PLAN_SENTENCES: &str = "Requirements listed in .kapel/recovered.toml need no plan item. \
+const EXISTING_PLAN_SENTENCES: &str = "A requirement needs no plan item only when an entry of .kapel/recovered.toml names it in its field \
+`requirement`; an equal number links nothing. \
 There is no placeholder entry point to replace. The first plan item touches at most one part of the project. \
 A part is the first folder of a path, or the folder under crates, packages, apps, services, libs, modules or src; \
 the files at the repository root are one part, and tests, documents, plan/, .kapel/ and manifests do not count.";
@@ -529,7 +530,7 @@ mod tests {
             assert_eq!(note.contains("whose Check is a test"), new, "{note}");
             assert_eq!(note.contains("replacing the skeleton's placeholder"), new, "{note}");
             for words in [
-                "listed in .kapel/recovered.toml need no plan item",
+                "only when an entry of .kapel/recovered.toml names it",
                 "no placeholder entry point to replace",
                 "first plan item touches at most one part of the project",
             ] {

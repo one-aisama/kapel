@@ -4,8 +4,8 @@
 use kapel::drive::Driver;
 use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
+use kapel_model::testdir::TestDir;
 use kapel_project::localproject::parse_project;
-use std::path::PathBuf;
 use std::process::Command;
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -39,19 +39,10 @@ while read -r line; do
 done
 "#;
 
-/// A temp folder that is removed when dropped, also when an assert fails.
-struct Dir(PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
 /// The sample project with a built driver, whose installed package is then replaced by one of `version`.
-fn replaced(case: &str, version: &str) -> Result<(Dir, Core, Driver), Box<dyn std::error::Error>> {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-env-version-{case}-{}", std::process::id())));
-    let repo = dir.0.join("repo");
+fn replaced(case: &str, version: &str) -> Result<(TestDir, Core, Driver), Box<dyn std::error::Error>> {
+    let dir = TestDir::new(&format!("env-version-{case}"))?;
+    let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
     for (file, text) in [
         (".kapel/project.toml", PROJECT),
@@ -77,21 +68,21 @@ fn replaced(case: &str, version: &str) -> Result<(Dir, Core, Driver), Box<dyn st
         let mut command = Command::new("git");
         assert!(command.arg("-C").arg(&repo).args(git).args(args).status()?.success());
     }
-    let claude = dir.0.join("claude");
+    let claude = dir.join("claude");
     // A child writes the script, so that no writer of it is open in this process when it is run.
     let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
     let mut command = Command::new("sh");
     command.args(["-c", write, "sh", CLAUDE]).arg(&claude);
     assert!(command.status()?.success());
 
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let options = ServeOptions {
         project: repo,
         config_text: "usage_assumed_percent = 10".into(),
         claude: claude.to_string_lossy().into_owned(),
     };
     let driver = build_driver(&mut core, options)?;
-    let units = dir.0.join("units");
+    let units = dir.join("units");
     std::fs::remove_file(units.join(".environment.json"))?;
     let other = PROJECT.replace(r#"env_version = "2""#, &format!(r#"env_version = "{version}""#));
     let other = parse_project(&other).map_err(|e| format!("{e:?}"))?;

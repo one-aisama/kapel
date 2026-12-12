@@ -22,6 +22,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
 ] }
 
+[dev-dependencies]
+kapel-model = { path = "../kapel-model" }
+
 # Own tables instead of `workspace = true` (decision SC-101): every workspace lint is repeated except `unsafe_code`,
 # because this crate alone calls Win32.
 [lints.rust]

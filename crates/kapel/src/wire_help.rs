@@ -57,8 +57,7 @@ mod tests {
 
     #[test]
     fn a_red_system_check_triggers_and_a_command_marks_it_once() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-help-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = kapel_model::testdir::TestDir::new("help-trigger")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let step = |name: &str, exit| StepResult {
             name: name.to_owned(),
@@ -95,7 +94,6 @@ mod tests {
         let why = refused.and_then(|e| e.data.as_ref()).map(|d| d["why"].clone());
         let want = "there would be more marks than times the check was triggered";
         assert_eq!(why, Some(json!(want)));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 }

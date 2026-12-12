@@ -122,16 +122,8 @@ pub(crate) fn token_sums(events: &[Recorded], project: &str) -> Vec<ModelTokens>
 mod tests {
     use super::*;
     use kapel_core::core::Core;
+    use kapel_model::testdir::TestDir;
     use serde_json::{Value, json};
-
-    /// A temp folder that is removed on drop.
-    struct TestDir(std::path::PathBuf);
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -144,9 +136,8 @@ mod tests {
 
     #[test]
     fn a_project_card_shows_its_own_tokens_and_units_only() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-card-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-card")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         for (project, number, role, model) in [
             ("p", "1", "center", "opus"),
             ("p", "2", "executor", "sonnet"),
@@ -220,9 +211,8 @@ mod tests {
 
     #[test]
     fn the_information_tab_gives_folders_models_tokens_and_limit() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-info-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-info")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         for (number, role, model, folder) in [("1", "center", "opus", "f1"), ("2", "executor", "sonnet", "f2")] {
             let data = json!({
                 "number": number, "device": "d", "folder": folder, "role": role, "model": model,
@@ -256,9 +246,8 @@ mod tests {
 
     #[test]
     fn the_card_lists_the_latest_hot_spots_of_its_project_only() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-spots-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-spots")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         for (project, path, changes) in [("p", "old.rs", 1), ("p", "new.rs", 7), ("q", "other.rs", 9)] {
             let data = json!({"spots": [{"path": path, "changes": changes}], "commit": "c"});
             let who = json!({"role": "program"});
@@ -275,9 +264,8 @@ mod tests {
 
     #[test]
     fn the_card_of_a_command_project_equals_the_card_without_from() -> R {
-        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-from-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let dir = TestDir::new("pages-from")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut data = json!({"name": "demo", "connection": "c", "device": "d", "folder": "f",
             "extra_connections": [], "extra_devices": [], "system": "web"});
         let who = json!({"role": "owner"});

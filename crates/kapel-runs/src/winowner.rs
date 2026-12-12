@@ -68,6 +68,7 @@ fn attempt(step: &OwnerStep<'_>, cancel: &AtomicBool, started: &mut bool) -> std
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use std::collections::BTreeMap;
 
     use super::*;
@@ -75,7 +76,7 @@ mod tests {
 
     #[test]
     fn a_missing_credential_file_gives_no_result_and_leaves_no_run_folder() -> std::io::Result<()> {
-        let root = std::env::temp_dir().join(format!("kapel-winowner-{}", std::process::id()));
+        let root = TestDir::new("winowner")?;
         let (work, folder, cargo_home) = (root.join("work"), root.join("step"), root.join("cargo"));
         for made in [&work, &folder, &cargo_home] {
             std::fs::create_dir_all(made)?;
@@ -109,7 +110,7 @@ mod tests {
         for entry in std::fs::read_dir(&work)? {
             assert!(!entry?.path().is_dir());
         }
-        std::fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]

@@ -133,6 +133,7 @@ mod tests {
     use ConnectionsError::{NoneListed, NotOwner, NotRegistered, PrimaryNotListed, Repeated, Unknown};
     use kapel_env::package::{Package, Version};
     use kapel_journal::{Journal, read_all};
+    use kapel_model::testdir::TestDir;
     use kapel_system::connection::{Connection, added_event};
 
     fn names(list: &[&str]) -> Vec<String> {
@@ -218,7 +219,8 @@ mod tests {
             package: Version(1),
         };
         let registration = Registration { card, package };
-        let path = std::env::temp_dir().join(format!("kapel-project-connections-{}-{test}", std::process::id()));
+        let dir = TestDir::new(&format!("project-connections-{test}"))?;
+        let path = dir.join("journal.jsonl");
         let mut journal = Journal::open(&path)?;
         let added = ["a", "b"].map(|name| {
             added_event(&Connection {
@@ -233,7 +235,6 @@ mod tests {
             journal.append(event)?;
         }
         let events = read_all(&path)?.events;
-        std::fs::remove_file(&path)?;
         Ok(events)
     }
 

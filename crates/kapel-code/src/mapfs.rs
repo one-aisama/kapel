@@ -120,15 +120,15 @@ fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
     use std::path::PathBuf;
 
     /// A temp root with one module of the given text, removed when dropped.
-    struct TestRoot(PathBuf);
+    struct TestRoot(TestDir);
 
     impl TestRoot {
         fn new(name: &str, module: &str) -> io::Result<Self> {
-            let dir = format!("kapel-code-{}-{name}", std::process::id());
-            let root = Self(std::env::temp_dir().join(dir));
+            let root = Self(TestDir::new(&format!("code-{name}"))?);
             let src = root.0.join("crates/demo/src");
             fs::create_dir_all(&src)?;
             fs::write(src.join("lib.rs"), module)?;
@@ -137,12 +137,6 @@ mod tests {
 
         fn map(&self) -> PathBuf {
             self.0.join("code-map.md")
-        }
-    }
-
-    impl Drop for TestRoot {
-        fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.0));
         }
     }
 
@@ -311,7 +305,7 @@ mod tests {
     fn successful_and_failed_rebuilds_leave_no_extra_file() -> io::Result<()> {
         let root = TestRoot::new("noextra", "//! Demo.\n")?;
         let names = || -> io::Result<Vec<_>> {
-            let entries = fs::read_dir(&root.0)?.map(|entry| Ok(entry?.file_name()));
+            let entries = fs::read_dir(&*root.0)?.map(|entry| Ok(entry?.file_name()));
             let mut names = entries.collect::<io::Result<Vec<_>>>()?;
             names.sort();
             Ok(names)

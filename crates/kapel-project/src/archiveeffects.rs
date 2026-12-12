@@ -59,6 +59,7 @@ mod tests {
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
     use kapel_journal::{Journal, Who, read_all};
+    use kapel_model::testdir::TestDir;
     use kapel_runs::run::{ProjectId, Requirements, RunKind};
     use kapel_sessions::{Effort, Permissions, RoleVariant, SessionRecord, SessionState, SystemRef};
 
@@ -112,8 +113,7 @@ mod tests {
             }],
             docs: vec![],
         };
-        let dir = std::env::temp_dir().join(format!("kapel-project-effects-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("project-effects")?;
         let path = dir.join("journal.jsonl");
         let _ = std::fs::remove_file(&path);
         let mut journal = Journal::open(&path)?;
@@ -196,7 +196,6 @@ mod tests {
             assert!(runs_to_leave(project, &events, &queued).is_empty());
             assert!(closing_events(project, &events).is_empty());
         }
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }
