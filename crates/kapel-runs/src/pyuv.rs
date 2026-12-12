@@ -41,9 +41,10 @@ pub fn sync(
     let failed = |error| unmade(&venv, error);
     let slot = Slot::hold(deps, &pylock::key(folder)?, deadline)?;
     let mut stored = slot.read()?;
-    // A venv made before the store kept locks has its lock beside it.
+    // A venv made before the store kept locks has its lock beside it; beside an own lock it is that one.
     let beside_venv = venv.with_extension("uv-lock");
-    if stored.is_none() && is_done(&venv) && beside_venv.is_file() && !beside_venv.is_symlink() {
+    let older = stored.is_none() && is_done(&venv) && !folder.join(pylock::NAME).exists();
+    if older && beside_venv.is_file() && !beside_venv.is_symlink() {
         let lock = fs::read(&beside_venv).map_err(failed)?;
         slot.keep(&lock)?;
         stored = Some(lock);
@@ -365,6 +366,19 @@ mod tests {
         assert_eq!(changed, (Ok(true), Some(false), "second".to_owned()));
         fs::write(other.join("uv.lock"), "own")?;
         assert_eq!(synced(&other, "unused").2, "own");
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn the_own_lock_beside_an_older_venv_is_not_dropped_after_a_change() -> std::io::Result<()> {
+        let root = temp("older")?;
+        fs::write(root.join("unit/uv.lock"), "own")?;
+        let venv = fake(&root, 0).0.map_err(std::io::Error::other)?.unwrap_or_default();
+        fs::write(venv.with_extension("uv-lock"), "own")?;
+        assert!(fake(&root, 0).0.is_ok());
+        fs::write(root.join("unit/tox.ini"), "[tox]\n")?;
+        assert!(fake(&root, 0).0.is_ok());
+        assert_eq!(fs::read_to_string(root.join("unit/uv.lock"))?, "own");
         fs::remove_dir_all(root)
     }
 
