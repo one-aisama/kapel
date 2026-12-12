@@ -4,7 +4,8 @@
 use kapel::tuicore::TuiCore;
 use kapel_model::testdir::TestDir;
 use kapel_tui::nocore::CoreAccess;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -69,12 +70,26 @@ fn a_started_core_is_reached_by_connect() -> Result<(), Box<dyn std::error::Erro
 
 static SLOW_SCRIPT: OnceLock<PathBuf> = OnceLock::new();
 
-/// A core script that opens its socket after 7 s, in the folder of the test.
 fn slow_core() -> std::io::Result<PathBuf> {
     SLOW_SCRIPT
         .get()
         .cloned()
         .ok_or_else(|| std::io::Error::other("no slow core script"))
+}
+
+fn write_exec(path: &Path, text: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let mut child = Command::new("sh")
+        .args(["-c", r#"cat > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()?;
+    let sent = child.stdin.take().map(|mut pipe| pipe.write_all(text.as_bytes()));
+    let status = child.wait()?;
+    sent.transpose()?;
+    if !status.success() {
+        return Err(format!("writing {}: {status}", path.display()).into());
+    }
+    Ok(())
 }
 
 #[test]
@@ -85,11 +100,19 @@ fn a_core_that_is_slow_to_open_is_waited_for_without_blocking() -> Result<(), Bo
     SLOW_SCRIPT
         .set(script.clone())
         .map_err(|_| "the slow core is set twice")?;
-    std::fs::write(
+    write_exec(
         &script,
-        format!("#!/bin/sh\nsleep 7\nexec {} \"$@\"\n", env!("CARGO_BIN_EXE_kapel")),
+        &format!(
+            r#"#!/bin/sh
+while [ ! -e "${{0%/*}}/gate" ]; do
+    [ -d "${{0%/*}}" ] || exit 1
+    sleep 0.05
+done
+exec "{}" "$@"
+"#,
+            env!("CARGO_BIN_EXE_kapel")
+        ),
     )?;
-    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
     let mut core = TuiCore {
         program: slow_core,
         journal: dir.join("j/j.jsonl"),
@@ -97,15 +120,15 @@ fn a_core_that_is_slow_to_open_is_waited_for_without_blocking() -> Result<(), Bo
         busy: false,
         pending: None,
     };
-    let began = Instant::now();
     core.begin_start()?;
-    assert!(began.elapsed() < Duration::from_secs(5) && core.starting_secs().is_some());
+    assert!(core.starting_secs().is_some());
     assert!(core.connect().is_none() && core.start_failed().is_none());
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while core.connect().is_none() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(200));
+    std::fs::write(dir.join("gate"), "")?;
+    while core.connect().is_none() {
+        assert_eq!(core.start_failed(), None);
+        std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(began.elapsed() >= Duration::from_secs(7) && core.starting_secs().is_none());
+    assert!(core.starting_secs().is_none());
     assert!(guard.stop()?);
     Ok(())
 }
