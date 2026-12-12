@@ -44,6 +44,7 @@ pub mod declaredfacts;
 pub mod declaredhistory;
 pub mod declaredlog;
 pub mod declaredvalue;
+pub mod depaccept;
 pub mod device;
 pub mod deviceplaces;
 pub mod deviceroom;

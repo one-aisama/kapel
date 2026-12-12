@@ -30,6 +30,7 @@ mod defaultrel;
 mod defaultreq;
 pub mod defaultsystem;
 mod defaulttelemetry;
+mod depage;
 pub mod detach;
 pub mod devbeat;
 pub mod devcard;

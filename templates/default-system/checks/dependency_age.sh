@@ -168,8 +168,11 @@ while IFS= read -r -d '' file; do
       echo "finding: $file:$line | $name $version has a publication time that is not a number"
       found=1
     elif [ $(( now - published )) -lt $(( days * 86400 )) ]; then
-      echo "finding: $file:$line | $name $version is newer than $days days"
-      found=1
+      case " $KAPEL_ACCEPTED_DEPENDENCIES " in
+        *" $name@$version "*) echo "note: $name $version is accepted by the owner" ;;
+        *) echo "finding: $file:$line | $name $version is newer than $days days"
+           found=1 ;;
+      esac
     fi
   done < <(dependencies "$file")
 done < <(find . \( -name Cargo.lock -o -name uv.lock -o -name package-lock.json -o -name 'requirements*.txt' \) -not -path '*/target/*' -not -path '*/.git/*' -print0 | sort -z)

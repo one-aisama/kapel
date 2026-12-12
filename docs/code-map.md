@@ -208,7 +208,7 @@
 | `crates/kapel-pages/src/newdefaults.rs` | The defaults of a new session of a project, folded from the journal (R-004). |
 | `crates/kapel-pages/src/norms.rs` | The norms of a project's Norms page: what holds each clause, why one is off, and the counts by group (R-143). |
 | `crates/kapel-pages/src/notices.rs` | The notifications window: items that wait for the owner, folded from the journal (R-124, R-139). |
-| `crates/kapel-pages/src/openpoint.rs` | The owner's reply to a retelling item that carries an open point is recorded as a No verdict (R-111). |
+| `crates/kapel-pages/src/openpoint.rs` | The owner's reply to a retelling item that carries an open point: a chosen option or a No (R-111). |
 | `crates/kapel-pages/src/openpoint/tests.rs` | Tests of the replies to a retelling item with an open point. |
 | `crates/kapel-pages/src/ownerword.rs` | The owner's word given on its own: device admission, security elements and project weight (R-020). |
 | `crates/kapel-pages/src/planoutcome.rs` | The owner's postponing or override of the plan item of a unit by the owner's word (R-045, R-021, R-020). |
@@ -590,6 +590,7 @@
 | `crates/kapel-wire/src/declaredhistory.rs` | The history of one declared setting of a project at the system and project levels (R-144, R-106). |
 | `crates/kapel-wire/src/declaredlog.rs` | Project overrides of declared settings, journaled with their level and folded back (R-144, R-106). |
 | `crates/kapel-wire/src/declaredvalue.rs` | The declared settings of a project's current system with their effective values (R-144). |
+| `crates/kapel-wire/src/depaccept.rs` | The too new dependency versions the owner accepted for a project, folded from the journal (R-110). |
 | `crates/kapel-wire/src/device.rs` | Device pool rebuilt from journal events. |
 | `crates/kapel-wire/src/deviceplaces.rs` | The owner's setting of how many runs a device is shown to have room for (R-120, R-099). |
 | `crates/kapel-wire/src/deviceroom.rs` | Whether the journal shows that a device has room for a unit's run (R-064, R-067, R-115, R-120). |
@@ -762,6 +763,8 @@
 | `crates/kapel/src/defaultreq.rs` | Default system content of the requirements group: the nine characteristics as topics (R-156). |
 | `crates/kapel/src/defaultsystem.rs` | The content of the default system (R-155): its settings, norms and rules, read from templates/default-system. |
 | `crates/kapel/src/defaulttelemetry.rs` | The telemetry skeleton of the default system (R-160): a check of the sample run and its two rules. |
+| `crates/kapel/src/depage.rs` | The owner item of a dependency-age red at the Skeleton step and what its answers do (R-110, R-125). |
+| `crates/kapel/src/depage/tests.rs` | Tests of the Skeleton step with a busy limiter and with too new dependencies (R-110, R-125). |
 | `crates/kapel/src/detach.rs` | Starts a process that does not belong to its caller, so a client never owns the core (R-010). |
 | `crates/kapel/src/devbeat.rs` | Sign of life of the devices: probes them and feeds the pool heartbeats (R-062, R-063, R-137). |
 | `crates/kapel/src/devcard.rs` | Device cards rebuilt from the `device_added` events of the journal (R-060, R-061, R-073). |

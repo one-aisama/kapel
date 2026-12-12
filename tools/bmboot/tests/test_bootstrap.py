@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from tools.bmboot import codemap, config, gate, journal, merge, store
+from tools.bmboot import codemap, config, gate, journal, merge, rerun, store
 
 
 def git(*a):
@@ -293,6 +293,67 @@ class Repo(unittest.TestCase):
         with mock.patch.object(gate, "run", return_value=("red", [])):
             self.assertEqual(merge.run("U-001")[0], "red")
         self.assertEqual(merge.suspects(), {head})
+
+    def full_run(self, first, second=(0, ["test a::flaky ... ok"]), other=0):
+        """Merge U-001 with a stubbed test step; returns the merge result and the commands run."""
+        ran = []
+
+        def fake(cmd, heavy=False, secs=600, tries=15, pause=20, full=None):
+            ran.append(cmd)
+            code, lines = second if "--exact" in cmd else first if cmd.startswith("cargo") else (other, [])
+            if full is not None:
+                full[:] = lines
+            return code, "\n".join(lines)
+        steps = [("tests", "cargo test --workspace", True), ("lint", "lint", True)]
+        with mock.patch.object(gate, "sh", fake), mock.patch.object(gate, "steps", lambda check: list(steps)):
+            return merge.run("U-001"), ran
+
+    RED_RUN = (101, ["test a::flaky ... FAILED", "test a::fine ... ok",
+                     "test result: FAILED. 1 passed; 1 failed; 0 ignored",
+                     "error: test failed (exit 101), to rerun pass `-p a --lib`"])
+
+    def test_flaky_test_is_run_again_and_the_batch_merges(self):
+        self.approved("U-001", "a.txt", "a")
+        self.approved("U-002", "b.txt", "b")
+        (outcome, why), ran = self.full_run(self.RED_RUN)
+        self.assertEqual(outcome, "green", why)
+        self.assertIn("flaky: a::flaky", why)
+        self.assertEqual(ran[0], "cargo test --workspace --no-fail-fast")
+        self.assertEqual(ran[-1], rerun.command(["a::flaky"]))
+        self.assertEqual(journal.unit_status("U-002"), "done")
+        event, = journal.read("flaky_test")
+        self.assertEqual((event["unit"], event["tests"]), ("U-001", ["a::flaky"]))
+        self.assertEqual(event["commit"], journal.read("merge_batch")[0]["commit"])
+
+    def test_a_test_that_fails_again_keeps_the_merge_red(self):
+        self.approved("U-001", "a.txt", "a")
+        main = git("rev-parse", "main")
+        (outcome, _), ran = self.full_run(self.RED_RUN, second=(101, ["test a::flaky ... FAILED"]))
+        self.assertEqual((outcome, git("rev-parse", "main")), ("red", main))
+        self.assertEqual(len([c for c in ran if "--exact" in c]), 1)
+        self.assertEqual(journal.read("flaky_test"), [])
+
+    def test_a_second_run_that_ran_nothing_is_red(self):
+        self.approved("U-001", "a.txt", "a")
+        (outcome, _), _ = self.full_run(self.RED_RUN, second=(0, ["running 0 tests"]))
+        self.assertEqual(outcome, "red")
+
+    def test_no_second_run_when_another_step_is_red(self):
+        self.approved("U-001", "a.txt", "a")
+        (outcome, _), ran = self.full_run(self.RED_RUN, other=1)
+        self.assertEqual(outcome, "red")
+        self.assertFalse([c for c in ran if "--exact" in c])
+
+    def test_failed_names_are_read_only_when_they_explain_the_whole_red_run(self):
+        code, lines = self.RED_RUN
+        self.assertEqual(rerun.failed_tests(code, lines), ["a::flaky"])
+        crash = "error: test failed (exit -6), to rerun pass `-p a --test crash`"
+        self.assertEqual(rerun.failed_tests(code, [*lines, crash]), [])
+        doctest = ["test src/lib.rs - f (line 1) ... FAILED", "test result: FAILED. 0 passed; 1 failed; 0 ignored",
+                   "error: test failed, to rerun pass `--doc`"]
+        self.assertEqual(rerun.failed_tests(code, [*lines, *doctest]), [])
+        self.assertEqual(rerun.failed_tests(1, lines), [])
+        self.assertEqual(rerun.failed_tests(code, ["error: could not compile"]), [])
 
     def test_gate_red_on_uncommitted_changes(self):
         open("dirty.txt", "w").write("x")

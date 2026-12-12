@@ -8,7 +8,7 @@ import re
 import subprocess
 import time
 
-from . import codemap, config, journal, plan, store
+from . import codemap, config, journal, plan, rerun, store
 
 # Each worktree builds into its own target/ (cargo's default): a build folder shared between worktrees let a gate run
 # a test binary built from another worktree, because cargo decides freshness by file times, not content.
@@ -22,18 +22,20 @@ ALLOWED_IPS = {"127.0.0.1", "0.0.0.0"}
 LOCALES = "locales/"
 
 
-def sh(cmd, heavy=False, secs=600, tries=15, pause=20):  # the full run took 323 s under load, 360 was too close (2026-12-03)
+def sh(cmd, heavy=False, secs=600, tries=15, pause=20, full=None):  # the full run took 323 s under load, 360 was too close (2026-12-03)
     """Run a step. A heavy step with no free slot (the limiter's busy code) is tried again every `pause` seconds,
     `tries` times, so the gate itself waits a few minutes for room instead of giving no_result at once."""
     prefix, lim_env, busy = config.limiter() if heavy else ([], {}, None)
-    full = [*prefix, "timeout", str(secs), "bash", "-c", cmd] if heavy else ["bash", "-c", cmd]
+    argv = [*prefix, "timeout", str(secs), "bash", "-c", cmd] if heavy else ["bash", "-c", cmd]
     env = ENV | lim_env if heavy else ENV
     for _ in range(tries if prefix else 1):
-        p = subprocess.run(full, capture_output=True, text=True, env=env)
+        p = subprocess.run(argv, capture_output=True, text=True, env=env)
         if p.returncode != busy:
             break
         time.sleep(pause)
     out = (p.stdout + p.stderr).strip().splitlines()
+    if full is not None:
+        full[:] = out
     # The failing tests are named first: the last 25 lines alone often cut their names off (2026-12-01).
     failed = [l for l in out if re.match(r"^(---- .+ stdout ----|test .+ \.\.\. FAILED|thread .+ panicked at )", l)][:20]
     head = ["failing:", *failed, "last lines:"] if p.returncode and failed else []
@@ -203,9 +205,26 @@ def affected_tests(changed, unit_check):
     return "cargo test" + "".join(f" -p {c}" for c in sorted(chosen))
 
 
-def run(unit, who="program", allow_test_removal=False, tries=15, check=None, size=True):
+def run_failed_again(step, lines, tries):
+    """Run the failed tests of the red step "tests" once more; the step turns green if every one of them passes."""
+    names = rerun.failed_tests(step["code"], lines)
+    if not names:
+        return
+    again = []
+    code, tail = sh(rerun.command(names), True, tries=tries, full=again)
+    if code == 0 and rerun.all_passed(names, again):
+        step.update(code=0, outcome="green", flaky=names,
+                    tail=f"{step['tail']}\nfailed once and passed on a second run: {' '.join(names)}")
+    elif code in no_result_codes():
+        step.update(code=code, outcome="no_result", tail=tail)
+    else:
+        step.update(tail=f"{step['tail']}\nsecond run:\n{tail}")
+
+
+def run(unit, who="program", allow_test_removal=False, tries=15, check=None, size=True, rerun_failed=False):
     """`check` replaces the unit's own check (a merge batch joins the checks of its units); size=False skips the unit
-    size steps (a merge batch adds several units at once, each already passed its own size check)."""
+    size steps (a merge batch adds several units at once, each already passed its own size check). rerun_failed=True (the
+    merge) runs every test program and, when the step "tests" alone is red, runs its failed tests once more."""
     commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     res = []
     if subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True).stdout.strip():
@@ -221,8 +240,12 @@ def run(unit, who="program", allow_test_removal=False, tries=15, check=None, siz
         lint = windows_lint(files.stdout.split())
         if lint:
             todo.insert(3, ("lint for Windows", lint, True))
+    test_lines = []
     for name, cmd, heavy in todo:
-        code, tail = cmd() if callable(cmd) else sh(cmd, heavy, tries=tries)
+        if rerun_failed and name == "tests":
+            code, tail = sh(f"{cmd} --no-fail-fast", heavy, tries=tries, full=test_lines)
+        else:
+            code, tail = cmd() if callable(cmd) else sh(cmd, heavy, tries=tries)
         out = "green" if code == 0 else "no_result" if heavy and code in no_result_codes() else "red"
         res.append({"name": name, "code": code, "outcome": out, "tail": tail})
     base = subprocess.run(["git", "merge-base", "HEAD", "main"], capture_output=True, text=True).stdout.strip()
@@ -240,6 +263,9 @@ def run(unit, who="program", allow_test_removal=False, tries=15, check=None, siz
     if base and test_count(base, changed) > test_count("HEAD", changed) and not allow_test_removal:
         res.append({"name": "tests not removed", "code": 1, "outcome": "red",
                     "tail": "fewer tests than before: only through review and the center's word (--allow-test-removal)"})
+    not_green = [r for r in res if r["outcome"] != "green"]
+    if rerun_failed and [(r["name"], r["outcome"]) for r in not_green] == [("tests", "red")]:
+        run_failed_again(not_green[0], test_lines, tries)
     # One commit, one outcome: a red and a green on the same commit mean a flaky check (same input, different
     # result). It stays red for this commit; the fix is a new commit.
     # Same input = same commit and the same gate (tree of tools/ in main): results of an older gate are not compared.

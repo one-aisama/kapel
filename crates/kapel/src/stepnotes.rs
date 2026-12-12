@@ -158,6 +158,10 @@ This session has no shell (no Bash) by design and that is not a blocker: it only
 The program commits them, runs the checks, records each passed step and sends the next step; \
 steps that need the owner's word appear in Notifications.";
 
+const OWNER_QUESTIONS: &str = "
+Ask the owner every question, a licence or any other doubt, with the AskUserQuestion tool with 2 to 4 answer options; \
+a question written only in chat text is never seen by the owner.";
+
 /// How the evidence of `step` is written.
 fn evidence(step: Step) -> &'static str {
     match step {
@@ -228,7 +232,7 @@ pub(crate) fn step_note(project: &str, events: &[Recorded]) -> String {
     format!(
         "\nThe current template step is \"{}\". Its check: {}{}{accessibility}{programs}{security}{topics}{NO_SHELL}\n\
          Mark unclear points and ask the owner about them, never guess. The program checks the files, \
-         and only the owner's word confirms the retelling: you record neither.",
+         and only the owner's word confirms the retelling: you record neither.{OWNER_QUESTIONS}",
         step.label(),
         step.check_text(),
         text,
@@ -259,6 +263,23 @@ mod tests {
             assert_eq!(unit.kind, Some(kapel_plan::ChangeKind::Feature));
             assert!(unit.change.is_some());
             assert_eq!(unit.change_group, Some(kapel_plan::ChangeGroup::Added));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn every_step_note_says_to_ask_with_the_question_tool() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core) = demo("questions")?;
+        for step in Step::all() {
+            let note = step_note("demo", core.events_after(0));
+            for words in [
+                "every question, a licence or any other doubt",
+                "AskUserQuestion tool with 2 to 4 answer options",
+                "written only in chat text is never seen by the owner",
+            ] {
+                assert!(note.contains(words), "{step:?}: {words}");
+            }
+            core.record(steplog::step_event("demo", step, owner()))?;
         }
         Ok(())
     }

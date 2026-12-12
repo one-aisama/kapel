@@ -39,7 +39,8 @@ pub fn step_checks(project: &str, events: &[Recorded], step: Step) -> Result<Vec
     };
     let elements = &entry.system().package.elements;
     let values = effective_values(elements, project, events)?;
-    let block = export_block(&values);
+    let mut block = export_block(&values);
+    block.push_str(&crate::depaccept::export(events, project));
     let off = switched_off(elements, project, events)?;
     let mut checks = Vec::new();
     for element in elements {

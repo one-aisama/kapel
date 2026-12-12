@@ -105,7 +105,8 @@ pub fn system_checks_when(
     };
     let elements = &entry.system().package.elements;
     let values = effective_values(elements, project, events)?;
-    let block = export_block(&values);
+    let mut block = export_block(&values);
+    block.push_str(&crate::depaccept::export(events, project));
     let mut checks = Vec::new();
     for element in elements {
         if element.kind != ElementKind::Check || !element.enabled {
@@ -497,6 +498,15 @@ mod tests {
             "why",
         )?;
         assert!(script(&core)?.contains("export KAPEL_SETTING_DEPENDENCY_AUDIT=any\n"));
+        for (kind, data) in [
+            ("inbox_item_added", json!({"id": "depage/p/1", "subject": "7 a@1.0"})),
+            ("inbox_item_answered", json!({"item_id": "depage/p/1", "choice": 0})),
+        ] {
+            let who = json!({"role": "owner"});
+            let event = json!({"seq": 0, "kind": kind, "project": "p", "who": who, "data": data});
+            core.record(serde_json::from_value(event)?)?;
+        }
+        assert!(script(&core)?.contains("export KAPEL_ACCEPTED_DEPENDENCIES='a@1.0'\n"));
         Ok(())
     }
 }
