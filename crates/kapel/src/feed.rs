@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use kapel_claude::Incoming;
 use kapel_core::core::Core;
 use kapel_journal::{Event, Recorded, Who};
-use kapel_model::Role;
+use kapel_model::{Role, UnitStatus};
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_project::fastchecks::Mutants;
 use kapel_project::localproject::LocalProject;
@@ -37,6 +37,7 @@ use crate::gatejob::{gate_steps, quarantined, spawn_gate_telling, with_system_ch
 use crate::handin_end::{EndedTurn, HandInEnds, Read};
 use crate::handindiff::{DiffAnswer, DiffDesk};
 use crate::host::{Host, HostEvent, Seen, Tag};
+use crate::idlesessions::{Gate, IdleSessions, ON_CHANGE, SilentWatch};
 use crate::linebatch::LineBatch;
 use crate::localos::local_os;
 use crate::lostfeed;
@@ -82,8 +83,29 @@ pub struct FeedParts {
     pub assumed: Option<u32>,
 }
 
-/// How long a quiet journal may go unread: the usage reading and the keeper's retries depend on the clock.
-const QUIET_CAP: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long a quiet journal may go unread: the usage reading, the files the keeper reads and the limits the center
+/// waits for change with the clock.
+const QUIET_CAP: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The merge pick waits for free cores, which the journal does not show.
+const QUEUE_CAP: std::time::Duration = std::time::Duration::from_secs(10);
+
+#[derive(Default)]
+struct Gates {
+    archived: Gate,
+    lost: Gate,
+    queued: Gate,
+    dropped: Gate,
+    asks: Gate,
+    reviews: Gate,
+    cleared: Gate,
+    merges: Gate,
+    help: Gate,
+    full: Gate,
+    rollbacks: Gate,
+    center: Gate,
+    research: Gate,
+}
 
 /// The feed of a run on this device.
 pub struct LocalFeed {
@@ -117,6 +139,13 @@ pub struct LocalFeed {
     /// The reading and the template steps skip their folds while the journal is quiet (R-010).
     reading_quiet: Quiet,
     steps_quiet: Quiet,
+    gates: Gates,
+    /// The sessions of the archived project, as last folded.
+    archived: Option<HashSet<String>>,
+    silent: SilentWatch,
+    idle: IdleSessions,
+    /// How many host events were seen: a session changed when it moved.
+    heard: u64,
     #[cfg(test)]
     folds: u32,
     /// Each code rule's id and optional check, for the violations a reviewer reports.
@@ -155,6 +184,11 @@ impl LocalFeed {
             reading: None,
             reading_quiet: Quiet::default(),
             steps_quiet: Quiet::default(),
+            gates: Gates::default(),
+            archived: None,
+            silent: SilentWatch::default(),
+            idle: IdleSessions::default(),
+            heard: 0,
             #[cfg(test)]
             folds: 0,
             rules: Vec::new(),
@@ -414,6 +448,21 @@ impl LocalFeed {
         self.stack.step(core, &self.parts, &mut self.held)
     }
 
+    /// Ends the sessions that have had nothing to do for the setting (R-091).
+    fn end_idle(&mut self, core: &mut Core, now_secs: u64) {
+        let (name, plan, host) = (&self.parts.project.name, &self.parts.plan, &self.parts.host);
+        for closed in self.idle.sweep(core, name, plan, host, self.heard, now_secs) {
+            if closed.subcenter {
+                self.subcenters.rest(&closed.number);
+            } else {
+                if let Some(keeper) = &mut self.steps {
+                    keeper.closed(&closed.number);
+                }
+                self.finished.insert(closed.number);
+            }
+        }
+    }
+
     fn note(&self, core: &mut Core, kind: &str, unit: &str, data: Value) {
         write(core, program_event(&self.parts, kind, unit, data));
     }
@@ -431,6 +480,7 @@ impl Feed for LocalFeed {
         {
             self.folds += 1;
         }
+        crate::idlesessions::count_pass();
         let before = core.events_after(0).len();
         let connections = Connections::from_events(core.events_after(0));
         // The connections whose sessions run under the default login of this device.
@@ -459,7 +509,12 @@ impl Feed for LocalFeed {
         let parts = &self.parts;
         let (name, host) = (&parts.project.name, &parts.host);
         // The sessions of an archived project: closed, and nothing of theirs is handled (R-134).
-        let quiet = crate::archivequiet::close(core.events_after(0), name, host, &mut self.stopped);
+        let stopped = &mut self.stopped;
+        let close = |core: &mut Core| crate::archivequiet::close(core.events_after(0), name, host, stopped);
+        if let Some(found) = self.gates.archived.pass(core, 0, ON_CHANGE, close) {
+            self.archived = found;
+        }
+        let quiet = self.archived.clone();
         // Not tied to the project: each end is journaled for its own, and the gates of all wait for it.
         part.next("reap_installs");
         self.stops.reap_installs(core);
@@ -468,14 +523,19 @@ impl Feed for LocalFeed {
             part.next("release jobs");
             self.releases.step(core, &parts.project, &parts.repo, &parts.limiter);
             part.next("lostfeed signals");
-            signals = lostfeed::signals(core, name, host, &mut self.finished);
+            let finished = &mut self.finished;
+            let lost = |core: &mut Core| lostfeed::signals(core, name, host, finished);
+            signals = self.gates.lost.pass(core, 0, ON_CHANGE, lost).unwrap_or_default();
             part.next("resume signals");
             signals.extend(self.resume.signals(core, name, &parts.plan));
             part.next("resume reopen");
             self.resume.reopen(&parts.units, &mut self.reviews);
             if self.resume.recovered {
                 part.next("queue_answered");
-                crate::toolregate::queue_answered(core, name, &parts.plan, &parts.units, &mut self.reviews);
+                let reviews = &mut self.reviews;
+                self.gates.queued.pass(core, 0, ON_CHANGE, |core| {
+                    crate::toolregate::queue_answered(core, name, &parts.plan, &parts.units, reviews);
+                });
                 // Recorded before the recovery, the session would be dropped by it.
                 if let Some(creation) = self.creation.take() {
                     start_command_creation(&creation, core, name);
@@ -486,13 +546,16 @@ impl Feed for LocalFeed {
         self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
         if quiet.is_none() {
             part.next("dropped close");
-            crate::dropped::close(core, &parts.repo, name, host, &mut self.stopped);
+            let stopped = &mut self.stopped;
+            let close = |core: &mut Core| crate::dropped::close(core, &parts.repo, name, host, stopped);
+            self.gates.dropped.pass(core, 0, ON_CHANGE, close);
             part.next("silent sweep");
-            crate::silent::sweep(core, name, host, crate::silent::now_ms());
+            self.silent.sweep(core, name, host, crate::silent::now_ms());
         }
         part.next("host events");
         let mut lines = LineBatch::default();
         for HostEvent { tag, seen } in self.parts.host.drain() {
+            self.heard += 1;
             let mut step = kapel_core::turnmark::part("host events: other");
             // Only further lines may come before the waiting events are written.
             if !matches!(seen, Seen::Line(_)) {
@@ -665,11 +728,12 @@ impl Feed for LocalFeed {
         }
         part.next("steps advance");
         if let Some(keeper) = &mut self.steps
-            && (self.steps_quiet.due(core, 0, QUIET_CAP) || !keeper.idle())
+            && (!keeper.resting() || self.steps_quiet.due(core, 0, QUIET_CAP))
         {
+            crate::idlesessions::count_pass();
             if let Err(error) = keeper.advance(core, &self.parts.project.name, &self.parts.host) {
                 eprintln!("kapel: the template steps are not kept: {error}");
-            } else if keeper.idle() {
+            } else if keeper.resting() {
                 self.steps_quiet.done(core, 0);
             }
         }
@@ -683,104 +747,141 @@ impl Feed for LocalFeed {
             }
         }
         part.next("withdraw_requests");
-        crate::sessionnotes::withdraw_requests(core, &self.parts.host, &self.parts.project.name);
+        let (name, host) = (&self.parts.project.name, &self.parts.host);
+        let withdraw = |core: &mut Core| crate::sessionnotes::withdraw_requests(core, host, name);
+        self.gates.asks.pass(core, self.heard, ON_CHANGE, withdraw);
         part.next("remote_ends");
         self.remote_ends(core, &mut signals);
         let (reviews, finished) = (&mut self.reviews, &mut self.finished);
         part.next("fast advance");
         signals.extend(self.fast.advance(core, &self.parts, reviews, finished, &self.stopped));
-        part.next("mutants");
-        let (parts, ctx) = (&self.parts, context(&self.parts));
-        let pick = MutantPick::read(
-            core.events_after(0),
-            &parts.project.name,
-            &parts.project.sensitive_paths,
-        );
-        let mutants = mutants_of(parts.project.mutants.as_ref(), &parts.repo, &pick);
-        self.reviews.set_mutants(mutants.clone().map(|commands| MutantAsk {
-            list: ListAsk {
-                project: parts.project.name.clone(),
-                limiter: parts.limiter.clone(),
-                timeout: commands.timeout,
-            },
-            repo: parts.repo.clone(),
-            folder: parts.units.clone(),
-            base: String::new(),
-            commit: String::new(),
-            commands,
-            store: PathBuf::new(),
-            pick: pick.clone(),
-        }));
-        let planned = parts.plan.units.iter();
-        let needs = planned.map(|u| (u.id.clone(), needs_from(u.needs.as_deref())));
-        self.reviews.set_needs(needs.collect());
-        let changed = self.reviews.changed(&parts.repo);
-        let handed_steps = |events: &[Recorded], unit: &str| {
-            let changed = changed.get(unit).map(Vec::as_slice);
-            steps_of_change(parts, unit, events, changed)
-        };
-        let commands = |events: &[Recorded], unit: &str| {
-            let steps = handed_steps(events, unit).into_iter();
-            steps.map(|s| (s.name, s.run)).collect()
-        };
-        let elsewhere =
-            |system, unit: &str, checks| steps_for(system, &parts.project, check_of(parts, unit), Ok(checks));
-        part.next("reviews advance");
-        signals.extend(self.reviews.advance_reusing(
-            core,
-            &ctx,
-            &commands,
-            &elsewhere,
-            &mut |events, unit, commit, cancel, started| {
-                let (repo, units) = (parts.repo.clone(), parts.units.clone());
-                let (steps, limiter) = (handed_steps(events, unit), parts.limiter.clone());
-                let (unit, commit) = (unit.to_owned(), commit.to_owned());
-                let project = parts.project.name.clone();
-                let (started, suites) = (Some(started), Suites::of(&parts.project, events));
-                let findings = Some(self.findings.sender());
-                let mutants = mutants.clone();
-                let quarantined = quarantined(events, &parts.project.name);
-                spawn_gate_telling(
-                    repo,
-                    units,
-                    unit,
-                    commit,
-                    steps,
-                    limiter,
-                    project,
-                    cancel,
-                    started,
-                    suites,
-                    findings,
-                    mutants,
-                    pick.clone(),
-                    quarantined,
-                )
-            },
-        ));
+        if !self.reviews.resting() || self.gates.reviews.pass(core, 0, ON_CHANGE, |_| ()).is_some() {
+            part.next("mutants");
+            let (parts, ctx) = (&self.parts, context(&self.parts));
+            let pick = MutantPick::read(
+                core.events_after(0),
+                &parts.project.name,
+                &parts.project.sensitive_paths,
+            );
+            let mutants = mutants_of(parts.project.mutants.as_ref(), &parts.repo, &pick);
+            self.reviews.set_mutants(mutants.clone().map(|commands| MutantAsk {
+                list: ListAsk {
+                    project: parts.project.name.clone(),
+                    limiter: parts.limiter.clone(),
+                    timeout: commands.timeout,
+                },
+                repo: parts.repo.clone(),
+                folder: parts.units.clone(),
+                base: String::new(),
+                commit: String::new(),
+                commands,
+                store: PathBuf::new(),
+                pick: pick.clone(),
+            }));
+            let planned = parts.plan.units.iter();
+            let needs = planned.map(|u| (u.id.clone(), needs_from(u.needs.as_deref())));
+            self.reviews.set_needs(needs.collect());
+            let changed = self.reviews.changed(&parts.repo);
+            let handed_steps = |events: &[Recorded], unit: &str| {
+                let changed = changed.get(unit).map(Vec::as_slice);
+                steps_of_change(parts, unit, events, changed)
+            };
+            let commands = |events: &[Recorded], unit: &str| {
+                let steps = handed_steps(events, unit).into_iter();
+                steps.map(|s| (s.name, s.run)).collect()
+            };
+            let elsewhere =
+                |system, unit: &str, checks| steps_for(system, &parts.project, check_of(parts, unit), Ok(checks));
+            part.next("reviews advance");
+            signals.extend(self.reviews.advance_reusing(
+                core,
+                &ctx,
+                &commands,
+                &elsewhere,
+                &mut |events, unit, commit, cancel, started| {
+                    let (repo, units) = (parts.repo.clone(), parts.units.clone());
+                    let (steps, limiter) = (handed_steps(events, unit), parts.limiter.clone());
+                    let (unit, commit) = (unit.to_owned(), commit.to_owned());
+                    let project = parts.project.name.clone();
+                    let (started, suites) = (Some(started), Suites::of(&parts.project, events));
+                    let findings = Some(self.findings.sender());
+                    let mutants = mutants.clone();
+                    let quarantined = quarantined(events, &parts.project.name);
+                    spawn_gate_telling(
+                        repo,
+                        units,
+                        unit,
+                        commit,
+                        steps,
+                        limiter,
+                        project,
+                        cancel,
+                        started,
+                        suites,
+                        findings,
+                        mutants,
+                        pick.clone(),
+                        quarantined,
+                    )
+                },
+            ));
+        }
         part.next("findings record");
         self.findings.record(core, &self.parts.project.name);
         part.next("withdraw_cleared");
-        crate::gatenotice::withdraw_cleared(core, &self.parts.project.name);
+        let name = &self.parts.project.name;
+        let cleared = |core: &mut Core| crate::gatenotice::withdraw_cleared(core, name);
+        self.gates.cleared.pass(core, 0, ON_CHANGE, cleared);
         part.next("merges");
-        signals.extend(self.merges(core));
+        let queued = core
+            .units()
+            .into_iter()
+            .any(|unit| unit.project == self.parts.project.name && unit.status == Some(UnitStatus::InMergeQueue));
+        let mut gate = std::mem::take(&mut self.gates.merges);
+        if !self.stack.resting() {
+            gate.reset();
+        }
+        let cap = if queued { QUEUE_CAP } else { ON_CHANGE };
+        let merged = gate.pass(core, 0, cap, |core| self.merges(core));
+        self.gates.merges = gate;
+        signals.extend(merged.into_iter().flatten());
         part.next("apply_not_helped");
-        crate::wire_help::apply_not_helped(core, &self.parts.project.name);
+        let name = &self.parts.project.name;
+        let help = |core: &mut Core| crate::wire_help::apply_not_helped(core, name);
+        self.gates.help.pass(core, 0, ON_CHANGE, help);
         part.next("full advance");
-        signals.extend(self.full.advance(core, &self.parts));
+        if !self.full.resting() {
+            self.gates.full.reset();
+        }
+        let (full, parts) = (&mut self.full, &self.parts);
+        let advanced = self
+            .gates
+            .full
+            .pass(core, 0, ON_CHANGE, |core| full.advance(core, parts));
+        signals.extend(advanced.into_iter().flatten());
         part.next("rollbacks step");
-        let (parts, steps) = (&self.parts, steps(&self.parts, "", core.events_after(0)));
-        self.rollbacks
-            .step(core, &parts.repo, &parts.units, &parts.project, &steps, &parts.limiter);
+        if !self.rollbacks.resting() {
+            self.gates.rollbacks.reset();
+        }
+        let (rollbacks, parts) = (&mut self.rollbacks, &self.parts);
+        self.gates.rollbacks.pass(core, 0, ON_CHANGE, |core| {
+            let steps = steps(parts, "", core.events_after(0));
+            rollbacks.step(core, &parts.repo, &parts.units, &parts.project, &steps, &parts.limiter);
+        });
         part.next("center advance");
         if let (Some(desk), Some(reading)) = (&mut self.center, self.reading) {
-            desk.advance(core, reading);
+            let key = u64::from(reading.percent);
+            self.gates
+                .center
+                .pass(core, key, QUIET_CAP, |core| desk.advance(core, reading));
         }
         part.next("research advance");
-        if let (Some(desk), Some(reading)) = (&self.center, self.reading)
-            && let Err(e) = self.research.advance(core, desk.parts(), reading)
-        {
-            eprintln!("kapel: the research desk failed: {e:?}");
+        if let (Some(desk), Some(reading)) = (&self.center, self.reading) {
+            let (research, key) = (&mut self.research, u64::from(reading.percent));
+            let advance = |core: &mut Core| research.advance(core, desk.parts(), reading);
+            if let Some(Err(e)) = self.gates.research.pass(core, key, ON_CHANGE, advance) {
+                eprintln!("kapel: the research desk failed: {e:?}");
+            }
         }
         part.next("subdesk");
         if let Some(reading) = self.reading {
@@ -800,6 +901,8 @@ impl Feed for LocalFeed {
                     .next_start(core, &self.parts.project, &self.parts.plan, reading),
             );
         }
+        part.next("idle sessions");
+        self.end_idle(core, crate::silent::now_ms() / 1000);
         signals
     }
 

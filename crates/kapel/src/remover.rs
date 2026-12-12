@@ -47,6 +47,12 @@ impl Remover {
         }
     }
 
+    /// Whether a removal runs or waits for its retry.
+    pub(crate) fn waits(&self) -> bool {
+        let pending = |t: &Track| t.running || !t.removed.is_empty() || t.not_before > 0 && t.not_before < u64::MAX;
+        self.tracks.values().any(pending)
+    }
+
     /// Journals the ended removals and starts the due ones; never waits for a job.
     pub fn tick(
         &mut self,

@@ -1,6 +1,7 @@
 //! The check of this device at a start without a project: offers its connection or says what is missing (R-062, R-140).
 
 use crate::devcheck::{LocalCheck, check_local_device};
+use crate::idlesessions::{Gate, ON_CHANGE};
 use kapel_core::core::{Core, CoreError};
 use kapel_device::DeviceId;
 use kapel_device::probecard::missing_for_sessions;
@@ -73,6 +74,8 @@ pub struct LocalWatch {
     config: String,
     cadence: Cadence,
     running: Option<Receiver<Result<LocalCheck, String>>>,
+    gate: Gate,
+    rejected: bool,
 }
 
 impl LocalWatch {
@@ -82,6 +85,8 @@ impl LocalWatch {
             config,
             cadence: Cadence::new(RECHECK_EVERY),
             running: None,
+            gate: Gate::default(),
+            rejected: false,
         }
     }
 
@@ -100,7 +105,10 @@ impl LocalWatch {
             }
             return;
         }
-        if rejected(core) && self.cadence.due(Instant::now()) {
+        if let Some(found) = self.gate.pass(core, 0, ON_CHANGE, |core| rejected(core)) {
+            self.rejected = found;
+        }
+        if self.rejected && self.cadence.due(Instant::now()) {
             let (claude, config) = (self.claude.clone(), self.config.clone());
             let (send, receive) = channel();
             std::thread::spawn(move || {

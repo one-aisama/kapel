@@ -135,6 +135,10 @@ pub struct Reviews {
 }
 
 impl Reviews {
+    pub(crate) fn resting(&self) -> bool {
+        self.swept && self.pending.is_empty() && self.cancelled.is_empty() && self.replaced.is_empty()
+    }
+
     /// The devices the gates of other required systems and the further tries of unit gates run on.
     pub fn set_fleet(&mut self, fleet: Fleet) {
         self.fleet = fleet.clone();

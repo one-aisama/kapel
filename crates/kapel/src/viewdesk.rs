@@ -6,6 +6,7 @@ use kapel_core::failures::core_started;
 use kapel_journal::{Event, Recorded};
 use kapel_sessions::SessionRecord;
 use kapel_wire::centerfacts::NO_SHELL;
+use kapel_wire::centergap::{record_gaps, split_gaps};
 use kapel_wire::inbox::record_item;
 use kapel_wire::viewchange::{ViewRequest, pending, record_retelling};
 use kapel_word::InboxItem;
@@ -71,7 +72,7 @@ pub fn settle(core: &mut Core, project: &str, call: &mut ViewCall, is_error: boo
     let recorded = if is_error {
         Err(format!("the center's turn failed: {text}"))
     } else {
-        record(core, project, &call.id, text)
+        record(core, project, call, text)
     };
     let reason = recorded.err()?;
     if !is_error && !call.nudged {
@@ -82,10 +83,16 @@ pub fn settle(core: &mut Core, project: &str, call: &mut ViewCall, is_error: boo
     None
 }
 
-fn record(core: &mut Core, project: &str, id: &str, text: &str) -> Result<(), String> {
-    let rest = text.strip_prefix("DECISION: view\n");
-    let rest = rest.ok_or("the first line must be `DECISION: view`")?;
+fn record(core: &mut Core, project: &str, call: &ViewCall, text: &str) -> Result<(), String> {
+    let (id, number) = (&call.id, &call.number);
+    let (gaps, rest) = split_gaps(text)?;
+    let rest = rest.strip_prefix("DECISION: view").and_then(|rest| {
+        let rest = rest.strip_prefix('\r').unwrap_or(rest);
+        rest.strip_prefix('\n')
+    });
+    let rest = rest.ok_or("the answer needs one line `DECISION: view` before the JSON")?;
     let answer: Answer = serde_json::from_str(rest).map_err(|e| e.to_string())?;
+    record_gaps(core, project, number, &gaps).map_err(|e| format!("{e:?}"))?;
     record_retelling(core, project, id, &answer.retelling, &answer.requirements).map_err(|e| format!("{e:?}"))
 }
 
@@ -136,7 +143,12 @@ mod tests {
         let dir = TestDir::new("kapel-viewdesk", "settle")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let good = "DECISION: view\n{\"retelling\":\"blue\",\"requirements\":[46]}";
-        let rows = [(vec![good], "view_recorded", 0), (vec!["no", "no"], "view_gave_up", 1)];
+        let late = "I've read the requirements.\nDECISION: view\n{\"retelling\":\"blue\",\"requirements\":[46]}";
+        let rows = [
+            (vec![good], "view_recorded", 0),
+            (vec![late], "view_recorded", 0),
+            (vec!["no", "no"], "view_gave_up", 1),
+        ];
         for (answers, outcome, items) in rows {
             record_request(&mut core, "demo", "make it blue").map_err(|e| format!("{e:?}"))?;
             let request = oldest(core.events_after(0), "demo").ok_or("no request")?;
@@ -148,7 +160,7 @@ mod tests {
             let sent: Vec<bool> = sent.collect();
             assert_eq!(sent, [vec![true; answers.len() - 1], vec![false]].concat());
             let events = core.events_after(0);
-            assert_eq!(events.iter().filter(|e| e.event().kind == outcome).count(), 1);
+            assert!(events.iter().any(|e| e.event().kind == outcome));
             assert_eq!(oldest(events, "demo"), None);
             let mine = |core: &Core| {
                 let id = format!("view-gave-up-{}", call.id);
@@ -161,7 +173,7 @@ mod tests {
             let open = mine(&core);
             assert_eq!(open.len(), items);
             if items > 0 {
-                assert!(open[0].title.contains("the first line must be `DECISION: view`"));
+                assert!(open[0].title.contains("needs one line `DECISION: view`"));
                 give_up(&mut core, "demo", &call.id, "center-1", "again");
                 assert_eq!(mine(&core).len(), 1);
             }

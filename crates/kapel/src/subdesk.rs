@@ -18,6 +18,7 @@ use serde_json::json;
 
 use crate::centerdesk::CenterDesk;
 use crate::host::Host;
+use crate::idlesessions::{ON_CHANGE, rested_items};
 use crate::quiet::Quiet;
 
 /// The cases in work at the sub-centers: each live sub-center gets one at a time (R-016).
@@ -38,6 +39,9 @@ impl SubDesk {
     /// Sends every waiting sub-center the task text of the first open case that is its own; wakes or ends those
     /// that have none before their cache expires.
     pub fn advance(&mut self, core: &mut Core, desk: &CenterDesk, host: &Host) {
+        if self.ready.is_empty() {
+            return;
+        }
         self.advance_within(core, desk, host, Duration::from_secs(30));
     }
 
@@ -82,8 +86,13 @@ impl SubDesk {
         }
     }
 
+    /// Forgets a sub-center that was reported idle: it gets no further case and no keep-alive.
+    pub fn rest(&mut self, number: &str) {
+        self.ready.remove(number);
+    }
+
     /// The start of the next sub-center (see `next_start`), skipped while the journal, the reading and the plan's
-    /// unit count are as they were when a pass last gave none, for at most 30 s.
+    /// unit count are as they were when a pass last gave none.
     pub fn next_start(
         &mut self,
         core: &Core,
@@ -92,7 +101,7 @@ impl SubDesk {
         reading: UsageReading,
     ) -> Option<Signal> {
         let key = u64::from(reading.percent) << 32 | plan.units.len() as u64;
-        if !self.start_quiet.due(core, key, Duration::from_secs(30)) {
+        if !self.start_quiet.due(core, key, ON_CHANGE) {
             return None;
         }
         let signal = next_start(core, project, plan, reading);
@@ -104,7 +113,7 @@ impl SubDesk {
     }
 
     /// Runs `stop_ended` only when the journal or the usage reading moved since the last pass that stopped
-    /// nothing, or ten seconds passed; true when the pass ran.
+    /// nothing; true when the pass ran.
     pub fn stop_ended(
         &mut self,
         core: &mut Core,
@@ -115,7 +124,7 @@ impl SubDesk {
         finished: &mut HashSet<String>,
     ) -> Result<bool, String> {
         let key = u64::from(reading.percent);
-        if !self.quiet.due(core, key, Duration::from_secs(10)) {
+        if !self.quiet.due(core, key, ON_CHANGE) {
             return Ok(false);
         }
         let stopped = stop_ended(core, project, plan, host, reading, finished);
@@ -167,7 +176,9 @@ fn next_start(core: &Core, project: &LocalProject, plan: &PlanFile, reading: Usa
     }
     let settings = settings_from_events(core.events_after(0), &project.name).ok()?;
     // An item whose units cannot move holds no scope: it would start and end again at once.
-    let plan = crate::subwake::movable_plan(core, &project.name, plan);
+    let rested = rested_items(core.events_of(&project.name), plan);
+    let mut plan = crate::subwake::movable_plan(core, &project.name, plan);
+    plan.units.retain(|unit| !rested.contains(&unit.item));
     next_scope(core, &project.name, &plan, &settings, reading).map(Signal::StartSubcenter)
 }
 
@@ -200,26 +211,34 @@ pub fn stop_ended(
     for (number, reason) in fresh.chain(ends) {
         stopped = true;
         host.close(&number);
-        let registry = registry_of(core);
-        let Some(entry) = registry.get(&number) else { continue };
-        // A session that already finished, failed or dropped takes no end event: it would be a rejected transition.
-        if entry.state.is_some_and(|state| state.is_terminal()) {
+        if end_session(core, project, &number, reason)? {
             finished.insert(number);
-            continue;
         }
-        let mut end = created_event(&entry.record, project);
-        // Only a working session can finish; one that waits or has not started ends another way.
-        end.kind = match entry.state {
-            Some(SessionState::Working) => "session_result",
-            Some(_) => "session_dropped",
-            None => "session_start_rejected",
-        }
-        .into();
-        end.data = json!({"session": number, "is_error": false, "reason": reason});
-        core.record(end.into_event(0)).map_err(|e| e.to_string())?;
-        finished.insert(number);
     }
     Ok(stopped)
+}
+
+/// Records the end of a session that is closed by the program; false for a session the journal does not know.
+pub(crate) fn end_session(core: &mut Core, project: &str, number: &str, reason: &str) -> Result<bool, String> {
+    let registry = registry_of(core);
+    let Some(entry) = registry.get(number) else {
+        return Ok(false);
+    };
+    // A session that already finished, failed or dropped takes no end event: it would be a rejected transition.
+    if entry.state.is_some_and(|state| state.is_terminal()) {
+        return Ok(true);
+    }
+    let mut end = created_event(&entry.record, project);
+    // Only a working session can finish; one that waits or has not started ends another way.
+    end.kind = match entry.state {
+        Some(SessionState::Working) => "session_result",
+        Some(_) => "session_dropped",
+        None => "session_start_rejected",
+    }
+    .into();
+    end.data = json!({"session": number, "is_error": false, "reason": reason});
+    core.record(end.into_event(0)).map_err(|e| e.to_string())?;
+    Ok(true)
 }
 
 #[cfg(test)]

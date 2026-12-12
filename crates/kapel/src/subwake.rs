@@ -97,7 +97,7 @@ fn fresh_cost<'a>(events: impl DoubleEndedIterator<Item = &'a Recorded> + Clone,
 }
 
 /// The items of the scope of the sub-center, null when the journal has none.
-fn scope_items<'a>(events: impl Iterator<Item = &'a Recorded>, number: &str) -> Value {
+pub(crate) fn scope_items<'a>(events: impl Iterator<Item = &'a Recorded>, number: &str) -> Value {
     let scopes = events.map(Recorded::event);
     let mut own = scopes
         .filter(|e| e.kind == "subcenter_scope")
@@ -107,7 +107,7 @@ fn scope_items<'a>(events: impl Iterator<Item = &'a Recorded>, number: &str) -> 
 }
 
 /// Records the report of the sub-center with the reason.
-fn report(core: &mut Core, project: &str, number: &str, reason: &str) -> Result<(), String> {
+pub(crate) fn report(core: &mut Core, project: &str, number: &str, reason: &str) -> Result<(), String> {
     let items = scope_items(core.events_of(project).into_iter(), number);
     let mut event = crate::recover::program_event(project, REPORT, None);
     event.data = Some(json!({"session": number, "items": items, "reason": reason}));
