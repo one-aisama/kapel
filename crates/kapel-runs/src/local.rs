@@ -237,13 +237,14 @@ pub fn run_gate_telling(
         return run;
     }
     // The lock in `in_use` is held until this function returns.
-    let Some((sandbox, in_use)) = &of_project(folder, sandbox) else {
+    let named = envrunners::named_by(steps.iter().map(|step| step.run.as_str()));
+    let Some((sandbox, in_use)) = &of_project(folder, sandbox, !named.is_empty()) else {
         return run;
     };
     let store = in_use.as_ref().map(|(store, _lock)| store);
     mark_build(sandbox, store);
     let ready = prepared(folder, sandbox, store).and_then(|()| {
-        with_dependencies(folder, sandbox, store, cancel, cfg!(windows)).map_err(|reason| Unprepared {
+        with_dependencies(folder, sandbox, store, &named, cancel, cfg!(windows)).map_err(|reason| Unprepared {
             red: None,
             output: Some(reason),
         })
@@ -306,6 +307,7 @@ fn with_dependencies(
     folder: &Path,
     sandbox: &Sandbox,
     store: Option<&ProjectStore>,
+    named: &[&str],
     cancel: Option<&AtomicBool>,
     windows: bool,
 ) -> Result<Sandbox, String> {
@@ -318,6 +320,9 @@ fn with_dependencies(
     let wanted = cfg!(target_os = "linux") && sandbox.prepare.contains(&Prepare::Dependencies) && !is_set(cancel);
     let store = store.filter(|store| out_of_reach(store.root(), folder, sandbox));
     let deps = store.map(|store| store.root().join("deps"));
+    if let Some(deps) = deps.as_deref().filter(|_| wanted && own.venv.is_none()) {
+        named.iter().for_each(|runner| drop(envrunners::want(deps, runner)));
+    }
     let runners = deps.as_deref().is_some_and(|deps| !envrunners::wanted(deps).is_empty());
     let declares = !matches!(fingerprint(folder), Ok(None)) || runners;
     let python = wanted && own.venv.is_none() && may_install() && declares;
@@ -711,7 +716,7 @@ type InUse = (ProjectStore, StoreLock);
 
 /// The sandbox of this gate and the project store made for it, if one was needed; `None` means
 /// that the project's store cannot be had.
-fn of_project(folder: &Path, sandbox: &Sandbox) -> Option<(Sandbox, Option<InUse>)> {
+fn of_project(folder: &Path, sandbox: &Sandbox, runner_named: bool) -> Option<(Sandbox, Option<InUse>)> {
     let mut own = sandbox.clone();
     let mut made = None;
     let lacks = own.cargo_home.is_none() || own.build.is_none();
@@ -727,7 +732,7 @@ fn of_project(folder: &Path, sandbox: &Sandbox) -> Option<(Sandbox, Option<InUse
         // Only the analyser and the kept lists need this store, so without it the gate still runs.
         made = made_store(folder, sandbox);
     } else if own.prepare.contains(&Prepare::Dependencies)
-        && (matches!(fingerprint(folder), Ok(Some(_))) || declares_npm(folder))
+        && (matches!(fingerprint(folder), Ok(Some(_))) || declares_npm(folder) || runner_named)
     {
         // Without it the install says that there is no store.
         made = made_store(folder, sandbox);
@@ -2036,7 +2041,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
     fn declared_dependencies_on_windows_are_no_installed_sandbox() -> std::io::Result<()> {
         let unit = Folder::new("win-deps")?;
         let sandbox = Sandbox::default();
-        let ask = |windows| with_dependencies(&unit.0, &sandbox, None, None, windows);
+        let ask = |windows| with_dependencies(&unit.0, &sandbox, None, &[], None, windows);
         assert!(ask(true).is_ok());
         for (name, text) in [
             ("package.json", r#"{"dependencies":{"a":"1"}}"#),
@@ -2049,6 +2054,70 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
             );
             std::fs::remove_file(unit.0.join(name))?;
         }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn store_with_env(unit: &Path, sandbox: &Sandbox) -> std::io::Result<(ProjectStore, PathBuf)> {
+        let real = std::fs::canonicalize(unit)?;
+        let key = real.parent().ok_or(std::io::ErrorKind::NotFound)?.as_os_str();
+        let store = ProjectStore::new(&sandbox.host.data_home, key).ok_or(std::io::ErrorKind::InvalidInput)?;
+        let venv = store.root().join("deps/py-bare-pytest");
+        crate::pyuv::done(&venv).map_err(io::Error::other)?;
+        Ok((store, venv))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn new_project(name: &str) -> std::io::Result<(Folder, Folder, PathBuf, Sandbox)> {
+        let (units, data) = (Folder::new(name)?, Folder::new(&format!("{name}-data"))?);
+        let unit = units.0.join("U-1");
+        std::fs::create_dir(&unit)?;
+        std::fs::write(unit.join("test_a.py"), "")?;
+        let mut sandbox = Sandbox::default();
+        sandbox.host.data_home.clone_from(&data.0);
+        Ok((units, data, unit, sandbox))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_runner_a_step_names_is_wanted_and_gives_the_environment() -> std::io::Result<()> {
+        let (_units, _data, unit, sandbox) = new_project("named")?;
+        let (store, venv) = store_with_env(&unit, &sandbox)?;
+        MAY_INSTALL.set(true);
+        let ready = with_dependencies(&unit, &sandbox, Some(&store), &["pytest"], None, false);
+        assert_eq!(ready.map(|sandbox| sandbox.venv), Ok(Some(venv)));
+        assert_eq!(envrunners::wanted(&store.root().join("deps")), ["pytest"]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn no_runner_named_and_nothing_declared_gives_no_environment() -> std::io::Result<()> {
+        let (_units, _data, unit, sandbox) = new_project("unnamed")?;
+        let (store, _venv) = store_with_env(&unit, &sandbox)?;
+        MAY_INSTALL.set(true);
+        let ready = with_dependencies(&unit, &sandbox, Some(&store), &[], None, false);
+        assert_eq!(ready.map(|sandbox| sandbox.venv), Ok(None));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_new_project_with_only_a_pytest_check_wants_the_runner_and_is_not_red() -> std::io::Result<()> {
+        let (_units, _data, unit, sandbox) = new_project("new-project")?;
+        let (store, _venv) = store_with_env(&unit, &sandbox)?;
+        MAY_INSTALL.set(true);
+        let got = run_gate_report(
+            &unit,
+            &[step("python3 -m pytest", false)],
+            &Limiter::default(),
+            &sandbox,
+        );
+        assert_eq!(envrunners::wanted(&store.root().join("deps")), ["pytest"]);
+        assert_eq!(
+            (got.gate.steps[0].exit, got.missing_tools),
+            (None, vec!["pytest".to_owned()])
+        );
         Ok(())
     }
 
