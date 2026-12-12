@@ -27,6 +27,7 @@ pub struct Marker {
     journal: Mutex<Option<(u64, Instant)>>,
     slow: Duration,
     sink: Sink,
+    clock: fn() -> Instant,
 }
 
 /// The start of the current minute and the process cpu at that start; empty until the first check.
@@ -53,6 +54,7 @@ impl Marker {
             journal: Mutex::new(None),
             slow,
             sink,
+            clock: Instant::now,
         }
     }
 
@@ -152,7 +154,7 @@ impl Marker {
 
     /// Per thread with an open stack: its path and the time since its outermost part began.
     pub fn stand(&self) -> Vec<(String, Duration)> {
-        let now = Instant::now();
+        let now = (self.clock)();
         let stacks = self.lock();
         stacks
             .values()
@@ -166,7 +168,7 @@ impl Marker {
 
     /// Like `stand`, but only the calling thread's open stack; empty when it has none.
     pub fn stand_here(&self) -> Vec<(String, Duration)> {
-        let now = Instant::now();
+        let now = (self.clock)();
         let stacks = self.lock();
         let Some(s) = stacks.get(&thread::current().id()) else {
             return Vec::new();
@@ -193,7 +195,7 @@ impl Marker {
     fn push(&self, thread: ThreadId, name: &str) {
         self.lock().entry(thread).or_default().push(Open {
             name: name.to_string(),
-            start: Instant::now(),
+            start: (self.clock)(),
             kids: Duration::ZERO,
             inner: Vec::new(),
         });
@@ -211,7 +213,7 @@ impl Marker {
             let mut names: Vec<&str> = stack.iter().map(|o| o.name.as_str()).collect();
             names.push(&open.name);
             let path = names.join(" > ");
-            let took = open.start.elapsed();
+            let took = (self.clock)().saturating_duration_since(open.start);
             let own = took.saturating_sub(open.kids);
             let mut top = Vec::new();
             if let Some(parent) = stack.last_mut() {
@@ -303,15 +305,31 @@ pub fn start_watchdog() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use std::sync::Arc;
+
+    thread_local! {
+        static PASSED: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+    }
+
+    /// Stands still on each thread until that thread calls `pass`.
+    fn test_clock() -> Instant {
+        static START: OnceLock<Instant> = OnceLock::new();
+        *START.get_or_init(Instant::now) + PASSED.get()
+    }
+
+    fn pass(ms: u64) {
+        PASSED.set(PASSED.get() + Duration::from_millis(ms));
+    }
 
     fn collecting(slow_ms: u64) -> (Marker, Arc<Mutex<Vec<String>>>) {
         let lines = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&lines);
-        let marker = Marker::new(
+        let mut marker = Marker::new(
             Duration::from_millis(slow_ms),
             Box::new(move |l| sink.lock().unwrap().push(l)),
         );
+        marker.clock = test_clock;
         (marker, lines)
     }
 
@@ -330,7 +348,7 @@ mod tests {
         {
             let _inner = m.part("inner");
             assert_eq!(m.stand()[0].0, "outer > inner");
-            thread::sleep(Duration::from_millis(60));
+            pass(60);
         }
         let got = lines.lock().unwrap().clone();
         assert_eq!(got.len(), 1);
@@ -341,7 +359,7 @@ mod tests {
     fn next_ends_a_slow_first_part() {
         let (m, lines) = collecting(20);
         let mut p = m.part("one");
-        thread::sleep(Duration::from_millis(60));
+        pass(60);
         p.next("two");
         assert_eq!(lines.lock().unwrap().len(), 1);
         assert!(lines.lock().unwrap()[0].contains("slow part one took"));
@@ -387,7 +405,8 @@ mod tests {
 
     #[test]
     fn watchdog_names_the_part_of_a_long_turn() {
-        let (m, lines) = collecting(10_000);
+        let (mut m, lines) = collecting(10_000);
+        m.clock = Instant::now;
         let m: &'static Marker = Box::leak(Box::new(m));
         m.spawn_watchdog(Duration::from_millis(20), Duration::from_millis(100));
         {
@@ -411,9 +430,9 @@ mod tests {
         assert_eq!(lines.lock().unwrap().len(), n);
     }
 
-    fn sleep_part(m: &Marker, name: &str, ms: u64) {
+    fn timed_part(m: &Marker, name: &str, ms: u64) {
         let _p = m.part(name);
-        thread::sleep(Duration::from_millis(ms));
+        pass(ms);
     }
 
     #[test]
@@ -421,9 +440,9 @@ mod tests {
         let (m, lines) = collecting(20);
         {
             let _outer = m.part("outer");
-            sleep_part(&m, "a", 30);
-            sleep_part(&m, "b", 90);
-            sleep_part(&m, "c", 60);
+            timed_part(&m, "a", 30);
+            timed_part(&m, "b", 90);
+            timed_part(&m, "c", 60);
         }
         let got = lines.lock().unwrap().clone();
         let second = &got[got.len() - 1];
@@ -440,9 +459,9 @@ mod tests {
             let _outer = m.part("outer");
             {
                 let _wrap = m.part("wrap");
-                sleep_part(&m, "deep", 120);
+                timed_part(&m, "deep", 120);
             }
-            sleep_part(&m, "flat", 60);
+            timed_part(&m, "flat", 60);
         }
         let got = lines.lock().unwrap().clone();
         let second = &got[got.len() - 1];
@@ -454,7 +473,7 @@ mod tests {
     #[test]
     fn outer_part_without_inner_parts_writes_one_line() {
         let (m, lines) = collecting(20);
-        sleep_part(&m, "outer", 60);
+        timed_part(&m, "outer", 60);
         assert_eq!(lines.lock().unwrap().len(), 1);
     }
 
@@ -463,7 +482,7 @@ mod tests {
         let (m, lines) = collecting(10_000);
         {
             let _outer = m.part("outer");
-            sleep_part(&m, "a", 5);
+            timed_part(&m, "a", 5);
         }
         assert!(lines.lock().unwrap().is_empty());
     }
@@ -472,8 +491,8 @@ mod tests {
     fn sums_add_up_every_part_and_take_clears() {
         let (m, lines) = collecting(10_000);
         for _ in 0..3 {
-            sleep_part(&m, "big", 30);
-            sleep_part(&m, "small", 10);
+            timed_part(&m, "big", 30);
+            timed_part(&m, "small", 10);
         }
         assert!(lines.lock().unwrap().is_empty());
         let top = m.take_sums(1);
@@ -481,8 +500,8 @@ mod tests {
         assert_eq!(top[0].0, "big");
         assert!(top[0].1 >= Duration::from_millis(90));
         assert!(m.take_sums(5).is_empty());
-        sleep_part(&m, "small", 10);
-        sleep_part(&m, "small", 10);
+        timed_part(&m, "small", 10);
+        timed_part(&m, "small", 10);
         let all = m.take_sums(5);
         assert_eq!(all.len(), 1);
         assert!(all[0].1 >= Duration::from_millis(20));

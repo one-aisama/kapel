@@ -125,7 +125,8 @@ pub fn session_words(remote: &RemoteRepo, folder: &str) -> Result<Vec<(String, S
 mod tests {
     use super::*;
     use crate::remotemanifests::declared_in;
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use crate::testdir::write_exec;
+    use std::os::unix::fs::symlink;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn script(folder: &str, deps: &str, python: &str) -> String {
@@ -147,8 +148,7 @@ mod tests {
         std::fs::write(dir.join(name), lines).unwrap();
         let python = dir.join("bin/python3");
         let made = "if [ \"$3\" = venv ]; then mkdir -p \"$4/bin\"; cp \"$0\" \"$4/bin/python\"; fi\nprintf '[%s]' \"$@\" >> \"$M\"\n";
-        std::fs::write(&python, format!("#!/bin/sh\n{made}")).unwrap();
-        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_exec(&python, &format!("#!/bin/sh\n{made}")).unwrap();
         if let Some(link) = link {
             symlink("/etc/hostname", dir.join(link)).unwrap();
         }
@@ -221,12 +221,11 @@ mod tests {
             symlink("/etc/hostname", dir.join("package-lock.json")).unwrap();
         }
         let npm = dir.join("bin/npm");
-        std::fs::write(
+        write_exec(
             &npm,
             "#!/bin/sh\nprintf '[%s]' \"$@\" >> \"$M\"; printf '{%s}' \"$HOME\" >> \"$M\"; mkdir node_modules\n",
         )
         .unwrap();
-        std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
         let script = script(
             dir.to_str().unwrap(),
             dir.join("deps").to_str().unwrap(),
@@ -262,8 +261,7 @@ mod tests {
                 std::fs::write(dir.join("package-lock.json"), "mine").unwrap();
             }
             let npm = dir.join("bin/npm");
-            std::fs::write(&npm, "#!/bin/sh\necho resolved > package-lock.json\n").unwrap();
-            std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_exec(&npm, "#!/bin/sh\necho resolved > package-lock.json\n").unwrap();
             let script = script(
                 dir.to_str().unwrap(),
                 dir.join("deps").to_str().unwrap(),
@@ -312,8 +310,7 @@ mod tests {
             ),
         ];
         for (name, body) in tools {
-            std::fs::write(dir.join(name), format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_exec(&dir.join(name), &format!("#!/bin/sh\n{body}\n")).unwrap();
         }
         let target = SshTarget::new("builder", "host.example", dir.join("key"), None).unwrap();
         RemoteRepo {
@@ -401,8 +398,7 @@ mod tests {
             ),
         ];
         for (name, body) in tools {
-            std::fs::write(dir.join(name), format!("#!/bin/sh\n{body}")).unwrap();
-            std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_exec(&dir.join(name), &format!("#!/bin/sh\n{body}")).unwrap();
         }
         if let Some((name, text)) = declared {
             std::fs::write(dir.join(name), text).unwrap();
@@ -468,8 +464,7 @@ mod tests {
             ("bin/python3", format!("{make}{record}")),
             ("bin/uv", format!("{uv_body}{record}")),
         ] {
-            std::fs::write(dir.join(file), format!("#!/bin/sh\n{body}")).unwrap();
-            std::fs::set_permissions(dir.join(file), std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_exec(&dir.join(file), &format!("#!/bin/sh\n{body}")).unwrap();
         }
         for (file, body) in ROUTES {
             std::fs::write(dir.join(file), body).unwrap();
@@ -611,8 +606,7 @@ mod tests {
         };
         assert_eq!(exit_with("/none/python3"), Some(PYTHON_FAILED_EXIT));
         let failing = dir.join("failing");
-        std::fs::write(&failing, "#!/bin/sh\nexit 1\n").unwrap();
-        std::fs::set_permissions(&failing, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_exec(&failing, "#!/bin/sh\nexit 1\n").unwrap();
         assert_eq!(exit_with(failing.to_str().unwrap()), Some(PYTHON_FAILED_EXIT));
         std::fs::remove_dir_all(&dir).unwrap();
     }
