@@ -116,6 +116,16 @@ impl StepKeeper {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn running(&self) -> bool {
+        self.running.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mail(&self, number: &str) -> Vec<String> {
+        self.sessions.get(number).map_or_else(Vec::new, |s| s.outbox.clone())
+    }
+
     /// Marks the session due for an attempt: its turn has ended.
     pub fn turn_ended(&mut self, session_number: &str) {
         self.sessions.entry(session_number.into()).or_default().due = true;
@@ -143,6 +153,7 @@ impl StepKeeper {
         self.tell_view(core.events_after(0), project, host);
         self.tell_refused(core.events_after(0), project, host);
         self.tell_no(core.events_after(0), project, host);
+        crate::depage::answered(core, project, &mut self.sessions);
         if self.turn_over && !self.rebase.pulling() {
             self.turn_over = false;
             // A failed commit leaves the file edited; the next turn end tries again.
@@ -539,8 +550,10 @@ impl StepKeeper {
             }
             other => other,
         };
+        let mut age = None;
         let outcome = match outcome {
             Some(Attempt::Reviewed(journal, inner)) => {
+                age = crate::depage::read(&journal);
                 for event in journal {
                     let seq = core.next_seq().map_err(|e| format!("{e:?}"))?;
                     core.append(event_of(event, seq)).map_err(|e| format!("{e:?}"))?;
@@ -571,12 +584,13 @@ impl StepKeeper {
                 raise_item(core, &self.folder, step)?;
                 session.waits(step);
             }
-            Some(Attempt::Retry(text)) => {
-                if step == Step::Skeleton && text.lines().any(|line| line.ends_with(skeletonrun::LIMITER_BUSY)) {
+            Some(Attempt::Retry(text)) if text.lines().any(|line| line.ends_with(skeletonrun::LIMITER_BUSY)) => {
+                if step == Step::Skeleton {
                     tell_busy_skeleton(core, project);
                 }
-                session.retry(text, project, core.events_after(0), self.pause);
+                session.busy(self.pause);
             }
+            Some(Attempt::Retry(text)) => session.retry(text, project, core.events_after(0), self.pause),
             Some(Attempt::ReviewFailed(text)) => {
                 Self::record_failed_review(&self.folder, core, project, step, &text, None)?;
                 raise_item(core, &self.folder, step)?;
@@ -587,12 +601,22 @@ impl StepKeeper {
                     session.refused(step, tip, words, text, project, core.events_after(0));
                 }
             }
-            Some(Attempt::Refused(text)) => {
-                if step == Step::Skeleton {
-                    tell_skeleton(core, project, &text);
+            Some(Attempt::Refused(text)) => match age {
+                Some(age) if age.only => {
+                    record_skeleton_end(core, project, Some(1), &text);
+                    crate::depage::raise(core, project, &age);
+                    session.held(step, tip, words);
                 }
-                session.refused(step, tip, words, text, project, core.events_after(0));
-            }
+                age => {
+                    if step == Step::Skeleton {
+                        tell_skeleton(core, project, &text);
+                    }
+                    if let Some(age) = age {
+                        crate::depage::raise(core, project, &age);
+                    }
+                    session.refused(step, tip, words, text, project, core.events_after(0));
+                }
+            },
         }
         Ok(())
     }

@@ -95,6 +95,18 @@ impl Creation {
         }
     }
 
+    pub(crate) fn busy(&mut self, pause: Duration) {
+        self.refused = None;
+        self.retry_at = Some(Instant::now() + pause);
+    }
+
+    /// The attempt on `step` waits for the owner: the refusal is kept from the session.
+    pub(crate) fn held(&mut self, step: Step, tip: Vec<u8>, words: usize) {
+        self.refused = Some((step, tip, words));
+        self.last = None;
+        self.waits(step);
+    }
+
     /// Sends the kept messages as one while the session `number` is open and between turns.
     pub(crate) fn deliver(&mut self, number: &str, host: &Host) {
         let idle = || host.talk(number).is_some_and(|talk| talk.open && !talk.busy);

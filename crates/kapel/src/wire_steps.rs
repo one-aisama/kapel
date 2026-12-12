@@ -380,11 +380,8 @@ pub(crate) fn record_step_journaled(
                 return Err(format!("step {} refused: {message}", step.label()));
             }
             let target = retelling.target();
-            if let Some(reason) = retelling_refusal(project, &words, &target) {
-                let label = step.label();
-                return Err(format!(
-                    "step {label} refused: the owner said no to this retelling: {reason}. Ask the owner what is wrong, then write a changed .kapel/template/retelling.toml"
-                ));
+            if let Some(said) = retelling_refusal(project, &words, &target) {
+                return Err(format!("step {} refused: {said}", step.label()));
             }
             record(Evidence::ViewConfirmation {
                 project,
@@ -527,6 +524,8 @@ pub(crate) fn record_step_journaled(
             let known = excuse(&files, events, &mut skeleton, &mut failed, &outputs, &tip);
             let notes: String = notes.iter().map(|note| format!("\n{note}")).collect();
             if !failed.is_empty() {
+                let parts_red = !skeleton.problems().is_empty();
+                journal.extend(crate::depage::found(project, &outputs, &failed, parts_red));
                 let (ids, problems) = (failed.join(", "), ran.problems());
                 return Err(refused(format!(
                     "skeleton checks not green: {ids}; {problems:?}{notes}"
@@ -606,14 +605,25 @@ pub(crate) fn structure_target(digest: &str) -> String {
     format!("structure/{digest}")
 }
 
-/// The reason of the owner's latest View word on the retelling `target` of the project when it is a no.
+/// What to tell the session when the owner's latest View word on the retelling `target` is a no or a chosen option.
 fn retelling_refusal(project: &str, words: &[OwnerWord], target: &str) -> Option<String> {
     let latest = words
         .iter()
         .rev()
         .find(|w| w.kind == WordKind::View && w.subject.project == project && w.subject.target == target)?;
-    let no = latest.verdict == Some(Verdict::No);
-    no.then(|| latest.reason.clone().unwrap_or_else(|| latest.text.clone()))
+    match latest.verdict {
+        Some(Verdict::Yes) => None,
+        Some(Verdict::No) => {
+            let reason = latest.reason.as_ref().unwrap_or(&latest.text);
+            Some(format!(
+                "the owner said no to this retelling: {reason}. Ask the owner what is wrong, then write a changed .kapel/template/retelling.toml"
+            ))
+        }
+        None => Some(format!(
+            "the owner answered this retelling with a choice: {}. Write it into the requirements file, then write a new retelling version in .kapel/template/retelling.toml",
+            latest.text
+        )),
+    }
 }
 
 /// The owner's yes on the re-baseline target of the requirements text with this sha.

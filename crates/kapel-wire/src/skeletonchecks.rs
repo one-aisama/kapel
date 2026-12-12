@@ -38,7 +38,8 @@ pub fn step_checks(project: &str, events: &[Recorded], step: Step) -> Result<Vec
         return Err(SkeletonChecksError::Unknown(name));
     };
     let elements = &entry.system().package.elements;
-    let block = export_block(&effective_values(elements, project, events)?);
+    let mut block = export_block(&effective_values(elements, project, events)?);
+    block.push_str(&crate::depaccept::export(events, project));
     let off = switched_off(elements, project, events)?;
     let mut checks = Vec::new();
     for element in elements {

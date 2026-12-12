@@ -70,14 +70,15 @@ fn latest<'a>(words: &'a [OwnerWord], project: &str, matches: impl Fn(&str) -> b
     words.iter().rev().filter(view).find(|w| matches(&w.subject.target))
 }
 
-/// The message that refuses the next retelling while the requirements are as they were when the owner said No.
+/// The message that refuses the next retelling while the requirements are as they were when the owner said No or
+/// chose an option.
 pub fn unchanged_since_no(events: &[Recorded], project: &str, requirements: &str) -> Option<String> {
     let words = words_from_events(events);
     let all = shown(events, project);
     let word = |s: &Shown| latest(&words, project, |t| t == s.target);
     let at = all
         .iter()
-        .rposition(|s| word(s).is_some_and(|w| w.verdict == Some(Verdict::No)))?;
+        .rposition(|s| word(s).is_some_and(|w| w.verdict != Some(Verdict::Yes)))?;
     let yes_later = all[at + 1..]
         .iter()
         .any(|s| word(s).is_some_and(|w| w.verdict == Some(Verdict::Yes)));
