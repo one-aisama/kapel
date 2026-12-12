@@ -150,16 +150,16 @@ impl Environments {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use LinkKind::{Connected, Disconnected};
 
     /// Writes the events to a journal in a temporary folder and returns what it recorded.
     fn recorded(test: &str, events: Vec<Event>) -> Vec<Recorded> {
-        let dir = std::env::temp_dir().join(format!("kapel-envlink-{}-{test}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new(&format!("envlink-{test}")).unwrap();
         let mut journal = kapel_journal::Journal::open(&dir.join("journal.jsonl")).unwrap();
         let written = events.into_iter().map(|event| journal.append(event).unwrap()).collect();
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&*dir).unwrap();
         written
     }
 

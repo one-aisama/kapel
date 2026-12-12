@@ -162,6 +162,7 @@ impl Connections {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use ConnectionError::{DuplicateName, Empty, LoginNotALabel, SameConnection};
 
@@ -223,15 +224,14 @@ mod tests {
 
     /// Writes the events to a journal in a temporary folder and reads the file back.
     fn journaled(test: &str, events: Vec<Event>) -> Vec<Recorded> {
-        let dir = std::env::temp_dir().join(format!("kapel-connection-{}-{test}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new(&format!("connection-{test}")).unwrap();
         let path = dir.join("journal.jsonl");
         let mut journal = kapel_journal::Journal::open(&path).unwrap();
         for event in events {
             journal.append(event).unwrap();
         }
         let read = kapel_journal::read_all(&path).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&*dir).unwrap();
         read.events
     }
 
