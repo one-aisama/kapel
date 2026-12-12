@@ -17,7 +17,7 @@ use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::coreentries::{self, FILE, first_words};
+use crate::coreentries::{self, first_words};
 use crate::gatenotice::raise_choice;
 use crate::projectfiles::read_local;
 use crate::recover::program_event;
@@ -313,6 +313,7 @@ pub(crate) fn carry_out(core: &mut Core, folder: &Path, project: &str, mirror: &
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::coreentries::FILE;
     use crate::host::Host;
     use crate::remoteclone::core_git;
     use crate::rulesortstart::tell_sorting;
