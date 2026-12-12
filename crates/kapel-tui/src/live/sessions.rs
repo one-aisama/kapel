@@ -166,10 +166,12 @@ impl SessionsSource for Live {
         // The same box as in the work area, so the option numbers are those `answer` reads.
         let asked = page.ask.map(|ask| {
             let given = self.answers.get(&ask.notification);
-            question(ask, given)
+            question(ask, given, &self.marks.borrow())
         });
         let question = match asked {
-            Some(Message::Question { text, options, .. }) => Some(Question { text, options }),
+            Some(Message::Question {
+                text, options, marked, ..
+            }) => Some(Question { text, options, marked }),
             _ => None,
         };
         Peek { last_answer, question }
@@ -463,16 +465,19 @@ mod tests {
             question: question.to_owned(),
             options: vec![option.to_owned()],
             multi: false,
+            descriptions: Vec::new(),
         };
         let answers =
             [("one?", "a"), ("two?", "b")].map(|(question, label)| (question.to_owned(), vec![label.to_owned()]));
         let permission = Question {
             text: "run ls".to_owned(),
             options: vec![t("work.allow"), t("work.deny")],
+            marked: None,
         };
         let first = Question {
             text: "one?".to_owned(),
             options: vec!["a".to_owned()],
+            marked: None,
         };
         let cases = [
             (Vec::new(), permission, "1", Reply::Allow),

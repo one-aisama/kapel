@@ -12,14 +12,19 @@ use kapel_project::steplog::progress;
 use kapel_project::template::Step;
 
 /// Whether the project is a registered existing one that the program added (`project_created`, so the template
-/// runs for it) and that has not passed the View confirmation step. Without that event there is no confirm step.
-pub fn awaits_confirm(project: &str, events: &[Recorded]) -> bool {
+/// runs for it).
+pub fn added_existing(project: &str, events: &[Recorded]) -> bool {
     let registered = registry(events).into_iter().find(|reg| reg.card.name == project);
     registered.is_some_and(|reg| reg.card.kind == ProjectKind::Existing)
         && events
             .iter()
             .map(Recorded::event)
             .any(|e| e.kind == "project_created" && e.project == project)
+}
+
+/// Whether the project is an added existing one that has not passed the View confirmation step. Without that event there is no confirm step.
+pub fn awaits_confirm(project: &str, events: &[Recorded]) -> bool {
+    added_existing(project, events)
         && matches!(
             progress(project, events).next(),
             Some(Step::Description | Step::Principles | Step::Requirements | Step::ViewConfirmation)

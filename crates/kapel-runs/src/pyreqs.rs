@@ -5,25 +5,20 @@ use std::path::Path;
 
 use toml::{Table, Value};
 
+use crate::boundedread;
+
 /// Name endings that pip takes for a local archive.
 const ARCHIVES: &str = ".zip .whl .tar.gz .tgz .tar .tar.bz2 .tbz .tar.xz .txz .tlz .tar.lz .tar.lzma";
 
 /// The requirements file made of everything `folder` declares.
 pub fn list(folder: &Path) -> Result<String, String> {
     let unread = |error: std::io::Error| format!("cannot read the declared lists: {error}");
-    let mut names = Vec::new();
-    for entry in fs::read_dir(folder).map_err(unread)? {
-        let name = entry.map_err(unread)?.file_name().to_string_lossy().into_owned();
-        if name.starts_with("requirements") && name.ends_with(".txt") {
-            names.push(name);
-        }
-    }
     let (names, mut list) = files(folder, true)?;
     let path = folder.join("pyproject.toml");
-    if !path.exists() {
-        return Ok(with_tests(folder, &names, list));
+    if fs::symlink_metadata(&path).is_err() {
+        return with_tests(folder, &names, list);
     }
-    let text = fs::read_to_string(path).map_err(unread)?;
+    let text = boundedread::read_text(&path).map_err(unread)?;
     let document: Table = text.parse().map_err(|_| "pyproject.toml is not valid")?;
     let project = document.get("project");
     let uv = document.get("tool").and_then(|tool| tool.get("uv"));
@@ -55,14 +50,14 @@ pub fn list(folder: &Path) -> Result<String, String> {
             list.push_str(&entry(folder, &names, item).ok_or_else(refused)?);
         }
     }
-    Ok(with_tests(folder, &names, list))
+    with_tests(folder, &names, list)
 }
 
 /// Only what pyproject.toml does not hold: the requirements files and the declared test
 /// dependencies; a line that cannot be used is skipped here.
 pub fn beside_pyproject(folder: &Path) -> Result<String, String> {
     let (names, list) = files(folder, false)?;
-    Ok(with_tests(folder, &names, list))
+    with_tests(folder, &names, list)
 }
 
 /// The requirements files of `folder`: their names and their lines; a line that cannot be used
@@ -79,7 +74,7 @@ fn files(folder: &Path, strict: bool) -> Result<(Vec<String>, String), String> {
     names.sort();
     let mut list = String::new();
     for name in &names {
-        let text = fs::read_to_string(folder.join(name)).map_err(unread)?;
+        let text = boundedread::read_text(&folder.join(name)).map_err(unread)?;
         let mut lines = text.lines().enumerate();
         while let Some((number, first)) = lines.next() {
             let mut line = first.to_owned();
@@ -98,19 +93,19 @@ fn files(folder: &Path, strict: bool) -> Result<(Vec<String>, String), String> {
 }
 
 /// `list` and the declared test dependencies whose package it does not name yet.
-fn with_tests(folder: &Path, names: &[String], mut list: String) -> String {
+fn with_tests(folder: &Path, names: &[String], mut list: String) -> Result<String, String> {
     let package = |line: &str| {
         let end = line.find(|c: char| !c.is_ascii_alphanumeric() && !"-_.".contains(c));
         let parts = line[..end.unwrap_or(line.len())].split(['-', '_', '.']);
         parts.collect::<Vec<_>>().join("-").to_ascii_lowercase()
     };
-    for spec in crate::pytestdeps::test_requirements(folder) {
+    for spec in crate::pytestdeps::test_requirements(folder)? {
         let listed = list.lines().any(|line| package(line) == package(&spec));
         if let Some(added) = entry(folder, names, &spec).filter(|_| !listed) {
             list.push_str(&added);
         }
     }
-    list
+    Ok(list)
 }
 
 /// What one line adds to our list, empty if it is skipped; `None` if it cannot be used.
@@ -204,6 +199,39 @@ mod tests {
         fs::write(unit.join("requirements.txt"), "")?;
         assert_eq!(list(&unit), Ok("pytest \nA \n".to_owned()));
         fs::remove_dir_all(root)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_large_or_linked_manifest_is_an_error_naming_it_and_gives_no_list() -> std::io::Result<()> {
+        let large = "a\n".repeat(boundedread::MAX_BYTES as usize);
+        for name in [
+            "requirements.txt",
+            "pyproject.toml",
+            "tox.ini",
+            "setup.cfg",
+            "Pipfile",
+            "setup.py",
+        ] {
+            let root = temp("bounded", "a\n")?;
+            let (unit, file) = (root.join("unit"), root.join("unit").join(name));
+            fs::write(&file, &large)?;
+            let large = format!("{name} is larger than 4 MiB");
+            assert!(list(&unit).is_err_and(|why| why.ends_with(&large)), "{name}");
+            if name != "pyproject.toml" {
+                assert!(
+                    beside_pyproject(&unit).is_err_and(|why| why.ends_with(&large)),
+                    "{name}"
+                );
+            }
+            fs::remove_file(&file)?;
+            fs::write(root.join("outside"), "a\n")?;
+            std::os::unix::fs::symlink(root.join("outside"), &file)?;
+            let linked = format!("{name} is not a plain file");
+            assert!(list(&unit).is_err_and(|why| why.ends_with(&linked)), "{name}");
+            fs::remove_dir_all(root)?;
+        }
+        Ok(())
     }
 
     #[test]

@@ -15,7 +15,7 @@ pub(crate) enum Place<'a> {
 }
 
 /// Runs git in the place and returns its trimmed stdout, or the stderr text on failure.
-fn git(place: &Place, args: &[&str]) -> Result<String, String> {
+pub(crate) fn git(place: &Place, args: &[&str]) -> Result<String, String> {
     let (code, out, err) = match place {
         Place::Local(repo) => {
             let output = Command::new("git")

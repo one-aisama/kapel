@@ -1,16 +1,18 @@
 //! Gate dependencies of a Python project: `uv sync` of prebuilt packages into the project store (R-077, R-110).
 
 use std::fs::{self, File};
-use std::io::{ErrorKind, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::boundedread;
 use crate::envrunners;
 use crate::host::Host;
 use crate::prepare::isolated;
 use crate::pydeps::fingerprint;
+use crate::pylock::{self, Slot};
 use crate::pyreqs::beside_pyproject;
 
 /// Written last into the venv: one without it is half made.
@@ -21,9 +23,10 @@ const TAIL: usize = 4096;
 
 /// The venv with the dependencies of the project in `folder` under `deps`, made if no complete
 /// one is there; `Ok(None)` when the project declares none. Only prebuilt packages are taken and
-/// the project is not installed, so none of its code runs. The `uv.lock` of the install is kept
-/// beside the venv and written into a `folder` that has none. `run` runs one command until the
-/// deadline, as `prepare::finish` does. The error is the reason.
+/// the project is not installed, so none of its code runs. A `folder` without a `uv.lock` gets the
+/// stored lock of its manifests, which the sync then takes frozen; with none stored the lock the
+/// sync resolves is stored. `run` runs one command until the deadline, as `prepare::finish` does.
+/// The error is the reason.
 pub fn sync(
     folder: &Path,
     deps: &Path,
@@ -31,39 +34,51 @@ pub fn sync(
     deadline: Instant,
     mut run: impl FnMut(&mut Command, Instant) -> Option<Output>,
 ) -> Result<Option<PathBuf>, String> {
+    pylock::drop_outdated(folder, deps)?;
     let Some((venv, _held)) = claim(folder, deps, deadline)? else {
         return Ok(None);
     };
     let cache = deps.join("uv-cache");
-    let kept = venv.with_extension("uv-lock");
     let failed = |error| unmade(&venv, error);
+    let slot = Slot::hold(deps, &pylock::key(folder)?, deadline)?;
+    let mut stored = slot.read()?;
+    // A venv made before the store kept locks has its lock beside it; beside an own lock it is that one.
+    let beside_venv = venv.with_extension("uv-lock");
+    let older = stored.is_none() && is_done(&venv) && !folder.join(pylock::NAME).exists();
+    if older && beside_venv.is_file() && !beside_venv.is_symlink() {
+        let lock = boundedread::read(&beside_venv).map_err(failed)?;
+        slot.keep(&lock)?;
+        stored = Some(lock);
+    }
+    if let Some(lock) = &stored
+        && pylock::give(folder, lock)?
+    {
+        pylock::note_given(folder, deps, lock)?;
+    }
     if is_done(&venv) {
-        match fs::read(&kept) {
-            // `create_new` writes neither over a file nor through a link.
-            Ok(bytes) => match File::create_new(folder.join("uv.lock")) {
-                Ok(mut file) => file.write_all(&bytes).map_err(failed)?,
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(failed(error)),
-            },
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => return Err(failed(error)),
-        }
         return Ok(Some(venv));
     }
     let output = fresh(&venv)?;
+    let locked = folder.join(pylock::NAME).exists();
     let mut command = isolated("uv", host, deadline, Some(&output)).ok_or("no time left for the install")?;
     command
         .args(["--no-config", "sync", "--project"])
         .arg(folder)
         .args(["--no-build", "--no-install-workspace", "--no-python-downloads"])
         .args(["--all-groups", "--all-extras", "--link-mode", "copy"])
-        .args(folder.join("uv.lock").exists().then_some("--frozen"))
+        .args(locked.then_some("--frozen"))
         .env("UV_PROJECT_ENVIRONMENT", &venv)
         .env("UV_CACHE_DIR", &cache);
     if let Some(system) = system_python() {
         command.args(["--python", system]);
     }
     step("uv sync", &mut command, deadline, &venv, &mut run)?;
+    let resolved = folder.join(pylock::NAME);
+    if !locked && resolved.is_file() {
+        let lock = boundedread::read(&resolved).map_err(failed)?;
+        slot.keep(&lock)?;
+        pylock::note_given(folder, deps, &lock)?;
+    }
     let mut beside = beside_pyproject(folder)?;
     beside.extend(envrunners::wanted(deps).iter().map(|name| format!("{name}\n")));
     if !beside.is_empty() {
@@ -84,11 +99,6 @@ pub fn sync(
         step("uv pip install", &mut install, deadline, &venv, &mut run)?;
     }
     fs::create_dir_all(&venv).map_err(failed)?;
-    let _ = fs::remove_file(&kept);
-    let resolved = folder.join("uv.lock");
-    if resolved.is_file() {
-        fs::copy(resolved, &kept).map_err(failed)?;
-    }
     done(&venv)?;
     Ok(Some(venv))
 }
@@ -113,8 +123,7 @@ pub(crate) fn claim(folder: &Path, deps: &Path, deadline: Instant) -> Result<Opt
     ));
     let lock = venv.with_extension("lock");
     let cache = deps.join("uv-cache");
-    let kept = venv.with_extension("uv-lock");
-    let written = [deps, &venv, &lock, &kept, &cache];
+    let written = [deps, &venv, &lock, &cache];
     if let Some(link) = written.into_iter().find(|path| path.is_symlink()) {
         return Err(format!("{} is a link", link.display()));
     }
@@ -324,6 +333,72 @@ mod tests {
         assert!(matches!(first, Ok(Some(_))));
         assert_eq!(second, first);
         assert_eq!(fs::read_to_string(other.join("uv.lock"))?, "resolved");
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn a_stored_lock_is_given_frozen_and_replaced_after_the_manifests_change() -> std::io::Result<()> {
+        let root = temp("stored")?;
+        let other = root.join("other");
+        fs::create_dir_all(&other)?;
+        let project = fs::read_to_string(root.join("unit/pyproject.toml"))?;
+        fs::write(other.join("pyproject.toml"), &project)?;
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let synced = |folder: &Path, resolved: &str| {
+            let mut frozen = Vec::new();
+            let run = |command: &mut Command, _| {
+                frozen.push(command.get_args().any(|arg| arg == "--frozen"));
+                File::create_new(folder.join("uv.lock"))
+                    .and_then(|mut file| file.write_all(resolved.as_bytes()))
+                    .ok();
+                Some(Output {
+                    status: ExitStatus::from_raw(0),
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                })
+            };
+            let result = sync(folder, &root.join("deps"), &Host::from_env(), deadline, run);
+            let lock = fs::read_to_string(folder.join("uv.lock")).unwrap_or_default();
+            (result.map(|venv| venv.is_some()), frozen.first().copied(), lock)
+        };
+        let first = synced(&root.join("unit"), "first");
+        assert_eq!(first, (Ok(true), Some(false), "first".to_owned()));
+        envrunners::want(&root.join("deps"), "pytest").map_err(std::io::Error::other)?;
+        let again = synced(&other, "unused");
+        assert_eq!(again, (Ok(true), Some(true), "first".to_owned()));
+        fs::write(other.join("pyproject.toml"), project.replace("\"app\"", "\"new\""))?;
+        let changed = synced(&other, "second");
+        assert_eq!(changed, (Ok(true), Some(false), "second".to_owned()));
+        fs::write(other.join("uv.lock"), "own")?;
+        assert_eq!(synced(&other, "unused").2, "own");
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn a_committed_lock_equal_to_a_stored_one_survives_a_requirements_change() -> std::io::Result<()> {
+        let root = temp("equal")?;
+        fs::write(root.join("unit/uv.lock"), "same")?;
+        let print = pylock::key(&root.join("unit")).map_err(std::io::Error::other)?;
+        let soon = Instant::now() + Duration::from_secs(60);
+        let slot = Slot::hold(&root.join("deps"), &print, soon).map_err(std::io::Error::other)?;
+        slot.keep(b"same").map_err(std::io::Error::other)?;
+        drop(slot);
+        fs::write(root.join("unit/requirements.txt"), "# changed\n")?;
+        assert!(fake(&root, 0).0.is_ok());
+        assert_eq!(fs::read_to_string(root.join("unit/uv.lock"))?, "same");
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn the_own_lock_beside_an_older_venv_is_not_dropped_after_a_change() -> std::io::Result<()> {
+        let root = temp("older")?;
+        fs::write(root.join("unit/uv.lock"), "own")?;
+        let venv = fake(&root, 0).0.map_err(std::io::Error::other)?.unwrap_or_default();
+        fs::write(venv.with_extension("uv-lock"), "own")?;
+        assert!(fake(&root, 0).0.is_ok());
+        fs::write(root.join("unit/tox.ini"), "[tox]\n")?;
+        assert!(fake(&root, 0).0.is_ok());
+        assert_eq!(fs::read_to_string(root.join("unit/uv.lock"))?, "own");
         fs::remove_dir_all(root)
     }
 

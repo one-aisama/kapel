@@ -3,11 +3,13 @@
 use crate::app::App;
 use crate::data::Refusal;
 use crate::data::sessions::{Place, SessionInfo, SessionState, known};
+use crate::data::work::with_mark;
 use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, item, keys, matches, text, text_cells};
 use crate::draw::view::{View, hints};
 use crate::draw::widgets::trunc;
-use crate::pages::notices::refused_why;
+use crate::pages::notices::{answer_rows, refused_why};
 use crate::pages::{PageImpl, Win, new_session};
+use crate::screen::conversation::folded;
 use crate::text::{fill, t};
 use crate::theme;
 use crate::tree::tree;
@@ -177,22 +179,47 @@ fn panel(app: &App, session: &SessionInfo) -> Vec<Row> {
         rows.push(text(t("sessions.no_question")));
         return rows;
     };
-    let label = cs(t("sessions.question"), theme::dim());
-    rows.push(text_cells(vec![label, cs(question.text, theme::bright())]));
-    let numbered = question.options.into_iter().enumerate();
-    let answers: Vec<_> = numbered.map(|(k, word)| ((k + 1).to_string(), word)).collect();
-    rows.push(keys(&answers));
+    let label = t("sessions.question");
+    let indent = " ".repeat(label.chars().count());
+    let width = 58usize.saturating_sub(indent.len());
+    for (k, line) in folded(&question.text, width).into_iter().enumerate() {
+        let lead = if k == 0 { &label } else { &indent };
+        rows.push(text_cells(vec![cs(lead, theme::dim()), cs(line, theme::bright())]));
+    }
+    let marked = question.marked.as_deref();
+    let numbered = question.options.iter().enumerate();
+    let answers: Vec<_> = numbered
+        .map(|(k, word)| ((k + 1).to_string(), with_mark(marked, k, word)))
+        .collect();
+    rows.extend(answer_rows(&answers));
+    if marked.is_some() {
+        rows.push(keys(&[("s".to_owned(), t("common.send_marked"))]));
+    }
     rows
 }
 
 /// Answers the question of the peeked session; `option` counts from 0.
 fn answer(app: &mut App, session: &SessionInfo, option: usize) {
     let question = app.source.peek(&session.id).question;
-    if question.is_none_or(|q| option >= q.options.len()) {
+    let Some(question) = question.filter(|q| option < q.options.len()) else {
         return app.say(t("sessions.no_option"));
-    }
+    };
     let result = app.source.answer(&session.id, option);
-    say_answer(app, &session.name, result);
+    if question.marked.is_none() || result.is_err() {
+        say_answer(app, &session.name, result);
+    }
+}
+
+fn send_marked(app: &mut App, session: &SessionInfo) {
+    let marked = app.source.peek(&session.id).question.and_then(|q| q.marked);
+    match marked.map(|marked| marked.is_empty()) {
+        Some(true) => app.say(t("common.need_mark")),
+        Some(false) => {
+            let result = app.source.send_marked(&session.id);
+            say_answer(app, &session.name, result);
+        }
+        None => {}
+    }
 }
 
 /// Says how the answer went: the reason of a refusal comes with the toast.
@@ -217,15 +244,23 @@ fn start_new(app: &mut App, win: &Win) {
 }
 
 /// The keys of the window, which differ while peeking.
-fn page_hints(peek: bool) -> Vec<(String, String)> {
+fn page_hints(peek: bool, marking: bool) -> Vec<(String, String)> {
     if peek {
-        return hints(&[
-            ("1–9", &t("sessions.hint_answer")),
-            ("Space", &t("sessions.hint_hide")),
-            ("Enter", &t("sessions.hint_open")),
-            ("n", &t("work.new_hint")),
-            ("Esc", &t("sessions.hint_back")),
-        ]);
+        let [answer, mark, send] = ["sessions.hint_answer", "common.hint_mark", "common.send_marked"].map(t);
+        let mut pairs = if marking {
+            vec![("1–9", &*mark), ("s", &*send)]
+        } else {
+            vec![("1–9", &*answer)]
+        };
+        let [hide, open, new, back] = [
+            "sessions.hint_hide",
+            "sessions.hint_open",
+            "work.new_hint",
+            "sessions.hint_back",
+        ]
+        .map(t);
+        pairs.extend([("Space", &*hide), ("Enter", &*open), ("n", &*new), ("Esc", &*back)]);
+        return hints(&pairs);
     }
     hints(&[
         ("↑↓", &t("sessions.hint_select")),
@@ -247,11 +282,12 @@ impl PageImpl for Sessions {
 
     fn view(&self, app: &App, win: &Win) -> View {
         let peeked = selected(app, win).filter(|_| win.peek);
+        let asked = peeked.as_ref().and_then(|s| app.source.peek(&s.id).question);
         View {
             search: true,
             rows: page_of(app, win).0,
             panel: peeked.map(|s| panel(app, &s)).unwrap_or_default(),
-            hints: page_hints(win.peek),
+            hints: page_hints(win.peek, asked.is_some_and(|q| q.marked.is_some())),
             ..View::default()
         }
     }
@@ -262,8 +298,8 @@ impl PageImpl for Sessions {
         }
     }
 
-    /// Space shows or hides the peek; while it is shown, digits answer its question. The key n
-    /// opens the New session panel.
+    /// Space shows or hides the peek; while it is shown, digits answer or mark its question and s
+    /// sends the marks. The key n opens the New session panel.
     fn action(&self, app: &mut App, win: &Win, key: char) {
         match key {
             ' ' => {
@@ -274,6 +310,11 @@ impl PageImpl for Sessions {
             '1'..='9' if win.peek => {
                 if let Some(session) = selected(app, win) {
                     answer(app, &session, usize::from(key as u8 - b'1'));
+                }
+            }
+            's' if win.peek => {
+                if let Some(session) = selected(app, win) {
+                    send_marked(app, &session);
                 }
             }
             'n' => start_new(app, win),
@@ -567,8 +608,8 @@ mod tests {
         assert_eq!(peeked.panel.len(), 4);
         let given = "desk-linux  ·  ~/work/shop-bot  ·  opus (high)  ·  center  ·  default";
         assert!(peeked.panel[0].cells[1].text.ends_with(given));
-        assert_eq!(peeked.hints, page_hints(true));
-        assert_ne!(peeked.hints, page_hints(false));
+        assert_eq!(peeked.hints, page_hints(true, false));
+        assert_ne!(peeked.hints, page_hints(false, false));
         typed(&mut app, "9");
         assert_eq!(app.toast, Some(t("sessions.no_option")));
         assert!(app.source.peek("shop-bot").question.is_some());

@@ -60,6 +60,8 @@ fn conversation(project: &str, question: Option<&Question>) -> Vec<Message> {
     messages.extend(question.map(|q| Message::Question {
         text: q.text.clone(),
         options: q.options.clone(),
+        described: false,
+        marked: None,
         answered: None,
     }));
     messages
@@ -137,6 +139,8 @@ mod tests {
         let open = asked.map(|q| Message::Question {
             text: q.text,
             options: q.options,
+            described: false,
+            marked: None,
             answered: None,
         });
         assert!(open.is_some());

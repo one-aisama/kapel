@@ -2,6 +2,7 @@
 
 mod card;
 mod devices;
+mod marks;
 mod newproject;
 mod norms;
 mod notices;
@@ -25,6 +26,7 @@ pub struct Live {
     link: RefCell<Box<dyn Link>>,
     /// The answers to asks with questions still open, by notification.
     answers: BTreeMap<String, work::Answers>,
+    marks: RefCell<marks::Marks>,
     /// The ids of the notifications in the order this window first saw them.
     seen: RefCell<Vec<String>>,
     /// The last list of notifications a query gave, shown while a query fails.
@@ -39,6 +41,7 @@ impl Live {
         Self {
             link: RefCell::new(link),
             answers: BTreeMap::new(),
+            marks: RefCell::default(),
             seen: RefCell::new(Vec::new()),
             kept: RefCell::new(Vec::new()),
             waiting: Cell::new(false),

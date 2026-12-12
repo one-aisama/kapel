@@ -6,16 +6,21 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use kapel_device::quote_sh;
-use kapel_runs::pyreqs;
+use kapel_runs::boundedread::MAX_BYTES;
+use kapel_runs::{pylock, pyreqs};
 
 use crate::devlife::noted;
 use crate::remoteclone::RemoteRepo;
-
-/// The most bytes of one manifest that is read.
-const MAX_BYTES: usize = 4 << 20;
+use crate::remoterun::deps_folder;
 
 /// How long reading the manifests may take.
 const LIMIT: Duration = Duration::from_secs(120);
+
+/// The manifests the install reads.
+const MANIFESTS: &str = "pyproject.toml requirements*.txt tox.ini setup.cfg Pipfile setup.py";
+
+/// The exit code of [`fetch_script`] for a file it refuses; its last error line says which and why.
+const REFUSED_EXIT: i32 = 3;
 
 /// What the manifests of a folder declare, as the local install reads them.
 #[derive(Debug, Default, PartialEq)]
@@ -26,6 +31,8 @@ pub struct Declared {
     pub beside: String,
     /// The pyproject holds what only uv takes, such as sources or a URL requirement.
     pub needs_uv: bool,
+    /// The manifests and the lock file as they were read from the device.
+    pub(crate) files: Vec<Manifest>,
 }
 
 impl Declared {
@@ -61,22 +68,34 @@ pub fn declared_in(folder: &Path) -> Result<Declared, String> {
             all,
             beside,
             needs_uv: false,
+            files: Vec::new(),
         }),
         Err(why) if why.starts_with("pyproject.toml") => Ok(Declared {
             all: beside.clone(),
             beside,
             needs_uv: true,
+            files: Vec::new(),
         }),
         Err(why) => Err(why),
     }
 }
 
-/// Prints each manifest that is a plain file within the size limit as `name size` and its bytes.
-fn fetch_script(folder: &str) -> String {
+/// Where the device records the lock it was given in `folder`.
+pub(crate) fn given_record(remote: &RemoteRepo, folder: &str) -> String {
+    format!("{}-cache/given", deps_folder(remote, folder))
+}
+
+/// Removes a given lock that git does not track, so that it is made again for the manifests as they are;
+/// then prints each manifest and the lock file as `name size` and its bytes, and refuses a link or a
+/// file over the size limit.
+fn fetch_script(folder: &str, record: &str) -> String {
+    let lock = quote_sh(&format!("{folder}/{}", pylock::NAME));
     format!(
-        r#"cd {} || exit 1; for n in pyproject.toml requirements*.txt tox.ini setup.cfg Pipfile setup.py; do
-test -f "$n" && test ! -L "$n" || continue; s=$(wc -c < "$n"); test "$s" -le {MAX_BYTES} || exit 2; printf '%s %s\n' "$n" "$s"; cat -- "$n"; done"#,
-        quote_sh(folder)
+        r#"cd {} || exit 1; F={lock}; G={}; if test -f "$F" && test ! -L "$F" && test -f "$G" && test "$(sha256sum "$F")" = "$(cat "$G")" && ! git -c core.fsmonitor=false ls-files --error-unmatch -- {name} >/dev/null 2>&1; then rm -f "$F" || exit 1; fi; for n in {MANIFESTS} {name}; do
+test -L "$n" && {{ echo "$n is a link" >&2; exit {REFUSED_EXIT}; }}; test -f "$n" || continue; s=$(wc -c < "$n"); test "$s" -le {MAX_BYTES} || {{ echo "$n is larger than 4 MiB" >&2; exit {REFUSED_EXIT}; }}; printf '%s %s\n' "$n" "$s"; cat -- "$n"; done"#,
+        quote_sh(folder),
+        quote_sh(record),
+        name = pylock::NAME,
     )
 }
 
@@ -97,9 +116,7 @@ fn split_manifests(mut bytes: &[u8]) -> Option<Vec<(String, &[u8])>> {
 
 /// A manifest name the install reads and that cannot leave its folder.
 fn known(name: &str) -> bool {
-    let requirements = name.starts_with("requirements") && name.ends_with(".txt");
-    (requirements || ["pyproject.toml", "tox.ini", "setup.cfg", "Pipfile", "setup.py"].contains(&name))
-        && !name.contains('/')
+    pylock::is_manifest(name) || name == pylock::NAME
 }
 
 fn scratch() -> PathBuf {
@@ -108,19 +125,33 @@ fn scratch() -> PathBuf {
     std::env::temp_dir().join(format!("kapel-manifests-{}-{number}", std::process::id()))
 }
 
-/// What the manifests in `folder` on the device declare. Nothing of the project runs: the files are read as data.
-pub fn read_declared(remote: &RemoteRepo, folder: &str) -> Result<Declared, Unread> {
-    let script = kapel_device::linux_script(&fetch_script(folder));
+/// A manifest read from the device: its name and its bytes.
+pub(crate) type Manifest = (String, Vec<u8>);
+
+/// The manifests of `folder` on the device and its `uv.lock`.
+pub(crate) fn fetch(remote: &RemoteRepo, folder: &str) -> Result<Vec<Manifest>, Unread> {
+    let script = kapel_device::linux_script(&fetch_script(folder, &given_record(remote, folder)));
     let done = noted(
         &remote.device.id,
         kapel_device::sshrun::run(&remote.device.target, &script, b"", LIMIT),
     )
     .map_err(|_| Unread::Device)?;
+    if done.code == REFUSED_EXIT {
+        let why = done.stderr.trim().lines().last().unwrap_or_default();
+        return Err(Unread::Refused(why.to_owned()));
+    }
     if done.code != 0 {
         return Err(Unread::Device);
     }
     let files = split_manifests(&done.stdout).filter(|files| files.iter().all(|(name, _)| known(name)));
     let files = files.ok_or(Unread::Device)?;
+    Ok(files.into_iter().map(|(name, body)| (name, body.to_vec())).collect())
+}
+
+/// What the manifests in `folder` on the device declare, and the files read, so that one gate reads
+/// them once. Nothing of the project runs: the files are read as data.
+pub fn read_declared(remote: &RemoteRepo, folder: &str) -> Result<Declared, Unread> {
+    let files = fetch(remote, folder)?;
     let local = scratch();
     let written = std::fs::create_dir_all(&local).and_then(|()| {
         files
@@ -131,7 +162,7 @@ pub fn read_declared(remote: &RemoteRepo, folder: &str) -> Result<Declared, Unre
         .map_err(|_| Unread::Device)
         .and_then(|()| declared_in(&local).map_err(Unread::Refused));
     drop(std::fs::remove_dir_all(&local));
-    declared
+    declared.map(|declared| Declared { files, ..declared })
 }
 
 #[cfg(test)]
@@ -211,5 +242,7 @@ mod tests {
         assert!(split_manifests(b"pyproject.toml 9\nabc").is_none());
         assert!(split_manifests(b"pyproject.toml x\nabc").is_none());
         assert!(known("requirements-dev.txt") && !known("../pyproject.toml") && !known("evil.sh"));
+        assert!(known("uv.lock") && !known("a/uv.lock"));
+        assert!(!known("requirements/../x.txt") && !known("/requirements.txt"));
     }
 }

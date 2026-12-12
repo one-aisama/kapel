@@ -1,6 +1,6 @@
 //! Template step evidence read from the project folder and checked for the journal (R-109, R-023).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 
@@ -9,8 +9,11 @@ use crate::basereviewrounds::{
     STRUCTURE_FAILED, at_limit, failed_rounds, rebaseline_failed_rounds, structure_failed_rounds,
 };
 use crate::checkretire::deleted_later_json;
+use crate::corehold;
+use crate::firstchange;
 use crate::knownredstart::{STEP_RED, excuse_tests};
 use crate::projectfiles::{known_requirements, load_project_or, read_local};
+use crate::projecttraits::keep_traits;
 use crate::retellask;
 use crate::skeletonknown::excuse;
 use crate::structureheld;
@@ -39,6 +42,7 @@ use kapel_reqs::{form, recovered, tracegate};
 use kapel_runs::local::Limiter;
 use kapel_sessions::NewEvent;
 use kapel_wire::checkcmd::startable_in;
+use kapel_wire::confirmgate::added_existing;
 use kapel_wire::declaredvalue::effective_settings;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::reqtopics::uncovered_topics;
@@ -67,11 +71,7 @@ pub(crate) fn evidence_file<T>(
 /// The stack record of the file, told whether the project is an existing one the program added (R-111).
 fn stack_record(repo: &Path, events: &[Recorded], project: &str) -> Result<StackRecord, String> {
     let mut record = evidence_file(repo, "stack.toml", toml::from_str::<StackRecord>)?;
-    let mut added = events.iter().map(Recorded::event);
-    record.existing = added.any(|e| e.kind == "project_created" && e.project == project)
-        && registry(events)
-            .iter()
-            .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
+    record.existing = added_existing(project, events);
     Ok(record)
 }
 
@@ -334,6 +334,7 @@ pub(crate) fn record_step_journaled(
 ) -> Result<Event, String> {
     let files = load_project_or(project_dir, |name| from_journal(events, name))?;
     let project = files.file.name.as_str();
+    let role = who.role;
     let record = |evidence: Evidence| {
         steplog::record(project, events, who, &evidence)
             .map_err(|refusal| format!("step {} refused: {refusal:?}", step.label()))
@@ -343,13 +344,14 @@ pub(crate) fn record_step_journaled(
             let description = evidence_file(&files.repo, "description.toml", toml::from_str::<Description>)?;
             let event = record(Evidence::Description(&description))?;
             keep_kinds(&files.repo, &description.kinds)?;
+            journal.extend(keep_traits(&files.repo, events, project, role, &description.kinds)?);
             Ok(event)
         }
         Step::Principles => {
-            let parse = toml::from_str::<BTreeMap<String, Vec<String>>>;
-            let mut keys = evidence_file(&files.repo, "principles.toml", parse)?;
-            let principles = keys.remove("principles").filter(|_| keys.is_empty());
-            let principles = principles.ok_or("principles.toml: the only key must be principles")?;
+            let principles = corehold::principles(&files.repo)?;
+            if let Some(reason) = corehold::overview_refusal(events, project, &files.repo, &principles) {
+                return Err(format!("step {} refused: {reason}", step.label()));
+            }
             let settings = settings_from_events(events, project).map_err(|error| error.to_string())?;
             record(Evidence::Principles {
                 principles: &principles,
@@ -380,11 +382,8 @@ pub(crate) fn record_step_journaled(
                 return Err(format!("step {} refused: {message}", step.label()));
             }
             let target = retelling.target();
-            if let Some(reason) = retelling_refusal(project, &words, &target) {
-                let label = step.label();
-                return Err(format!(
-                    "step {label} refused: the owner said no to this retelling: {reason}. Ask the owner what is wrong, then write a changed .kapel/template/retelling.toml"
-                ));
+            if let Some(said) = retelling_refusal(project, &words, &target) {
+                return Err(format!("step {} refused: {said}", step.label()));
             }
             record(Evidence::ViewConfirmation {
                 project,
@@ -527,6 +526,8 @@ pub(crate) fn record_step_journaled(
             let known = excuse(&files, events, &mut skeleton, &mut failed, &outputs, &tip);
             let notes: String = notes.iter().map(|note| format!("\n{note}")).collect();
             if !failed.is_empty() {
+                let parts_red = !skeleton.problems().is_empty();
+                journal.extend(crate::depage::found(project, &outputs, &failed, parts_red));
                 let (ids, problems) = (failed.join(", "), ran.problems());
                 return Err(refused(format!(
                     "skeleton checks not green: {ids}; {problems:?}{notes}"
@@ -591,6 +592,7 @@ pub(crate) fn record_step_journaled(
             let mut refused = unplanned(&files.requirements, &files.plan.items, &recovered);
             refused.extend(unnamed(&files.requirements, &files.plan));
             refused.extend(never_given_out(&files.plan, events, project, &files.requirements));
+            refused.extend(firstchange::refusal(events, project, &files.repo, &files.plan));
             if !refused.is_empty() {
                 return Err(format!("step {} refused: {}", step.label(), refused.join("; ")));
             }
@@ -606,14 +608,25 @@ pub(crate) fn structure_target(digest: &str) -> String {
     format!("structure/{digest}")
 }
 
-/// The reason of the owner's latest View word on the retelling `target` of the project when it is a no.
+/// What to tell the session when the owner's latest View word on the retelling `target` is a no or a chosen option.
 fn retelling_refusal(project: &str, words: &[OwnerWord], target: &str) -> Option<String> {
     let latest = words
         .iter()
         .rev()
         .find(|w| w.kind == WordKind::View && w.subject.project == project && w.subject.target == target)?;
-    let no = latest.verdict == Some(Verdict::No);
-    no.then(|| latest.reason.clone().unwrap_or_else(|| latest.text.clone()))
+    match latest.verdict {
+        Some(Verdict::Yes) => None,
+        Some(Verdict::No) => {
+            let reason = latest.reason.as_ref().unwrap_or(&latest.text);
+            Some(format!(
+                "the owner said no to this retelling: {reason}. Ask the owner what is wrong, then write a changed .kapel/template/retelling.toml"
+            ))
+        }
+        None => Some(format!(
+            "the owner answered this retelling with a choice: {}. Write it into the requirements file, then write a new retelling version in .kapel/template/retelling.toml",
+            latest.text
+        )),
+    }
 }
 
 /// The owner's yes on the re-baseline target of the requirements text with this sha.
@@ -1027,7 +1040,8 @@ decision = { owner = { option = 0 } }"#,
         let plain = format!("# the owner's note\n{}\n", FILES[0].1);
         let marked = plain.replace("env_version", "kinds = ['api'] # picked\nenv_version");
         let changed = marked.replace("['api']", "[\"ui\"]");
-        let added = format!("{plain}kinds = [\"ui\"]\n");
+        let changed = format!("{changed}user_interface = true\n");
+        let added = format!("{plain}kinds = [\"ui\"]\nuser_interface = true\n");
         let cases = [
             (&plain, "", &plain),
             (&plain, "kinds = ['ui']", &added),

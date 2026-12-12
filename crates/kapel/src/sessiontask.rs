@@ -192,10 +192,20 @@ fn questions(request: Option<&Incoming>) -> Vec<Ask> {
     let all = input["questions"].as_array().into_iter().flatten();
     all.filter_map(|question| {
         let options = question["options"].as_array().into_iter().flatten();
+        let (options, mut descriptions): (Vec<String>, Vec<String>) = options
+            .filter_map(|o| {
+                let description = o["description"].as_str().unwrap_or_default();
+                Some((o["label"].as_str()?.to_string(), description.trim().to_string()))
+            })
+            .unzip();
+        if descriptions.iter().all(String::is_empty) {
+            descriptions.clear();
+        }
         Some(Ask {
             question: question["question"].as_str()?.to_string(),
-            options: options.filter_map(|o| o["label"].as_str().map(String::from)).collect(),
+            options,
             multi: question["multiSelect"] == true,
+            descriptions,
         })
     })
     .collect()
@@ -418,6 +428,27 @@ pub(crate) mod tests {
     use std::thread::JoinHandle;
     use std::time::Duration;
     use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+
+    #[test]
+    fn a_question_of_a_session_keeps_each_description_beside_its_label() {
+        let options = serde_json::json!([
+            {"label": "Supported 3.x only", "description": "3.9 and later"},
+            {"label": "Both"},
+        ]);
+        let request = Incoming::CanUseTool {
+            request_id: "q".into(),
+            tool_name: QUESTION_TOOL.into(),
+            input: serde_json::json!({"questions": [
+                {"question": "Which?", "multiSelect": true, "options": options},
+                {"question": "Plain?", "options": [{"label": "Yes"}]},
+            ]}),
+        };
+        let asked = questions(Some(&request));
+        assert_eq!(asked[0].options, ["Supported 3.x only", "Both"]);
+        assert_eq!(asked[0].descriptions, ["3.9 and later", ""]);
+        assert!(asked[0].multi);
+        assert!(asked[1].descriptions.is_empty() && !asked[1].multi);
+    }
 
     /// The upper limit of a wait for a session event; generous for a loaded machine.
     const LIMIT: Duration = Duration::from_secs(120);

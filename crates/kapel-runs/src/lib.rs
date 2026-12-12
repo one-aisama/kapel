@@ -1,5 +1,6 @@
 //! Kapel runs: run kinds and strict requirements.
 
+pub mod boundedread;
 pub mod cleanup;
 pub mod device;
 pub mod envcommands;
@@ -22,6 +23,7 @@ pub mod parts;
 pub mod prepare;
 pub mod pydeps;
 pub mod pylist;
+pub mod pylock;
 pub mod pyreqs;
 pub mod pytestdeps;
 pub mod pyuv;
