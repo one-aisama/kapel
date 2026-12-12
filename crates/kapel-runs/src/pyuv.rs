@@ -7,6 +7,7 @@ use std::process::{Command, Output};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::boundedread;
 use crate::envrunners;
 use crate::host::Host;
 use crate::prepare::isolated;
@@ -45,12 +46,14 @@ pub fn sync(
     let beside_venv = venv.with_extension("uv-lock");
     let older = stored.is_none() && is_done(&venv) && !folder.join(pylock::NAME).exists();
     if older && beside_venv.is_file() && !beside_venv.is_symlink() {
-        let lock = fs::read(&beside_venv).map_err(failed)?;
+        let lock = boundedread::read(&beside_venv).map_err(failed)?;
         slot.keep(&lock)?;
         stored = Some(lock);
     }
-    if let Some(lock) = &stored {
-        pylock::give(folder, lock)?;
+    if let Some(lock) = &stored
+        && pylock::give(folder, lock)?
+    {
+        pylock::note_given(folder, deps, lock)?;
     }
     if is_done(&venv) {
         return Ok(Some(venv));
@@ -72,7 +75,9 @@ pub fn sync(
     step("uv sync", &mut command, deadline, &venv, &mut run)?;
     let resolved = folder.join(pylock::NAME);
     if !locked && resolved.is_file() {
-        slot.keep(&fs::read(resolved).map_err(failed)?)?;
+        let lock = boundedread::read(&resolved).map_err(failed)?;
+        slot.keep(&lock)?;
+        pylock::note_given(folder, deps, &lock)?;
     }
     let mut beside = beside_pyproject(folder)?;
     beside.extend(envrunners::wanted(deps).iter().map(|name| format!("{name}\n")));
@@ -366,6 +371,21 @@ mod tests {
         assert_eq!(changed, (Ok(true), Some(false), "second".to_owned()));
         fs::write(other.join("uv.lock"), "own")?;
         assert_eq!(synced(&other, "unused").2, "own");
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn a_committed_lock_equal_to_a_stored_one_survives_a_requirements_change() -> std::io::Result<()> {
+        let root = temp("equal")?;
+        fs::write(root.join("unit/uv.lock"), "same")?;
+        let print = pylock::key(&root.join("unit")).map_err(std::io::Error::other)?;
+        let soon = Instant::now() + Duration::from_secs(60);
+        let slot = Slot::hold(&root.join("deps"), &print, soon).map_err(std::io::Error::other)?;
+        slot.keep(b"same").map_err(std::io::Error::other)?;
+        drop(slot);
+        fs::write(root.join("unit/requirements.txt"), "# changed\n")?;
+        assert!(fake(&root, 0).0.is_ok());
+        assert_eq!(fs::read_to_string(root.join("unit/uv.lock"))?, "same");
         fs::remove_dir_all(root)
     }
 

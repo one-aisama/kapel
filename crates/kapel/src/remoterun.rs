@@ -15,7 +15,7 @@ use kapel_runs::toolmiss::{REPORT_VAR, TOOL_MISSING_EXIT, read_report};
 use crate::devlife::noted;
 use crate::gatejudge::KnownJudge;
 use crate::remoteclone::RemoteRepo;
-use crate::remotedeps::{PYTHON_FAILED_EXIT, script_for};
+use crate::remotedeps::{INSTALL_SECS, KILL_SECS, PYTHON_FAILED_EXIT, script_for};
 use crate::remoteenvfit::{ENVIRONMENT_MISSING, PYTHON, environment_ready, held, missing_runner, unfit_reason};
 use crate::remotelists::{drop_lists, gate_dir, make_lists};
 use crate::remotemanifests::{Declared, Unread, read_declared};
@@ -26,6 +26,10 @@ use crate::stepoutput::JUDGED_BYTES;
 
 /// How long the home question and the probe may take.
 const SHORT_SECS: u64 = 120;
+/// The longest the fetch of the cargo dependencies runs.
+const FETCH_SECS: u64 = 600;
+/// The limit of the prepare: every step its script can run, each to its end.
+const PREPARE_SECS: u64 = FETCH_SECS + KILL_SECS + remotetools::SECS + INSTALL_SECS + SHORT_SECS;
 /// The most bytes of a tool report read back from the device.
 const REPORT_BYTES: usize = 4096;
 
@@ -244,23 +248,24 @@ fn prepare(remote: &RemoteRepo, folder: &str, runners: &[&str], declared: &Decla
 
 /// [`prepare`] with the exit code of the script; `None` if the device cannot be asked.
 fn prepare_exit(remote: &RemoteRepo, folder: &str, runners: &[&str], declared: &Declared) -> Option<i32> {
+    crate::remotelock::give(remote, folder, &deps_folder(remote, folder), declared);
+    let script = prepare_script(remote, folder, runners, declared);
+    let done = ssh(remote, &linux_script(&script), Duration::from_secs(PREPARE_SECS));
+    done.ok().map(|done| done.code)
+}
+
+fn prepare_script(remote: &RemoteRepo, folder: &str, runners: &[&str], declared: &Declared) -> String {
     let cargo = format!("{}/{}.cargo", remote.device.root, remote.project);
     // From `/`, never the project: cargo and rustup read config and toolchain files of the
     // working directory, which would run the agent's code outside the sandbox.
     let dir = quote_sh(folder);
     let venv = deps_folder(remote, folder);
-    crate::remotelock::give(remote, folder, &venv, declared);
-    let script = format!(
-        "cd / && {} D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch --manifest-path \"$D/Cargo.toml\" $L || exit 1; fi; {}",
+    format!(
+        "cd / && {} D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 {FETCH_SECS} cargo fetch --manifest-path \"$D/Cargo.toml\" $L || exit 1; fi; {}",
         remotetools::script(folder, &tools_folder(remote), "/usr/bin/python3"),
         quote_sh(&cargo),
         script_for(folder, &venv, PYTHON, runners, declared)
-    );
-    // The fetch (600 s), the npm install (900 s) and the longest Python install (two steps of 900 s),
-    // and the two tool installs (900 s for eslint, two steps of 900 s for bandit).
-    let limit = Duration::from_secs(600 + 900 + 1800 + 900 + 1800 + SHORT_SECS);
-    let done = ssh(remote, &linux_script(&script), limit);
-    done.ok().map(|done| done.code)
+    )
 }
 
 /// Exit code of one step on a Windows device, which has no sandbox; `None` is no result.
@@ -444,7 +449,7 @@ pub(crate) mod tests {
     /// gets `home`, any other command is logged and ends with `probe`.
     pub(crate) fn remote(dir: &Path, home: &str, probe: &str) -> RemoteRepo {
         let script = format!(
-            "for last; do :; done; case \"$last\" in *'printf %s \"$HOME\"'*) printf %s '{home}';; *'for n in pyproject.toml'*) cat '{0}/fetch' 2>/dev/null; true;; *) printf '%s\\n' \"$last\" >> '{0}/log'; {probe};; esac",
+            "for last; do :; done; case \"$last\" in *'printf %s \"$HOME\"'*) printf %s '{home}';; *'for n in pyproject.toml'*) echo fetched >> '{0}/fetches'; cat '{0}/fetch' 2>/dev/null; true;; *) printf '%s\\n' \"$last\" >> '{0}/log'; {probe};; esac",
             dir.display()
         );
         let ssh = dir.join("ssh");
@@ -1064,6 +1069,56 @@ pub(crate) mod tests {
         let waiting = waiting_from_events(core.events_after(0));
         assert_eq!(waiting.len(), 1);
         assert!(waiting[0].title.starts_with("Gate has no result: U-1, step lint"));
+    }
+
+    #[test]
+    fn a_gate_and_a_single_step_read_the_manifests_from_the_device_once() {
+        let gate = temp("once-gate");
+        std::fs::write(gate.join("fetch"), "requirements.txt 5\ndemo\n").unwrap();
+        noted(&gate, "exit 0", &[lint("echo plain"), lint("echo again")]);
+        let single = temp("once-step");
+        std::fs::write(single.join("fetch"), "requirements.txt 5\ndemo\n").unwrap();
+        let probe = "case \"$last\" in *mkdir*) exit 0;; esac; exit 0";
+        let text = step_text(
+            &remote(&single, "/home/u", probe),
+            "/srv/root/proj-a/U-1",
+            &step(false, 60),
+        );
+        assert!(text.is_ok(), "{text:?}");
+        for dir in [gate, single] {
+            assert_eq!(std::fs::read_to_string(dir.join("fetches")).unwrap(), "fetched\n");
+        }
+    }
+
+    #[test]
+    fn every_step_of_every_path_of_the_prepare_fits_inside_its_limit() {
+        for (uv, locked, steps) in [(true, false, 8), (false, true, 9)] {
+            let dir = temp(if uv { "budget-uv" } else { "budget-pip" });
+            let mut remote = remote(&dir, "/home/u", "exit 0");
+            remote.device.root = dir.to_str().unwrap().into();
+            let folder = dir.join("unit");
+            std::fs::create_dir_all(&folder).unwrap();
+            for name in ["pyproject.toml", "package.json", "Cargo.toml"] {
+                std::fs::write(folder.join(name), "").unwrap();
+            }
+            std::fs::write(folder.join("requirements.txt"), "demo==1\n").unwrap();
+            let folder = folder.to_str().unwrap();
+            let cache = format!("{}-cache", deps_folder(&remote, folder));
+            std::fs::create_dir_all(&cache).unwrap();
+            if locked {
+                std::fs::write(format!("{cache}/locked"), "demo==1\n").unwrap();
+            }
+            crate::remotedeps::tests::stand_in_steps(&dir, uv);
+            let declared = Declared {
+                all: "demo==1\n".into(),
+                beside: "demo==1\n".into(),
+                ..Declared::default()
+            };
+            let script = prepare_script(&remote, folder, &["pytest"], &declared);
+            let spent = crate::remotedeps::tests::spent(&dir, &script);
+            assert_eq!(spent.len(), steps, "{uv} {spent:?}");
+            assert!(spent.iter().sum::<u64>() <= PREPARE_SECS - SHORT_SECS, "{spent:?}");
+        }
     }
 
     #[test]

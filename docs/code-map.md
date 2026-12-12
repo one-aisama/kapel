@@ -299,6 +299,7 @@
 | `crates/kapel-reqs/src/tracegate.rs` | Parent requirements checked by a test that a unit adds no test naming (R-149 gate part). |
 | `crates/kapel-reqs/src/view.rs` | The owner confirms only the records of their view of the product (R-026). |
 | `crates/kapel-reqs/src/wording.rs` | Check the wording of a requirement: no deferred or vague words, and no 'how' in What (R-025). |
+| `crates/kapel-runs/src/boundedread.rs` | The one read of a manifest or lock file of a project: a plain file of at most 4 MiB, never a part of one (R-077). |
 | `crates/kapel-runs/src/cleanup.rs` | Store cleaning: removes gone projects' stores and live projects' unused builds (R-077). |
 | `crates/kapel-runs/src/device.rs` | Matching a run to a device that has everything it needs (R-067, R-068). |
 | `crates/kapel-runs/src/envcommands.rs` | Commands of the gate's Python tools in an environment that holds their module without the console script. |
@@ -835,6 +836,7 @@
 | `crates/kapel/src/localdevices.rs` | The owner's device commands: connect an ssh device and list the configured ones (R-061, R-073). |
 | `crates/kapel/src/localos.rs` | The operating system of this device (R-007, R-061). |
 | `crates/kapel/src/localready.rs` | The check of this device at a start without a project: offers its connection or says what is missing (R-062, R-140). |
+| `crates/kapel/src/lockstale.rs` | A committed uv.lock that no longer matches its manifests is the owner's to decide: update and commit it, or keep it (R-077). |
 | `crates/kapel/src/logline.rs` | The `eprintln` of the `kapel` program: every line for stderr is scrubbed of secret values (R-102). |
 | `crates/kapel/src/logstamp.rs` | Puts the UTC time at the start of every line the core writes to its log (R-116). |
 | `crates/kapel/src/lostfeed.rs` | What the feed does about a line lost with its device: its sessions are closed, its unit retried (R-063, R-064, R-115). |

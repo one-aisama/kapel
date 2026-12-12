@@ -13,6 +13,18 @@ use crate::remoterun::deps_folder;
 /// The exit code of the install when the Python part itself failed: no interpreter, no venv module or a failed package install.
 pub const PYTHON_FAILED_EXIT: i32 = 87;
 
+/// The longest one install step runs.
+pub(crate) const STEP_SECS: u64 = 900;
+/// How long `timeout` waits before it kills a step that did not end.
+pub(crate) const KILL_SECS: u64 = 5;
+/// The longest reading what the venv is made from runs.
+const KEY_SECS: u64 = 60;
+/// The longest the install script runs: that reading, then four steps in a row without uv: npm, making
+/// the venv, the exported list and the declared requirements with the runners.
+pub(crate) const INSTALL_SECS: u64 = KEY_SECS + 4 * STEP_SECS + 5 * KILL_SECS;
+/// The longest the session script runs, with the copy of `node_modules` around the install.
+const SESSION_SECS: u64 = INSTALL_SECS + 600;
+
 /// The install, outside the sandbox and from `/`. `$D` is the project folder, `$V` the venv folder, `$R` the
 /// runner names the gate steps run themselves, `$Q` the requirements every manifest declares, `$B` those beside
 /// the pyproject, `$U` set when the pyproject needs uv. Links among the manifests are refused, as is a requirements
@@ -22,7 +34,7 @@ pub const PYTHON_FAILED_EXIT: i32 = 87;
 /// names, so an equal one is kept. Without uv that list is installed first, then `$B` and the runners.
 const INSTALL: &str = r#"
 for n in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/tox.ini "$D"/setup.cfg "$D"/Pipfile "$D"/setup.py; do test -L "$n" && exit 1; done;
-K=$( { timeout -k 5 60 cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/tox.ini "$D"/setup.cfg "$D"/Pipfile "$D"/setup.py "$V-cache/locked" 2>/dev/null; printf 'runners %s' "$R"; } | sha256sum );
+K=$( { timeout -k 5 "$H" cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/tox.ini "$D"/setup.cfg "$D"/Pipfile "$D"/setup.py "$V-cache/locked" 2>/dev/null; printf 'runners %s' "$R"; } | sha256sum );
 if test -f "$V/done" && test "$(cat "$V/key" 2>/dev/null)" = "$K"; then exit 0; fi;
 rm -rf "$V"; set --;
 for f in "$D"/requirements*.txt; do test -f "$f" || continue;
@@ -34,10 +46,11 @@ T=; test -z "$W" && test -f "$D/pyproject.toml" && test -s "$V-cache/locked" && 
 L="$V-cache/requirements"; mkdir -p "$V-cache" && rm -f "$L" && if test -n "$W$T"; then printf %s "$B"; else printf %s "$Q"; fi > "$L" || exit 1;
 test -s "$L" && set -- -r "$L";
 if test -n "$W"; then F=; test -f "$D/uv.lock" && F=--frozen;
-UV_PROJECT_ENVIRONMENT="$V" UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-config sync --python "$P" --project "$D" --no-build --no-install-workspace --no-python-downloads --all-groups --all-extras --link-mode copy $F || exit "$E";
-test $# -gt 0 || test -n "$R" && { UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-config pip install --only-binary :all: --link-mode copy "$@" --python "$V/bin/python" $R || exit "$E"; };
-elif test $# -gt 0 || test -n "$R$T"; then I() { timeout -k 5 900 "$V/bin/python" -I -m pip --isolated install --only-binary=:all: --no-cache-dir --disable-pip-version-check "$@"; };
-timeout -k 5 900 "$P" -I -m venv "$V" && { test -z "$T" || I -r "$T"; } && { test $# = 0 && test -z "$R" || I "$@" $R; } || exit "$E";
+UV_PROJECT_ENVIRONMENT="$V" UV_CACHE_DIR="$V-cache" timeout -k 5 "$S" uv --no-config sync --python "$P" --project "$D" --no-build --no-install-workspace --no-python-downloads --all-groups --all-extras --link-mode copy $F || exit "$E";
+test -n "$F" || test ! -f "$D/uv.lock" || { rm -f "$V-cache/given" && sha256sum "$D/uv.lock" > "$V-cache/given" || exit 1; };
+test $# -gt 0 || test -n "$R" && { UV_CACHE_DIR="$V-cache" timeout -k 5 "$S" uv --no-config pip install --only-binary :all: --link-mode copy "$@" --python "$V/bin/python" $R || exit "$E"; };
+elif test $# -gt 0 || test -n "$R$T"; then I() { timeout -k 5 "$S" "$V/bin/python" -I -m pip --isolated install --only-binary=:all: --no-cache-dir --disable-pip-version-check "$@"; };
+timeout -k 5 "$S" "$P" -I -m venv "$V" && { test -z "$T" || I -r "$T"; } && { test $# = 0 && test -z "$R" || I "$@" $R; } || exit "$E";
 else exit 0; fi; touch "$V/done" && printf %s "$K" > "$V/key""#;
 
 /// The install of the Node dependencies (a lock npm resolved goes to a folder without one), with the flags of `npmdeps` and from `/`. The two
@@ -45,14 +58,14 @@ else exit 0; fi; touch "$V/done" && printf %s "$K" > "$V/key""#;
 const NODE: &str = r#"
 N="$V-cache/node"; rm -rf "$N"; if test -f "$D/package.json"; then for n in package.json package-lock.json; do test -L "$D/$n" && exit 1; done;
 mkdir -p "$N" && cp "$D/package.json" "$N/" || exit 1; X=install; test -f "$D/package-lock.json" && cp "$D/package-lock.json" "$N/" && X=ci;
-(cd "$N" && HOME="$N" timeout -k 5 900 npm $X --ignore-scripts --no-audit --no-fund --allow-git=none --allow-directory=none) || exit 1;
+(cd "$N" && HOME="$N" timeout -k 5 "$S" npm $X --ignore-scripts --no-audit --no-fund --allow-git=none --allow-directory=none) || exit 1;
 test -e "$D/package-lock.json" || test -L "$D/package-lock.json" || test ! -f "$N/package-lock.json" || cp -- "$N/package-lock.json" "$D/package-lock.json" || exit 1; fi;"#;
 
 /// The script for the project in `folder` that declares `declared`, with its venv in `deps` made by the interpreter
 /// `python`; the venv also holds the `runners`, which are names of `envrunners::RUNNERS`.
 pub fn script_for(folder: &str, deps: &str, python: &str, runners: &[&str], declared: &Declared) -> String {
     format!(
-        "D={}; V={}; P={}; R={}; Q={}; B={}; U={}; E={PYTHON_FAILED_EXIT};{}{}",
+        "D={}; V={}; P={}; R={}; Q={}; B={}; U={}; E={PYTHON_FAILED_EXIT}; S={STEP_SECS}; H={KEY_SECS};{}{}",
         quote_sh(folder),
         quote_sh(deps),
         quote_sh(python),
@@ -88,7 +101,7 @@ pub fn session_words(remote: &RemoteRepo, folder: &str) -> Result<Vec<(String, S
     let install = script_for(folder, &venv, "/usr/bin/python3", &[], &declared);
     let text = SESSION.replace('\n', " ").replace("INSTALL", &install);
     let text = format!("cd / && D={}; V={}; {text}", quote_sh(folder), quote_sh(&venv));
-    let limit = Duration::from_secs(900 + 1800 + 600);
+    let limit = Duration::from_secs(SESSION_SECS);
     let done = noted(
         &remote.device.id,
         sshrun::run(&remote.device.target, &linux_script(&text), b"", limit),
@@ -125,11 +138,43 @@ pub fn session_words(remote: &RemoteRepo, folder: &str) -> Result<Vec<(String, S
 
 #[cfg(test)]
 #[cfg(unix)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::remotemanifests::declared_in;
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A stand-in `timeout` in `dir/bin` that records the time of each step and only makes what the
+    /// script needs from it; with `uv`, a `uv` is found beside it.
+    pub(crate) fn stand_in_steps(dir: &std::path::Path, uv: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        let timeout = format!(
+            "echo \"$2 $3\" >> '{}/steps'\nshift 3\ncase \"$*\" in *' venv '*) for last; do :; done; mkdir -p \"$last/bin\";; *' sync '*) mkdir -p \"$UV_PROJECT_ENVIRONMENT\";; esac",
+            dir.display()
+        );
+        let others = ["node", "npm"].into_iter().chain(uv.then_some("uv"));
+        let tools = std::iter::once(("timeout", timeout.as_str())).chain(others.map(|name| (name, "")));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        for (name, body) in tools {
+            std::fs::write(dir.join("bin").join(name), format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(dir.join("bin").join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    /// The seconds each step of `script` may take with the stand-ins of [`stand_in_steps`].
+    pub(crate) fn spent(dir: &std::path::Path, script: &str) -> Vec<u64> {
+        let path = format!("{}:/usr/bin:/bin", dir.join("bin").display());
+        let status = std::process::Command::new("sh")
+            .args(["-c", script])
+            .env("PATH", path)
+            .env("HOME", dir)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{status}");
+        let steps = std::fs::read_to_string(dir.join("steps")).unwrap_or_default();
+        let seconds = |line: &str| line.split(' ').map(|word| word.parse::<u64>().unwrap()).sum();
+        steps.lines().map(seconds).collect()
+    }
 
     fn script(folder: &str, deps: &str, python: &str) -> String {
         script_with_runners(folder, deps, python, &[])
@@ -600,6 +645,33 @@ mod tests {
             logs[1].is_empty() && logs[2].lines().last().unwrap().ends_with("[pytest][mypy]"),
             "{logs:?}"
         );
+    }
+
+    #[test]
+    fn the_steps_of_every_path_of_the_install_fit_inside_its_limit() {
+        for (uv, locked, steps) in [(true, false, 4), (false, true, 5), (false, false, 4)] {
+            let dir = std::env::temp_dir().join(format!("kapel-remotedeps-budget-{}-{uv}{locked}", std::process::id()));
+            std::fs::create_dir_all(dir.join("bin")).unwrap();
+            std::fs::create_dir_all(dir.join("deps-cache")).unwrap();
+            if locked {
+                std::fs::write(dir.join("deps-cache/locked"), "demo==1\n").unwrap();
+            }
+            for name in ["pyproject.toml", "package.json"] {
+                std::fs::write(dir.join(name), "").unwrap();
+            }
+            std::fs::write(dir.join("requirements.txt"), "demo==1\n").unwrap();
+            stand_in_steps(&dir, uv);
+            let script = script_with_runners(
+                dir.to_str().unwrap(),
+                dir.join("deps").to_str().unwrap(),
+                "/usr/bin/python3",
+                &["pytest"],
+            );
+            let spent = spent(&dir, &script);
+            assert_eq!(spent.len(), steps, "{uv} {locked} {spent:?}");
+            assert!(spent.iter().sum::<u64>() <= INSTALL_SECS, "{spent:?}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 
     #[test]
