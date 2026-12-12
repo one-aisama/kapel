@@ -128,6 +128,20 @@ mod tests {
     }
 
     #[test]
+    fn a_requirement_whose_rule_is_switched_off_is_open() -> Result<(), String> {
+        let (mut package, _) = shipped()?;
+        for element in package.elements.iter_mut().filter(|e| e.id == "sec-sql") {
+            element.enabled = false;
+        }
+        let note = requirements(1, &mark_norms(&package, &BTreeMap::new()).norms);
+        assert!(
+            !note.contains("sec-sql") && open_ids(&note).contains(&"V1.2.4"),
+            "{note}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_level_lists_only_the_requirements_up_to_it() -> Result<(), String> {
         let (_, norm) = shipped()?;
         for level in 1..=3 {
