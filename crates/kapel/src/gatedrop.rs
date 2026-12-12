@@ -1,0 +1,141 @@
+//! A stored unit gate whose step output shows a missing tool is not stored or reused (R-055).
+
+use kapel_journal::{Event, Recorded};
+
+use crate::gatecache::KIND;
+
+const MISSING: [&str; 5] = [
+    "no module named",
+    "command not found",
+    "not found in the gate environment",
+    "is not in the gate environment",
+    "cannot find module",
+];
+
+const PLANNED: &str = "gate_tests_planned";
+
+/// Whether a step output of the gate stored at `at` showed a missing module or tool, journaled before or after it.
+pub fn missing_tool_after(events: &[Recorded], at: usize, unit: &str, commit: &str) -> bool {
+    let of_gate =
+        |r: &&Recorded| r.event().unit.as_deref() == Some(unit) && r.event().commit.as_deref() == Some(commit);
+    let starts = |e: &Event| e.kind == PLANNED;
+    let gate: Vec<_> = events.iter().enumerate().filter(|(_, r)| of_gate(r)).collect();
+    let from = gate.iter().rev().find(|(i, r)| *i < at && starts(r.event()));
+    let from = from.map_or(at, |(i, _)| *i);
+    let ends = |(i, r): &&(usize, &Recorded)| *i > at && (starts(r.event()) || r.event().kind == KIND);
+    let to = gate.iter().find(ends).map_or(events.len(), |(i, _)| *i);
+    let shows = |e: &Event| {
+        let output = e
+            .data
+            .as_ref()
+            .and_then(|d| d["output"].as_str())
+            .unwrap_or_default()
+            .to_lowercase();
+        MISSING.iter().any(|text| output.contains(text))
+    };
+    let mut outputs = gate
+        .iter()
+        .filter(|(i, _)| (from..to).contains(i))
+        .map(|(_, r)| r.event());
+    outputs.any(|e| e.kind == "gate_step_output" && shows(e))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::gatecache::GateInput;
+    use crate::recover::program_event;
+    use crate::testdir::TestDir;
+    use kapel_core::core::Core;
+    use kapel_gate::steps::{Gate, StepResult};
+    use serde_json::{Value, json};
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    fn input(key: &str) -> GateInput {
+        GateInput::new(key, "U-1", vec!["cargo test".to_owned()])
+    }
+
+    fn red() -> Gate {
+        Gate {
+            steps: vec![StepResult {
+                name: "lint".to_owned(),
+                exit: Some(1),
+            }],
+        }
+    }
+
+    fn put(core: &mut Core, kind: &str, data: Value) -> R {
+        let mut event = program_event("p", kind, Some("U-1"));
+        event.data = Some(data);
+        event.commit = Some("c1".to_owned());
+        core.record(event)?;
+        Ok(())
+    }
+
+    fn store(core: &mut Core, input: &GateInput) -> R {
+        let data = input.data(&red(), core.events_after(0), "c1");
+        put(core, "unit_gate_ran", data.ok_or("not stored")?)
+    }
+
+    fn found(core: &Core, input: &GateInput) -> bool {
+        input.find(core.events_after(0), "p", "c1").is_some()
+    }
+
+    #[test]
+    fn a_red_with_a_missing_module_step_is_not_reused_and_a_later_good_gate_is() -> R {
+        let dir = TestDir::new("kapel-gatedrop", "missing")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let input = input("k");
+        store(&mut core, &input)?;
+        put(
+            &mut core,
+            "gate_step_output",
+            json!({"step": "lint", "output": "No module named ruff"}),
+        )?;
+        assert!(!found(&core, &input));
+        store(&mut core, &input)?;
+        assert!(found(&core, &input));
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_module_output_journaled_before_the_stored_gate_counts() -> R {
+        let dir = TestDir::new("kapel-gatedrop", "before")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let input = input("k");
+        put(&mut core, "gate_tests_planned", json!({"tests": ["lint"]}))?;
+        put(
+            &mut core,
+            "gate_step_output",
+            json!({"step": "lint", "output": "No module named ruff"}),
+        )?;
+        let ran = json!({"env_version": "k", "commands": ["cargo test"], "steps": [{"name": "lint", "exit": 1}]});
+        put(&mut core, "unit_gate_ran", ran)?;
+        assert!(!found(&core, &input));
+        put(&mut core, "gate_tests_planned", json!({"tests": ["lint"]}))?;
+        store(&mut core, &input)?;
+        assert!(found(&core, &input));
+        Ok(())
+    }
+
+    #[test]
+    fn data_is_stored_for_a_red_without_a_missing_tool_output_in_its_window() -> R {
+        let dir = TestDir::new("kapel-gatedrop", "stored")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let input = input("k");
+        put(&mut core, "gate_tests_planned", json!({"tests": ["lint"]}))?;
+        put(
+            &mut core,
+            "gate_step_output",
+            json!({"step": "lint", "output": "No module named ruff"}),
+        )?;
+        put(&mut core, "gate_tests_planned", json!({"tests": ["lint"]}))?;
+        put(
+            &mut core,
+            "gate_step_output",
+            json!({"step": "lint", "output": "style error"}),
+        )?;
+        assert!(input.data(&red(), core.events_after(0), "c1").is_some());
+        Ok(())
+    }
+}
