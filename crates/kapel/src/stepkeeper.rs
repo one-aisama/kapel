@@ -116,12 +116,12 @@ impl StepKeeper {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn running(&self) -> bool {
         self.running.is_some()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn mail(&self, number: &str) -> Vec<String> {
         self.sessions.get(number).map_or_else(Vec::new, |s| s.outbox.clone())
     }
