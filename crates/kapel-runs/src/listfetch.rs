@@ -144,15 +144,14 @@ pub fn fetch_lists(folder: &Path, dest: &Path, fetch: &dyn Fn(Request) -> Option
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use crate::listdeps::Eco;
 
     const LOCK: &str = "[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
 
-    fn folder(test: &str, files: &[(&str, &str)]) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("kapel-listfetch-{test}-{}", std::process::id()));
-        drop(fs::remove_dir_all(&dir));
-        fs::create_dir_all(&dir).unwrap_or_default();
+    fn folder(test: &str, files: &[(&str, &str)]) -> TestDir {
+        let dir = TestDir::new(&format!("listfetch-{test}")).unwrap();
         for (name, text) in files {
             fs::create_dir_all(dir.join(name).parent().unwrap_or(&dir)).unwrap_or_default();
             fs::write(dir.join(name), text).unwrap_or_default();

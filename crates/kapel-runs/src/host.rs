@@ -91,25 +91,19 @@ impl Host {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
 
-    struct Temp(PathBuf);
+    struct Temp(TestDir);
 
     impl Temp {
         /// A fresh folder holding `home` with the default toolchain folders.
         fn new(test: &str) -> std::io::Result<Self> {
-            let name = format!("kapel-host-{}-{test}", std::process::id());
-            let root = Self(std::env::temp_dir().join(name));
+            let root = Self(TestDir::new(&format!("host-{test}"))?);
             for folder in [".rustup", ".cargo/bin", ".cargo/registry", ".cargo/git"] {
                 fs::create_dir_all(root.0.join("home").join(folder))?;
             }
             Ok(root)
-        }
-    }
-
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.0));
         }
     }
 

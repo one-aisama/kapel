@@ -140,6 +140,7 @@ mod report_tests {
 
 #[cfg(all(test, windows))]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use std::collections::BTreeMap;
 
     use super::*;
@@ -147,8 +148,8 @@ mod tests {
 
     /// A new work folder and step folder under a new root, with settings that name a gate user
     /// that does not exist.
-    fn missing_user(name: &str) -> std::io::Result<(PathBuf, PathBuf, Windows)> {
-        let root = std::env::temp_dir().join(format!("kapel-winstep-{name}-{}", std::process::id()));
+    fn missing_user(name: &str) -> std::io::Result<(TestDir, PathBuf, Windows)> {
+        let root = TestDir::new(&format!("winstep-{name}"))?;
         let (work, folder) = (root.join("work"), root.join("step"));
         fs::create_dir_all(&work)?;
         fs::create_dir_all(&folder)?;
@@ -193,7 +194,7 @@ mod tests {
             }
         }
         assert!(!folder.join("made").exists());
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
@@ -229,6 +230,6 @@ mod tests {
             None
         );
         assert!(cargo_home.exists());
-        fs::remove_dir_all(root)
+        Ok(())
     }
 }

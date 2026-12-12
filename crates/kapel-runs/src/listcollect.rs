@@ -40,13 +40,11 @@ pub fn collect(folder: &Path) -> Vec<(PathBuf, String)> {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
 
-    fn folder(test: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("kapel-listcollect-{test}-{}", std::process::id()));
-        drop(fs::remove_dir_all(&dir));
-        fs::create_dir_all(&dir).unwrap_or_default();
-        dir
+    fn folder(test: &str) -> TestDir {
+        TestDir::new(&format!("listcollect-{test}")).unwrap()
     }
 
     #[test]

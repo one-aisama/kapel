@@ -119,11 +119,12 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
 
     #[test]
     fn declared_dependencies_give_the_environment_and_a_copy() -> std::io::Result<()> {
-        let root = std::env::temp_dir().join(format!("kapel-sessiondeps-{}", std::process::id()));
+        let root = TestDir::new("sessiondeps")?;
         let unit = root.join("unit");
         fs::create_dir_all(&unit)?;
         let mut host = Host::from_env();
@@ -159,12 +160,12 @@ mod tests {
         fs::remove_dir_all(unit.join("node_modules"))?;
         assert!(prepare_with(&unit, "demo", &host, |_, _| None).is_ok());
         assert_eq!(fs::read_to_string(unit.join("node_modules/a"))?, "gate");
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
     fn an_install_leaves_no_new_lock_file() -> std::io::Result<()> {
-        let root = std::env::temp_dir().join(format!("kapel-sessionlocks-{}", std::process::id()));
+        let root = TestDir::new("sessionlocks")?;
         let unit = root.join("unit");
         fs::create_dir_all(&unit)?;
         let mut host = Host::from_env();
@@ -184,6 +185,6 @@ mod tests {
         prepare_with(&unit, "demo", &host, install).map_err(std::io::Error::other)?;
         assert!(!unit.join("package-lock.json").exists());
         assert!(unit.join("uv.lock").exists());
-        fs::remove_dir_all(root)
+        Ok(())
     }
 }

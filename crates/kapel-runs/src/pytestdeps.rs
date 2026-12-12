@@ -152,16 +152,16 @@ fn values(text: &str, pick: &dyn Fn(&str, &str) -> bool) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
 
     fn declared(test: &str, files: &[(&str, &str)]) -> Vec<String> {
-        let dir = std::env::temp_dir().join(format!("kapel-pytestdeps-{}-{test}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new(&format!("pytestdeps-{test}")).unwrap();
         for (file, text) in files {
             fs::write(dir.join(file), text).unwrap();
         }
         let got = test_requirements(&dir);
-        fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&*dir).unwrap();
         got
     }
 
@@ -208,12 +208,10 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn a_link_gives_nothing() {
-        let dir = std::env::temp_dir().join(format!("kapel-pytestdeps-{}-link", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("pytestdeps-link").unwrap();
         fs::write(dir.join("real.ini"), "[testenv]\ndeps = pytest\n").unwrap();
         std::os::unix::fs::symlink("real.ini", dir.join("tox.ini")).unwrap();
         assert!(test_requirements(&dir).is_empty());
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

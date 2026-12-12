@@ -60,16 +60,15 @@ fn write_command(bin: &Path, tool: &str) -> std::io::Result<()> {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::path::PathBuf;
 
-    struct Venv(PathBuf);
+    struct Venv(TestDir);
 
     impl Venv {
         fn new(test: &str) -> std::io::Result<Self> {
-            let name = format!("kapel-envcommands-{}-{test}", std::process::id());
-            let venv = Self(std::env::temp_dir().join(name));
+            let venv = Self(TestDir::new(&format!("envcommands-{test}"))?);
             fs::create_dir_all(venv.0.join("bin"))?;
             fs::create_dir_all(venv.0.join("lib/python3.12/site-packages"))?;
             fs::write(venv.0.join("bin/python"), "")?;
@@ -80,12 +79,6 @@ mod tests {
             let module = self.0.join("lib/python3.12/site-packages").join(name);
             fs::create_dir_all(&module)?;
             fs::write(module.join("__main__.py"), "")
-        }
-    }
-
-    impl Drop for Venv {
-        fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.0));
         }
     }
 

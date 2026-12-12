@@ -112,16 +112,16 @@ impl Pin {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
 
     fn read(name: &str, files: &[(&str, &str)]) -> Result<Option<Pin>, PinError> {
-        let dir = std::env::temp_dir().join(format!("kapel-pin-{}-{name}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new(&format!("pin-{name}")).unwrap();
         for (file, text) in files {
             fs::write(dir.join(file), text).unwrap();
         }
         let got = read_pin(&dir);
-        fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&*dir).unwrap();
         got
     }
 
@@ -166,12 +166,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_symlinked_file_is_refused() {
-        let dir = std::env::temp_dir().join(format!("kapel-pin-{}-link", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("pin-link").unwrap();
         fs::write(dir.join("real"), "stable\n").unwrap();
         std::os::unix::fs::symlink("real", dir.join("rust-toolchain")).unwrap();
         let got = read_pin(&dir);
-        fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&*dir).unwrap();
         assert_eq!(got, Err(PinError::Linked));
     }
 }

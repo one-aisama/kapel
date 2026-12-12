@@ -108,16 +108,16 @@ fn run(_request: &Request) -> io::Result<Option<i32>> {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
 
     /// A new folder of one test with a request file for `command_line`.
-    fn prepared(name: &str, command_line: &str) -> io::Result<(PathBuf, Request)> {
-        let folder = std::env::temp_dir().join(format!("kapel-winrunner-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&folder)?;
+    fn prepared(name: &str, command_line: &str) -> io::Result<(TestDir, Request)> {
+        let folder = TestDir::new(&format!("winrunner-{name}"))?;
         let request = Request {
             command_line: command_line.to_string(),
             environment: vec![("SystemRoot".to_string(), r"C:\Windows".to_string())],
-            folder: folder.clone(),
+            folder: folder.to_path_buf(),
             desktop: "desktop".to_string(),
             run_sid: "S-1-5-21-1111-2222-3333-4444".to_string(),
             limit_secs: 60,
@@ -135,14 +135,14 @@ mod tests {
 
     #[test]
     fn a_request_round_trips_and_other_texts_are_refused() -> io::Result<()> {
-        let (folder, request) = prepared("text", "tool a")?;
+        let (_folder, request) = prepared("text", "tool a")?;
         let text = serde_json::to_string(&request)?;
         assert_eq!(serde_json::from_str::<Request>(&text)?, request);
         let more = text.replacen('{', r#"{"more":1,"#, 1);
         for bad in [more.as_str(), &text[..text.len() - 1], "{}"] {
             assert!(serde_json::from_str::<Request>(bad).is_err(), "{bad}");
         }
-        std::fs::remove_dir_all(folder)
+        Ok(())
     }
 
     #[test]
@@ -165,11 +165,11 @@ mod tests {
         ] {
             assert_eq!(code_of(text), None, "{text:?}");
         }
-        let (folder, request) = prepared("read", "tool")?;
+        let (_folder, request) = prepared("read", "tool")?;
         assert_eq!(read_result(&request.result), None);
         std::fs::write(&request.result, "3\n")?;
         assert_eq!(read_result(&request.result), Some(3));
-        std::fs::remove_dir_all(folder)
+        Ok(())
     }
 
     #[test]
@@ -187,7 +187,7 @@ mod tests {
         assert!(run_request(&written(&folder, &request)?).is_err());
         assert!(!request.result.exists());
         assert!(!started_path(&request.result).exists());
-        std::fs::remove_dir_all(folder)
+        Ok(())
     }
 
     #[cfg(windows)]
@@ -213,7 +213,6 @@ mod tests {
             assert_eq!(read_result(&request.result), code);
             assert!(started_path(&request.result).exists());
             assert!(code.is_none() || std::fs::read_to_string(&request.output)?.contains("made"));
-            std::fs::remove_dir_all(folder)?;
         }
         Ok(())
     }

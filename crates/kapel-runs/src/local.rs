@@ -1053,6 +1053,8 @@ fn is_set(cancel: Option<&AtomicBool>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    use kapel_model::testdir::TestDir;
     use super::*;
 
     #[test]
@@ -1095,33 +1097,13 @@ mod tests {
         }
     }
 
-    /// A temp folder that is removed on drop.
     #[cfg(target_os = "linux")]
-    struct Folder(std::path::PathBuf);
+    struct Beside(std::path::PathBuf);
 
     #[cfg(target_os = "linux")]
-    impl Folder {
-        fn new(label: &str) -> std::io::Result<Self> {
-            Self::new_in(&std::env::temp_dir(), label)
-        }
-
-        fn new_in(base: &Path, label: &str) -> std::io::Result<Self> {
-            let name = format!("kapel-local-{label}-{}", std::process::id());
-            let path = base.join(name);
-            // An earlier process with the same id may have left the folder behind.
-            match std::fs::remove_dir_all(&path) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
-                _ => {}
-            }
-            std::fs::create_dir(&path)?;
-            Ok(Self(path))
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    impl Drop for Folder {
+    impl Drop for Beside {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            drop(std::fs::remove_dir_all(&self.0));
         }
     }
 
@@ -1136,48 +1118,37 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    fn exits(folder: &Folder, steps: &[Step], limiter: &Limiter) -> Vec<Option<i32>> {
-        let gate = run_gate(&folder.0, steps, limiter);
+    fn exits(folder: &TestDir, steps: &[Step], limiter: &Limiter) -> Vec<Option<i32>> {
+        let gate = run_gate(folder, steps, limiter);
         gate.steps.iter().map(|s| s.exit).collect()
     }
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_left_over_folder_is_emptied_before_use() -> std::io::Result<()> {
-        let earlier = Folder::new("stale")?;
-        std::fs::write(earlier.0.join("left"), "")?;
-        let folder = Folder::new("stale")?;
-        assert!(folder.0.is_dir());
-        assert!(!folder.0.join("left").exists());
-        Ok(())
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
     fn green_steps_run_in_the_folder() -> std::io::Result<()> {
-        let folder = Folder::new("green")?;
+        let folder = TestDir::new("green")?;
         let steps = [step("touch made", false), step("test -f made", false)];
         let got = exits(&folder, &steps, &Limiter::default());
         assert_eq!(got, [Some(0), Some(0)]);
-        assert!(folder.0.join("made").exists());
+        assert!(folder.join("made").exists());
         Ok(())
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn red_stops_the_gate() -> std::io::Result<()> {
-        let folder = Folder::new("red")?;
+        let folder = TestDir::new("red")?;
         let steps = [step("exit 3", false), step("touch late", false)];
         let got = exits(&folder, &steps, &Limiter::default());
         assert_eq!(got, [Some(3), None]);
-        assert!(!folder.0.join("late").exists());
+        assert!(!folder.join("late").exists());
         Ok(())
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn a_failure_inside_a_pipeline_is_red_with_and_without_the_limiter() -> std::io::Result<()> {
-        let folder = Folder::new("pipefail")?;
+        let folder = TestDir::new("pipefail")?;
         let limiter = Limiter {
             prefix: vec!["env".to_owned()],
             ..Limiter::default()
@@ -1192,11 +1163,11 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn step_names_arrive_in_order_and_stop_after_a_red_step() -> std::io::Result<()> {
-        let folder = Folder::new("told")?;
+        let folder = TestDir::new("told")?;
         let steps = ["true", "exit 3", "touch late"].map(|run| step(run, false));
         let (started, names) = std::sync::mpsc::channel();
         let (limiter, sandbox) = (Limiter::default(), Sandbox::default());
-        run_gate_telling(&folder.0, &steps, &limiter, &sandbox, None, Some(&started));
+        run_gate_telling(&folder, &steps, &limiter, &sandbox, None, Some(&started));
         assert_eq!(names.try_iter().collect::<Vec<_>>(), ["true", "exit 3"]);
         Ok(())
     }
@@ -1204,21 +1175,21 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn timeout_and_zero_limit_are_no_result() -> std::io::Result<()> {
-        let folder = Folder::new("timeout")?;
+        let folder = TestDir::new("timeout")?;
         let mut slow = step("sleep 20", false);
         slow.timeout_secs = 1;
         assert_eq!(exits(&folder, &[slow], &Limiter::default()), [None]);
         let mut unlimited = step("touch ran", false);
         unlimited.timeout_secs = 0;
         assert_eq!(exits(&folder, &[unlimited], &Limiter::default()), [None]);
-        assert!(!folder.0.join("ran").exists());
+        assert!(!folder.join("ran").exists());
         Ok(())
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn a_cancel_kills_the_running_step_and_starts_no_other() -> std::io::Result<()> {
-        let folder = Folder::new("cancel")?;
+        let folder = TestDir::new("cancel")?;
         // A limiter that stays as the parent of the step.
         let limiter = Limiter {
             prefix: ["bash", "-c", r#""$@"; exit $?"#, "limiter"]
@@ -1228,7 +1199,7 @@ mod tests {
         };
         let beats = step("while true; do echo >>beat; sleep 0.1; done", true);
         let steps = [beats, step("touch late", false)];
-        let (cancel, beat) = (AtomicBool::new(false), folder.0.join("beat"));
+        let (cancel, beat) = (AtomicBool::new(false), folder.join("beat"));
         let started = std::time::Instant::now();
         let run = thread::scope(|scope| {
             scope.spawn(|| {
@@ -1237,12 +1208,12 @@ mod tests {
                 }
                 cancel.store(true, Ordering::Relaxed);
             });
-            run_gate_cancellable(&folder.0, &steps, &limiter, &Sandbox::default(), Some(&cancel))
+            run_gate_cancellable(&folder, &steps, &limiter, &Sandbox::default(), Some(&cancel))
         });
         assert!(started.elapsed() < Duration::from_secs(20));
         let exits: Vec<_> = run.gate.steps.iter().map(|s| s.exit).collect();
         assert_eq!((exits, run.crashed), (vec![None, None], Vec::new()));
-        assert!(!folder.0.join("late").exists());
+        assert!(!folder.join("late").exists());
         thread::sleep(Duration::from_millis(500));
         let length = fs::metadata(&beat)?.len();
         thread::sleep(Duration::from_millis(500));
@@ -1253,10 +1224,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_step_killed_by_a_signal_is_reported_as_crashed() -> std::io::Result<()> {
-        let folder = Folder::new("crashed")?;
+        let folder = TestDir::new("crashed")?;
         let killed = step("kill -9 $$", false);
         let run = run_gate_report(
-            &folder.0,
+            &folder,
             std::slice::from_ref(&killed),
             &Limiter::default(),
             &Sandbox::default(),
@@ -1272,7 +1243,7 @@ mod tests {
         let mut slow = step("sleep 20", false);
         slow.timeout_secs = 1;
         for plain in [step("exit 1", false), slow] {
-            let run = run_gate_report(&folder.0, &[plain], &Limiter::default(), &Sandbox::default());
+            let run = run_gate_report(&folder, &[plain], &Limiter::default(), &Sandbox::default());
             assert!(run.crashed.is_empty());
         }
         Ok(())
@@ -1281,7 +1252,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn only_a_heavy_step_goes_through_the_limiter() -> std::io::Result<()> {
-        let folder = Folder::new("prefix")?;
+        let folder = TestDir::new("prefix")?;
         let limiter = Limiter {
             // The limiter leaves a trace of what it saw: a step cannot see its variables.
             prefix: [
@@ -1309,15 +1280,15 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn busy_code_is_no_result_only_from_the_limiter() -> std::io::Result<()> {
-        let folder = Folder::new("busy")?;
-        std::fs::write(folder.0.join("busy.sh"), "exit 42\n")?;
+        let folder = TestDir::new("busy")?;
+        std::fs::write(folder.join("busy.sh"), "exit 42\n")?;
         let limiter = Limiter {
             prefix: vec!["bash".to_owned(), "busy.sh".to_owned()],
             busy_code: 42,
             ..Limiter::default()
         };
         assert_eq!(exits(&folder, &[step("true", true)], &limiter), [None]);
-        let report = |step| run_gate_report(&folder.0, &[step], &limiter, &Sandbox::default());
+        let report = |step| run_gate_report(&folder, &[step], &limiter, &Sandbox::default());
         let busy = report(step("true", true));
         assert!(busy.limiter_busy);
         assert_eq!(busy.unstarted[0].text, format!("{LIMITER_BUSY} (exit 42)"));
@@ -1330,9 +1301,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_busy_answer_keeps_no_text_the_limiter_printed() -> std::io::Result<()> {
-        let folder = Folder::new("busy-text")?;
+        let folder = TestDir::new("busy-text")?;
         std::fs::write(
-            folder.0.join("busy.sh"),
+            folder.join("busy.sh"),
             "echo free memory is below the need on dev-x >&2\nexit 42\n",
         )?;
         let limiter = Limiter {
@@ -1340,7 +1311,7 @@ mod tests {
             busy_code: 42,
             ..Limiter::default()
         };
-        let run = run_gate_report(&folder.0, &[step("true", true)], &limiter, &Sandbox::default());
+        let run = run_gate_report(&folder, &[step("true", true)], &limiter, &Sandbox::default());
         assert_eq!(run.unstarted[0].text, format!("{LIMITER_BUSY} (exit 42)"));
         Ok(())
     }
@@ -1348,13 +1319,13 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_step_that_did_not_start_gives_no_result() -> std::io::Result<()> {
-        let folder = Folder::new("unstarted")?;
-        std::fs::write(folder.0.join("fail.sh"), "exit 1\n")?;
+        let folder = TestDir::new("unstarted")?;
+        std::fs::write(folder.join("fail.sh"), "exit 1\n")?;
         let failing = Limiter {
             prefix: vec!["bash".to_owned(), "fail.sh".to_owned()],
             ..Limiter::default()
         };
-        let run = run_gate_report(&folder.0, &[step("true", true)], &failing, &Sandbox::default());
+        let run = run_gate_report(&folder, &[step("true", true)], &failing, &Sandbox::default());
         assert_eq!((run.gate.steps[0].exit, run.crashed), (None, Vec::new()));
         assert_eq!(run.unstarted.len(), 1);
         let working = Limiter {
@@ -1370,13 +1341,13 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_limiter_text_of_a_step_that_did_not_start_is_kept() -> std::io::Result<()> {
-        let folder = Folder::new("limiter-text")?;
-        std::fs::write(folder.0.join("fail.sh"), "echo 'limiter: no scope' >&2\nexit 1\n")?;
+        let folder = TestDir::new("limiter-text")?;
+        std::fs::write(folder.join("fail.sh"), "echo 'limiter: no scope' >&2\nexit 1\n")?;
         let failing = Limiter {
             prefix: vec!["bash".to_owned(), "fail.sh".to_owned()],
             ..Limiter::default()
         };
-        let run = run_gate_report(&folder.0, &[step("true", true)], &failing, &Sandbox::default());
+        let run = run_gate_report(&folder, &[step("true", true)], &failing, &Sandbox::default());
         let text = "limiter: no scope\n".to_owned();
         let unstarted = Unstarted {
             step: run.gate.steps[0].name.clone(),
@@ -1389,7 +1360,7 @@ mod tests {
                 .to_vec(),
             ..Limiter::default()
         };
-        let run = run_gate_report(&folder.0, &[step("exit 1", true)], &working, &Sandbox::default());
+        let run = run_gate_report(&folder, &[step("exit 1", true)], &working, &Sandbox::default());
         assert_eq!((run.gate.steps[0].exit, run.unstarted), (Some(1), Vec::new()));
         Ok(())
     }
@@ -1397,21 +1368,21 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_linked_limiter_text_is_not_read() -> std::io::Result<()> {
-        let folder = Folder::new("limiter-link")?;
-        let outside = Folder::new("limiter-link-outside")?;
-        std::fs::write(outside.0.join("secret"), "secret text\n")?;
+        let folder = TestDir::new("limiter-link")?;
+        let outside = TestDir::new("limiter-link-outside")?;
+        std::fs::write(outside.join("secret"), "secret text\n")?;
         let working = Limiter {
             prefix: ["bash", "-c", r#""$@"; exit $?"#, "limiter"]
                 .map(str::to_owned)
                 .to_vec(),
             ..Limiter::default()
         };
-        let secret = outside.0.join("secret");
+        let secret = outside.join("secret");
         let run = format!(
             "rm {STARTED_MARKER} {LIMITER_STDERR}; ln -s {} {LIMITER_STDERR}",
             secret.display()
         );
-        let run = run_gate_report(&folder.0, &[step(&run, true)], &working, &Sandbox::default());
+        let run = run_gate_report(&folder, &[step(&run, true)], &working, &Sandbox::default());
         assert_eq!(run.unstarted.len(), 1);
         assert!(!run.unstarted[0].text.contains("secret"));
         Ok(())
@@ -1420,7 +1391,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn busy_code_with_an_empty_prefix_is_red() -> std::io::Result<()> {
-        let folder = Folder::new("unlimited")?;
+        let folder = TestDir::new("unlimited")?;
         let limiter = Limiter {
             busy_code: 42,
             ..Limiter::default()
@@ -1436,7 +1407,9 @@ mod tests {
         // Next to the test executable: not under /tmp or a system folder.
         let exe = std::env::current_exe()?;
         let base = exe.parent().ok_or(std::io::ErrorKind::NotFound)?;
-        let outer = Folder::new_in(base, "hidden")?;
+        let unique = TestDir::new("local-hidden")?;
+        let outer = Beside(base.join(unique.file_name().ok_or(std::io::ErrorKind::InvalidInput)?));
+        std::fs::create_dir(&outer.0)?;
         let (home, unit) = (outer.0.join("home"), outer.0.join("unit"));
         std::fs::create_dir(&home)?;
         std::fs::create_dir(&unit)?;
@@ -1460,8 +1433,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn python_unittest_is_green_in_a_gate_clone() -> std::io::Result<()> {
-        let units = Folder::new("units")?;
-        let clone = units.0.join("U-9999");
+        let units = TestDir::new("units")?;
+        let clone = units.join("U-9999");
         std::fs::create_dir(&clone)?;
         let tiny = "import sys\n\ndef main(argv=None, out=None, err=None):\n    \
             out = out or sys.stdout\n    err = err or sys.stderr\n    \
@@ -1499,7 +1472,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_step_has_no_network() -> std::io::Result<()> {
-        let folder = Folder::new("network")?;
+        let folder = TestDir::new("network")?;
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
         let address = listener.local_addr()?;
         let connect = format!("exec 3<>/dev/tcp/{}/{}", address.ip(), address.port());
@@ -1511,7 +1484,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_step_sees_declared_variables_and_none_of_the_limiter() -> std::io::Result<()> {
-        let folder = Folder::new("environment")?;
+        let folder = TestDir::new("environment")?;
         let limiter = Limiter {
             prefix: vec!["env".to_owned()],
             env: BTreeMap::from([("SAMPLE_SECRET".to_owned(), "sample".to_owned())]),
@@ -1523,7 +1496,7 @@ mod tests {
         let script = r#"test "$SAMPLE_DECLARED" = yes && test -z "${SAMPLE_SECRET+set}" &&
             cat /proc/[0-9]*/environ 2>/dev/null | grep -qa PATH= &&
             ! cat /proc/[0-9]*/environ 2>/dev/null | grep -qa SAMPLE_SECRET"#;
-        let gate = run_gate_in(&folder.0, &[step(script, true)], &limiter, &sandbox);
+        let gate = run_gate_in(&folder, &[step(script, true)], &limiter, &sandbox);
         assert_eq!(gate.steps[0].exit, Some(0));
         Ok(())
     }
@@ -1531,28 +1504,28 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_folder_temp_and_build_folder_are_writable() -> std::io::Result<()> {
-        let folder = Folder::new("writable")?;
+        let folder = TestDir::new("writable")?;
         let own = [step(r#"touch made "$TMPDIR/scratch""#, false)];
         assert_eq!(exits(&folder, &own, &Limiter::default()), [Some(0)]);
-        assert!(folder.0.join("made").exists());
-        let out = Folder::new("build-out")?;
+        assert!(folder.join("made").exists());
+        let out = TestDir::new("build-out")?;
         let sandbox = Sandbox {
             build: Some(BuildDir {
                 var: "SAMPLE_BUILD".to_owned(),
-                path: out.0.clone(),
+                path: out.to_path_buf(),
             }),
             ..Sandbox::default()
         };
         let build = [step(r#"touch "$SAMPLE_BUILD/built""#, false)];
-        let gate = run_gate_in(&folder.0, &build, &Limiter::default(), &sandbox);
+        let gate = run_gate_in(&folder, &build, &Limiter::default(), &sandbox);
         assert_eq!(gate.steps[0].exit, Some(0));
-        assert!(out.0.join("built").exists());
+        assert!(out.join("built").exists());
         Ok(())
     }
 
     /// The default sandbox with its cargo and data homes in `temp` and the real toolchain first.
     #[cfg(target_os = "linux")]
-    fn with_homes(temp: &Folder) -> std::io::Result<Sandbox> {
+    fn with_homes(temp: &TestDir) -> std::io::Result<Sandbox> {
         let sysroot = Command::new("rustc").args(["--print", "sysroot"]).output()?;
         let sysroot = String::from_utf8_lossy(&sysroot.stdout);
         let mut path = Path::new(sysroot.trim()).join("bin").into_os_string();
@@ -1560,8 +1533,8 @@ mod tests {
         path.push(":");
         path.push(&sandbox.host.path);
         sandbox.host.path = path;
-        sandbox.host.cargo_home = temp.0.join("cargo");
-        sandbox.host.data_home = temp.0.join("data");
+        sandbox.host.cargo_home = temp.join("cargo");
+        sandbox.host.data_home = temp.join("data");
         Ok(sandbox)
     }
 
@@ -1595,12 +1568,12 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_local_git_dependency_is_not_fetched() -> std::io::Result<()> {
-        let dependency = Folder::new("refused-dependency")?;
-        let unit = Folder::new("refused-dependent")?;
-        with_local_git_dependency(&unit.0, &dependency.0)?;
-        let cargo_home = Folder::new("cargo-home-refused")?;
+        let dependency = TestDir::new("refused-dependency")?;
+        let unit = TestDir::new("refused-dependent")?;
+        with_local_git_dependency(&unit, &dependency)?;
+        let cargo_home = TestDir::new("cargo-home-refused")?;
         let host = with_homes(&cargo_home)?.host;
-        let code = Prepare::CargoFetch.run(&unit.0, &host, 60);
+        let code = Prepare::CargoFetch.run(&unit, &host, 60);
         assert!(code.is_some_and(|code| code != 0), "{code:?}");
         let checkouts = host.cargo_home.join("git/checkouts");
         assert!(!checkouts.exists() || std::fs::read_dir(&checkouts)?.next().is_none());
@@ -1610,29 +1583,29 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn dependencies_are_fetched_before_the_sandboxed_steps() -> std::io::Result<()> {
-        let dependency = Folder::new("dependency")?;
-        let unit = Folder::new("dependent")?;
-        with_local_git_dependency(&unit.0, &dependency.0)?;
-        let hidden = format!("test ! -e '{}'", dependency.0.display());
+        let dependency = TestDir::new("dependency")?;
+        let unit = TestDir::new("dependent")?;
+        with_local_git_dependency(&unit, &dependency)?;
+        let hidden = format!("test ! -e '{}'", dependency.display());
         let steps = [step("cargo build", false), step(&hidden, false)];
         // TEST ONLY: the dependency of this test is a local repository.
-        let with_local_git = |homes: &Folder| {
+        let with_local_git = |homes: &TestDir| {
             let mut sandbox = with_homes(homes)?;
             sandbox.host.file_git = true;
             Ok::<_, std::io::Error>(sandbox)
         };
         let run = |sandbox: &Sandbox| {
-            let gate = run_gate_in(&unit.0, &steps, &Limiter::default(), sandbox);
+            let gate = run_gate_in(&unit, &steps, &Limiter::default(), sandbox);
             gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>()
         };
-        let first = Folder::new("cargo-home-first")?;
+        let first = TestDir::new("cargo-home-first")?;
         let mut sandbox = with_local_git(&first)?;
         sandbox.program = "/nonexistent/bwrap".into();
         assert_eq!(run(&sandbox), [None, None]);
         // Nothing was downloaded for an unusable sandbox: a fetch writes the lock file.
-        assert!(!unit.0.join("Cargo.lock").exists());
+        assert!(!unit.join("Cargo.lock").exists());
         assert_eq!(run(&with_local_git(&first)?), [Some(0), Some(0)]);
-        let second = Folder::new("cargo-home-second")?;
+        let second = TestDir::new("cargo-home-second")?;
         let mut sandbox = with_local_git(&second)?;
         sandbox.prepare = Vec::new();
         assert_eq!(run(&sandbox), [Some(101), None]);
@@ -1642,23 +1615,23 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_project_does_not_see_the_cache_of_another() -> std::io::Result<()> {
-        let dependency = Folder::new("shared-dependency")?;
-        let first = Folder::new("project-first")?;
-        let second = Folder::new("project-second")?;
-        with_local_git_dependency(&first.0, &dependency.0)?;
-        std::fs::create_dir(second.0.join("src"))?;
+        let dependency = TestDir::new("shared-dependency")?;
+        let first = TestDir::new("project-first")?;
+        let second = TestDir::new("project-second")?;
+        with_local_git_dependency(&first, &dependency)?;
+        std::fs::create_dir(second.join("src"))?;
         for file in ["Cargo.toml", "src/lib.rs"] {
-            std::fs::copy(first.0.join(file), second.0.join(file))?;
+            std::fs::copy(first.join(file), second.join(file))?;
         }
-        let homes = Folder::new("homes-two-projects")?;
+        let homes = TestDir::new("homes-two-projects")?;
         let mut sandbox = with_homes(&homes)?;
         sandbox.host.file_git = true;
         let key = OsStr::new("first");
         let store = ProjectStore::new(&sandbox.host.data_home, key).ok_or(std::io::ErrorKind::InvalidInput)?;
-        let run = |unit: &Folder, project: &str, script: &str| {
+        let run = |unit: &TestDir, project: &str, script: &str| {
             let mut sandbox = sandbox.clone();
             sandbox.project = Some(project.to_owned());
-            run_gate_in(&unit.0, &[step(script, false)], &Limiter::default(), &sandbox).steps[0].exit
+            run_gate_in(unit, &[step(script, false)], &Limiter::default(), &sandbox).steps[0].exit
         };
         assert_eq!(run(&first, "first", "cargo build"), Some(0));
         std::fs::write(store.cargo_home().join("git/checkouts/mark"), "")?;
@@ -1672,12 +1645,12 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_parent_or_the_name_picks_the_store() -> std::io::Result<()> {
-        let parent = Folder::new("one-parent")?;
-        let homes = Folder::new("homes-one-parent")?;
+        let parent = TestDir::new("one-parent")?;
+        let homes = TestDir::new("homes-one-parent")?;
         let mut sandbox = with_homes(&homes)?;
-        let real = std::fs::canonicalize(&parent.0)?;
+        let real = std::fs::canonicalize(&*parent)?;
         for (unit, name) in [("gate", None), ("unit", None), ("named", Some("sample-name"))] {
-            let folder = parent.0.join(unit);
+            let folder = parent.join(unit);
             std::fs::create_dir(&folder)?;
             library(&folder, "sample", "")?;
             sandbox.project = name.map(str::to_owned);
@@ -1693,9 +1666,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn gates_of_one_parent_share_the_build_folder() -> std::io::Result<()> {
-        let parent = Folder::new("shared-build")?;
-        let other = Folder::new("other-build")?;
-        let homes = Folder::new("homes-shared-build")?;
+        let parent = TestDir::new("shared-build")?;
+        let other = TestDir::new("other-build")?;
+        let homes = TestDir::new("homes-shared-build")?;
         let sandbox = with_homes(&homes)?;
         for (base, unit, script) in [
             (&parent, "first", r#"touch "$CARGO_TARGET_DIR/mark""#),
@@ -1706,7 +1679,7 @@ mod tests {
                 r#"test -d "$CARGO_TARGET_DIR" && test ! -e "$CARGO_TARGET_DIR/mark""#,
             ),
         ] {
-            let folder = base.0.join(unit);
+            let folder = base.join(unit);
             std::fs::create_dir(&folder)?;
             library(&folder, "sample", "")?;
             let gate = run_gate_in(&folder, &[step(script, false)], &Limiter::default(), &sandbox);
@@ -1718,50 +1691,50 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn cargo_builds_into_the_store_and_not_into_the_folder() -> std::io::Result<()> {
-        let unit = Folder::new("built")?;
-        library(&unit.0, "sample", "")?;
-        let homes = Folder::new("homes-built")?;
+        let unit = TestDir::new("built")?;
+        library(&unit, "sample", "")?;
+        let homes = TestDir::new("homes-built")?;
         let sandbox = with_homes(&homes)?;
-        let real = std::fs::canonicalize(&unit.0)?;
+        let real = std::fs::canonicalize(&*unit)?;
         let key = real.parent().ok_or(std::io::ErrorKind::NotFound)?.as_os_str();
         let store = ProjectStore::new(&sandbox.host.data_home, key).ok_or(std::io::ErrorKind::InvalidInput)?;
-        let gate = run_gate_in(&unit.0, &[step("cargo build", false)], &Limiter::default(), &sandbox);
+        let gate = run_gate_in(&unit, &[step("cargo build", false)], &Limiter::default(), &sandbox);
         assert_eq!(gate.steps[0].exit, Some(0));
         assert!(store.build().join("debug/libsample.rlib").is_file());
-        assert!(!unit.0.join("target").exists());
+        assert!(!unit.join("target").exists());
         Ok(())
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn a_build_folder_of_the_caller_is_kept() -> std::io::Result<()> {
-        let unit = Folder::new("own-build")?;
-        library(&unit.0, "sample", "")?;
-        let out = Folder::new("own-build-out")?;
-        let homes = Folder::new("homes-own-build")?;
+        let unit = TestDir::new("own-build")?;
+        library(&unit, "sample", "")?;
+        let out = TestDir::new("own-build-out")?;
+        let homes = TestDir::new("homes-own-build")?;
         let mut sandbox = with_homes(&homes)?;
         sandbox.build = Some(BuildDir {
             var: "SAMPLE_BUILD".to_owned(),
-            path: out.0.clone(),
+            path: out.to_path_buf(),
         });
         let script = r#"test -z "${CARGO_TARGET_DIR+set}" && touch "$SAMPLE_BUILD/built""#;
-        let gate = run_gate_in(&unit.0, &[step(script, false)], &Limiter::default(), &sandbox);
+        let gate = run_gate_in(&unit, &[step(script, false)], &Limiter::default(), &sandbox);
         assert_eq!(gate.steps[0].exit, Some(0));
-        assert!(out.0.join("built").is_file());
+        assert!(out.join("built").is_file());
         Ok(())
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn a_gate_locks_its_store_and_marks_its_build() -> std::io::Result<()> {
-        let unit = Folder::new("in-use")?;
-        library(&unit.0, "sample", "")?;
-        let homes = Folder::new("homes-in-use")?;
+        let unit = TestDir::new("in-use")?;
+        library(&unit, "sample", "")?;
+        let homes = TestDir::new("homes-in-use")?;
         let mut sandbox = with_homes(&homes)?;
         sandbox.project = Some("in-use".to_owned());
         let store =
             ProjectStore::new(&sandbox.host.data_home, OsStr::new("in-use")).ok_or(std::io::ErrorKind::InvalidInput)?;
-        let (lock, trace) = (store.root().with_added_extension("lock"), homes.0.join("trace"));
+        let (lock, trace) = (store.root().with_added_extension("lock"), homes.join("trace"));
         for (build, other) in [
             (store.build(), store.merge_build()),
             (store.merge_build(), store.build()),
@@ -1784,7 +1757,7 @@ mod tests {
                 prefix: ["bash", "-c", &script, "limiter"].map(str::to_owned).to_vec(),
                 ..Limiter::default()
             };
-            let gate = run_gate_in(&unit.0, &[step("true", true)], &limiter, &sandbox);
+            let gate = run_gate_in(&unit, &[step("true", true)], &limiter, &sandbox);
             assert_eq!(gate.steps[0].exit, Some(0));
             assert_eq!(std::fs::read_to_string(&trace)?, "held\n");
             assert!(store.try_lock_for_removal()?.is_some());
@@ -1799,25 +1772,25 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn prepare_and_a_light_step_leave_no_limiter_trace() -> std::io::Result<()> {
-        let unit = Folder::new("untraced")?;
-        library(&unit.0, "sample", "")?;
-        let traces = Folder::new("untraced-trace")?;
-        let trace = traces.0.join("trace");
+        let unit = TestDir::new("untraced")?;
+        library(&unit, "sample", "")?;
+        let traces = TestDir::new("untraced-trace")?;
+        let trace = traces.join("trace");
         // An absolute path: a prepare does not run in the step folder.
         let append = format!(r#"echo ran >>'{}'; exec "$@""#, trace.display());
         let limiter = Limiter {
             prefix: ["bash", "-c", &append, "limiter"].map(str::to_owned).to_vec(),
             ..Limiter::default()
         };
-        let cargo_home = Folder::new("cargo-home-untraced")?;
+        let cargo_home = TestDir::new("cargo-home-untraced")?;
         let sandbox = with_homes(&cargo_home)?;
-        let gate = run_gate_in(&unit.0, &[step("true", false)], &limiter, &sandbox);
+        let gate = run_gate_in(&unit, &[step("true", false)], &limiter, &sandbox);
         assert_eq!(gate.steps[0].exit, Some(0));
         // Only the prepare can have written the lock file, so it did run.
-        assert!(unit.0.join("Cargo.lock").is_file());
+        assert!(unit.join("Cargo.lock").is_file());
         assert!(!trace.exists());
         // The same limiter does leave a trace when a step goes through it.
-        let gate = run_gate_in(&unit.0, &[step("true", true)], &limiter, &sandbox);
+        let gate = run_gate_in(&unit, &[step("true", true)], &limiter, &sandbox);
         assert_eq!(gate.steps[0].exit, Some(0));
         assert_eq!(std::fs::read_to_string(&trace)?, "ran\n");
         Ok(())
@@ -1828,7 +1801,7 @@ mod tests {
     fn a_light_step_sees_no_variable_of_the_caller() -> std::io::Result<()> {
         // Cargo sets it for the test process.
         assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
-        let folder = Folder::new("caller-variable")?;
+        let folder = TestDir::new("caller-variable")?;
         // The search for PATH shows that the environments in /proc are readable.
         let script = r#"test -z "${CARGO_MANIFEST_DIR+set}" &&
             cat /proc/[0-9]*/environ 2>/dev/null | grep -qa PATH= &&
@@ -1841,38 +1814,38 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_failing_prepare_starts_no_step() -> std::io::Result<()> {
-        let folder = Folder::new("broken")?;
-        std::fs::write(folder.0.join("Cargo.toml"), "[package")?;
-        let cargo_home = Folder::new("cargo-home-broken")?;
+        let folder = TestDir::new("broken")?;
+        std::fs::write(folder.join("Cargo.toml"), "[package")?;
+        let cargo_home = TestDir::new("cargo-home-broken")?;
         let sandbox = with_homes(&cargo_home)?;
         let steps = [step("touch ran", false), step("true", false)];
-        let gate = run_gate_in(&folder.0, &steps, &Limiter::default(), &sandbox);
+        let gate = run_gate_in(&folder, &steps, &Limiter::default(), &sandbox);
         let got: Vec<_> = gate.steps.iter().map(|s| s.exit).collect();
         assert_eq!(got, [None, None]);
-        assert!(!folder.0.join("ran").exists());
+        assert!(!folder.join("ran").exists());
         Ok(())
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn the_third_prepare_failure_in_a_row_is_red() -> std::io::Result<()> {
-        let folder = Folder::new("third")?;
-        let homes = Folder::new("homes-third")?;
+        let folder = TestDir::new("third")?;
+        let homes = TestDir::new("homes-third")?;
         let sandbox = with_homes(&homes)?;
-        library(&folder.0, "sample", "")?;
-        let manifest = folder.0.join("Cargo.toml");
+        library(&folder, "sample", "")?;
+        let manifest = folder.join("Cargo.toml");
         let good = std::fs::read_to_string(&manifest)?;
         let steps = [step("touch ran", false), step("true", false)];
         let fails = |text: &str, expected: &[bool]| -> std::io::Result<()> {
             std::fs::write(&manifest, text)?;
             for red in expected {
-                let run = run_gate_report(&folder.0, &steps, &Limiter::default(), &sandbox);
+                let run = run_gate_report(&folder, &steps, &Limiter::default(), &sandbox);
                 let got: Vec<_> = run.gate.steps.iter().map(|s| s.exit).collect();
                 assert_eq!(got, [red.then_some(101), None], "{text}");
                 let output = run.prepare_output.unwrap_or_default();
                 assert!(output.contains("error") && output.contains("Cargo.toml"), "{output}");
             }
-            assert!(!folder.0.join("ran").exists());
+            assert!(!folder.join("ran").exists());
             Ok(())
         };
         fails("[package", &[false, false, true, true])?;
@@ -1880,25 +1853,25 @@ mod tests {
         // A prepare that fails without its path dependency and is good with it, on one fingerprint.
         let needing = format!("{good}[dependencies]\ndependency = {{ path = \"dependency\" }}\n");
         fails(&needing, &[false, false])?;
-        let dependency = folder.0.join("dependency");
+        let dependency = folder.join("dependency");
         std::fs::create_dir(&dependency)?;
         library(&dependency, "dependency", "")?;
-        let run = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
+        let run = run_gate_report(&folder, &[step("true", false)], &Limiter::default(), &sandbox);
         assert_eq!(run.gate.steps[0].exit, Some(0));
         assert_eq!(run.prepare_output, None);
         // Without the lock of the good prepare the fingerprint is the earlier one again.
-        std::fs::remove_file(folder.0.join("Cargo.lock"))?;
+        std::fs::remove_file(folder.join("Cargo.lock"))?;
         std::fs::remove_dir_all(&dependency)?;
         fails(&needing, &[false, false, true])?;
         // The logs are removed and the counter is all that the failures leave.
-        let real = std::fs::canonicalize(&folder.0)?;
+        let real = std::fs::canonicalize(&*folder)?;
         let key = real.parent().ok_or(std::io::ErrorKind::NotFound)?.as_os_str();
         let store = ProjectStore::new(&sandbox.host.data_home, key).ok_or(std::io::ErrorKind::InvalidInput)?;
         for entry in std::fs::read_dir(store.root())? {
             let name = entry?.file_name();
             assert!(!name.to_string_lossy().starts_with("prepare.log"), "{name:?}");
         }
-        let counter = format!("prepare.failures.{}", failures::fingerprint(&folder.0));
+        let counter = format!("prepare.failures.{}", failures::fingerprint(&folder));
         assert!(store.root().join(counter).is_file());
         Ok(())
     }
@@ -1906,10 +1879,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn another_manifest_of_the_store_keeps_the_row() -> std::io::Result<()> {
-        let parent = Folder::new("two-rows")?;
-        let homes = Folder::new("homes-two-rows")?;
+        let parent = TestDir::new("two-rows")?;
+        let homes = TestDir::new("homes-two-rows")?;
         let sandbox = with_homes(&homes)?;
-        let (first, second) = (parent.0.join("first"), parent.0.join("second"));
+        let (first, second) = (parent.join("first"), parent.join("second"));
         for folder in [&first, &second] {
             std::fs::create_dir(folder)?;
         }
@@ -1930,21 +1903,21 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_lock_that_needs_a_change_is_red_at_once() -> std::io::Result<()> {
-        let unit = Folder::new("locked")?;
-        let homes = Folder::new("homes-locked")?;
+        let unit = TestDir::new("locked")?;
+        let homes = TestDir::new("homes-locked")?;
         let sandbox = with_homes(&homes)?;
-        library(&unit.0, "sample", "")?;
-        std::fs::create_dir(unit.0.join("dependency"))?;
-        library(&unit.0.join("dependency"), "dependency", "")?;
-        let gate = || run_gate_report(&unit.0, &[step("true", false)], &Limiter::default(), &sandbox);
-        let lock = unit.0.join("Cargo.lock");
+        library(&unit, "sample", "")?;
+        std::fs::create_dir(unit.join("dependency"))?;
+        library(&unit.join("dependency"), "dependency", "")?;
+        let gate = || run_gate_report(&unit, &[step("true", false)], &Limiter::default(), &sandbox);
+        let lock = unit.join("Cargo.lock");
         // Without a lock one is made in the folder.
         assert_eq!(gate().gate.steps[0].exit, Some(0));
         let committed = std::fs::read(&lock)?;
         // A lock that fits stays as it is.
         assert_eq!(gate().gate.steps[0].exit, Some(0));
         assert_eq!(std::fs::read(&lock)?, committed);
-        let manifest = unit.0.join("Cargo.toml");
+        let manifest = unit.join("Cargo.toml");
         let mut text = std::fs::read_to_string(&manifest)?;
         text.push_str("[dependencies]\ndependency = { path = \"dependency\" }\n");
         std::fs::write(&manifest, text)?;
@@ -1959,17 +1932,17 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_linked_lock_is_no_result_and_is_not_counted() -> std::io::Result<()> {
-        let unit = Folder::new("linked-lock")?;
-        let homes = Folder::new("homes-linked-lock")?;
+        let unit = TestDir::new("linked-lock")?;
+        let homes = TestDir::new("homes-linked-lock")?;
         let sandbox = with_homes(&homes)?;
-        library(&unit.0, "sample", "")?;
-        std::fs::write(unit.0.join("real.lock"), "")?;
-        std::os::unix::fs::symlink("real.lock", unit.0.join("Cargo.lock"))?;
+        library(&unit, "sample", "")?;
+        std::fs::write(unit.join("real.lock"), "")?;
+        std::os::unix::fs::symlink("real.lock", unit.join("Cargo.lock"))?;
         let steps = [step("touch ran", false)];
-        let run = run_gate_report(&unit.0, &steps, &Limiter::default(), &sandbox);
+        let run = run_gate_report(&unit, &steps, &Limiter::default(), &sandbox);
         assert_eq!(run.gate.steps[0].exit, None);
-        assert!(!unit.0.join("ran").exists());
-        let real = std::fs::canonicalize(&unit.0)?;
+        assert!(!unit.join("ran").exists());
+        let real = std::fs::canonicalize(&*unit)?;
         let key = real.parent().ok_or(std::io::ErrorKind::NotFound)?.as_os_str();
         let store = ProjectStore::new(&sandbox.host.data_home, key).ok_or(std::io::ErrorKind::InvalidInput)?;
         for entry in std::fs::read_dir(store.root())? {
@@ -1982,13 +1955,13 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_gate_with_an_unusable_sandbox_says_so() -> std::io::Result<()> {
-        let folder = Folder::new("unusable")?;
+        let folder = TestDir::new("unusable")?;
         let sandbox = Sandbox {
             program: "/nonexistent/bwrap".into(),
             ..Sandbox::default()
         };
         let steps = [step("true", false), step("exit 0", false)];
-        let run = run_gate_report(&folder.0, &steps, &Limiter::default(), &sandbox);
+        let run = run_gate_report(&folder, &steps, &Limiter::default(), &sandbox);
         let unstarted = Unstarted {
             step: "true".to_owned(),
             text: UNPREPARED_TEXT.to_owned(),
@@ -2000,11 +1973,11 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_steps_use_the_installed_python_dependencies() -> std::io::Result<()> {
-        let (units, data) = (Folder::new("deps")?, Folder::new("deps-data")?);
-        let unit = units.0.join("U-1");
+        let (units, data) = (TestDir::new("deps")?, TestDir::new("deps-data")?);
+        let unit = units.join("U-1");
         std::fs::create_dir_all(unit.join("wheels"))?;
         let mut sandbox = Sandbox::default();
-        sandbox.host.data_home.clone_from(&data.0);
+        sandbox.host.data_home = data.to_path_buf();
         let mut folders: Vec<_> = std::env::split_paths(&sandbox.host.path).collect();
         folders.push(sandbox.host.home.join(".local/bin"));
         let uv = folders.iter().any(|folder| folder.join("uv").is_file());
@@ -2067,20 +2040,20 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
     #[cfg(target_os = "linux")]
     #[test]
     fn declared_dependencies_on_windows_are_no_installed_sandbox() -> std::io::Result<()> {
-        let unit = Folder::new("win-deps")?;
+        let unit = TestDir::new("win-deps")?;
         let sandbox = Sandbox::default();
-        let ask = |windows| with_dependencies(&unit.0, &sandbox, None, &[], None, windows);
+        let ask = |windows| with_dependencies(&unit, &sandbox, None, &[], None, windows);
         assert!(ask(true).is_ok());
         for (name, text) in [
             ("package.json", r#"{"dependencies":{"a":"1"}}"#),
             ("requirements.txt", "a\n"),
         ] {
-            std::fs::write(unit.0.join(name), text)?;
+            std::fs::write(unit.join(name), text)?;
             assert_eq!(
                 ask(true).err().as_deref(),
                 Some("project dependencies are not installed on Windows")
             );
-            std::fs::remove_file(unit.0.join(name))?;
+            std::fs::remove_file(unit.join(name))?;
         }
         Ok(())
     }
@@ -2096,13 +2069,13 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
     }
 
     #[cfg(target_os = "linux")]
-    fn new_project(name: &str) -> std::io::Result<(Folder, Folder, PathBuf, Sandbox)> {
-        let (units, data) = (Folder::new(name)?, Folder::new(&format!("{name}-data"))?);
-        let unit = units.0.join("U-1");
+    fn new_project(name: &str) -> std::io::Result<(TestDir, TestDir, PathBuf, Sandbox)> {
+        let (units, data) = (TestDir::new(name)?, TestDir::new(&format!("{name}-data"))?);
+        let unit = units.join("U-1");
         std::fs::create_dir(&unit)?;
         std::fs::write(unit.join("test_a.py"), "")?;
         let mut sandbox = Sandbox::default();
-        sandbox.host.data_home.clone_from(&data.0);
+        sandbox.host.data_home = data.to_path_buf();
         Ok((units, data, unit, sandbox))
     }
 
@@ -2152,16 +2125,16 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
     #[cfg(target_os = "linux")]
     #[test]
     fn the_steps_use_the_installed_node_modules() -> std::io::Result<()> {
-        let (units, data) = (Folder::new("npm")?, Folder::new("npm-data")?);
-        let unit = units.0.join("U-1");
+        let (units, data) = (TestDir::new("npm")?, TestDir::new("npm-data")?);
+        let unit = units.join("U-1");
         std::fs::create_dir(&unit)?;
         std::fs::write(unit.join("package.json"), r#"{"devDependencies":{"eslint":"9"}}"#)?;
         for name in ["node", "npm"] {
-            std::fs::write(data.0.join(name), "")?;
+            std::fs::write(data.join(name), "")?;
         }
         let mut sandbox = Sandbox::default();
-        sandbox.host.path = format!("{}:/usr/bin:/bin", data.0.display()).into();
-        sandbox.host.data_home.clone_from(&data.0);
+        sandbox.host.path = format!("{}:/usr/bin:/bin", data.display()).into();
+        sandbox.host.data_home = data.to_path_buf();
         let steps = [step("eslint && node_modules/.bin/eslint", false)];
         INSTALL.set(|_, _| Err("no registry".to_owned()));
         let got = run_gate_report(&unit, &steps, &Limiter::default(), &sandbox);
@@ -2188,7 +2161,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
     #[cfg(target_os = "linux")]
     #[test]
     fn without_bwrap_nothing_runs() -> std::io::Result<()> {
-        let folder = Folder::new("no-bwrap")?;
+        let folder = TestDir::new("no-bwrap")?;
         let sandbox = Sandbox {
             program: "/nonexistent/bwrap".into(),
             ..Sandbox::default()
@@ -2199,20 +2172,20 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
         };
         for heavy in [false, true] {
             let steps = [step("touch ran", heavy)];
-            let gate = run_gate_in(&folder.0, &steps, &limiter, &sandbox);
+            let gate = run_gate_in(&folder, &steps, &limiter, &sandbox);
             assert_eq!(gate.steps[0].exit, None);
         }
-        assert!(!folder.0.join("ran").exists());
+        assert!(!folder.join("ran").exists());
         Ok(())
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn a_step_reads_the_fetched_lists_only_with_their_prepare() -> std::io::Result<()> {
-        let (folder, out) = (Folder::new("lists")?, Folder::new("lists-out")?);
+        let (folder, out) = (TestDir::new("lists")?, TestDir::new("lists-out")?);
         let lock = "[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\n\
             source = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
-        std::fs::write(folder.0.join("Cargo.lock"), lock)?;
+        std::fs::write(folder.join("Cargo.lock"), lock)?;
         // The advisory query fails; the registry page answers.
         PAGES.set(|request| match request {
             Request::Get(_) => Some(r#"{"versions":[{"num":"1.0.0","created_at":"1970-01-01T00:01:00Z"}]}"#.to_owned()),
@@ -2221,13 +2194,13 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
         let mut sandbox = Sandbox {
             build: Some(BuildDir {
                 var: "SAMPLE_BUILD".to_owned(),
-                path: out.0.clone(),
+                path: out.to_path_buf(),
             }),
             prepare: vec![Prepare::Lists],
             ..Sandbox::default()
         };
         let exit = |sandbox: &Sandbox, run: &str| {
-            let gate = run_gate_in(&folder.0, &[step(run, false)], &Limiter::default(), sandbox);
+            let gate = run_gate_in(&folder, &[step(run, false)], &Limiter::default(), sandbox);
             gate.steps[0].exit
         };
         let listed =
@@ -2242,22 +2215,22 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
     #[cfg(target_os = "linux")]
     #[test]
     fn a_failed_fetch_uses_the_kept_list_for_7_days() -> std::io::Result<()> {
-        let (folder, out) = (Folder::new("kept")?, Folder::new("kept-out")?);
-        let data = Folder::new("kept-data")?;
+        let (folder, out) = (TestDir::new("kept")?, TestDir::new("kept-out")?);
+        let data = TestDir::new("kept-data")?;
         let lock = "[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\n\
             source = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
-        std::fs::write(folder.0.join("Cargo.lock"), lock)?;
+        std::fs::write(folder.join("Cargo.lock"), lock)?;
         let mut sandbox = Sandbox {
             build: Some(BuildDir {
                 var: "SAMPLE_BUILD".to_owned(),
-                path: out.0.clone(),
+                path: out.to_path_buf(),
             }),
             prepare: vec![Prepare::Lists],
             project: Some("sample".to_owned()),
             ..Sandbox::default()
         };
-        sandbox.host.data_home.clone_from(&data.0);
-        let report = |run: &str| run_gate_report(&folder.0, &[step(run, false)], &Limiter::default(), &sandbox);
+        sandbox.host.data_home = data.to_path_buf();
+        let report = |run: &str| run_gate_report(&folder, &[step(run, false)], &Limiter::default(), &sandbox);
         let pages: fn(Request) -> Option<String> = |request| match request {
             Request::Post(..) => Some(r#"{"results":[{}]}"#.to_owned()),
             Request::Get(_) => Some("{}".to_owned()),
@@ -2271,7 +2244,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
         let old = format!(r#"{both} && test "$KAPEL_REGISTRY_LIST_KEPT" = 1"#);
         let got = report(&old);
         assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), None));
-        let store = ProjectStore::new(&data.0, OsStr::new("sample")).ok_or_else(|| io::Error::other("no store"))?;
+        let store = ProjectStore::new(&data, OsStr::new("sample")).ok_or_else(|| io::Error::other("no store"))?;
         let past = SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
         for name in ["advisory.txt", "registry.txt"] {
             let file = File::options()
@@ -2288,10 +2261,10 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
             "{told}"
         );
         // A store that a step can write keeps no list.
-        sandbox.host.data_home.clone_from(&out.0);
+        sandbox.host.data_home = out.to_path_buf();
         PAGES.set(pages);
-        run_gate_in(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
-        let store = ProjectStore::new(&out.0, OsStr::new("sample")).ok_or_else(|| io::Error::other("no store"))?;
+        run_gate_in(&folder, &[step("true", false)], &Limiter::default(), &sandbox);
+        let store = ProjectStore::new(&out, OsStr::new("sample")).ok_or_else(|| io::Error::other("no store"))?;
         assert!(store.root().is_dir() && !store.root().join("lists").exists());
         Ok(())
     }
@@ -2299,31 +2272,31 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
     #[cfg(target_os = "linux")]
     #[test]
     fn a_missing_tool_is_no_result_and_is_named() -> std::io::Result<()> {
-        let (folder, out) = (Folder::new("tool")?, Folder::new("tool-out")?);
+        let (folder, out) = (TestDir::new("tool")?, TestDir::new("tool-out")?);
         let sandbox = Sandbox {
             build: Some(BuildDir {
                 var: "SAMPLE_BUILD".to_owned(),
-                path: out.0.clone(),
+                path: out.to_path_buf(),
             }),
             prepare: Vec::new(),
             ..Sandbox::default()
         };
         let run = format!(r#"echo 'missing-tool: sample' > "$KAPEL_TOOL_REPORT"; exit {TOOL_MISSING_EXIT}"#);
-        let got = run_gate_report(&folder.0, &[step(&run, false)], &Limiter::default(), &sandbox);
+        let got = run_gate_report(&folder, &[step(&run, false)], &Limiter::default(), &sandbox);
         assert_eq!(got.gate.steps[0].exit, None);
         assert_eq!(got.missing_tools, ["sample"]);
         assert!(got.crashed.is_empty());
-        assert_eq!(std::fs::read_dir(&out.0)?.count(), 0);
+        assert_eq!(std::fs::read_dir(&*out)?.count(), 0);
         Ok(())
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn a_stack_tool_not_on_the_device_is_no_result() -> std::io::Result<()> {
-        let folder = Folder::new("stack-tool")?;
+        let folder = TestDir::new("stack-tool")?;
         let mut sandbox = Sandbox::default();
         sandbox.host.path = "/usr/bin:/bin".into();
-        let report = |run: &str| run_gate_report(&folder.0, &[step(run, false)], &Limiter::default(), &sandbox);
+        let report = |run: &str| run_gate_report(&folder, &[step(run, false)], &Limiter::default(), &sandbox);
         let got = report("uv sync");
         let unstarted = Unstarted {
             step: "uv sync".to_owned(),
@@ -2338,14 +2311,14 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
     #[cfg(target_os = "linux")]
     #[test]
     fn the_steps_after_a_missing_tool_still_run() -> std::io::Result<()> {
-        let folder = Folder::new("tool-later")?;
+        let folder = TestDir::new("tool-later")?;
         let missing = format!("exit {TOOL_MISSING_EXIT}");
         for (later, outcome) in [
             (1, kapel_model::RunOutcome::Red),
             (0, kapel_model::RunOutcome::NoResult),
         ] {
             let steps = [step(&missing, false), step(&format!("exit {later}"), false)];
-            let gate = run_gate(&folder.0, &steps, &Limiter::default());
+            let gate = run_gate(&folder, &steps, &Limiter::default());
             assert_eq!(gate.steps[1].exit, Some(later));
             assert_eq!(gate.outcome(), outcome);
         }
@@ -2355,16 +2328,16 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
     #[cfg(target_os = "linux")]
     #[test]
     fn a_runner_absent_from_the_venv_is_a_missing_tool_not_red() -> std::io::Result<()> {
-        let folder = Folder::new("runner-missing")?;
-        let venv = Folder::new("runner-venv")?;
-        std::fs::create_dir_all(venv.0.join("bin"))?;
+        let folder = TestDir::new("runner-missing")?;
+        let venv = TestDir::new("runner-venv")?;
+        std::fs::create_dir_all(venv.join("bin"))?;
         let sandbox = Sandbox {
-            venv: Some(venv.0.clone()),
+            venv: Some(venv.to_path_buf()),
             prepare: Vec::new(),
             ..Sandbox::default()
         };
         let steps = [step("python3 -m pytest -q", false), step("true", false)];
-        let got = run_gate_report(&folder.0, &steps, &Limiter::default(), &sandbox);
+        let got = run_gate_report(&folder, &steps, &Limiter::default(), &sandbox);
         assert_eq!(got.gate.steps[0].exit, None);
         assert_eq!(got.missing_tools, ["pytest"]);
         let text = "pytest is not in the gate environment";
@@ -2375,22 +2348,22 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
     #[cfg(target_os = "linux")]
     #[test]
     fn a_coverage_module_without_its_command_is_not_missing_and_runs() -> std::io::Result<()> {
-        let folder = Folder::new("module-only")?;
-        let venv = Folder::new("module-only-venv")?;
-        let module = venv.0.join("lib/python3.12/site-packages/coverage");
+        let folder = TestDir::new("module-only")?;
+        let venv = TestDir::new("module-only-venv")?;
+        let module = venv.join("lib/python3.12/site-packages/coverage");
         std::fs::create_dir_all(&module)?;
         std::fs::write(module.join("__main__.py"), "")?;
-        std::fs::create_dir_all(venv.0.join("bin"))?;
-        let python = venv.0.join("bin/python");
+        std::fs::create_dir_all(venv.join("bin"))?;
+        let python = venv.join("bin/python");
         std::fs::write(&python, "#!/bin/sh\necho \"$@\"\n")?;
         std::fs::set_permissions(&python, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
         let sandbox = Sandbox {
-            venv: Some(venv.0.clone()),
+            venv: Some(venv.to_path_buf()),
             prepare: Vec::new(),
             ..Sandbox::default()
         };
         let steps = [step(r#"test "$(coverage run)" = "-m coverage run""#, false)];
-        let got = run_gate_report(&folder.0, &steps, &Limiter::default(), &sandbox);
+        let got = run_gate_report(&folder, &steps, &Limiter::default(), &sandbox);
         assert_eq!((got.gate.steps[0].exit, got.missing_tools), (Some(0), Vec::new()));
         Ok(())
     }
@@ -2412,9 +2385,9 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
     #[cfg(target_os = "linux")]
     #[test]
     fn the_steps_after_an_absent_stack_tool_still_run() -> std::io::Result<()> {
-        let folder = Folder::new("stack-tool-later")?;
+        let folder = TestDir::new("stack-tool-later")?;
         // A search path of its own: the device may have a system uv.
-        let bin = folder.0.join("bin");
+        let bin = folder.join("bin");
         std::fs::create_dir(&bin)?;
         for name in ["bash", "bwrap", "true"] {
             std::os::unix::fs::symlink(Path::new("/usr/bin").join(name), bin.join(name))?;
@@ -2422,7 +2395,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
         let mut sandbox = Sandbox::default();
         sandbox.host.path = bin.into();
         let steps = [step("uv sync", false), step("true", false)];
-        let got = run_gate_report(&folder.0, &steps, &Limiter::default(), &sandbox);
+        let got = run_gate_report(&folder, &steps, &Limiter::default(), &sandbox);
         let exits: Vec<_> = got.gate.steps.iter().map(|step| step.exit).collect();
         assert_eq!(exits, [None, Some(0)]);
         assert_eq!(got.missing_tools, ["uv"]);
@@ -2432,13 +2405,13 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
     #[cfg(target_os = "linux")]
     #[test]
     fn a_python_project_gets_the_analyser_or_the_reason() -> std::io::Result<()> {
-        let (folder, data) = (Folder::new("analyser")?, Folder::new("analyser-data")?);
-        std::fs::write(folder.0.join("requirements.txt"), "")?;
+        let (folder, data) = (TestDir::new("analyser")?, TestDir::new("analyser-data")?);
+        std::fs::write(folder.join("requirements.txt"), "")?;
         let mut sandbox = Sandbox::default();
         sandbox.host.path = "/usr/bin:/bin".into();
-        sandbox.host.data_home.clone_from(&data.0);
+        sandbox.host.data_home = data.to_path_buf();
         let run = format!("command -v bandit || exit {TOOL_MISSING_EXIT}");
-        let report = || run_gate_report(&folder.0, &[step(&run, false)], &Limiter::default(), &sandbox);
+        let report = || run_gate_report(&folder, &[step(&run, false)], &Limiter::default(), &sandbox);
         INSTALL.set(|_, _| Err("no index".to_owned()));
         let got = report();
         let reason = "bandit could not be installed: no index".to_owned();
@@ -2452,10 +2425,10 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
         let got = report();
         assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), None));
         // The step is not shown the store, so with no build folder it is told of no list.
-        std::fs::write(folder.0.join("requirements.txt"), "requests==2.31.0\n")?;
+        std::fs::write(folder.join("requirements.txt"), "requests==2.31.0\n")?;
         PAGES.set(|_| Some(r#"{"results":[{}]}"#.to_owned()));
         let none = r#"test -z "${KAPEL_REGISTRY_LIST+set}${KAPEL_ADVISORY_LIST+set}""#;
-        let got = run_gate_in(&folder.0, &[step(none, false)], &Limiter::default(), &sandbox);
+        let got = run_gate_in(&folder, &[step(none, false)], &Limiter::default(), &sandbox);
         assert_eq!(got.steps[0].exit, Some(0));
         Ok(())
     }
@@ -2463,13 +2436,13 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
     #[cfg(target_os = "linux")]
     #[test]
     fn a_setup_py_project_gets_the_analyser() -> std::io::Result<()> {
-        let (folder, data) = (Folder::new("setup-py")?, Folder::new("setup-py-data")?);
-        std::fs::write(folder.0.join("setup.py"), "")?;
+        let (folder, data) = (TestDir::new("setup-py")?, TestDir::new("setup-py-data")?);
+        std::fs::write(folder.join("setup.py"), "")?;
         let mut sandbox = Sandbox::default();
         sandbox.host.path = "/usr/bin:/bin".into();
-        sandbox.host.data_home.clone_from(&data.0);
+        sandbox.host.data_home = data.to_path_buf();
         INSTALL.set(|tool, _| Err(format!("no {tool}")));
-        let got = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
+        let got = run_gate_report(&folder, &[step("true", false)], &Limiter::default(), &sandbox);
         let reason = "bandit could not be installed: no bandit";
         assert_eq!(got.prepare_output.as_deref(), Some(reason));
         Ok(())
@@ -2478,18 +2451,18 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
     #[cfg(target_os = "linux")]
     #[test]
     fn a_failed_coverage_install_into_the_project_environment_is_reported() -> std::io::Result<()> {
-        let (folder, data) = (Folder::new("coverage")?, Folder::new("coverage-data")?);
-        std::fs::write(folder.0.join("requirements.txt"), "")?;
+        let (folder, data) = (TestDir::new("coverage")?, TestDir::new("coverage-data")?);
+        std::fs::write(folder.join("requirements.txt"), "")?;
         let mut sandbox = Sandbox::default();
         sandbox.host.path = "/usr/bin:/bin".into();
-        sandbox.host.data_home.clone_from(&data.0);
-        std::fs::create_dir(data.0.join("venv"))?;
-        sandbox.venv = Some(data.0.join("venv"));
+        sandbox.host.data_home = data.to_path_buf();
+        std::fs::create_dir(data.join("venv"))?;
+        sandbox.venv = Some(data.join("venv"));
         INSTALL.set(|tool, env| Err(format!("no {tool} in {}", env.display())));
-        let got = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
+        let got = run_gate_report(&folder, &[step("true", false)], &Limiter::default(), &sandbox);
         let reason = format!(
             "coverage could not be installed: no coverage in {}",
-            data.0.join("venv").display()
+            data.join("venv").display()
         );
         assert!(got.prepare_output.is_some_and(|text| text.ends_with(&reason)));
         Ok(())
@@ -2498,19 +2471,19 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
     #[cfg(target_os = "linux")]
     #[test]
     fn a_typescript_project_gets_eslint_beside_bandit_or_the_reason() -> std::io::Result<()> {
-        let (folder, data) = (Folder::new("eslint")?, Folder::new("eslint-data")?);
-        std::fs::write(folder.0.join("requirements.txt"), "")?;
-        std::fs::write(folder.0.join("package.json"), "{}")?;
-        let node = data.0.join("node-bin");
+        let (folder, data) = (TestDir::new("eslint")?, TestDir::new("eslint-data")?);
+        std::fs::write(folder.join("requirements.txt"), "")?;
+        std::fs::write(folder.join("package.json"), "{}")?;
+        let node = data.join("node-bin");
         std::fs::create_dir(&node)?;
         for name in ["node", "npm"] {
             std::fs::write(node.join(name), "")?;
         }
         let mut sandbox = Sandbox::default();
         sandbox.host.path = format!("{}:/usr/bin:/bin", node.display()).into();
-        sandbox.host.data_home.clone_from(&data.0);
+        sandbox.host.data_home = data.to_path_buf();
         INSTALL.set(|tool, _| Err(format!("no {tool}")));
-        let got = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
+        let got = run_gate_report(&folder, &[step("true", false)], &Limiter::default(), &sandbox);
         let reasons = "bandit could not be installed: no bandit\neslint could not be installed: no eslint\nc8 could not be installed: no c8";
         assert_eq!(got.prepare_output.as_deref(), Some(reasons));
         INSTALL.set(|tool, tools| {
@@ -2522,12 +2495,12 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
             Ok(if tool == "bandit" { bin } else { copy })
         });
         let run = r#"command -v bandit && command -v c8 && "$KAPEL_ESLINT" && test -f "$KAPEL_ESLINT_CONFIG" && ! touch "$KAPEL_ESLINT_CONFIG""#;
-        let got = run_gate_report(&folder.0, &[step(run, false)], &Limiter::default(), &sandbox);
+        let got = run_gate_report(&folder, &[step(run, false)], &Limiter::default(), &sandbox);
         assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), None));
-        std::fs::create_dir_all(folder.0.join("node_modules/.bin"))?;
-        std::fs::write(folder.0.join("node_modules/.bin/eslint"), "")?;
+        std::fs::create_dir_all(folder.join("node_modules/.bin"))?;
+        std::fs::write(folder.join("node_modules/.bin/eslint"), "")?;
         let unset = r#"test -z "${KAPEL_ESLINT+set}${KAPEL_ESLINT_CONFIG+set}""#;
-        let got = run_gate_in(&folder.0, &[step(unset, false)], &Limiter::default(), &sandbox);
+        let got = run_gate_in(&folder, &[step(unset, false)], &Limiter::default(), &sandbox);
         assert_eq!(got.steps[0].exit, Some(0));
         Ok(())
     }
@@ -2535,7 +2508,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
     #[cfg(target_os = "linux")]
     #[test]
     fn a_step_killed_by_a_signal_is_no_result() -> std::io::Result<()> {
-        let folder = Folder::new("signal")?;
+        let folder = TestDir::new("signal")?;
         let killed = [step("kill -KILL $$", false)];
         assert_eq!(exits(&folder, &killed, &Limiter::default()), [None]);
         Ok(())
@@ -2544,30 +2517,30 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
     #[cfg(target_os = "linux")]
     #[test]
     fn a_failed_clippy_add_is_told_and_the_steps_still_run() -> std::io::Result<()> {
-        let (folder, data) = (Folder::new("clippy")?, Folder::new("clippy-data")?);
-        std::fs::write(folder.0.join("Cargo.toml"), "")?;
-        std::fs::write(data.0.join("rustup"), "")?;
+        let (folder, data) = (TestDir::new("clippy")?, TestDir::new("clippy-data")?);
+        std::fs::write(folder.join("Cargo.toml"), "")?;
+        std::fs::write(data.join("rustup"), "")?;
         let mut sandbox = Sandbox {
             prepare: vec![Prepare::Lists],
             ..Sandbox::default()
         };
-        sandbox.host.path = format!("{}:/usr/bin:/bin", data.0.display()).into();
-        sandbox.host.data_home.clone_from(&data.0);
+        sandbox.host.path = format!("{}:/usr/bin:/bin", data.display()).into();
+        sandbox.host.data_home = data.to_path_buf();
         CLIPPY.set(|_| None);
-        let got = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
+        let got = run_gate_report(&folder, &[step("true", false)], &Limiter::default(), &sandbox);
         let reason = "clippy could not be added: cargo gave no result".to_owned();
         assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), Some(reason)));
         // The runner fails every command, so `None` says that nothing was run.
-        assert_eq!(with_clippy(&data.0, &sandbox, None), None);
+        assert_eq!(with_clippy(&data, &sandbox, None), None);
         let unlisted = Sandbox {
             prepare: Vec::new(),
             ..sandbox.clone()
         };
-        assert_eq!(with_clippy(&folder.0, &unlisted, None), None);
+        assert_eq!(with_clippy(&folder, &unlisted, None), None);
         // Without rustup on the host path nothing is asked.
-        std::fs::remove_file(data.0.join("rustup"))?;
-        sandbox.host.path = data.0.clone().into();
-        assert_eq!(with_clippy(&folder.0, &sandbox, None), None);
+        std::fs::remove_file(data.join("rustup"))?;
+        sandbox.host.path = data.to_path_buf().into();
+        assert_eq!(with_clippy(&folder, &sandbox, None), None);
         Ok(())
     }
 }

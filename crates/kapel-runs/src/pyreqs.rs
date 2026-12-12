@@ -161,11 +161,11 @@ fn entry(folder: &Path, names: &[String], line: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use kapel_model::testdir::TestDir;
     use super::*;
-    use std::path::PathBuf;
 
-    fn temp(test: &str, requirements: &str) -> std::io::Result<PathBuf> {
-        let root = std::env::temp_dir().join(format!("kapel-pyreqs-{}-{test}", std::process::id()));
+    fn temp(test: &str, requirements: &str) -> std::io::Result<TestDir> {
+        let root = TestDir::new(&format!("pyreqs-{test}"))?;
         fs::create_dir_all(root.join("unit"))?;
         fs::write(root.join("unit/requirements.txt"), requirements)?;
         Ok(root)
@@ -189,7 +189,6 @@ mod tests {
             let root = temp("refused", &format!("b\n{line}\n"))?;
             let expected = "requirements.txt: line 2 cannot be used".to_owned();
             assert_eq!(list(&root.join("unit")), Err(expected), "{line}");
-            fs::remove_dir_all(root)?;
         }
         Ok(())
     }
@@ -203,7 +202,7 @@ mod tests {
         assert!(list(&unit).is_err());
         fs::write(unit.join("requirements.txt"), "")?;
         assert_eq!(list(&unit), Ok("pytest \nA \n".to_owned()));
-        fs::remove_dir_all(root)
+        Ok(())
     }
 
     #[test]
@@ -213,6 +212,6 @@ mod tests {
                        [dependency-groups]\ndev = [\"My-App[x]\", \"b>1\", { include-group = \"y\" }]\n";
         fs::write(root.join("unit/pyproject.toml"), project)?;
         assert_eq!(list(&root.join("unit")), Ok("a \nb>1 \n".to_owned()));
-        fs::remove_dir_all(root)
+        Ok(())
     }
 }
