@@ -320,6 +320,7 @@
 | `crates/kapel-runs/src/prepare.rs` | Gate prepare step: dependencies are downloaded outside the sandbox without project code (R-077). |
 | `crates/kapel-runs/src/pydeps.rs` | What a Python project declares as third-party dependencies, read as data (R-077, R-110). |
 | `crates/kapel-runs/src/pylist.rs` | Gate dependencies of a Python project without `uv` or `pyproject.toml`: a venv and an install of prebuilt packages (R-077, R-110). |
+| `crates/kapel-runs/src/pylock.rs` | The uv lock of a Python project kept in its store, one per dependency fingerprint of its manifests without it (R-077, R-110). |
 | `crates/kapel-runs/src/pyreqs.rs` | The pip requirement list of a Python project, written from its declared lists (R-077, R-110). |
 | `crates/kapel-runs/src/pytestdeps.rs` | The test dependencies a Python project declares in tox.ini, setup.cfg, Pipfile and setup.py, read as data. |
 | `crates/kapel-runs/src/pyuv.rs` | Gate dependencies of a Python project: `uv sync` of prebuilt packages into the project store (R-077, R-110). |
@@ -880,6 +881,7 @@
 | `crates/kapel/src/remoteharness.rs` | The harness of a remote device: workers are sessions that run over ssh (R-005, R-013, R-057). |
 | `crates/kapel/src/remotelaunch.rs` | The command line of a remote Claude Code session on Linux and Windows, over ssh (R-005, R-013, R-057, R-133). |
 | `crates/kapel/src/remotelists.rs` | The advisory and registry lists of a remote folder's dependencies, kept in the device's project store (R-158, R-077). |
+| `crates/kapel/src/remotelock.rs` | The uv lock and requirement list of a project, given to a gate folder of an ssh device before its install (R-077, R-110). |
 | `crates/kapel/src/remotemanifests.rs` | The Python manifests of a project folder on an ssh device, read as data into the requirement lists its install takes (R-077, R-110). |
 | `crates/kapel/src/remoteprep.rs` | The preparation of a unit folder on an ssh device, repeatable after a break at any step (R-005, R-061). |
 | `crates/kapel/src/remotepull.rs` | The project tree of an ssh device pulled into a local folder. |

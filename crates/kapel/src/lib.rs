@@ -146,6 +146,7 @@ pub mod remotehandin;
 pub mod remoteharness;
 pub mod remotelaunch;
 pub mod remotelists;
+mod remotelock;
 pub mod remotemanifests;
 mod remoteprep;
 pub mod remotepull;

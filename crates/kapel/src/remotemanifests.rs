@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use kapel_device::quote_sh;
-use kapel_runs::pyreqs;
+use kapel_runs::{pylock, pyreqs};
 
 use crate::devlife::noted;
 use crate::remoteclone::RemoteRepo;
@@ -16,6 +16,9 @@ const MAX_BYTES: usize = 4 << 20;
 
 /// How long reading the manifests may take.
 const LIMIT: Duration = Duration::from_secs(120);
+
+/// The manifests the install reads.
+const MANIFESTS: &str = "pyproject.toml requirements*.txt tox.ini setup.cfg Pipfile setup.py";
 
 /// What the manifests of a folder declare, as the local install reads them.
 #[derive(Debug, Default, PartialEq)]
@@ -72,9 +75,9 @@ pub fn declared_in(folder: &Path) -> Result<Declared, String> {
 }
 
 /// Prints each manifest that is a plain file within the size limit as `name size` and its bytes.
-fn fetch_script(folder: &str) -> String {
+fn fetch_script(folder: &str, names: &str) -> String {
     format!(
-        r#"cd {} || exit 1; for n in pyproject.toml requirements*.txt tox.ini setup.cfg Pipfile setup.py; do
+        r#"cd {} || exit 1; for n in {names}; do
 test -f "$n" && test ! -L "$n" || continue; s=$(wc -c < "$n"); test "$s" -le {MAX_BYTES} || exit 2; printf '%s %s\n' "$n" "$s"; cat -- "$n"; done"#,
         quote_sh(folder)
     )
@@ -98,7 +101,16 @@ fn split_manifests(mut bytes: &[u8]) -> Option<Vec<(String, &[u8])>> {
 /// A manifest name the install reads and that cannot leave its folder.
 fn known(name: &str) -> bool {
     let requirements = name.starts_with("requirements") && name.ends_with(".txt");
-    (requirements || ["pyproject.toml", "tox.ini", "setup.cfg", "Pipfile", "setup.py"].contains(&name))
+    (requirements
+        || [
+            "pyproject.toml",
+            "tox.ini",
+            "setup.cfg",
+            "Pipfile",
+            "setup.py",
+            pylock::NAME,
+        ]
+        .contains(&name))
         && !name.contains('/')
 }
 
@@ -108,9 +120,17 @@ fn scratch() -> PathBuf {
     std::env::temp_dir().join(format!("kapel-manifests-{}-{number}", std::process::id()))
 }
 
-/// What the manifests in `folder` on the device declare. Nothing of the project runs: the files are read as data.
-pub fn read_declared(remote: &RemoteRepo, folder: &str) -> Result<Declared, Unread> {
-    let script = kapel_device::linux_script(&fetch_script(folder));
+/// A manifest read from the device: its name and its bytes.
+pub(crate) type Manifest = (String, Vec<u8>);
+
+/// The manifests of `folder` on the device and, with `lock`, its `uv.lock`.
+pub(crate) fn fetch(remote: &RemoteRepo, folder: &str, lock: bool) -> Result<Vec<Manifest>, Unread> {
+    let names = if lock {
+        format!("{MANIFESTS} {}", pylock::NAME)
+    } else {
+        MANIFESTS.to_owned()
+    };
+    let script = kapel_device::linux_script(&fetch_script(folder, &names));
     let done = noted(
         &remote.device.id,
         kapel_device::sshrun::run(&remote.device.target, &script, b"", LIMIT),
@@ -121,6 +141,12 @@ pub fn read_declared(remote: &RemoteRepo, folder: &str) -> Result<Declared, Unre
     }
     let files = split_manifests(&done.stdout).filter(|files| files.iter().all(|(name, _)| known(name)));
     let files = files.ok_or(Unread::Device)?;
+    Ok(files.into_iter().map(|(name, body)| (name, body.to_vec())).collect())
+}
+
+/// What the manifests in `folder` on the device declare. Nothing of the project runs: the files are read as data.
+pub fn read_declared(remote: &RemoteRepo, folder: &str) -> Result<Declared, Unread> {
+    let files = fetch(remote, folder, false)?;
     let local = scratch();
     let written = std::fs::create_dir_all(&local).and_then(|()| {
         files
@@ -211,5 +237,6 @@ mod tests {
         assert!(split_manifests(b"pyproject.toml 9\nabc").is_none());
         assert!(split_manifests(b"pyproject.toml x\nabc").is_none());
         assert!(known("requirements-dev.txt") && !known("../pyproject.toml") && !known("evil.sh"));
+        assert!(known("uv.lock") && !known("a/uv.lock"));
     }
 }
