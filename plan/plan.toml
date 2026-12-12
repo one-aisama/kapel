@@ -41823,3 +41823,25 @@ files = ["crates/kapel/src/gatecache.rs", "crates/kapel-wire/src/gatefp.rs", "cr
 size = 400
 check = "cargo test -p kapel -p kapel-wire -- gatecache gatefp gateenv gatedrop"
 what = """Whole section, finishing a dropped unit. Draft: the dropped unit's code is on branch unit/U-3779 (`git show unit/U-3779:<path>`, `git diff main unit/U-3779`); take it as the base and keep all of it. One review finding to fix: GateInput::data in gatecache.rs never looks at the journal, so reviews.rs stores a unit_gate_ran for a red whose missing-tool gate_step_output was journaled first (the usual order, findings are drained before the gate thread is joined). Give data the events and the commit (or check before the store call in reviews.rs) and return None when a gate_step_output of that unit and commit showing a missing tool is journaled since the latest gate_tests_planned, by reusing the gatedrop window with the end of the journal as the bound. Keep the find-side window that handles outputs journaled after the stored gate. Add a test that no data is stored when such an output exists, and one that a gate without it is stored. No explanatory comments in code."""
+
+# ---------- cut of U-3781 by the center: SC-226: over the gate size limit; cut into the environment key and the missing-tool and release rules. U-3781 dropped; its draft is on unit/U-3781.
+
+[[unit]]
+id = "U-3782"
+item = "P-127"
+title = "Gate cache key covers the finished dependency environments, computed once per gate"
+deps = []
+files = ["crates/kapel/src/gateenv.rs", "crates/kapel/src/gatecache.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 150
+check = "cargo test -p kapel -- gatecache gateenv"
+what = """Draft: the dropped unit's code is on branch unit/U-3781 (`git show unit/U-3781:<path>`); take only this part. No explanatory comments in code. Part 1 of 2: only gateenv.rs, its module line in lib.rs, the key kept on GateInput (computed once in GateInput::of) and the same kept value passed by the verdict path in reviews.rs; environments without the done marker give the unprepared word. Tests: changed identity changes the key, half-made venv gives the unprepared word, the verdict key equals the stored key. Do not take gatedrop.rs, the missing-tool rule or the release drop yet."""
+
+[[unit]]
+id = "U-3783"
+item = "P-127"
+title = "A missing-tool red is not stored or reused and a release with the code unchanged drops the stored gate"
+deps = ["U-3782"]
+files = ["crates/kapel/src/gatedrop.rs", "crates/kapel/src/gatecache.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 250
+check = "cargo test -p kapel -- gatecache gatedrop"
+what = """Draft: the dropped unit's code is on branch unit/U-3781 (`git show unit/U-3781:<path>`); take only this part. No explanatory comments in code. Part 2 of 2: gatedrop.rs with its module line, the find-side window and GateInput::data taking events and commit in gatecache.rs (None when a missing-tool gate_step_output of that unit and commit is journaled since the latest gate_tests_planned), the call in reviews.rs, and the release drop event with its tests, as in the draft; plus the live-shape test."""
