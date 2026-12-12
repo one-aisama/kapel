@@ -51,6 +51,9 @@ const UNSTARTED_TEXT_BYTES: u64 = 2000;
 /// How the text of a step that did not start begins when the limiter was busy.
 pub const LIMITER_BUSY: &str = "the run limiter is busy";
 
+/// How the journaled output of a step that did not start begins.
+pub const NOT_STARTED: &str = "step did not start: ";
+
 /// Stands for an empty reason of a step that did not start.
 const NOTHING_PRINTED: &str = "nothing was printed";
 
@@ -2393,6 +2396,31 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
         let steps = [step(r#"test "$(coverage run)" = "-m coverage run""#, false)];
         let got = run_gate_report(&folder.0, &steps, &Limiter::default(), &sandbox);
         assert_eq!((got.gate.steps[0].exit, got.missing_tools), (Some(0), Vec::new()));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_setup_py_step_without_setuptools_is_a_missing_tool_and_runs_with_it() -> std::io::Result<()> {
+        let (folder, venv) = (Folder::new("setup-py")?, Folder::new("setup-py-venv")?);
+        std::fs::write(folder.0.join("setup.py"), "")?;
+        let sandbox = Sandbox {
+            venv: Some(venv.0.clone()),
+            prepare: Vec::new(),
+            ..Sandbox::default()
+        };
+        let steps = [step("python3 setup.py -q sdist", false)];
+        let without = run_gate_report(&folder.0, &steps, &Limiter::default(), &sandbox);
+        assert_eq!(
+            (without.gate.steps[0].exit, without.missing_tools),
+            (None, vec!["setuptools".to_owned()])
+        );
+        assert_eq!(without.missing_steps, [steps[0].name.as_str()]);
+        let package = venv.0.join("lib/python3.12/site-packages/setuptools");
+        std::fs::create_dir_all(&package)?;
+        std::fs::write(package.join("__init__.py"), "")?;
+        let with = run_gate_report(&folder.0, &steps, &Limiter::default(), &sandbox);
+        assert_eq!((with.gate.steps[0].exit, with.missing_tools), (Some(0), Vec::new()));
         Ok(())
     }
 

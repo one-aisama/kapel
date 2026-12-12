@@ -5,7 +5,7 @@ use crate::data::processes::{Job, JobState};
 use crate::data::sessions::{SessionInfo, SessionState};
 use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, item, text};
 use crate::draw::view::View;
-use crate::pages::processes::{run, state_text, state_width};
+use crate::pages::processes::{reason_row, run, state_text, state_width};
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::t;
 use crate::theme;
@@ -68,6 +68,7 @@ fn job_rows(jobs: &[Job], project: &str, under: impl Fn(&Job) -> Vec<Row>) -> Ve
     }
     for job in running {
         rows.push(item(cells(job)).t(&table));
+        rows.extend(reason_row(job));
         rows.extend(under(job));
     }
     rows.push(blank());

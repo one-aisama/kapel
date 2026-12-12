@@ -2,22 +2,27 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::envrunners::RUNNERS;
+use crate::envrunners::{LIBRARY, RUNNERS};
 
 /// Whether a python of `venv` holds `tool` as a module that `-m` can run.
 pub fn has_module(venv: &Path, tool: &str) -> bool {
-    let Ok(versions) = fs::read_dir(venv.join("lib")) else {
-        return false;
-    };
-    let pythons = versions
-        .flatten()
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with("python"));
-    pythons
-        .map(|entry| entry.path().join("site-packages"))
-        .any(|site| site.join(tool).join("__main__.py").is_file() || site.join(format!("{tool}.py")).is_file())
+    let runs =
+        |site: PathBuf| site.join(tool).join("__main__.py").is_file() || site.join(format!("{tool}.py")).is_file();
+    site_packages(venv).any(runs)
+}
+
+/// Whether a python of `venv` can import the package `name`.
+pub(crate) fn has_package(venv: &Path, name: &str) -> bool {
+    site_packages(venv).any(|site| site.join(name).join("__init__.py").is_file())
+}
+
+fn site_packages(venv: &Path) -> impl Iterator<Item = PathBuf> {
+    let versions = fs::read_dir(venv.join("lib")).into_iter().flatten().flatten();
+    let pythons = versions.filter(|entry| entry.file_name().to_string_lossy().starts_with("python"));
+    pythons.map(|entry| entry.path().join("site-packages"))
 }
 
 /// Gives `venv/bin` a command for each runner it holds as a module only; a link there is replaced, not followed.
@@ -29,7 +34,7 @@ pub fn give_commands(venv: &Path) -> Result<(), String> {
     }
     let lacking = RUNNERS
         .iter()
-        .filter(|tool| !bin.join(tool).is_file() && has_module(venv, tool));
+        .filter(|tool| **tool != LIBRARY && !bin.join(tool).is_file() && has_module(venv, tool));
     for tool in lacking {
         write_command(&bin, tool).map_err(|error| format!("the command {tool} could not be written: {error}"))?;
     }
@@ -62,7 +67,6 @@ fn write_command(bin: &Path, tool: &str) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::path::PathBuf;
 
     struct Venv(PathBuf);
 

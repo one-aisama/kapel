@@ -74,8 +74,10 @@ pub(crate) fn environment_ready(remote: &RemoteRepo, folder: &str, needed: bool)
 /// The `runners` that the venv of the gate in `folder` holds as files; `None` if the device cannot be asked.
 pub(crate) fn held(remote: &RemoteRepo, folder: &str, runners: &[&str]) -> Option<Vec<String>> {
     let venv = quote_sh(&deps_folder(remote, folder));
+    let library = envrunners::LIBRARY;
     let script = format!(
-        "for r in {}; do test -f {venv}/bin/$r && echo $r; done; exit 0",
+        "for r in {}; do if test $r = {library}; then for p in {venv}/lib/python*/site-packages/$r/__init__.py; do \
+         test -f $p && echo $r && break; done; else test -f {venv}/bin/$r && echo $r; fi; done; exit 0",
         runners.join(" ")
     );
     let done = sshrun::run(
@@ -245,6 +247,17 @@ mod tests {
         assert_eq!(missing_runner("ruff check && pytest -q", &held), Some("pytest"));
         assert_eq!(missing_runner("ruff check; cargo test", &held), None);
         assert_eq!(missing_runner("python3 -m pytest", &held), Some("pytest"));
+        let asked = ["ruff", "setuptools"];
+        let without = super::held(&remote, &folder, &asked).ok_or("not asked")?;
+        assert_eq!(missing_runner("python3 setup.py sdist", &without), Some("setuptools"));
+        let package = format!(
+            "{}/lib/python3.12/site-packages/setuptools",
+            deps_folder(&remote, &folder)
+        );
+        std::fs::create_dir_all(&package)?;
+        std::fs::write(format!("{package}/__init__.py"), "")?;
+        let with = super::held(&remote, &folder, &asked).ok_or("not asked")?;
+        assert_eq!(with, ["ruff", "setuptools"]);
         Ok(())
     }
 

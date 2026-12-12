@@ -365,7 +365,7 @@ mod tests {
     fn a_missing_gate_runner_offers_install_or_leave_red_and_no_mutants() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("kapel-toolmiss", "runner")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
-        for tool in ["pytest", "ruff"] {
+        for tool in ["pytest", "ruff", "setuptools"] {
             record_missing_tools(&mut core, "p", &[tool.to_owned()]);
             let waiting = waiting_from_events(core.events_after(0));
             let item = waiting.iter().find(|item| item.id.ends_with(tool)).ok_or("no item")?;

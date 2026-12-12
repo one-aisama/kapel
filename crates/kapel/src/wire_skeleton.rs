@@ -1,5 +1,6 @@
 //! The Skeleton step: build, linter and tests each run in the gate sandbox on a fresh clone of the main tip (R-110).
 
+use crate::knownredstart::{ended_normally, failing_tests, note_failing_tests};
 use crate::projectfiles::ProjectFiles;
 pub use crate::skeletonrun::RedOutput;
 use crate::skeletonrun::{failed_checks, run_alone};
@@ -64,13 +65,13 @@ pub fn run_skeleton(
         let command = command.map(|command| command.ok_or_else(|| named(format!("{key} must be a string"))));
         let command = command.transpose()?.filter(|command| !command.trim().is_empty());
         Ok(command.map(|command| {
-            let (run, note, output) = run_part(files, limiter, &tip, (key, command), timeout, missing);
+            let (run, note, output, exit) = run_part(files, limiter, &tip, (key, command), timeout, missing);
             notes.extend(note);
             if key == "linter" {
                 let red = output.filter(|_| run.outcome == Some(RunOutcome::Red));
                 linted = red.map(|output| RedOutput { check: None, output });
             } else if key == "tests" {
-                tested = output;
+                tested = output.filter(|log| ended_normally(command, exit, log));
             }
             run
         }))
@@ -88,6 +89,15 @@ pub fn run_skeleton(
     );
     if !existing && lacks_python_manifest(files, &tip)? {
         failed.push("manifest:python (pyproject.toml is missing)".to_owned());
+    }
+    let other_red = |part: &Option<PartRun>| part.as_ref().is_none_or(|run| run.outcome != Some(RunOutcome::Green));
+    let others_red = other_red(&skeleton.build) || other_red(&skeleton.linter) || !failed.is_empty();
+    let tests_red = skeleton
+        .tests
+        .as_ref()
+        .is_some_and(|run| run.outcome == Some(RunOutcome::Red));
+    if let Some(log) = tested.as_deref().filter(|_| existing && others_red && tests_red) {
+        note_failing_tests(&mut notes, &failing_tests(log));
     }
     let red = linted.into_iter().chain(checked).collect();
     Ok((skeleton, failed, notes, red, tip, tested))
@@ -153,7 +163,7 @@ fn run_part(
     (name, command): (&str, &str),
     secs: u64,
     missing: &mut Vec<String>,
-) -> (PartRun, Option<String>, Option<String>) {
+) -> (PartRun, Option<String>, Option<String>, Option<i32>) {
     if let Some(segment) = env_maker(command) {
         let note = format!(
             "{name}: red; refused `{segment}`: step commands run offline in the environment the program prepared, \
@@ -163,7 +173,7 @@ fn run_part(
             command: command.to_owned(),
             outcome: Some(RunOutcome::Red),
         };
-        return (run, Some(note), None);
+        return (run, Some(note), None, None);
     }
     let step = Step {
         name: name.to_owned(),
@@ -171,12 +181,12 @@ fn run_part(
         heavy: true,
         timeout_secs: secs,
     };
-    let (outcome, note, output) = run_alone(files, limiter, tip, format!("skeleton-{name}"), step, missing);
+    let (outcome, note, output, exit) = run_alone(files, limiter, tip, format!("skeleton-{name}"), step, missing);
     let run = PartRun {
         command: command.to_owned(),
         outcome: Some(outcome),
     };
-    (run, note, output)
+    (run, note, output, exit)
 }
 
 #[cfg(all(test, target_os = "linux"))]

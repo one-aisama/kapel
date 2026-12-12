@@ -11,6 +11,7 @@ use kapel_runs::local::LIMITER_BUSY;
 use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
 use kapel_word::{InboxItem, InboxKind};
 
+use crate::failuresummary;
 use crate::findingsjournal::NOT_STARTED;
 
 const LINES: usize = 8;
@@ -53,18 +54,18 @@ fn tell_at(core: &mut Core, (project, subject, step): (&str, &str, &str), exit: 
     let id = format!("gate/{project}/{subject}/{step}/{mark}");
     let title = match exit.is_none() && is_busy(tail) {
         true => format!("{ended}: {subject}, step {step}\n{BUSY_TEXT}"),
-        false => format!("{ended}: {subject}, step {step}\n{}", last(tail)),
+        false => {
+            let what = failuresummary::notice(tail).unwrap_or_else(|| last(tail));
+            format!("{ended}: {subject}, step {step}\n{what}")
+        }
     };
     if last_of(core, &id).is_none() {
         // Every answer is an owner word, and any owner word makes the keeper try the Skeleton step again.
-        let options = match subject {
-            "skeleton" => ["Run the step again", "Close this notice and try again"],
-            _ => [
-                "Close this notice, I will look at the unit",
-                "Close this notice, nothing to do",
-            ],
+        let option = match subject {
+            "skeleton" => "Run the step again",
+            _ => "Close this notice",
         };
-        add(core, project, (&id, &title, subject), &options);
+        add(core, project, (&id, &title, subject), &[option]);
     }
 }
 
@@ -315,9 +316,9 @@ mod tests {
     }
 
     #[test]
-    fn a_raised_gate_item_has_two_options_and_a_choice_answers_it() -> R {
+    fn a_raised_gate_item_has_one_option_that_is_listed_and_answered() -> R {
         use kapel_link::Reply;
-        use kapel_pages::{answer::answer, live::Live};
+        use kapel_pages::{answer::answer, live::Live, notices::notifications};
         struct NoLive;
         impl Live for NoLive {}
         let dir = TestDir::new("kapel-gatenotice", "options")?;
@@ -340,8 +341,13 @@ mod tests {
         assert_eq!(data.len(), 2);
         assert!(
             data.iter()
-                .all(|d| d["options"].as_array().is_some_and(|o| o.len() == 2) && d["recommended"] == 0)
+                .all(|d| d["options"].as_array().is_some_and(|o| o.len() == 1) && d["recommended"] == 0)
         );
+        let listed: Vec<_> = notifications(core.events_after(0), 1)
+            .into_iter()
+            .map(|item| item.options)
+            .collect();
+        assert_eq!(listed, [["Close this notice"], ["Run the step again"]]);
         let words = |core: &Core| crate::stepmail::owner_words("demo", core.events_after(0));
         let id = waiting_from_events(core.events_after(0)).remove(0).id;
         let before = words(&core);
@@ -357,6 +363,22 @@ mod tests {
         );
         assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
         assert_eq!(words(&core), before + 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_red_skeleton_notice_names_every_failed_command_and_holds_no_secret() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "summary")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let notes = "refused: [Red(Build)]\nbuild: red\nTraceback (most recent call last):\nModuleNotFoundError: x\n\
+                     linter: no result; late\nF401 unused import\ntests: red\ntest-outcome: a | pass\n\
+                     test-outcome: b | fail";
+        tell(&mut core, "demo", "skeleton", "Skeleton", Some(1), notes);
+        let title = waiting_from_events(core.events_after(0)).remove(0).title;
+        let expected = "Gate red: skeleton, step Skeleton\nbuild: red\nTraceback (most recent call last):\n\
+                        ModuleNotFoundError: x\nlinter: no result; late\nF401 unused import\ntests: red\n\
+                        test-outcome: b | fail";
+        assert_eq!(title, expected);
         Ok(())
     }
 

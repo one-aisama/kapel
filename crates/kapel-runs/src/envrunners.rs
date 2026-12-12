@@ -3,10 +3,13 @@
 use std::fs;
 use std::path::Path;
 
-use crate::envcommands::has_module;
+use crate::envcommands::{has_module, has_package};
 
 /// Runners a gate environment may be asked to hold.
-pub const RUNNERS: [&str; 5] = ["pytest", "mypy", "nose2", "ruff", "coverage"];
+pub const RUNNERS: [&str; 6] = ["pytest", "mypy", "nose2", "ruff", "coverage", LIBRARY];
+
+/// The runner that is a library `setup.py` imports: it has no command.
+pub const LIBRARY: &str = "setuptools";
 
 const FILE: &str = "runners";
 
@@ -52,12 +55,14 @@ pub fn want(deps: &Path, runner: &str) -> Result<(), String> {
     fs::write(file, all.join("\n") + "\n").map_err(|error| error.to_string())
 }
 
-/// The runner a command segment runs itself: its first word, or the word after `-m` for python.
+/// The runner a command segment runs itself: its first word; for python the word after `-m`, or setuptools for `setup.py`.
 fn run_by(segment: &str) -> Option<&str> {
     let mut words = segment.split_whitespace();
     let first = words.next()?;
     if matches!(first, "python" | "python3") {
-        return words.skip_while(|word| *word != "-m").nth(1);
+        let setup = |word: &str| word == "setup.py" || word.ends_with("/setup.py");
+        let found = words.find(|word| *word == "-m" || setup(word))?;
+        return if found == "-m" { words.next() } else { Some(LIBRARY) };
     }
     Some(first)
 }
@@ -70,9 +75,16 @@ fn runners_run_by(script: &str) -> impl Iterator<Item = &'static str> {
         .copied()
 }
 
+fn holds(venv: &Path, runner: &str) -> bool {
+    if runner == LIBRARY {
+        return has_package(venv, runner);
+    }
+    venv.join("bin").join(runner).is_file() || has_module(venv, runner)
+}
+
 /// The first runner the step script runs itself that `venv` holds neither as a command nor as a module.
 pub fn missing_runner(script: &str, venv: &Path) -> Option<&'static str> {
-    runners_run_by(script).find(|runner| !venv.join("bin").join(runner).is_file() && !has_module(venv, runner))
+    runners_run_by(script).find(|runner| !holds(venv, runner))
 }
 
 /// The runners of `RUNNERS` that the step scripts run themselves: sorted, unique.
@@ -150,6 +162,31 @@ mod tests {
         assert_eq!(missing_runner("make && (nose2 -v)", venv), Some("nose2"));
         assert_eq!(missing_runner("ruff check .", venv), Some("ruff"));
         assert_eq!(missing_runner("a | b; mypy x; pytest", venv), Some("mypy"));
+    }
+
+    #[test]
+    fn a_step_that_runs_setup_py_needs_setuptools_until_the_environment_holds_it() -> io::Result<()> {
+        let temp = Temp::new("setuptools")?;
+        let scripts = [
+            "python3 setup.py -q sdist",
+            "cd x && python ./setup.py build",
+            "python -m setuptools",
+        ];
+        for script in scripts {
+            assert_eq!(missing_runner(script, &temp.0), Some("setuptools"), "{script}");
+        }
+        assert_eq!(named_by(["cat setup.py", "python tool.py setup.py.bak"]), [""; 0]);
+        let package = temp.0.join("lib/python3.12/site-packages/setuptools");
+        fs::create_dir_all(&package)?;
+        fs::write(package.join("__init__.py"), "")?;
+        for script in scripts {
+            assert_eq!(missing_runner(script, &temp.0), None, "{script}");
+        }
+        fs::create_dir_all(temp.0.join("bin"))?;
+        fs::write(temp.0.join("bin/python"), "")?;
+        assert_eq!(crate::envcommands::give_commands(&temp.0), Ok(()));
+        assert!(!temp.0.join("bin/setuptools").exists());
+        Ok(())
     }
 
     #[test]
