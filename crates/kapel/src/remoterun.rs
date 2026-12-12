@@ -374,7 +374,7 @@ pub(crate) fn remote_gate_noting(
 }
 
 /// [`remote_gate_noting`] that keeps no notes.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn remote_gate(
     remote: &RemoteRepo,
     folder: &str,
