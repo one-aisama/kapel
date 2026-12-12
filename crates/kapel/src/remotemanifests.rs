@@ -137,10 +137,10 @@ pub fn read_declared(remote: &RemoteRepo, folder: &str) -> Result<Declared, Unre
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
 
-    fn folder(name: &str, files: &[(&str, &str)]) -> std::io::Result<PathBuf> {
-        let dir = std::env::temp_dir().join(format!("kapel-manifests-test-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+    fn folder(name: &str, files: &[(&str, &str)]) -> std::io::Result<TestDir> {
+        let dir = TestDir::new(&format!("manifests-test-{name}"))?;
         for (file, text) in files {
             std::fs::write(dir.join(file), text)?;
         }
@@ -179,7 +179,7 @@ mod tests {
             "{declared:?}"
         );
         assert!(!declared.needs_uv && !declared.is_empty());
-        std::fs::remove_dir_all(dir)
+        Ok(())
     }
 
     #[test]
@@ -197,8 +197,7 @@ mod tests {
         assert!(declared_in(&dir).is_err_and(|why| why.contains("requirements.txt: line 1 cannot be used")));
         let none = folder("none", &[])?;
         assert!(declared_in(&none).map_err(std::io::Error::other)?.is_empty());
-        std::fs::remove_dir_all(dir)?;
-        std::fs::remove_dir_all(none)
+        Ok(())
     }
 
     #[test]

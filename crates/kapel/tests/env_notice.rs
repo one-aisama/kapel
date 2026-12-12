@@ -68,8 +68,8 @@ fn sample(dir: &Path) -> R {
 fn a_newer_or_broken_package_starts_nothing_and_is_listed_once() -> R {
     for (case, from, to, title) in CASES {
         let dir = TestDir::new(&format!("env-notice-{case}"))?;
-        sample(&*dir)?;
-        let mut core = Core::open(&*dir.join("journal.jsonl"))?;
+        sample(&dir)?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let options = ServeOptions {
             project: dir.join("repo"),
             config_text: "usage_assumed_percent = 10".into(),

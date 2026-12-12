@@ -75,7 +75,7 @@ fn replaced(case: &str, version: &str) -> Result<(TestDir, Core, Driver), Box<dy
     command.args(["-c", write, "sh", CLAUDE]).arg(&claude);
     assert!(command.status()?.success());
 
-    let mut core = Core::open(&*dir.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let options = ServeOptions {
         project: repo,
         config_text: "usage_assumed_percent = 10".into(),

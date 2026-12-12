@@ -463,6 +463,7 @@ mod tests {
     use super::*;
     use crate::devjournal::card_data;
     use kapel_model::RunOutcome;
+    use kapel_model::testdir::TestDir;
     use kapel_runs::run::{RunId, RunKind};
     use kapel_wire::device::device_event;
     use kapel_wire::runevents::{record_run_finished, record_run_queued, record_run_queued_with, record_run_started};
@@ -500,10 +501,9 @@ mod tests {
     const LATE: u64 = u64::MAX / 4;
 
     /// A journal with the device `a` in the pool and run 1 going on it.
-    fn journal(tag: &str) -> Result<Core, Box<dyn std::error::Error>> {
-        let path = std::env::temp_dir().join(format!("kapel-devdesk-{tag}-{}.jsonl", std::process::id()));
-        let _gone = std::fs::remove_file(&path);
-        let mut core = Core::open(&path)?;
+    fn journal(tag: &str) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
+        let dir = TestDir::new(&format!("devdesk-{tag}"))?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let id = DeviceId::new("a").map_err(|e| e.to_string())?;
         let data = json!({
             "os": "linux", "os_version": "1", "memory_mib": 8000, "cores": 4, "cpu_model": "m",
@@ -513,7 +513,7 @@ mod tests {
         core.record(device_event("device_confirmed", &id, json!({})))?;
         record_run_queued(&mut core, "p", RunId(1), "U-1")?;
         record_run_started(&mut core, "p", RunId(1), "U-1", "a")?;
-        Ok(core)
+        Ok((dir, core))
     }
 
     fn vanished(core: &Core) -> usize {
@@ -523,7 +523,7 @@ mod tests {
 
     #[test]
     fn a_fresh_desk_is_free_and_keeps_the_sign_of_life_between_probes() -> R {
-        let mut core = journal("fresh")?;
+        let (_dir, mut core) = journal("fresh")?;
         let mut desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
         let settings = Settings::default();
         assert_eq!(desk.tick(&mut core, &settings, LATE)?, Verdict::Free);
@@ -534,7 +534,7 @@ mod tests {
 
     #[test]
     fn an_unconfirmed_session_device_holds_the_line_until_it_is_confirmed() -> R {
-        let mut core = journal("session")?;
+        let (_dir, mut core) = journal("session")?;
         let id = DeviceId::new("local").map_err(|e| e.to_string())?;
         let data = json!({
             "os": "linux", "os_version": "1", "memory_mib": 8000, "cores": 4, "cpu_model": "m",
@@ -559,7 +559,7 @@ mod tests {
     fn an_unanswered_or_blocked_package_of_the_session_device_holds_the_line() -> R {
         use crate::remoteclone::tests::{Fixture, LOCAL_SH};
         use crate::remoteenv::{ensure, tests::project};
-        let mut core = journal("package")?;
+        let (_dir, mut core) = journal("package")?;
         join(&mut core, "dev-a", "p")?;
         let stand = Fixture::new("desk-package", LOCAL_SH);
         let remote = std::sync::Arc::new(stand.remote());
@@ -588,7 +588,7 @@ mod tests {
 
     #[test]
     fn the_offer_counts_the_runs_of_all_projects_against_the_places_of_the_journal() -> R {
-        let mut core = journal("places")?;
+        let (_dir, mut core) = journal("places")?;
         record_run_started(&mut core, "q", RunId(2), "U-2", "a")?;
         let placer = Placer::default();
         let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
@@ -602,7 +602,7 @@ mod tests {
     #[test]
     fn a_desk_starts_its_run_only_when_it_is_the_first_of_all_projects_that_fits() -> R {
         for placed in [false, true] {
-            let mut core = journal(&format!("everyone-{placed}"))?;
+            let (_dir, mut core) = journal(&format!("everyone-{placed}"))?;
             // The latest check of the local device was made by the project q.
             join(&mut core, "local", "q")?;
             record_run_queued(&mut core, "q", RunId(2), "U-2")?;
@@ -633,7 +633,7 @@ mod tests {
 
     #[test]
     fn a_run_of_another_project_that_fits_no_device_holds_nothing_back() -> R {
-        let mut core = journal("unfit-other")?;
+        let (_dir, mut core) = journal("unfit-other")?;
         let windows = Requirements {
             os: Some(kapel_runs::run::Os::Windows),
             ..Requirements::default()
@@ -653,7 +653,7 @@ mod tests {
     #[test]
     fn a_run_of_another_project_that_waits_for_a_busy_device_holds_the_next_start() -> R {
         for own_waits in [false, true] {
-            let mut core = journal(&format!("busy-other-{own_waits}"))?;
+            let (_dir, mut core) = journal(&format!("busy-other-{own_waits}"))?;
             join(&mut core, "b", "q")?;
             record_run_queued(&mut core, "q", RunId(4), "U-4")?;
             record_run_started(&mut core, "q", RunId(4), "U-4", "b")?;
@@ -683,7 +683,7 @@ mod tests {
 
     #[test]
     fn a_run_of_another_project_that_only_finds_its_devices_full_holds_nothing_back() -> R {
-        let mut core = journal("full-other")?;
+        let (_dir, mut core) = journal("full-other")?;
         let id = DeviceId::new("a").map_err(|e| e.to_string())?;
         let data = json!({
             "os": "linux", "os_version": "1", "memory_mib": 8000, "cores": 1, "cpu_model": "m",
@@ -701,7 +701,7 @@ mod tests {
 
     #[test]
     fn a_silent_device_is_lost_and_its_run_waits_again() -> R {
-        let mut core = journal("lost")?;
+        let (_dir, mut core) = journal("lost")?;
         let mut desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(false)))?;
         let settings = Settings::default();
         desk.tick(&mut core, &settings, 5)?;
@@ -714,7 +714,7 @@ mod tests {
 
     #[test]
     fn a_busy_device_holds_a_queued_run_with_one_event() -> R {
-        let mut core = journal("busy")?;
+        let (_dir, mut core) = journal("busy")?;
         record_run_queued(&mut core, "p", RunId(2), "U-2")?;
         let mut desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
         let load = Load {
@@ -739,7 +739,7 @@ mod tests {
     #[test]
     fn a_device_with_no_free_place_is_busy_for_a_queued_run_and_holds_back_no_new_line() -> R {
         for placed in [false, true] {
-            let mut core = journal(&format!("full-{placed}"))?;
+            let (_dir, mut core) = journal(&format!("full-{placed}"))?;
             let id = DeviceId::new("a").map_err(|e| e.to_string())?;
             let data = json!({
                 "os": "linux", "os_version": "1", "memory_mib": 8000, "cores": 1, "cpu_model": "m",
@@ -774,7 +774,7 @@ mod tests {
 
     /// A journal where run 1 is over and run 2 waits, on a 4-core device the other programs load with 8 cores.
     fn loaded_idle(tag: &str, load: Load) -> Result<(Core, DeviceDesk), Box<dyn std::error::Error>> {
-        let mut core = journal(tag)?;
+        let (_dir, mut core) = journal(tag)?;
         record_run_finished(&mut core, "p", RunId(1), "U-1", Some("a"), RunOutcome::Green)?;
         record_run_queued(&mut core, "p", RunId(2), "U-2")?;
         let mut desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
@@ -798,7 +798,7 @@ mod tests {
 
     #[test]
     fn the_same_load_holds_a_run_while_a_run_is_on_the_device() -> R {
-        let mut core = journal("running-load")?;
+        let (_dir, mut core) = journal("running-load")?;
         record_run_queued(&mut core, "p", RunId(2), "U-2")?;
         let mut desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
         let load = Load {
@@ -828,7 +828,7 @@ mod tests {
 
     #[test]
     fn a_full_measured_load_holds_a_queued_run_until_the_next_measurement() -> R {
-        let mut core = journal("measured")?;
+        let (_dir, mut core) = journal("measured")?;
         record_run_queued(&mut core, "p", RunId(2), "U-2")?;
         let full = Load {
             used_memory_mib: 8000,
@@ -851,7 +851,7 @@ mod tests {
     #[test]
     fn a_limiter_lets_a_run_start_on_a_device_whose_cores_are_busy() -> R {
         for limiter in [true, false] {
-            let mut core = journal(&format!("limiter-{limiter}"))?;
+            let (_dir, mut core) = journal(&format!("limiter-{limiter}"))?;
             record_run_queued(&mut core, "p", RunId(2), "U-2")?;
             let placer = Placer::default();
             let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
@@ -879,7 +879,7 @@ mod tests {
 
     #[test]
     fn a_limiter_keeps_the_memory_floor() -> R {
-        let mut core = journal("limiter-floor")?;
+        let (_dir, mut core) = journal("limiter-floor")?;
         record_run_queued(&mut core, "p", RunId(2), "U-2")?;
         let used_memory_mib = 7489;
         let meter = Reports(
@@ -898,7 +898,7 @@ mod tests {
 
     #[test]
     fn free_memory_below_the_floor_is_busy() -> R {
-        let mut core = journal("floor")?;
+        let (_dir, mut core) = journal("floor")?;
         record_run_queued(&mut core, "p", RunId(2), "U-2")?;
         let used = |used_memory_mib| Load {
             used_memory_mib,
@@ -916,7 +916,7 @@ mod tests {
 
     /// Two ticks over a journal where device `a` vanished and answers again: the pool and the events after the loss.
     fn returned(tag: &str, check: Checks) -> Result<(Vec<String>, Vec<String>), Box<dyn std::error::Error>> {
-        let mut core = journal(tag)?;
+        let (_dir, mut core) = journal(tag)?;
         let id = DeviceId::new("a").map_err(|e| e.to_string())?;
         core.record(device_event("device_vanished", &id, json!({})))?;
         let before = core.events_after(0).len();
@@ -961,7 +961,7 @@ mod tests {
 
     #[test]
     fn the_offer_is_published_with_the_running_counts_and_the_avoided_devices() -> R {
-        let mut core = journal("offer")?;
+        let (_dir, mut core) = journal("offer")?;
         join(&mut core, "b", "p")?;
         record_run_queued(&mut core, "p", RunId(2), "U-2")?;
         let b = DeviceId::new("b").map_err(|e| e.to_string())?;
@@ -977,7 +977,7 @@ mod tests {
 
     #[test]
     fn no_fitting_device_holds_the_next_start_until_one_is_free() -> R {
-        let mut core = journal("unfit")?;
+        let (_dir, mut core) = journal("unfit")?;
         let below_floor = Load {
             used_memory_mib: 7489,
             ..Load::default()
@@ -996,8 +996,8 @@ mod tests {
 
     #[test]
     fn without_an_admitting_device_only_a_desk_with_a_placer_holds_the_start() -> R {
-        let path = std::env::temp_dir().join(format!("kapel-devdesk-none-{}.jsonl", std::process::id()));
-        let _gone = std::fs::remove_file(&path);
+        let path_dir = TestDir::new("devdesk-none")?;
+        let path = path_dir.join("test.jsonl");
         let mut core = Core::open(&path)?;
         join(&mut core, "c", "other")?;
         let settings = Settings::default();
@@ -1021,8 +1021,8 @@ mod tests {
 
     #[test]
     fn a_line_with_no_admitting_device_journals_its_wait_once_per_stretch() -> R {
-        let path = std::env::temp_dir().join(format!("kapel-devdesk-wait-{}.jsonl", std::process::id()));
-        let _gone = std::fs::remove_file(&path);
+        let path_dir = TestDir::new("devdesk-wait")?;
+        let path = path_dir.join("test.jsonl");
         let mut core = Core::open(&path)?;
         let settings = Settings::default();
         let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
@@ -1075,8 +1075,8 @@ mod tests {
             ("reconnected", true, "device_reconnected", None),
         ];
         for (tag, answers, last, outcome) in cases {
-            let path = std::env::temp_dir().join(format!("kapel-devdesk-cards-{tag}-{}.jsonl", std::process::id()));
-            let _gone = std::fs::remove_file(&path);
+            let path_dir = TestDir::new(&format!("devdesk-cards-{tag}"))?;
+            let path = path_dir.join("test.jsonl");
             let mut core = Core::open(&path)?;
             let id = DeviceId::new("a").map_err(|e| e.to_string())?;
             core.record(device_event("device_added", &id, data.clone()))?;
@@ -1118,7 +1118,7 @@ mod tests {
 
     #[test]
     fn only_a_good_measurement_of_a_pooled_device_is_shared() -> R {
-        let mut core = journal("shared")?;
+        let (_dir, mut core) = journal("shared")?;
         join(&mut core, "b", "p")?;
         let good = Load {
             used_memory_mib: 100,
@@ -1141,7 +1141,7 @@ mod tests {
 
     #[test]
     fn a_restart_gives_the_same_pool_and_list() -> R {
-        let mut core = journal("restart")?;
+        let (_dir, mut core) = journal("restart")?;
         record_run_queued(&mut core, "p", RunId(2), "U-2")?;
         let shape = |d: DeviceDesk| {
             let runs = (d.mirror.list.runs().to_vec(), d.mirror.list.running_on("a"));

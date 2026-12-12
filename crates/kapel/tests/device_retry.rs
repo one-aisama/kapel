@@ -107,7 +107,7 @@ fn a_line_lost_with_its_device_is_retried_on_the_other_device() -> R {
         )
     };
     let config = format!("usage_assumed_percent = 10\n{}{}", table("dev-a"), table("dev-b"));
-    let mut core = Core::open(&*dir.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     // The fleet of the driver is made from the devices connected before it is built.
     connect_device(&mut core, &config, "dev-a", "sample")?;
     connect_device(&mut core, &config, "dev-b", "sample")?;

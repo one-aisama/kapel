@@ -98,7 +98,7 @@ fn a_pooled_device_that_later_reports_less_memory_is_rejected_and_leaves_the_poo
          key = '{0}/test-key'\nssh = '{0}/ssh'\nroot = '/work'\nprojects = ['sample']\nenv_version = '0.1'\n",
         dir.display()
     );
-    let mut core = Core::open(&*dir.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     connect_device(&mut core, &config, "dev-a", "sample")?;
     let mut settings = Settings::default();
     for name in ["device_probe_secs", "device_check_secs"] {

@@ -204,18 +204,10 @@ pub fn windows_launch(target: &SshTarget, launcher_path: &str, text: &str) -> Re
 #[cfg(unix)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
     use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
-
-    /// A temp folder with a stand-in ssh and a stand-in claude.
-    struct Stand(PathBuf);
-
-    impl Drop for Stand {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 
     /// A child sh writes the script, so this process never holds it open for writing.
     fn write_script(path: &Path, body: &str) -> std::io::Result<()> {
@@ -231,14 +223,14 @@ mod tests {
 
     #[test]
     fn the_folder_is_entered_the_flags_stay_whole_and_stdin_passes() -> Result<(), Box<dyn std::error::Error>> {
-        let stand = Stand(std::env::temp_dir().join(format!("kapel-remotelaunch-{}", std::process::id())));
-        let folder = stand.0.join("it's a $HOME folder");
+        let stand = TestDir::new("remotelaunch")?;
+        let folder = stand.join("it's a $HOME folder");
         std::fs::create_dir_all(&folder)?;
-        let ssh = stand.0.join("ssh");
+        let ssh = stand.join("ssh");
         write_script(&ssh, "for last; do :; done\nexec sh -c \"$last\"")?;
-        let claude = stand.0.join("stand in claude");
+        let claude = stand.join("stand in claude");
         write_script(&claude, "pwd\nprintf '%s\\n' \"$@\"\ncat")?;
-        let target = SshTarget::new("builder", "host.example", stand.0.join("test-key"), None)?;
+        let target = SshTarget::new("builder", "host.example", stand.join("test-key"), None)?;
         let target = target.with_program(&ssh.to_string_lossy());
         let settings = r#"{"hooks": {"Stop": "it's $HOME; `x` && true"}}"#;
         let flags = ["--verbose", "--settings", settings].map(String::from);
@@ -306,17 +298,16 @@ mod tests {
 
     #[test]
     fn the_upload_gets_the_text_and_the_arguments_end_in_the_quoted_path() -> Result<(), Box<dyn std::error::Error>> {
-        let stand = Stand(std::env::temp_dir().join(format!("kapel-winlaunch-{}", std::process::id())));
-        std::fs::create_dir_all(&stand.0)?;
-        let (command, stdin) = (stand.0.join("command.txt"), stand.0.join("stdin.txt"));
-        let ssh = stand.0.join("ssh");
+        let stand = TestDir::new("winlaunch")?;
+        let (command, stdin) = (stand.join("command.txt"), stand.join("stdin.txt"));
+        let ssh = stand.join("ssh");
         let body = format!(
             "for last; do :; done\nprintf '%s' \"$last\" > '{}'\ncat > '{}'",
             command.display(),
             stdin.display()
         );
         write_script(&ssh, &body)?;
-        let target = SshTarget::new("builder", "host.example", stand.0.join("test-key"), None)?;
+        let target = SshTarget::new("builder", "host.example", stand.join("test-key"), None)?;
         let target = target.with_program(&ssh.to_string_lossy());
         let text = launcher_text("C:\\work", "claude", &["--verbose".to_string()])?;
 
@@ -335,21 +326,20 @@ mod tests {
 
     /// A target whose stand-in ssh logs each command line to `commands.txt` and stdin to `stdin.txt`, and fails
     /// a command that contains "bad".
-    fn logging_target(stand: &Stand) -> Result<SshTarget, Box<dyn std::error::Error>> {
-        std::fs::create_dir_all(&stand.0)?;
-        let ssh = stand.0.join("ssh");
+    fn logging_target(stand: &Path) -> Result<SshTarget, Box<dyn std::error::Error>> {
+        let ssh = stand.join("ssh");
         let body = format!(
             "for last; do :; done\nprintf '%s\\n' \"$last\" >> '{0}/commands.txt'\ncat >> '{0}/stdin.txt'\ncase \"$last\" in *bad*) echo no >&2; exit 3;; esac",
-            stand.0.display()
+            stand.display()
         );
         write_script(&ssh, &body)?;
-        let target = SshTarget::new("builder", "host.example", stand.0.join("test-key"), None)?;
+        let target = SshTarget::new("builder", "host.example", stand.join("test-key"), None)?;
         Ok(target.with_program(&ssh.to_string_lossy()))
     }
 
     #[test]
     fn two_files_arrive_with_their_text() -> Result<(), Box<dyn std::error::Error>> {
-        let stand = Stand(std::env::temp_dir().join(format!("kapel-winupload-{}", std::process::id())));
+        let stand = TestDir::new("winupload")?;
         let target = logging_target(&stand)?;
         let files = [
             ("C:/a.cmd".to_string(), "one".to_string()),
@@ -358,8 +348,8 @@ mod tests {
 
         windows_upload_all(&target, &files)?;
 
-        assert_eq!(std::fs::read_to_string(stand.0.join("stdin.txt"))?, "onetwo");
-        let ran = std::fs::read_to_string(stand.0.join("commands.txt"))?;
+        assert_eq!(std::fs::read_to_string(stand.join("stdin.txt"))?, "onetwo");
+        let ran = std::fs::read_to_string(stand.join("commands.txt"))?;
         assert_eq!(ran.lines().count(), 2);
         assert!(ran.contains("'C:/a.cmd'") && ran.contains("'C:/b.cmd'"), "{ran}");
         Ok(())
@@ -367,7 +357,7 @@ mod tests {
 
     #[test]
     fn the_first_failed_upload_stops_the_rest() -> Result<(), Box<dyn std::error::Error>> {
-        let stand = Stand(std::env::temp_dir().join(format!("kapel-winupload-stop-{}", std::process::id())));
+        let stand = TestDir::new("winupload-stop")?;
         let target = logging_target(&stand)?;
         let file = |path: &str| (path.to_string(), "x".to_string());
         let files = [file("C:/a.cmd"), file("C:/bad.cmd"), file("C:/c.cmd")];
@@ -375,7 +365,7 @@ mod tests {
         let error = windows_upload_all(&target, &files).err().unwrap_or_default();
 
         assert!(error.contains("the upload of bad.cmd failed (3): no"), "{error}");
-        let ran = std::fs::read_to_string(stand.0.join("commands.txt"))?;
+        let ran = std::fs::read_to_string(stand.join("commands.txt"))?;
         assert_eq!(ran.lines().count(), 2);
         assert!(!ran.contains("c.cmd"), "{ran}");
         Ok(())
@@ -385,12 +375,11 @@ mod tests {
     // ssh at the limit. The limit is kept by the core itself; a core that is gone is the next test.
     #[test]
     fn an_ssh_that_never_reads_stdin_ends_at_the_limit_and_is_reaped() -> Result<(), Box<dyn std::error::Error>> {
-        let stand = Stand(std::env::temp_dir().join(format!("kapel-winupload-hang-{}", std::process::id())));
-        std::fs::create_dir_all(&stand.0)?;
-        let ssh = stand.0.join("ssh");
-        let pid = stand.0.join("pid");
+        let stand = TestDir::new("winupload-hang")?;
+        let ssh = stand.join("ssh");
+        let pid = stand.join("pid");
         write_script(&ssh, &format!("echo $$ > '{}'\nexec sleep 30", pid.display()))?;
-        let target = SshTarget::new("builder", "host.example", stand.0.join("test-key"), None)?;
+        let target = SshTarget::new("builder", "host.example", stand.join("test-key"), None)?;
         let target = target.with_program(&ssh.to_string_lossy());
         // More than a pipe holds, so the write cannot finish while nobody reads.
         let text = "x".repeat(1024 * 1024);
@@ -419,11 +408,10 @@ mod tests {
             windows_upload(&target, "C:/a.cmd", "text")?;
             return Ok(());
         }
-        let stand = Stand(std::env::temp_dir().join(format!("kapel-winupload-core-{}", std::process::id())));
-        std::fs::create_dir_all(&stand.0)?;
-        let pid = stand.0.join("pid");
+        let stand = TestDir::new("winupload-core")?;
+        let pid = stand.join("pid");
         write_script(
-            &stand.0.join("ssh"),
+            &stand.join("ssh"),
             &format!("echo $$ > '{}'\nexec sleep 30", pid.display()),
         )?;
         let mut core = Command::new(std::env::current_exe()?)
@@ -431,7 +419,7 @@ mod tests {
                 "--exact",
                 "remotelaunch::tests::the_upload_ssh_ends_when_its_core_is_killed",
             ])
-            .env(CORE, &stand.0)
+            .env(CORE, &*stand)
             .stdout(Stdio::null())
             .spawn()?;
         let wait_for = |done: &dyn Fn() -> bool| {
@@ -465,15 +453,15 @@ mod tests {
 
     #[test]
     fn the_keys_are_loaded_by_name_from_files_and_no_value_is_in_the_text() -> Result<(), Box<dyn std::error::Error>> {
-        let stand = Stand(std::env::temp_dir().join(format!("kapel-remotekeys-{}", std::process::id())));
-        let keys_dir = stand.0.join("keys dir");
+        let stand = TestDir::new("remotekeys")?;
+        let keys_dir = stand.join("keys dir");
         std::fs::create_dir_all(&keys_dir)?;
         std::fs::write(keys_dir.join("PROJ_KEY"), "s3cret-value")?;
-        let ssh = stand.0.join("ssh");
+        let ssh = stand.join("ssh");
         write_script(&ssh, "for last; do :; done\nexec sh -c \"$last\"")?;
-        let claude = stand.0.join("claude");
+        let claude = stand.join("claude");
         write_script(&claude, "printf '%s\\n' \"$PROJ_KEY\"")?;
-        let target = SshTarget::new("builder", "host.example", stand.0.join("test-key"), None)?;
+        let target = SshTarget::new("builder", "host.example", stand.join("test-key"), None)?;
         let target = target.with_program(&ssh.to_string_lossy());
         let dir = keys_dir.to_string_lossy().to_string();
         let keys = KeyEnv {
@@ -532,15 +520,15 @@ mod tests {
     #[test]
     fn a_claude_in_the_prepared_folders_never_replaces_the_one_of_the_device() -> Result<(), Box<dyn std::error::Error>>
     {
-        let stand = Stand(std::env::temp_dir().join(format!("kapel-remotepath-{}", std::process::id())));
-        let (device, bin) = (stand.0.join("device"), stand.0.join("work/node_modules/.bin"));
+        let stand = TestDir::new("remotepath")?;
+        let (device, bin) = (stand.join("device"), stand.join("work/node_modules/.bin"));
         std::fs::create_dir_all(&device)?;
         std::fs::create_dir_all(&bin)?;
         write_script(&device.join("claude"), "echo device")?;
         write_script(&bin.join("claude"), "echo planted")?;
-        let ssh = stand.0.join("ssh");
+        let ssh = stand.join("ssh");
         write_script(&ssh, "for last; do :; done\nexec sh -c \"$last\"")?;
-        let target = SshTarget::new("builder", "host.example", stand.0.join("test-key"), None)?;
+        let target = SshTarget::new("builder", "host.example", stand.join("test-key"), None)?;
         let target = target.with_program(&ssh.to_string_lossy());
         // The prepared PATH puts the folder's bin in front, as a hostile one could.
         let path = format!("{}:{}:/usr/bin:/bin", bin.display(), device.display());
@@ -548,7 +536,7 @@ mod tests {
         let (program, args) = linux_launch_keyed(&target, "/", "claude", &[], None, None, &words);
         let output = Command::new(program)
             .args(args)
-            .env("HOME", &stand.0)
+            .env("HOME", &*stand)
             .env("PATH", format!("{}:/usr/bin:/bin", device.display()))
             .output()?;
         assert_eq!(String::from_utf8(output.stdout)?, "device\n");

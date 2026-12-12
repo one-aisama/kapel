@@ -72,7 +72,7 @@ git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm 
     sh.args(["-c", setup, "sh"]).arg(&repo).arg(&claude);
     assert!(sh.args([PROJECT, PLAN, CLAUDE]).status()?.success());
 
-    let mut core = Core::open(&*dir.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let options = ServeOptions {
         project: repo,
         config_text: "usage_assumed_percent = 10".into(),

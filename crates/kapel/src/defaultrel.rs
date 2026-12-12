@@ -55,6 +55,7 @@ mod tests {
     use crate::defaultsystem;
     use kapel_env::checkscope::{Step, read_scope};
     use kapel_env::declared::{Value, parse_declaration};
+    use kapel_model::testdir::TestDir;
 
     #[test]
     fn the_changelog_rule_is_present_with_class_quality() -> Result<(), String> {
@@ -98,13 +99,12 @@ mod tests {
     #[test]
     fn the_sbom_script_lists_the_locked_packages() -> Result<(), String> {
         use std::process::Command;
-        let dir = std::env::temp_dir().join(format!("kapel-sbom-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let dir = TestDir::new("sbom").map_err(|x| x.to_string())?;
         let run = || {
             Command::new("bash")
                 .arg("-c")
                 .arg(CHECKS[0].1)
-                .current_dir(&dir)
+                .current_dir(&*dir)
                 .output()
         };
         let lock = "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"serde\"\nversion = \"1.0.200\"\n";
@@ -112,7 +112,7 @@ mod tests {
         let out = run().map_err(|x| x.to_string())?;
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "file: sbom.json");
         let bom = std::fs::read_to_string(dir.join("sbom.json")).map_err(|x| x.to_string())?;
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&*dir);
         assert!(bom.contains("\"bomFormat\": \"CycloneDX\"") && bom.contains("\"specVersion\": \"1.5\""));
         assert!(bom.contains("\"name\": \"serde\", \"version\": \"1.0.200\""), "{bom}");
         assert!(bom.contains("\"name\": \"app\""), "{bom}");
@@ -123,8 +123,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_sbom_script_marks_a_folder_without_lock_as_unlocked() -> Result<(), String> {
-        let dir = std::env::temp_dir().join(format!("kapel-sbom-open-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let dir = TestDir::new("sbom-open").map_err(|x| x.to_string())?;
         let write = |name: &str, text: &str| {
             let path = dir.join(name);
             std::fs::create_dir_all(path.parent().unwrap_or(&dir)).map_err(|x| x.to_string())?;
@@ -134,7 +133,7 @@ mod tests {
             let out = std::process::Command::new("bash")
                 .arg("-c")
                 .arg(CHECKS[0].1)
-                .current_dir(&dir)
+                .current_dir(&*dir)
                 .output()
                 .map_err(|x| x.to_string())?;
             let said = String::from_utf8_lossy(&out.stdout);
@@ -185,7 +184,7 @@ mod tests {
             "{\n  \"name\": \"@s/p\",\n  \"version\": \"2.0.1\"\n}\n",
         )?;
         let bom = run()?;
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&*dir);
         assert!(bom.contains("\"name\": \"idna\", \"version\": \"3.7\""), "{bom}");
         assert!(bom.contains("\"name\": \"@s/p\", \"version\": \"2.0.1\""), "{bom}");
         assert_eq!(bom.matches("library").count(), 2, "{bom}");
@@ -195,8 +194,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_sbom_script_reads_uv_lock_without_the_project_itself() -> Result<(), String> {
-        let dir = std::env::temp_dir().join(format!("kapel-sbom-uv-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let dir = TestDir::new("sbom-uv").map_err(|x| x.to_string())?;
         let lock = r#"version = 1
 
 [[package]]
@@ -225,12 +223,12 @@ source = { registry = "https://pypi.org/simple" }
         let out = std::process::Command::new("bash")
             .arg("-c")
             .arg(CHECKS[0].1)
-            .current_dir(&dir)
+            .current_dir(&*dir)
             .output()
             .map_err(|x| x.to_string())?;
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "file: sbom.json");
         let bom = std::fs::read_to_string(dir.join("sbom.json")).map_err(|x| x.to_string())?;
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&*dir);
         assert!(bom.contains("\"name\": \"anyio\", \"version\": \"4.4.0\""), "{bom}");
         assert_eq!(bom.matches("\"type\": \"library\"").count(), 1, "{bom}");
         Ok(())
@@ -239,13 +237,12 @@ source = { registry = "https://pypi.org/simple" }
     #[cfg(unix)]
     #[test]
     fn only_a_committed_lock_file_is_checked() -> Result<(), String> {
-        let dir = std::env::temp_dir().join(format!("kapel-locked-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let dir = TestDir::new("locked").map_err(|x| x.to_string())?;
         let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).map_err(|x| x.to_string());
         let run = |program: &str, args: &[&str]| {
             let out = std::process::Command::new(program)
                 .args(args)
-                .current_dir(&dir)
+                .current_dir(&*dir)
                 .output()
                 .map_err(|x| x.to_string())?;
             Ok::<_, String>((out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned()))
@@ -263,7 +260,7 @@ source = { registry = "https://pypi.org/simple" }
         assert!(out.contains("refuses the lock file"), "{out}");
         std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
         let (code, out) = check()?;
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&*dir);
         assert_eq!(code, Some(1));
         assert!(out.contains("Cargo.lock is missing"), "{out}");
         Ok(())

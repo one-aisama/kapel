@@ -86,7 +86,7 @@ fn start(name: &str, project: &str) -> Result<(TestDir, Core, ServeOptions), Box
     let mut sh = Command::new("sh");
     sh.args(["-c", SETUP, "sh"]).arg(&*dir).args([project, PLAN, CLAUDE]);
     assert!(sh.status()?.success());
-    let core = Core::open(&*dir.join("journal.jsonl"))?;
+    let core = Core::open(&dir.join("journal.jsonl"))?;
     let options = ServeOptions {
         project: dir.join("repo"),
         config_text: "usage_assumed_percent = 10".into(),

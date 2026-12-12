@@ -181,6 +181,7 @@ mod tests {
     use super::*;
     #[cfg(target_os = "linux")]
     use crate::runmirror::RunMirror;
+    use kapel_model::testdir::TestDir;
     #[cfg(target_os = "linux")]
     use kapel_project::localproject::parse_project;
     use kapel_wire::inbox::{WaitingItem, waiting_from_events};
@@ -212,8 +213,7 @@ mod tests {
 
     #[test]
     fn an_asked_rollback_is_pending_until_it_fails_and_the_owner_is_told() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pending-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("pending")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         note(
             &mut core,
@@ -230,14 +230,13 @@ mod tests {
         let waiting = waiting_from_events(core.events_after(0));
         let told = |w: &WaitingItem| w.kind == "rollback_message" && w.title.contains("still holds the bad version");
         assert!(waiting.iter().any(told));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn a_no_with_rollback_takes_the_change_back_through_the_queue() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-rollback-{}", std::process::id()));
+        let dir = TestDir::new("rollback")?;
         let (repo, units) = (dir.join("repo"), dir.join("units"));
         std::fs::create_dir_all(&repo)?;
         std::fs::create_dir_all(&units)?;
@@ -345,15 +344,13 @@ mod tests {
         assert!(after.len() == 2 && after[1] > before[1]);
         assert!(git(&repo, &["cat-file", "-e", "main:x.txt"])?.status.success());
         assert!(!git(&repo, &["cat-file", "-e", "main:y.txt"])?.status.success());
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn a_rollback_run_left_open_by_a_restart_is_ended_and_no_other() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-left-rollback-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("left-rollback")?;
         let (mut core, project) = (Core::open(&dir.join("j.jsonl"))?, parse_project(PROJECT)?);
         let left = gaterun::begin_rollback(&mut core, "p", "rollback-0.1.1", "local")?;
         let merge = gaterun::begin_merge(&mut core, "p", "U-1", "local")?;
@@ -364,7 +361,6 @@ mod tests {
         let last = core.events_after(0).last().map(Recorded::event);
         let last = last.and_then(|e| Some((e.run.clone()?, e.outcome?)));
         assert_eq!(last, Some((left.0.to_string(), RunOutcome::NoResult)));
-        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 }

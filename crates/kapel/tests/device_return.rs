@@ -71,7 +71,7 @@ fn served(tag: &str) -> R<(TestDir, Core, Driver)> {
          key = '{0}/test-key'\nssh = '{0}/ssh'\nroot = '/work'\nprojects = ['sample']\nenv_version = '0.1'\n",
         dir.display()
     );
-    let mut core = Core::open(&*dir.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let options = ServeOptions {
         project: dir.join("repo"),
         config_text: config.clone(),

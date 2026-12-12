@@ -118,7 +118,7 @@ fn turns_return_while_ssh_waits_and_the_answers_are_acted_on_later() -> R {
         table("dev-a", "ssh-a"),
         table("dev-b", "ssh-b")
     );
-    let mut core = Core::open(&*dir.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     connect_device(&mut core, &config, "dev-a", "sample")?;
     connect_device(&mut core, &config, "dev-b", "sample")?;
     let mut settings = Settings::default();
@@ -150,15 +150,15 @@ fn turns_return_while_ssh_waits_and_the_answers_are_acted_on_later() -> R {
     // longer until every stand-in has noted its call.
     let expected_a = ["load", "probe", "probe", "probe"];
     let expected_b = ["probe", "probe"];
-    let noted = || calls(&*dir, "ssh-a").len() >= expected_a.len() && calls(&*dir, "ssh-b").len() >= expected_b.len();
+    let noted = || calls(&dir, "ssh-a").len() >= expected_a.len() && calls(&dir, "ssh-b").len() >= expected_b.len();
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(4) || (!noted() && started.elapsed() < LIMIT) {
         turn(&mut core, &mut driver);
     }
     // The device in the pool is asked for its load, a sign of life and the check of its card (R-062);
     // every device of the fleet is asked for its package (R-083).
-    assert_eq!(calls(&*dir, "ssh-a"), expected_a);
-    assert_eq!(calls(&*dir, "ssh-b"), expected_b);
+    assert_eq!(calls(&dir, "ssh-a"), expected_a);
+    assert_eq!(calls(&dir, "ssh-b"), expected_b);
     assert!(!loads.snapshot().contains_key("dev-a"));
     assert!(kinds(&core, before, "dev-a").is_empty() && kinds(&core, before, "dev-b").is_empty());
 

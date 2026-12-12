@@ -125,6 +125,7 @@ pub fn session_words(remote: &RemoteRepo, folder: &str) -> Result<Vec<(String, S
 mod tests {
     use super::*;
     use crate::remotemanifests::declared_in;
+    use kapel_model::testdir::TestDir;
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -142,7 +143,7 @@ mod tests {
     fn reaches_python(name: &str, lines: &str, link: Option<&str>) -> Option<String> {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
         let n = COUNT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("kapel-remotedeps-{}-{n}", std::process::id()));
+        let dir = TestDir::new(&format!("remotedeps-{n}")).unwrap();
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         std::fs::write(dir.join(name), lines).unwrap();
         let python = dir.join("bin/python3");
@@ -160,7 +161,7 @@ mod tests {
             .env("M", dir.join("made"));
         run.status().unwrap();
         let reached = std::fs::read_to_string(dir.join("made")).ok();
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&*dir).unwrap();
         reached
     }
 
@@ -211,7 +212,7 @@ mod tests {
     /// What a stand-in npm recorded for the install of a project that holds `package.json` and,
     /// if `lock`, a lock file; `None` if npm never ran.
     fn npm_run(lock: bool, link: bool) -> Option<String> {
-        let dir = std::env::temp_dir().join(format!("kapel-remotedeps-node-{}-{lock}{link}", std::process::id()));
+        let dir = TestDir::new(&format!("remotedeps-node-{lock}{link}")).unwrap();
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         std::fs::write(dir.join("package.json"), "{}").unwrap();
         if lock {
@@ -239,7 +240,7 @@ mod tests {
         let made = std::fs::read_to_string(dir.join("made")).ok();
         let modules = dir.join("deps-cache/node/node_modules").is_dir();
         assert_eq!(modules, made.is_some());
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&*dir).unwrap();
         made
     }
 
@@ -255,7 +256,7 @@ mod tests {
     #[test]
     fn the_gate_script_gives_npms_lock_to_a_clone_without_one_and_keeps_an_existing_lock() {
         for had in [false, true] {
-            let dir = std::env::temp_dir().join(format!("kapel-remotedeps-lock-{}-{had}", std::process::id()));
+            let dir = TestDir::new(&format!("remotedeps-lock-{had}")).unwrap();
             std::fs::create_dir_all(dir.join("bin")).unwrap();
             std::fs::write(dir.join("package.json"), "{}").unwrap();
             if had {
@@ -282,7 +283,6 @@ mod tests {
                     .unwrap()
                     .is_symlink()
             );
-            std::fs::remove_dir_all(&dir).unwrap();
         }
     }
 
@@ -334,7 +334,7 @@ mod tests {
 
     #[test]
     fn declared_dependencies_give_the_words_a_copy_and_an_exclude_and_are_reused() {
-        let dir = std::env::temp_dir().join(format!("kapel-remotedeps-session-{}", std::process::id()));
+        let dir = TestDir::new("remotedeps-session").unwrap();
         let remote = device(&dir);
         let folder = dir.join("unit");
         std::fs::create_dir_all(folder.join(".git")).unwrap();
@@ -368,18 +368,16 @@ mod tests {
         assert!(exclude.lines().any(|line| line == "node_modules"));
         assert_eq!(session_words(&remote, folder.to_str().unwrap()), Ok(words));
         assert_eq!(std::fs::read_to_string(dir.join("runs")).unwrap(), "npm\nuv\n");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_linked_manifest_is_refused_without_reading_it() {
-        let dir = std::env::temp_dir().join(format!("kapel-remotedeps-linked-{}", std::process::id()));
+        let dir = TestDir::new("remotedeps-linked").unwrap();
         let remote = device(&dir);
         let folder = dir.join("unit");
         std::fs::create_dir_all(&folder).unwrap();
         symlink("/dev/zero", folder.join("pyproject.toml")).unwrap();
         assert!(session_words(&remote, folder.to_str().unwrap()).is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// What the stand-ins recorded in each of the runs of the install of a project made of `declared`, a
@@ -387,7 +385,7 @@ mod tests {
     fn runs_with(declared: Option<(&str, &str)>, uv: bool, runners: &[&[&str]]) -> Vec<String> {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
         let n = COUNT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("kapel-remotedeps-runners-{}-{n}", std::process::id()));
+        let dir = TestDir::new(&format!("remotedeps-runners-{n}")).unwrap();
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         let record = "printf '[%s]' \"$@\" >> \"$M\"\necho >> \"$M\"\n";
         let tools = [
@@ -428,7 +426,7 @@ mod tests {
             run.status().unwrap();
             logs.push(std::fs::read_to_string(dir.join("made")).unwrap_or_default());
         }
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&*dir).unwrap();
         logs
     }
 
@@ -459,7 +457,7 @@ mod tests {
     fn route_installs(uv: bool, name: &str, text: &str) -> (Vec<String>, String) {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
         let n = COUNT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("kapel-remotedeps-routes-{}-{n}", std::process::id()));
+        let dir = TestDir::new(&format!("remotedeps-routes-{n}")).unwrap();
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         let record = "printf '[%s]' \"$@\" >> \"$M\"\necho >> \"$M\"\n";
         let make = "if [ \"$3\" = venv ]; then mkdir -p \"$4/bin\"; cp \"$0\" \"$4/bin/python\"; fi\n";
@@ -500,7 +498,7 @@ mod tests {
             logs.push(std::fs::read_to_string(dir.join("made")).unwrap_or_default());
         }
         let listed = std::fs::read_to_string(dir.join("deps-cache/requirements")).unwrap_or_default();
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&*dir).unwrap();
         (logs, listed)
     }
 
@@ -601,8 +599,8 @@ mod tests {
 
     #[test]
     fn a_missing_interpreter_and_a_failed_package_install_end_with_the_python_exit() {
-        let dir = std::env::temp_dir().join(format!("kapel-remotedeps-exit-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("remotedeps-exit").unwrap();
+        std::fs::create_dir_all(&*dir).unwrap();
         std::fs::write(dir.join("requirements.txt"), "demo==1\n").unwrap();
         let exit_with = |python: &str| {
             let script = script(dir.to_str().unwrap(), dir.join("deps").to_str().unwrap(), python);
@@ -614,6 +612,5 @@ mod tests {
         std::fs::write(&failing, "#!/bin/sh\nexit 1\n").unwrap();
         std::fs::set_permissions(&failing, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(exit_with(failing.to_str().unwrap()), Some(PYTHON_FAILED_EXIT));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

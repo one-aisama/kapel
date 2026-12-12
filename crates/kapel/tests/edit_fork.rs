@@ -98,7 +98,7 @@ fn a_review_finding_becomes_its_own_running_unit() -> R {
     sh.args(["-c", write, "sh", CLAUDE]).arg(&claude);
     assert!(sh.status()?.success());
 
-    let mut core = Core::open(&*dir.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     let options = ServeOptions {
         project: repo.clone(),
         config_text: "usage_assumed_percent = 10".into(),

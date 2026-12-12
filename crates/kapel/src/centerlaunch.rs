@@ -358,6 +358,7 @@ mod tests {
     use super::*;
     use crate::standin::install;
     use kapel_env::package::{Package, Version};
+    use kapel_model::testdir::TestDir;
     use kapel_project::card::{ProjectCard, ProjectKind, Registration};
     use kapel_project::projectsystem::SWITCHED;
     use kapel_project::registry::registration_event;
@@ -381,26 +382,15 @@ roles.reviewer = { model = "model-b", effort = "high" }
     /// The upper limit of a wait for a stand-in; generous for a loaded machine.
     const LIMIT: Duration = Duration::from_secs(120);
 
-    /// A temp folder that is removed when dropped, also when an assert fails.
-    struct Dir(PathBuf);
-
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
-
     #[test]
     fn a_center_starts_in_the_unit_folder_with_its_role_or_the_executors() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-centerlaunch-{}", std::process::id())));
-        // A killed earlier run with the same process id may have left its answer files: they would end the waits at once.
-        drop(std::fs::remove_dir_all(&dir.0));
-        let folder = dir.0.join("units").join("U-1");
+        let dir = TestDir::new("centerlaunch")?;
+        let folder = dir.join("units").join("U-1");
         std::fs::create_dir_all(&folder)?;
-        let claude = install(&dir.0, "claude", "note-args\ndrain\n")?;
+        let claude = install(&dir, "claude", "note-args\ndrain\n")?;
         let mut parts = CenterParts {
-            repo: dir.0.join("repo"),
-            units: dir.0.join("units"),
+            repo: dir.join("repo"),
+            units: dir.join("units"),
             project: kapel_project::localproject::parse_project(PROJECT)?,
             plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
             requirements: String::new(),
@@ -424,7 +414,7 @@ roles.reviewer = { model = "model-b", effort = "high" }
         let center = "model = \"model-c\"\neffort = \"low\"";
         let text = format!("{PROJECT}[roles.center]\n{center}\n");
         parts.project = kapel_project::localproject::parse_project(&text)?;
-        let mut core = kapel_core::core::Core::open(&dir.0.join("journal.jsonl"))?;
+        let mut core = kapel_core::core::Core::open(&dir.join("journal.jsonl"))?;
         let rule = serde_json::json!({"id": "english", "description": "language", "location": "rules",
             "body": "write English", "roles": []});
         let system = serde_json::from_value(serde_json::json!({"name": "demo", "logic": "", "steps": [],
@@ -455,13 +445,11 @@ roles.reviewer = { model = "model-b", effort = "high" }
 
     #[test]
     fn a_center_of_a_connection_gets_its_chosen_model_and_effort() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-centerchoice-{}", std::process::id())));
-        drop(std::fs::remove_dir_all(&dir.0));
-        std::fs::create_dir_all(&dir.0)?;
-        let claude = install(&dir.0, "claude", "drain\n")?;
+        let dir = TestDir::new("centerchoice")?;
+        let claude = install(&dir, "claude", "drain\n")?;
         let parts = CenterParts {
-            repo: dir.0.join("repo"),
-            units: dir.0.join("units"),
+            repo: dir.join("repo"),
+            units: dir.join("units"),
             project: kapel_project::localproject::parse_project(PROJECT)?,
             plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
             requirements: String::new(),
@@ -474,7 +462,7 @@ roles.reviewer = { model = "model-b", effort = "high" }
             kind: CaseKind::Stuck,
             seq: 4,
         };
-        let mut core = kapel_core::core::Core::open(&dir.0.join("journal.jsonl"))?;
+        let mut core = kapel_core::core::Core::open(&dir.join("journal.jsonl"))?;
         kapel_wire::connectionchoice::set_connection_choice(&mut core, "claude_code", Some("model-x"), Some("max"))?;
         let events = core.events_after(0);
         let chosen = launch_center(&parts, events, &case, Some("claude_code".into()), None)?;
@@ -486,14 +474,11 @@ roles.reviewer = { model = "model-b", effort = "high" }
 
     #[test]
     fn a_center_starts_under_the_switched_system_and_its_center_model() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-centersystem-{}", std::process::id())));
-        // A killed earlier run with the same process id may have left its answer file: it would end the wait at once.
-        drop(std::fs::remove_dir_all(&dir.0));
-        std::fs::create_dir_all(&dir.0)?;
-        let answer_file = dir.0.join("claude.answer");
+        let dir = TestDir::new("centersystem")?;
+        let answer_file = dir.join("claude.answer");
         // After both lines of the start, `initialize` and the first prompt, it asks to write and keeps the answer.
         // No other test launches on seq 9041, so the session is `center-9041` and the path lies in its own folder.
-        let target = dir.0.join("units").join("center-9041").join("a.rs");
+        let target = dir.join("units").join("center-9041").join("a.rs");
         let write = serde_json::json!({"type": "control_request", "request_id": "w", "request": {
             "subtype": "can_use_tool", "tool_name": "Write",
             "input": {"file_path": target}}});
@@ -501,10 +486,10 @@ roles.reviewer = { model = "model-b", effort = "high" }
             "read\nread\nprint\t{write}\nread-note\tbehavior\t{}\n",
             answer_file.display()
         );
-        let claude = install(&dir.0, "claude", &script)?;
+        let claude = install(&dir, "claude", &script)?;
         let parts = CenterParts {
-            repo: dir.0.join("repo"),
-            units: dir.0.join("units"),
+            repo: dir.join("repo"),
+            units: dir.join("units"),
             project: kapel_project::localproject::parse_project(PROJECT)?,
             plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
             requirements: String::new(),
@@ -547,7 +532,7 @@ roles.reviewer = { model = "model-b", effort = "high" }
         };
         let owner = serde_json::from_value(serde_json::json!({"role": "owner"}))?;
         let registered = registration_event(&Registration { card, package }, owner)?;
-        let mut core = kapel_core::core::Core::open(&dir.0.join("journal.jsonl"))?;
+        let mut core = kapel_core::core::Core::open(&dir.join("journal.jsonl"))?;
         core.record(registered.clone())?;
         let change = serde_json::json!({"system": "web", "role": "center", "became": "model-w",
             "who": "owner", "why": "w", "at_ms": 1});
@@ -578,9 +563,8 @@ roles.reviewer = { model = "model-b", effort = "high" }
     #[test]
     fn a_center_in_an_own_folder_reads_the_main_checkout_with_the_code_tools() -> Result<(), Box<dyn std::error::Error>>
     {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-centercode-{}", std::process::id())));
-        drop(std::fs::remove_dir_all(&dir.0));
-        let (repo, folder) = (dir.0.join("repo"), dir.0.join("units").join("center-1"));
+        let dir = TestDir::new("centercode")?;
+        let (repo, folder) = (dir.join("repo"), dir.join("units").join("center-1"));
         std::fs::create_dir_all(repo.join("src"))?;
         std::fs::write(repo.join("src").join("a.py"), "print(1)\n")?;
         std::fs::create_dir_all(&folder)?;
@@ -589,16 +573,16 @@ roles.reviewer = { model = "model-b", effort = "high" }
         assert_eq!(code_root(&folder, &repo), folder);
         std::fs::remove_file(folder.join(".git"))?;
         std::fs::remove_dir_all(&folder)?;
-        let answer_file = dir.0.join("claude.answer");
+        let answer_file = dir.join("claude.answer");
         let call = serde_json::json!({"type": "control_request", "request_id": "q", "request": {
             "subtype": "mcp_message", "server_name": kapel_sessions::TOOL_SERVER,
             "message": {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                 "params": {"name": "code_map", "arguments": {}}}}});
         let script = format!("read\nread\nprint\t{call}\nread-note\tsrc\t{}\n", answer_file.display());
-        let claude = install(&dir.0, "claude", &script)?;
+        let claude = install(&dir, "claude", &script)?;
         let parts = CenterParts {
             repo: repo.clone(),
-            units: dir.0.join("units"),
+            units: dir.join("units"),
             project: kapel_project::localproject::parse_project(PROJECT)?,
             plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
             requirements: String::new(),
@@ -619,12 +603,11 @@ roles.reviewer = { model = "model-b", effort = "high" }
 
     #[test]
     fn a_research_starts_in_its_own_folder_under_its_main_with_no_unit() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-centerresearch-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0)?;
-        let claude = install(&dir.0, "claude", "drain\n")?;
+        let dir = TestDir::new("centerresearch")?;
+        let claude = install(&dir, "claude", "drain\n")?;
         let parts = CenterParts {
-            repo: dir.0.join("repo"),
-            units: dir.0.join("units"),
+            repo: dir.join("repo"),
+            units: dir.join("units"),
             project: kapel_project::localproject::parse_project(PROJECT)?,
             plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
             requirements: String::new(),
@@ -641,15 +624,13 @@ roles.reviewer = { model = "model-b", effort = "high" }
 
     #[test]
     fn a_research_prompt_says_it_has_no_shell() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-researchshell-{}", std::process::id())));
-        drop(std::fs::remove_dir_all(&dir.0));
-        std::fs::create_dir_all(&dir.0)?;
-        let seen_file = dir.0.join("prompt.seen");
+        let dir = TestDir::new("researchshell")?;
+        let seen_file = dir.join("prompt.seen");
         let script = format!("read\nread-note\tYou have no shell\t{}\n", seen_file.display());
-        let claude = install(&dir.0, "claude", &script)?;
+        let claude = install(&dir, "claude", &script)?;
         let parts = CenterParts {
-            repo: dir.0.join("repo"),
-            units: dir.0.join("units"),
+            repo: dir.join("repo"),
+            units: dir.join("units"),
             project: kapel_project::localproject::parse_project(PROJECT)?,
             plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
             requirements: String::new(),
@@ -670,9 +651,8 @@ roles.reviewer = { model = "model-b", effort = "high" }
 
     #[test]
     fn the_folder_of_an_uncomposed_case_holds_the_tracked_files_of_main() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-centerclone-{}", std::process::id())));
-        drop(std::fs::remove_dir_all(&dir.0));
-        let repo = dir.0.join("repo");
+        let dir = TestDir::new("centerclone")?;
+        let repo = dir.join("repo");
         std::fs::create_dir_all(&repo)?;
         std::fs::write(repo.join("a.txt"), "tracked\n")?;
         let git = |args: &[&str]| -> Result<(), Box<dyn std::error::Error>> {
@@ -689,10 +669,10 @@ roles.reviewer = { model = "model-b", effort = "high" }
         git(&["init", "-q", "-b", "main"])?;
         git(&["add", "."])?;
         git(&["commit", "-q", "--no-gpg-sign", "-m", "start"])?;
-        let claude = install(&dir.0, "claude", "drain\n")?;
+        let claude = install(&dir, "claude", "drain\n")?;
         let parts = CenterParts {
             repo,
-            units: dir.0.join("units"),
+            units: dir.join("units"),
             project: kapel_project::localproject::parse_project(PROJECT)?,
             plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
             requirements: String::new(),
@@ -717,9 +697,8 @@ roles.reviewer = { model = "model-b", effort = "high" }
     #[test]
     fn the_center_of_a_unit_case_is_told_what_its_branch_holds_that_main_lacks()
     -> Result<(), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-centerlacks-{}", std::process::id())));
-        drop(std::fs::remove_dir_all(&dir.0));
-        let repo = dir.0.join("repo");
+        let dir = TestDir::new("centerlacks")?;
+        let repo = dir.join("repo");
         std::fs::create_dir_all(&repo)?;
         std::fs::write(repo.join("a.txt"), "tracked\n")?;
         let git = |args: &[&str]| -> Result<(), Box<dyn std::error::Error>> {
@@ -741,12 +720,12 @@ roles.reviewer = { model = "model-b", effort = "high" }
         std::fs::write(repo.join("words.py"), "print(1)\n")?;
         git(&["add", "."])?;
         git(&["commit", "-q", "--no-gpg-sign", "-m", "words"])?;
-        let seen_file = dir.0.join("line.seen");
+        let seen_file = dir.join("line.seen");
         let script = format!("read\nread-note\tmain lacks\t{}\n", seen_file.display());
-        let claude = install(&dir.0, "claude", &script)?;
+        let claude = install(&dir, "claude", &script)?;
         let parts = CenterParts {
             repo,
-            units: dir.0.join("units"),
+            units: dir.join("units"),
             project: kapel_project::localproject::parse_project(PROJECT)?,
             plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
             requirements: String::new(),

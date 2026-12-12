@@ -371,6 +371,7 @@ mod tests {
     use super::*;
     use kapel_env::checkscope::{Step, read_scope};
     use kapel_env::declared::{Declaration, Fact, Value, parse_declaration};
+    use kapel_model::testdir::TestDir;
 
     #[test]
     fn setting_ids_equal_their_declared_names() -> Result<(), String> {
@@ -493,20 +494,19 @@ mod tests {
     #[cfg(unix)]
     fn search(name: &str, content: &str) -> Result<(i32, String), String> {
         use std::process::Command;
-        let dir = std::env::temp_dir().join(format!("kapel-secret-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let dir = TestDir::new(&format!("secret-{name}")).map_err(|x| x.to_string())?;
         let script = dir.join("check.sh");
         std::fs::write(&script, CHECKS[0].3).map_err(|x| x.to_string())?;
         std::fs::write(dir.join("a.txt"), content).map_err(|x| x.to_string())?;
-        let git = |args: &[&str]| Command::new("git").args(args).current_dir(&dir).output();
+        let git = |args: &[&str]| Command::new("git").args(args).current_dir(&*dir).output();
         git(&["init", "-q"]).map_err(|x| x.to_string())?;
         git(&["add", "a.txt"]).map_err(|x| x.to_string())?;
         let out = Command::new("bash")
             .arg(&script)
-            .current_dir(&dir)
+            .current_dir(&*dir)
             .output()
             .map_err(|x| x.to_string())?;
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&*dir);
         Ok((
             out.status.code().unwrap_or(-1),
             String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -553,13 +553,12 @@ mod tests {
     #[cfg(unix)]
     fn audit(name: &str, file: &str, content: &str, list: Option<&str>, level: &str) -> Result<(i32, String), String> {
         use std::process::Command;
-        let dir = std::env::temp_dir().join(format!("kapel-audit-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let dir = TestDir::new(&format!("audit-{name}")).map_err(|x| x.to_string())?;
         let script = dir.join("check.sh");
         std::fs::write(&script, CHECKS[2].3).map_err(|x| x.to_string())?;
         std::fs::write(dir.join(file), content).map_err(|x| x.to_string())?;
         if name.starts_with("git") {
-            let git = |args: &[&str]| Command::new("git").args(args).current_dir(&dir).output();
+            let git = |args: &[&str]| Command::new("git").args(args).current_dir(&*dir).output();
             git(&["init", "-q"]).map_err(|x| x.to_string())?;
             if name == "git-kept" {
                 git(&["add", file]).map_err(|x| x.to_string())?;
@@ -579,7 +578,7 @@ mod tests {
         let mut command = Command::new("bash");
         command
             .arg(&script)
-            .current_dir(&dir)
+            .current_dir(&*dir)
             .env("KAPEL_TOOL_REPORT", dir.join("report"))
             .env("KAPEL_SETTING_DEPENDENCY_AUDIT", level);
         match list {
@@ -588,7 +587,7 @@ mod tests {
         };
         let out = command.output().map_err(|x| x.to_string())?;
         let report = std::fs::read_to_string(dir.join("report")).unwrap_or_default();
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&*dir);
         Ok((
             out.status.code().unwrap_or(-1),
             String::from_utf8_lossy(&out.stdout).into_owned() + &report,
@@ -662,14 +661,13 @@ mod tests {
     #[cfg(unix)]
     fn age(name: &str, list: Option<&str>, days: Option<&str>) -> Result<(i32, String), String> {
         use std::process::Command;
-        let dir = std::env::temp_dir().join(format!("kapel-age-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let dir = TestDir::new(&format!("age-{name}")).map_err(|x| x.to_string())?;
         let script = dir.join("check.sh");
         std::fs::write(&script, CHECKS[4].3).map_err(|x| x.to_string())?;
         let lock = "[[package]]\nname = \"old\"\nversion = \"1.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"fresh\"\nversion = \"2.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"gone\"\nversion = \"3.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"mine\"\nversion = \"0.1.0\"\n";
         std::fs::write(dir.join("Cargo.lock"), lock).map_err(|x| x.to_string())?;
         if name.starts_with("git") {
-            let git = |args: &[&str]| Command::new("git").args(args).current_dir(&dir).output();
+            let git = |args: &[&str]| Command::new("git").args(args).current_dir(&*dir).output();
             git(&["init", "-q"]).map_err(|x| x.to_string())?;
             if name == "git-kept" {
                 git(&["add", "Cargo.lock"]).map_err(|x| x.to_string())?;
@@ -685,7 +683,7 @@ mod tests {
         let mut command = Command::new("bash");
         command
             .arg(&script)
-            .current_dir(&dir)
+            .current_dir(&*dir)
             .env("KAPEL_TOOL_REPORT", dir.join("report"))
             .env_remove("KAPEL_REGISTRY_LIST_KEPT");
         if list == Some("<kept>") {
@@ -737,7 +735,7 @@ mod tests {
         };
         let out = command.output().map_err(|x| x.to_string())?;
         let report = std::fs::read_to_string(dir.join("report")).unwrap_or_default();
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&*dir);
         Ok((
             out.status.code().unwrap_or(-1),
             String::from_utf8_lossy(&out.stdout).into_owned() + &report,
@@ -928,7 +926,7 @@ mod tests {
         exit: i32,
     ) -> Result<(i32, String), String> {
         use std::process::Command;
-        let dir = std::env::temp_dir().join(format!("kapel-static-{}-{name}", std::process::id()));
+        let dir = TestDir::new(&format!("static-{name}")).map_err(|x| x.to_string())?;
         std::fs::create_dir_all(dir.join("bin")).map_err(|x| x.to_string())?;
         let script = dir.join("check.sh");
         std::fs::write(&script, CHECKS[6].3).map_err(|x| x.to_string())?;
@@ -951,7 +949,7 @@ mod tests {
         std::os::unix::fs::symlink("/usr/bin/sed", dir.join("bin/sed")).map_err(|x| x.to_string())?;
         let out = Command::new("/bin/bash")
             .arg(&script)
-            .current_dir(&dir)
+            .current_dir(&*dir)
             .env("PATH", dir.join("bin"))
             .env("KAPEL_TOOL_REPORT", dir.join("report"))
             .env("KAPEL_ESLINT", dir.join("prepared/eslint"))
@@ -959,7 +957,7 @@ mod tests {
             .output()
             .map_err(|x| x.to_string())?;
         let report = std::fs::read_to_string(dir.join("report")).unwrap_or_default();
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&*dir);
         Ok((
             out.status.code().unwrap_or(-1),
             String::from_utf8_lossy(&out.stdout).into_owned() + &report,
@@ -1049,7 +1047,7 @@ mod tests {
         );
         let eslint = "node_modules/.bin/eslint";
         let own = ". --no-color -f stylish";
-        let dir = std::env::temp_dir().join(format!("kapel-static-{}-ts", std::process::id()));
+        let dir = TestDir::new("static-ts").map_err(|x| x.to_string())?;
         let rows = format!(
             "\n{}/src/a.ts\n  4:2  error  Unexpected any  no-explicit-any\n  9:1  warning  Parsing error: x\n\n2 problems",
             dir.display()
@@ -1363,8 +1361,7 @@ mod tests {
         assert_eq!(scope.setting_value.as_deref(), Some("check"));
         assert_eq!(scope.when_key.as_deref(), Some("user_interface"));
 
-        let dir = std::env::temp_dir().join(format!("kapel-ui-access-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let dir = TestDir::new("ui-access").map_err(|x| x.to_string())?;
         let mut core = kapel_core::core::Core::open(&dir.join("j.jsonl")).map_err(|x| x.to_string())?;
         let who = Who {
             role: Role::Center,
@@ -1403,7 +1400,7 @@ mod tests {
             let got = system_checks_when("p", "U-1", core.events_after(0), &|key| has && key == "user_interface");
             assert_eq!(got.map_err(|x| x.to_string())?.len(), want);
         }
-        std::fs::remove_dir_all(&dir).map_err(|x| x.to_string())
+        Ok(())
     }
 
     #[cfg(unix)]
@@ -1414,7 +1411,7 @@ mod tests {
             .into_iter()
             .find(|e| e.kind == ElementKind::Check && e.id.ends_with("ui_accessibility"))
             .ok_or("the check is missing")?;
-        let dir = std::env::temp_dir().join(format!("kapel-ui-pipe-{}", std::process::id()));
+        let dir = TestDir::new("ui-pipe").map_err(|x| x.to_string())?;
         std::fs::create_dir_all(dir.join(".kapel")).map_err(|x| x.to_string())?;
         std::fs::write(dir.join("check.sh"), &check.text).map_err(|x| x.to_string())?;
         for (command, want) in [("false | true", 1), ("true | true", 0)] {
@@ -1422,11 +1419,11 @@ mod tests {
             std::fs::write(dir.join(".kapel/project.toml"), toml).map_err(|x| x.to_string())?;
             let status = Command::new("bash")
                 .arg("check.sh")
-                .current_dir(&dir)
+                .current_dir(&*dir)
                 .status()
                 .map_err(|x| x.to_string())?;
             assert_eq!(status.code(), Some(want), "{command}");
         }
-        std::fs::remove_dir_all(&dir).map_err(|x| x.to_string())
+        Ok(())
     }
 }

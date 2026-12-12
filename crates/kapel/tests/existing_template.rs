@@ -99,7 +99,7 @@ fn an_added_repository_with_one_failing_test_passes_the_template_through_the_pla
         .output()?;
     assert!(made.status.success(), "{made:?}");
 
-    let mut core = Core::open(&*dir.join("journal.jsonl"))?;
+    let mut core = Core::open(&dir.join("journal.jsonl"))?;
     prepare(&mut core)?;
     register_in(&mut core, &repo, ProjectKind::Existing)?;
     let created = json!({"seq": 0, "kind": "project_created", "project": "ordinary",

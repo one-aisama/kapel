@@ -48,11 +48,11 @@ pub fn local_device_added(core: &mut Core) -> Result<bool, CoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::testdir::TestDir;
 
     #[test]
     fn two_calls_record_one_event() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-devices-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("wire-devices")?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let calls = [local_device_added(&mut core)?, local_device_added(&mut core)?];
         let id = DeviceId::new("local").map_err(|e| format!("{e:?}"))?;
@@ -65,14 +65,12 @@ mod tests {
             .and_then(|r| r.event().data.as_ref()?["os"].as_str());
         assert_eq!((calls, again), ([true, false], true));
         assert_eq!((added.count(), os), (2, Some(system_name(local_os()))));
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
     #[test]
     fn an_old_event_without_memory_is_followed_by_one_new_event() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-devices-old-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("wire-devices-old")?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let id = DeviceId::new("local").map_err(|e| format!("{e:?}"))?;
         core.record(device_event("device_added", &id, json!({"os": "linux"})))?;
@@ -83,20 +81,17 @@ mod tests {
         let memory = data.and_then(|d| d["memory_mib"].as_u64());
         assert_eq!(memory.is_some_and(|m| m > 1), readable);
         assert_eq!(data.is_some_and(|d| d["cores"].as_u64() >= Some(1)), readable);
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
     #[test]
     fn a_full_card_is_not_followed_by_another_event() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-devices-full-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("wire-devices-full")?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let id = DeviceId::new("local").map_err(|e| format!("{e:?}"))?;
         let full = json!({"os": "linux", "os_version": "6.1", "memory_mib": 8000, "cores": 4});
         core.record(device_event("device_added", &id, full))?;
         assert!(!local_device_added(&mut core)?);
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }
