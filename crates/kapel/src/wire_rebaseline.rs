@@ -19,7 +19,7 @@ use kapel_reqs::baseline::History;
 use kapel_reqs::doc::{self, Heading};
 use kapel_reqs::view;
 use kapel_sessions::NewEvent;
-use kapel_wire::inbox::{record_item, waiting_from_events};
+use kapel_wire::inbox::record_item;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::reqtopics::uncovered_topics;
 use kapel_wire::viewchange::view_record;
@@ -307,6 +307,7 @@ pub(crate) mod tests {
     use kapel_project::card::ProjectKind;
     use kapel_project::steplog::step_event;
     use kapel_project::template::Step;
+    use kapel_wire::inbox::waiting_from_events;
     use kapel_wire::viewchange::{record_request, record_retelling};
     use kapel_wire::word::word_event;
     use kapel_word::{OwnerWord, Subject, Verdict};
