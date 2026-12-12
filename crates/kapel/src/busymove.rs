@@ -53,28 +53,31 @@ pub(crate) fn run_moving(
     }
 }
 
-/// `steps` with listed suites expanded through this device's limiter; a busy listing notes only this
-/// device busy and gives no steps, as an unexpanded suite must never reach another device.
-fn listed_parts(job: &SplitRun<'_>, steps: &[Step], (limiter, sandbox): (&Limiter, &Sandbox)) -> Option<Vec<Step>> {
+/// `steps` with listed suites expanded through this device's limiter; when that is busy only this
+/// device is noted busy and the list command runs again without the limiter, so a busy limiter here
+/// never keeps the run from a free device.
+fn listed_parts(job: &SplitRun<'_>, steps: &[Step], (limiter, sandbox): (&Limiter, &Sandbox)) -> Vec<Step> {
     let units = job.folder.parent().unwrap_or(job.folder);
     let mut busy = false;
     let listed = job
         .suites
         .expand(steps.to_vec(), job.folder, units, limiter, sandbox, &mut busy);
     if !busy {
-        return Some(listed);
+        return listed;
     }
     let keep = Duration::from_secs(Settings::default_of("busy_device_memory_secs").unwrap_or_default());
     let mut memory = seen().lock().unwrap_or_else(PoisonError::into_inner);
     memory.note(LOCAL_DEVICE, Instant::now(), keep);
-    None
+    drop(memory);
+    let unlimited = Limiter::default();
+    let mut again = false;
+    job.suites
+        .expand(steps.to_vec(), job.folder, units, &unlimited, sandbox, &mut again)
 }
 
 /// [`run_moving`] over the placed device, then `local` (this device, when it can run the gate), then the
 /// other fleet devices of this system, each as a split gate of `job`. Listed suites are expanded once
-/// here through this device's limiter; while that is busy only this device is noted busy, the fleet
-/// devices stay out of the pass (an unexpanded suite never reaches them), `local` runs alone and the
-/// listing is tried again after a pause.
+/// here; a busy limiter of this device notes only this device busy and the list is made without it.
 pub(crate) fn run_over(
     (place, fleet): (Option<&Arc<RemoteRepo>>, &BTreeMap<String, Arc<RemoteRepo>>),
     local: Option<Candidate<'_>>,
@@ -86,24 +89,10 @@ pub(crate) fn run_over(
         .values()
         .filter(|other| other.os == system && place.is_none_or(|placed| placed.device.id != other.device.id));
     let others: Vec<_> = others.collect();
-    let mut local = local;
-    let mut pause = FIRST_PAUSE;
-    let parts = loop {
-        if place.is_none() && others.is_empty() {
-            break Vec::new();
-        }
-        if let Some(parts) = listed_parts(job, steps, tools) {
-            break parts;
-        }
-        waited.store(true, Ordering::Release);
-        if let Some((_, run)) = local.as_mut() {
-            let report = run();
-            if !is_busy(&report) {
-                return report;
-            }
-        }
-        std::thread::sleep(pause);
-        pause = (pause * 2).min(LONGEST_PAUSE);
+    let parts = if place.is_none() && others.is_empty() {
+        Vec::new()
+    } else {
+        listed_parts(job, steps, tools)
     };
     let remote = |remote: &Arc<RemoteRepo>| -> Candidate<'_> {
         let remote = Arc::clone(remote);
@@ -217,13 +206,8 @@ mod tests {
         let mut remote = fixture.remote();
         remote.device.id = DeviceId::new("listed-fleet").map_err(|error| format!("{error:?}"))?;
         let fleet = BTreeMap::from([("listed-fleet".to_owned(), Arc::new(remote))]);
-        let marker = fixture.0.join("listed-once");
-        let script = format!(
-            "[ -e {0} ] && {{ \"$@\"; exit $?; }}; : > {0}; exit 78",
-            marker.display()
-        );
         let busy = Limiter {
-            prefix: ["sh".to_owned(), "-c".to_owned(), script, "limiter".to_owned()].to_vec(),
+            prefix: ["sh".to_owned(), "-c".to_owned(), "exit 78".to_owned()].to_vec(),
             ..Limiter::default()
         };
         let mut local_ran = 0;
@@ -240,8 +224,7 @@ mod tests {
         let run = run_over((None, &fleet), Some(local), (&job, steps, (&busy, &sandbox)), &waited);
         assert!(!run.limiter_busy);
         assert_eq!(run.gate.outcome(), kapel_model::RunOutcome::Green);
-        assert_eq!(local_ran, 1);
-        assert!(marker.exists());
+        assert_eq!(local_ran, 0);
         let (memory, now) = (seen().lock().unwrap_or_else(PoisonError::into_inner), Instant::now());
         assert!(memory.recent(LOCAL_DEVICE, now));
         assert!(!memory.recent("listed-fleet", now));
