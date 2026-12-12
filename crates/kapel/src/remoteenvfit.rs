@@ -283,7 +283,7 @@ mod tests {
         };
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         at(&mut core, &ctx, UNFIT, &device);
-        let told = core.events_after(0)[0].at_ms();
+        let told = core.events_after(0).last().map_or(0, Recorded::at_ms);
         let usable = |core: &Core, ms: u64| usable_at(&fleet, core.events_after(0), "demo", told + ms).len();
         let minute = 60_000;
         assert_eq!(usable(&core, 29 * minute), 0, "before the time");
