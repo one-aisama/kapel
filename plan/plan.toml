@@ -41879,3 +41879,15 @@ files = ["crates/kapel-wire/src/skeletongate.rs", "crates/kapel-wire/src/pick.rs
 size = 150
 check = "cargo test -p kapel-wire skeletongate"
 what = """R-109, R-110, R-091. Today awaits_skeleton in crates/kapel-wire/src/skeletongate.rs lets give-out through once the next step is Plan, so units of a plan file that the Plan step then refuses are given out. Add awaits_plan(project, events) there: true for a project whose template runs (registered New, or Existing with a project_created event) while its next step is Plan; share the template-runs test with awaits_skeleton. In give_out_ready (crates/kapel-wire/src/pick.rs) drop the product units from the ready list while awaits_plan holds; rule units and safety-net units of an added existing project keep waiting only for Skeleton (planning pass 31 (1)) and are still given out after Skeleton and before Plan. Tests in skeletongate.rs: a new project with Skeleton passed and Plan not passed gives out no product unit and records nothing; after the Plan step event it gives one out; an added existing project's rule unit is given out after Skeleton and before Plan. Unregistered and plain existing projects stay ungated. No explanatory comments in code; names and tests say what it does."""
+
+# ---------- cut of U-3786 by the center: SC-229: the gate was red on a test outside the file list (project_steps.rs) and the draft also edited confirmgate.rs; same section with the files widened. U-3786 dropped; its draft is on unit/U-3786.
+
+[[unit]]
+id = "U-3787"
+item = "P-127"
+title = "A project whose template runs gets no product unit until the Plan step is recorded"
+deps = []
+files = ["crates/kapel-wire/src/skeletongate.rs", "crates/kapel-wire/src/pick.rs", "crates/kapel-wire/src/confirmgate.rs", "crates/kapel/tests/project_steps.rs"]
+size = 100
+check = "cargo test -p kapel-wire skeletongate"
+what = """R-109, R-110, R-091. Add awaits_plan(project, events) in crates/kapel-wire/src/skeletongate.rs: true for a project whose template runs (New, or Existing with project_created) while its next step is Plan; share the template-runs test with awaits_skeleton. In give_out_ready (pick.rs) drop product units from the ready list while awaits_plan holds; rule units still wait only for Skeleton. Tests: new project with Skeleton passed and Plan not passed gives no product unit; after the Plan step it does; an added existing project's rule unit goes after Skeleton and before Plan. Existing tests that stop at Skeleton (confirmgate.rs tests, crates/kapel/tests/project_steps.rs order array) must also pass the plan step. No explanatory comments. Draft: the dropped unit's code is on branch unit/U-3786 (`git show unit/U-3786:<path>`); take it and add the project_steps.rs fix."""
