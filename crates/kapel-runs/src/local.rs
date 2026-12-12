@@ -2375,24 +2375,24 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
     #[cfg(target_os = "linux")]
     #[test]
     fn a_setup_py_step_without_setuptools_is_a_missing_tool_and_runs_with_it() -> std::io::Result<()> {
-        let (folder, venv) = (Folder::new("setup-py")?, Folder::new("setup-py-venv")?);
-        std::fs::write(folder.0.join("setup.py"), "")?;
+        let (folder, venv) = (TestDir::new("setup-py")?, TestDir::new("setup-py-venv")?);
+        std::fs::write(folder.join("setup.py"), "")?;
         let sandbox = Sandbox {
-            venv: Some(venv.0.clone()),
+            venv: Some(venv.to_path_buf()),
             prepare: Vec::new(),
             ..Sandbox::default()
         };
         let steps = [step("python3 setup.py -q sdist", false)];
-        let without = run_gate_report(&folder.0, &steps, &Limiter::default(), &sandbox);
+        let without = run_gate_report(&folder, &steps, &Limiter::default(), &sandbox);
         assert_eq!(
             (without.gate.steps[0].exit, without.missing_tools),
             (None, vec!["setuptools".to_owned()])
         );
         assert_eq!(without.missing_steps, [steps[0].name.as_str()]);
-        let package = venv.0.join("lib/python3.12/site-packages/setuptools");
+        let package = venv.join("lib/python3.12/site-packages/setuptools");
         std::fs::create_dir_all(&package)?;
         std::fs::write(package.join("__init__.py"), "")?;
-        let with = run_gate_report(&folder.0, &steps, &Limiter::default(), &sandbox);
+        let with = run_gate_report(&folder, &steps, &Limiter::default(), &sandbox);
         assert_eq!((with.gate.steps[0].exit, with.missing_tools), (Some(0), Vec::new()));
         Ok(())
     }

@@ -109,25 +109,27 @@ mod tests {
     use super::*;
     use crate::jobs::jobs;
     use kapel_core::core::Core;
+    use kapel_model::testdir::TestDir;
     use serde_json::json;
-    use std::path::PathBuf;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-    struct TestCore(PathBuf, Core);
+    struct TestCore {
+        _dir: TestDir,
+        journal: Core,
+    }
 
     impl TestCore {
         fn new(test: &str) -> R<Self> {
-            let dir = std::env::temp_dir().join(format!("kapel-slotjobs-{}-{test}", std::process::id()));
-            std::fs::create_dir_all(&dir)?;
-            let core = Core::open(&dir.join("journal.jsonl"))?;
-            Ok(Self(dir, core))
+            let dir = TestDir::new(test)?;
+            let journal = Core::open(&dir.join("journal.jsonl"))?;
+            Ok(Self { _dir: dir, journal })
         }
 
         fn put(&mut self, project: &str, kind: &str, unit: Option<&str>, data: Value) -> R {
             let value = json!({"seq": 0, "kind": kind, "project": project, "unit": unit,
                 "who": {"role": "program"}, "data": data});
-            self.1.record(serde_json::from_value(value)?)?;
+            self.journal.record(serde_json::from_value(value)?)?;
             Ok(())
         }
 
@@ -135,22 +137,16 @@ mod tests {
             let output = format!("{NOT_STARTED}{LIMITER_BUSY} (exit 78): no free memory");
             let data = json!({"step": step, "exit": null, "output": output});
             self.put("p", "gate_step_output", unit, data)?;
-            Ok(self.1.events_after(0).last().map_or(0, Recorded::at_ms))
+            Ok(self.journal.events_after(0).last().map_or(0, Recorded::at_ms))
         }
 
         fn shown(&self) -> Vec<(String, u64, String)> {
-            let active = jobs(self.1.events_after(0), Some("p")).active;
+            let active = jobs(self.journal.events_after(0), Some("p")).active;
             let shown = active.into_iter().map(|job| {
                 assert_eq!(job.state, JobState::Waiting);
                 (job.id, job.since_ms, job.waits.unwrap_or_default())
             });
             shown.collect()
-        }
-    }
-
-    impl Drop for TestCore {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
         }
     }
 
@@ -170,8 +166,8 @@ mod tests {
             ("slot/U-1".to_owned(), unit, reason("lint")),
         ];
         assert_eq!(core.shown(), expected);
-        assert!(jobs(core.1.events_after(0), Some("q")).active.is_empty());
-        let names = jobs(core.1.events_after(0), None)
+        assert!(jobs(core.journal.events_after(0), Some("q")).active.is_empty());
+        let names = jobs(core.journal.events_after(0), None)
             .active
             .into_iter()
             .map(|job| job.unit);
@@ -189,10 +185,10 @@ mod tests {
         core.put("", "status", Some("U-2"), queued)?;
         let run = json!({"seq": 0, "kind": "run_queued", "project": "p", "unit": "U-1", "run": "7",
             "who": {"role": "program"}});
-        core.1.record(serde_json::from_value(run)?)?;
+        core.journal.record(serde_json::from_value(run)?)?;
         let first = core.busy(Some("U-1"), "test")?;
         let second = core.busy(Some("U-2"), "test")?;
-        let all = jobs(core.1.events_after(0), None);
+        let all = jobs(core.journal.events_after(0), None);
         let shown: Vec<_> = all
             .active
             .iter()
