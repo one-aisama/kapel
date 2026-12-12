@@ -928,6 +928,7 @@ mod tests {
         use std::process::Command;
         let dir = TestDir::new(&format!("static-{name}")).map_err(|x| x.to_string())?;
         std::fs::create_dir_all(dir.join("bin")).map_err(|x| x.to_string())?;
+        let line = line.replace("{dir}", &dir.display().to_string());
         let script = dir.join("check.sh");
         std::fs::write(&script, CHECKS[6].3).map_err(|x| x.to_string())?;
         for name in file.split(',') {
@@ -1047,12 +1048,8 @@ mod tests {
         );
         let eslint = "node_modules/.bin/eslint";
         let own = ". --no-color -f stylish";
-        let dir = TestDir::new("static-ts").map_err(|x| x.to_string())?;
-        let rows = format!(
-            "\n{}/src/a.ts\n  4:2  error  Unexpected any  no-explicit-any\n  9:1  warning  Parsing error: x\n\n2 problems",
-            dir.display()
-        );
-        let (code, out) = analyse("ts", "package.json", eslint, own, &rows, 1)?;
+        let rows = "\n{dir}/src/a.ts\n  4:2  error  Unexpected any  no-explicit-any\n  9:1  warning  Parsing error: x\n\n2 problems";
+        let (code, out) = analyse("ts", "package.json", eslint, own, rows, 1)?;
         let found = "finding: src/a.ts:4 | [no-explicit-any] Unexpected any\nfinding: src/a.ts:9 | Parsing error: x";
         assert_eq!((code, out.trim()), (1, found));
         assert_eq!(analyse("ts-green", "package.json", eslint, own, "", 0)?.0, 0);
