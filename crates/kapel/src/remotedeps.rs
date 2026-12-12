@@ -8,6 +8,9 @@ use kapel_device::{linux_script, quote_sh};
 use crate::remoteclone::RemoteRepo;
 use crate::remoterun::deps_folder;
 
+/// The exit code of the install when the Python part itself failed: no interpreter, no venv module or a failed package install.
+pub const PYTHON_FAILED_EXIT: i32 = 87;
+
 /// The install, outside the sandbox and from `/`. `$D` is the project folder, `$V` the venv folder, `$R` the
 /// runner names the gate steps run themselves. Links among the manifests are refused, as is a requirements
 /// line that is not a plain requirement (an option other than `--hash`, a URL or a path). Only prebuilt
@@ -22,9 +25,9 @@ for f in "$D"/requirements*.txt; do test -f "$f" || continue; set -- "$@" -r "$f
 LC_ALL=C grep -Eq '[^ -~[:blank:]]|[$]' "$f" && exit 1;
 sed -E 's/(^|[[:space:]])#.*/ /; s/--hash=[^[:space:]\\]+//g; s/\\$//' "$f" | grep -Eq '(^|[[:space:]])-|/|@|:|\\|^[[:space:]]*[.]' && exit 1; done;
 if test -f "$D/pyproject.toml" && command -v uv >/dev/null; then F=; test -f "$D/uv.lock" && F=--frozen;
-UV_PROJECT_ENVIRONMENT="$V" UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-config sync --python "$P" --project "$D" --no-build --no-install-workspace --no-python-downloads --all-groups --all-extras --link-mode copy $F || exit 1;
-test -z "$R" || UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-config pip install --only-binary :all: --link-mode copy --python "$V/bin/python" $R || exit 1;
-elif test $# -gt 0 || test -n "$R"; then timeout -k 5 900 "$P" -I -m venv "$V" && timeout -k 5 900 "$V/bin/python" -I -m pip --isolated install --only-binary=:all: --no-cache-dir --disable-pip-version-check "$@" $R || exit 1;
+UV_PROJECT_ENVIRONMENT="$V" UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-config sync --python "$P" --project "$D" --no-build --no-install-workspace --no-python-downloads --all-groups --all-extras --link-mode copy $F || exit "$E";
+test -z "$R" || UV_CACHE_DIR="$V-cache" timeout -k 5 900 uv --no-config pip install --only-binary :all: --link-mode copy --python "$V/bin/python" $R || exit "$E";
+elif test $# -gt 0 || test -n "$R"; then timeout -k 5 900 "$P" -I -m venv "$V" && timeout -k 5 900 "$V/bin/python" -I -m pip --isolated install --only-binary=:all: --no-cache-dir --disable-pip-version-check "$@" $R || exit "$E";
 else exit 0; fi; touch "$V/done" && printf %s "$K" > "$V/key""#;
 
 /// The install of the Node dependencies (a lock npm resolved goes to a folder without one), with the flags of `npmdeps` and from `/`. The two
@@ -43,7 +46,7 @@ pub fn script(folder: &str, deps: &str, python: &str) -> String {
 /// [`script`] whose venv also holds the `runners`, which are names of `envrunners::RUNNERS`.
 pub fn script_with_runners(folder: &str, deps: &str, python: &str, runners: &[&str]) -> String {
     format!(
-        "D={}; V={}; P={}; R={};{}{}",
+        "D={}; V={}; P={}; R={}; E={PYTHON_FAILED_EXIT};{}{}",
         quote_sh(folder),
         quote_sh(deps),
         quote_sh(python),
@@ -60,7 +63,7 @@ pub fn script_with_runners(folder: &str, deps: &str, python: &str, runners: &[&s
 const SESSION: &str = r#"
 for f in "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/package.json "$D"/package-lock.json; do if test -L "$f" || { test -e "$f" && ! test -f "$f"; }; then exit 1; fi; done;
 M="$V-cache/node/node_modules"; F=$(cat "$D"/pyproject.toml "$D"/uv.lock "$D"/requirements*.txt "$D"/package.json "$D"/package-lock.json 2>/dev/null | sha256sum);
-if test "$(cat "$V.fp" 2>/dev/null)" != "$F"; then rm -f "$V.fp"; L=; test -e "$D/uv.lock" || L=1; K=; test -e "$D/package-lock.json" || K=1; ( INSTALL ) >&2; R=$?; if test -n "$L"; then rm -f "$D/uv.lock"; fi; if test -n "$K"; then rm -f "$D/package-lock.json"; fi; test $R = 0 || exit 1; mkdir -p "$(dirname "$V")" && printf %s "$F" > "$V.fp" || exit 1; fi;
+if test "$(cat "$V.fp" 2>/dev/null)" != "$F"; then rm -f "$V.fp"; L=; test -e "$D/uv.lock" || L=1; K=; test -e "$D/package-lock.json" || K=1; ( INSTALL ) >&2; R=$?; if test -n "$L"; then rm -f "$D/uv.lock"; fi; if test -n "$K"; then rm -f "$D/package-lock.json"; fi; test $R = 0 || exit $R; mkdir -p "$(dirname "$V")" && printf %s "$F" > "$V.fp" || exit 1; fi;
 if test -d "$M"; then for n in .git .git/info .git/info/exclude; do test -L "$D/$n" && exit 1; done;
 if ! test -e "$D/node_modules" && ! test -L "$D/node_modules"; then cp -a -- "$M" "$D/node_modules" || { rm -rf "$D/node_modules"; exit 1; }; fi;
 mkdir -p "$D/.git/info" && { grep -qx node_modules "$D/.git/info/exclude" 2>/dev/null || printf '\nnode_modules\n' >> "$D/.git/info/exclude"; } || exit 1; fi;
@@ -457,5 +460,23 @@ mod tests {
             logs[1].is_empty() && logs[2].lines().last().unwrap().ends_with("[pytest][mypy]"),
             "{logs:?}"
         );
+    }
+
+    #[test]
+    fn a_missing_interpreter_and_a_failed_package_install_end_with_the_python_exit() {
+        let dir = std::env::temp_dir().join(format!("kapel-remotedeps-exit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("requirements.txt"), "demo==1\n").unwrap();
+        let exit_with = |python: &str| {
+            let script = script(dir.to_str().unwrap(), dir.join("deps").to_str().unwrap(), python);
+            let status = std::process::Command::new("sh").args(["-c", &script]).status().unwrap();
+            status.code()
+        };
+        assert_eq!(exit_with("/none/python3"), Some(PYTHON_FAILED_EXIT));
+        let failing = dir.join("failing");
+        std::fs::write(&failing, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&failing, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(exit_with(failing.to_str().unwrap()), Some(PYTHON_FAILED_EXIT));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

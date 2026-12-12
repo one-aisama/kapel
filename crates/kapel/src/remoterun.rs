@@ -14,7 +14,7 @@ use kapel_runs::toolmiss::{REPORT_VAR, TOOL_MISSING_EXIT, read_report};
 
 use crate::gatejudge::KnownJudge;
 use crate::remoteclone::RemoteRepo;
-use crate::remotedeps::script_with_runners;
+use crate::remotedeps::{PYTHON_FAILED_EXIT, script_with_runners};
 use crate::remoteenvfit::{PYTHON, held, missing_runner, unfit_reason};
 use crate::remotelists::{drop_lists, gate_dir, make_lists};
 use crate::remotesandbox::{list_words, sandbox_words};
@@ -224,6 +224,11 @@ fn read_back(remote: &RemoteRepo, report: &str) -> Vec<String> {
 /// fetch of its dependencies and the gate environment with the `runners`. `false` if it cannot be
 /// asked or does not succeed.
 fn prepare(remote: &RemoteRepo, folder: &str, runners: &[&str]) -> bool {
+    prepare_exit(remote, folder, runners) == Some(0)
+}
+
+/// [`prepare`] with the exit code of the script; `None` if the device cannot be asked.
+fn prepare_exit(remote: &RemoteRepo, folder: &str, runners: &[&str]) -> Option<i32> {
     let cargo = format!("{}/{}.cargo", remote.device.root, remote.project);
     // From `/`, never the project: cargo and rustup read config and toolchain files of the
     // working directory, which would run the agent's code outside the sandbox.
@@ -238,7 +243,7 @@ fn prepare(remote: &RemoteRepo, folder: &str, runners: &[&str]) -> bool {
     // and the two tool installs (900 s for eslint, two steps of 900 s for bandit).
     let limit = Duration::from_secs(600 + 900 + 1800 + 900 + 1800 + SHORT_SECS);
     let done = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit);
-    done.is_ok_and(|done| done.code == 0)
+    done.ok().map(|done| done.code)
 }
 
 /// Exit code of one step on a Windows device, which has no sandbox; `None` is no result.
@@ -312,9 +317,15 @@ pub(crate) fn remote_gate_noting(
     if cancel.load(Ordering::Relaxed) {
         return (gate, tools);
     }
-    if !windows && !prepare(remote, folder, &runners) {
-        notes.unfit = unfit_reason(remote, folder, &runners, PYTHON);
-        return (gate, tools);
+    if !windows {
+        let exit = prepare_exit(remote, folder, &runners);
+        if exit != Some(0) {
+            if exit == Some(PYTHON_FAILED_EXIT) {
+                notes.unfit = unfit_reason(remote, folder, &runners, PYTHON);
+            }
+            return (gate, tools);
+        }
+        notes.made = !runners.is_empty();
     }
     // Not red: the project's dependencies are not installed on Windows (R-110).
     if let Some(reason) = windows.then(|| windows_no_result(remote, folder)).flatten() {
@@ -978,19 +989,36 @@ pub(crate) mod tests {
         assert!(log.contains("R=") && log.contains("pytest ruff"), "{log}");
     }
 
+    fn prepare_ending(code: i32, reason: &str) -> String {
+        format!(
+            "case \"$last\" in *'import ensurepip'*) echo '{reason}'; exit 0;; *'cargo fetch'*) exit {code};; esac; exit 0"
+        )
+    }
+
     #[test]
-    fn a_failed_prepare_of_a_python_project_says_why_the_device_is_unfit() {
-        let dir = temp("unfit");
-        let probe = |reason: &str| {
-            format!(
-                "case \"$last\" in *'cargo fetch'*) exit 1;; *'import ensurepip'*) echo '{reason}'; exit 0;; esac; exit 0"
-            )
-        };
+    fn only_a_failure_of_the_python_part_of_the_prepare_says_the_device_is_unfit() {
         let steps = [lint("ruff check .")];
-        let (gate, _, notes) = noted(&dir, &probe("the device has no python3"), &steps);
-        assert_eq!(gate.outcome(), RunOutcome::NoResult);
-        assert_eq!(notes.unfit.as_deref(), Some("the device has no python3"));
-        let (_, _, notes) = noted(&temp("unfit-none"), &probe(""), &steps);
-        assert_eq!(notes.unfit, None);
+        for (name, code, reason) in [
+            ("python", PYTHON_FAILED_EXIT, "the device has no python3"),
+            (
+                "venv",
+                PYTHON_FAILED_EXIT,
+                "the python3 of the device has no venv module",
+            ),
+            (
+                "install",
+                PYTHON_FAILED_EXIT,
+                "the Python environment could not be installed on the device",
+            ),
+        ] {
+            let (gate, _, notes) = noted(&temp(name), &prepare_ending(code, reason), &steps);
+            assert_eq!(gate.outcome(), RunOutcome::NoResult);
+            assert_eq!(notes.unfit.as_deref(), Some(reason));
+        }
+        for (name, code) in [("cargo", 1), ("npm", 1), ("ssh", 255)] {
+            let (gate, _, notes) = noted(&temp(name), &prepare_ending(code, "the device has no python3"), &steps);
+            assert_eq!(gate.outcome(), RunOutcome::NoResult);
+            assert_eq!(notes.unfit, None, "{name}");
+        }
     }
 }

@@ -504,6 +504,8 @@ impl Pending {
                     remotestepjournal::journal(core, ctx.project, (unit, &self.commit), notes.ends);
                     if let Some(reason) = &notes.unfit {
                         remoteenvfit::note_once(core, ctx, unit, &self.device, reason);
+                    } else if notes.made {
+                        remoteenvfit::note_made(core, ctx, unit, &self.device);
                     }
                     // The local run journals its own reasons; a device run has none else on the way.
                     for missed in run.unstarted.iter().filter(|_| self.device != LOCAL_DEVICE) {

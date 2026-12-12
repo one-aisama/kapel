@@ -20,6 +20,8 @@ pub(crate) struct Notes {
     pub(crate) unstarted: Vec<Unstarted>,
     /// Why the device could not make the Python environment, when it could not.
     pub(crate) unfit: Option<String>,
+    /// Whether the device made the Python gate environment.
+    pub(crate) made: bool,
 }
 
 impl Notes {
