@@ -829,6 +829,7 @@
 | `crates/kapel/src/keyplace.rs` | Project keys placed as files on a Linux or Windows device, the value only on stdin (R-070, R-102). |
 | `crates/kapel/src/knownfindingsstart.rs` | One baseline run of the gate checks on the main tip, recorded as known red (R-112). |
 | `crates/kapel/src/knownredstart.rs` | The first test run of a registered existing project: its known red and the plan items to fix it (R-112). |
+| `crates/kapel/src/latewrites.rs` | Commits what a session wrote to the main checkout after its step, or asks the owner about it. |
 | `crates/kapel/src/lib.rs` | Library of the `kapel` program: what the binary drives. |
 | `crates/kapel/src/limiterwait.rs` | A busy run limiter is a wait in the list, not no result (R-072, R-064). |
 | `crates/kapel/src/linebatch.rs` | The events of the session lines drained in one turn, journaled in one batch (R-010, R-098, R-099). |
