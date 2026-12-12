@@ -49,6 +49,7 @@ impl Recheck for Rechecker {
 /// Probes the ssh device and judges it against its `recorded` card; None: no answer.
 fn over_ssh(device: &SshDevice, recorded: &DeviceCard, config: &str) -> Option<Result<Value, String>> {
     let probed = probe_over_ssh(&device.target, STEP).ok()?;
+    crate::devlife::reached(&device.id);
     let now = card_from_probe(
         device.id.clone(),
         &probed,

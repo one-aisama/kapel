@@ -12,11 +12,13 @@ use kapel_runs::envrunners;
 use kapel_runs::local::Step;
 use kapel_runs::toolmiss::{REPORT_VAR, TOOL_MISSING_EXIT, read_report};
 
+use crate::devlife::noted;
 use crate::gatejudge::KnownJudge;
 use crate::remoteclone::RemoteRepo;
-use crate::remotedeps::{PYTHON_FAILED_EXIT, script_with_runners};
-use crate::remoteenvfit::{PYTHON, held, missing_runner, unfit_reason};
+use crate::remotedeps::{PYTHON_FAILED_EXIT, script_for};
+use crate::remoteenvfit::{ENVIRONMENT_MISSING, PYTHON, environment_ready, held, missing_runner, unfit_reason};
 use crate::remotelists::{drop_lists, gate_dir, make_lists};
+use crate::remotemanifests::{Declared, Unread, read_declared};
 use crate::remotesandbox::{list_words, sandbox_words};
 use crate::remotestepjournal::Notes;
 use crate::remotetools::{self, BANDIT_DIR, DONE, ESLINT_DIR};
@@ -26,6 +28,14 @@ use crate::stepoutput::JUDGED_BYTES;
 const SHORT_SECS: u64 = 120;
 /// The most bytes of a tool report read back from the device.
 const REPORT_BYTES: usize = 4096;
+
+/// One command on the device; a run that reached it is a sign of life of the device.
+fn ssh(remote: &RemoteRepo, command: &str, limit: Duration) -> Result<SshOutput, kapel_device::sshchild::SshRunError> {
+    noted(
+        &remote.device.id,
+        sshrun::run(&remote.device.target, command, b"", limit),
+    )
+}
 
 /// The venv of the gate in `folder`: one per gate, so gates of one project never share it.
 pub(crate) fn deps_folder(remote: &RemoteRepo, folder: &str) -> String {
@@ -49,7 +59,7 @@ fn tools_folder(remote: &RemoteRepo) -> String {
 pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str, lists: &[(String, String)]) -> Option<String> {
     let ask = |script: &str| -> Option<SshOutput> {
         let limit = Duration::from_secs(SHORT_SECS);
-        sshrun::run(&remote.device.target, &linux_script(script), b"", limit).ok()
+        ssh(remote, &linux_script(script), limit).ok()
     };
     let (root, project) = (&remote.device.root, &remote.project);
     let deps = deps_folder(remote, folder);
@@ -121,8 +131,13 @@ pub(crate) fn step_text(remote: &RemoteRepo, folder: &str, step: &Step) -> Resul
     let code = if remote.os == Os::Windows {
         run_windows_step(remote, folder, step, &mut printed)
     } else {
-        if !prepare(remote, folder, &envrunners::named_by([step.run.as_str()])) {
+        let runners = envrunners::named_by([step.run.as_str()]);
+        let declared = read_declared(remote, folder).map_err(|unread| Miss::Failed(unread.to_string()))?;
+        if !prepare(remote, folder, &runners, &declared) {
             return Err(Miss::Failed("the prepare did not succeed on the device".to_owned()));
+        }
+        if !environment_ready(remote, folder, !declared.is_empty() || !runners.is_empty()) {
+            return Err(Miss::Failed(ENVIRONMENT_MISSING.to_owned()));
         }
         run_step_noting(remote, folder, step, &[], (&mut None, &mut printed))
     };
@@ -185,7 +200,7 @@ fn run_step_noting(
         quote_sh(&format!("export {REPORT_VAR}={report}; set -o pipefail; {}", step.run))
     );
     let limit = Duration::from_secs(step.timeout_secs.saturating_add(SHORT_SECS));
-    let done = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit).ok()?;
+    let done = ssh(remote, &linux_script(&script), limit).ok()?;
     let code = done.code;
     let busy = !limiter.is_empty() && code == remote.device.busy_code;
     *text = Printed {
@@ -223,12 +238,12 @@ fn read_back(remote: &RemoteRepo, report: &str) -> Vec<String> {
 /// One prepare of a cargo project in `folder`, outside the sandbox and the limiter (R-077): the
 /// fetch of its dependencies and the gate environment with the `runners`. `false` if it cannot be
 /// asked or does not succeed.
-fn prepare(remote: &RemoteRepo, folder: &str, runners: &[&str]) -> bool {
-    prepare_exit(remote, folder, runners) == Some(0)
+fn prepare(remote: &RemoteRepo, folder: &str, runners: &[&str], declared: &Declared) -> bool {
+    prepare_exit(remote, folder, runners, declared) == Some(0)
 }
 
 /// [`prepare`] with the exit code of the script; `None` if the device cannot be asked.
-fn prepare_exit(remote: &RemoteRepo, folder: &str, runners: &[&str]) -> Option<i32> {
+fn prepare_exit(remote: &RemoteRepo, folder: &str, runners: &[&str], declared: &Declared) -> Option<i32> {
     let cargo = format!("{}/{}.cargo", remote.device.root, remote.project);
     // From `/`, never the project: cargo and rustup read config and toolchain files of the
     // working directory, which would run the agent's code outside the sandbox.
@@ -237,12 +252,12 @@ fn prepare_exit(remote: &RemoteRepo, folder: &str, runners: &[&str]) -> Option<i
         "cd / && {} D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch --manifest-path \"$D/Cargo.toml\" $L || exit 1; fi; {}",
         remotetools::script(folder, &tools_folder(remote), "/usr/bin/python3"),
         quote_sh(&cargo),
-        script_with_runners(folder, &deps_folder(remote, folder), PYTHON, runners)
+        script_for(folder, &deps_folder(remote, folder), PYTHON, runners, declared)
     );
     // The fetch (600 s), the npm install (900 s) and the longest Python install (two steps of 900 s),
     // and the two tool installs (900 s for eslint, two steps of 900 s for bandit).
     let limit = Duration::from_secs(600 + 900 + 1800 + 900 + 1800 + SHORT_SECS);
-    let done = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit);
+    let done = ssh(remote, &linux_script(&script), limit);
     done.ok().map(|done| done.code)
 }
 
@@ -318,11 +333,23 @@ pub(crate) fn remote_gate_noting(
         return (gate, tools);
     }
     if !windows {
-        let exit = prepare_exit(remote, folder, &runners);
+        let declared = match read_declared(remote, folder) {
+            Ok(declared) => declared,
+            Err(Unread::Refused(why)) => {
+                notes.unfit = Some(Unread::Refused(why).to_string());
+                return (gate, tools);
+            }
+            Err(Unread::Device) => return (gate, tools),
+        };
+        let exit = prepare_exit(remote, folder, &runners, &declared);
         if exit != Some(0) {
             if exit == Some(PYTHON_FAILED_EXIT) {
                 notes.unfit = unfit_reason(remote, folder, &runners, PYTHON);
             }
+            return (gate, tools);
+        }
+        if !environment_ready(remote, folder, !declared.is_empty() || !runners.is_empty()) {
+            notes.unfit = Some(ENVIRONMENT_MISSING.to_owned());
             return (gate, tools);
         }
         notes.made = !runners.is_empty();
@@ -415,7 +442,7 @@ pub(crate) mod tests {
     /// gets `home`, any other command is logged and ends with `probe`.
     pub(crate) fn remote(dir: &Path, home: &str, probe: &str) -> RemoteRepo {
         let script = format!(
-            "for last; do :; done; case \"$last\" in *'printf %s \"$HOME\"'*) printf %s '{home}';; *) printf '%s\\n' \"$last\" >> '{0}/log'; {probe};; esac",
+            "for last; do :; done; case \"$last\" in *'printf %s \"$HOME\"'*) printf %s '{home}';; *'for n in pyproject.toml'*) cat '{0}/fetch' 2>/dev/null; true;; *) printf '%s\\n' \"$last\" >> '{0}/log'; {probe};; esac",
             dir.display()
         );
         let ssh = dir.join("ssh");
@@ -780,7 +807,12 @@ pub(crate) mod tests {
     #[test]
     fn prepare_installs_the_tools_and_marked_tools_reach_the_sandbox() {
         let dir = temp("tools");
-        assert!(prepare(&remote(&dir, "/home/u", "exit 0"), "/srv/root/proj-a/U-1", &[]));
+        assert!(prepare(
+            &remote(&dir, "/home/u", "exit 0"),
+            "/srv/root/proj-a/U-1",
+            &[],
+            &Declared::default()
+        ));
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
         assert!(log.contains("--require-hashes") && log.contains("npm ci"), "{log}");
         let prefix = sandbox_prefix(&remote(&dir, "/home/u\nbe", "exit 0"), "/srv/root/proj-a/U-1", &[]).unwrap();
@@ -806,7 +838,8 @@ pub(crate) mod tests {
         assert!(!prepare(
             &remote(&dir, "/home/u", &probe),
             folder.to_str().unwrap(),
-            &[]
+            &[],
+            &Declared::default()
         ));
     }
 
@@ -925,6 +958,35 @@ pub(crate) mod tests {
         let cancel = AtomicBool::default();
         let (gate, tools) = remote_gate_noting(&remote, "/srv/root/proj-a/U-1", steps, (&cancel, None), &mut notes);
         (gate, tools, notes)
+    }
+
+    #[test]
+    fn a_project_whose_environment_is_missing_has_no_result_and_the_reason_and_a_whole_one_runs() {
+        let dir = temp("env-missing");
+        std::fs::write(dir.join("fetch"), "requirements.txt 5\ndemo\n").unwrap();
+        let steps = [lint("echo plain")];
+        let missing = "case \"$last\" in *'done && test -d'*) exit 1;; esac; exit 0";
+        let (gate, _, notes) = noted(&dir, missing, &steps);
+        assert_eq!(gate.steps[0].exit, None);
+        assert_eq!(notes.unfit.as_deref(), Some(ENVIRONMENT_MISSING));
+        let (gate, _, notes) = noted(&dir, "exit 0", &steps);
+        assert_eq!((gate.steps[0].exit, notes.unfit), (Some(0), None));
+    }
+
+    #[test]
+    fn a_manifest_the_install_refuses_has_no_result_and_says_so() {
+        let dir = temp("manifest-refused");
+        std::fs::write(dir.join("fetch"), "requirements.txt 8\n-e ../x\n").unwrap();
+        let (gate, _, notes) = noted(&dir, "exit 0", &[lint("echo plain")]);
+        assert_eq!(gate.steps[0].exit, None);
+        assert!(
+            notes
+                .unfit
+                .as_deref()
+                .is_some_and(|why| why.contains("requirements.txt: line 1")),
+            "{:?}",
+            notes.unfit
+        );
     }
 
     #[test]
