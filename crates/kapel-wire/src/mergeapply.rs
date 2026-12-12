@@ -2,7 +2,8 @@
 
 use crate::giveout::{GiveOutError, GiveOutInputs, give_out_next};
 use crate::merge::{record_failure_by, record_merge_by};
-use crate::pick::statuses;
+use crate::pick::{statuses, waits_for_plan};
+use crate::skeletongate::awaits_plan;
 use crate::status::{MoveRecordError, record_move_in};
 use kapel_core::core::Core;
 use kapel_journal::State;
@@ -71,6 +72,9 @@ pub fn finish_and_give_out(
     let statuses = statuses(core, project);
     let mut results = Vec::new();
     for id in ready_units(plan, &statuses) {
+        if awaits_plan(project, core.events_after(0)) && waits_for_plan(plan, id) {
+            continue;
+        }
         let result = give_out_next(core, project, plan, id, inputs, reading, settings, running_subcenters);
         results.push((id.to_string(), result));
     }

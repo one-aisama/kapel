@@ -35,7 +35,8 @@ mod tests {
     use crate::buildloop::tests::StandIn;
     use crate::buildloop::{Signal, StepOutcome, step};
     use crate::giveout::GiveOutInputs;
-    use crate::pick::{LoopContext, enlist, give_out_ready};
+    use crate::mergeapply::finish_and_give_out;
+    use crate::pick::{LoopContext, enlist, give_out_ready, statuses};
     use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
@@ -241,6 +242,81 @@ mod tests {
         for passed in Step::all().into_iter().take_while(|s| *s != Step::Plan) {
             core.record(step_event("demo", passed, who()))?;
         }
+        enlist(&mut core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
+        assert!(awaits_plan("demo", core.events_after(0)));
+        assert_eq!(next(&mut core, &plan)?, [started()]);
+        Ok(())
+    }
+
+    fn passed_to_plan(core: &mut Core) -> Outcome {
+        register(core, ProjectKind::New)?;
+        for passed in Step::all().into_iter().take_while(|s| *s != Step::Plan) {
+            core.record(step_event("demo", passed, who()))?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_merged_rule_unit_does_not_give_out_a_product_unit_before_the_plan_step() -> Outcome {
+        let dir = TestDir::new("skeletongate", "merged")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let both = PLAN.replacen("item = \"P-1\"", "item = \"RULE-1\"", 1).replace(
+            "[[unit]]",
+            "[[unit]]\nid = \"U-2\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = [\"b.rs\"]\nsize = 50\ncheck = \"c\"\nwhat = \"w\"\n[[unit]]",
+        );
+        let plan = parse_plan(&both.replace(
+            "[{ id = \"P-1\"",
+            "[{ id = \"RULE-1\", title = \"t\", parent = [\"R-1\"], wave = 1 }, { id = \"P-1\"",
+        ))
+        .map_err(|e| format!("{e:?}"))?;
+        passed_to_plan(&mut core)?;
+        enlist(&mut core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
+        let proof = MoveProof {
+            merged: true,
+            full_run_green: false,
+        };
+        for to in [
+            UnitStatus::Running,
+            UnitStatus::AtGate,
+            UnitStatus::InMergeQueue,
+            UnitStatus::Merged,
+        ] {
+            record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let reading = UsageReading { percent: 10 };
+        let given = finish_and_give_out(
+            &mut core,
+            "demo",
+            &plan,
+            "U-1",
+            true,
+            &inputs,
+            reading,
+            &Settings::default(),
+            &[],
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        assert!(given.is_empty());
+        assert_eq!(statuses(&core, "demo")["U-2"], UnitStatus::InList);
+        Ok(())
+    }
+
+    #[test]
+    fn a_safety_net_unit_is_given_out_before_the_plan_step() -> Outcome {
+        let dir = TestDir::new("skeletongate", "net")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = parse_plan(&PLAN.replacen(
+            "title = \"t\"\n        files",
+            "title = \"Safety net: a.rs\"\n        files",
+            1,
+        ))
+        .map_err(|e| format!("{e:?}"))?;
+        passed_to_plan(&mut core)?;
         enlist(&mut core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
         assert!(awaits_plan("demo", core.events_after(0)));
         assert_eq!(next(&mut core, &plan)?, [started()]);
