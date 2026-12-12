@@ -136,47 +136,45 @@ pub fn session_words(remote: &RemoteRepo, folder: &str) -> Result<Vec<(String, S
     Ok(vars)
 }
 
-/// A stand-in `timeout` in `dir/bin` that records the time of each step and only makes what the
-/// script needs from it; with `uv`, a `uv` is found beside it.
-#[cfg(all(test, unix))]
-pub(crate) fn stand_in_steps(dir: &std::path::Path, uv: bool) {
-    use std::os::unix::fs::PermissionsExt;
-    let timeout = format!(
-        "echo \"$2 $3\" >> '{}/steps'\nshift 3\ncase \"$*\" in *' venv '*) for last; do :; done; mkdir -p \"$last/bin\";; *' sync '*) mkdir -p \"$UV_PROJECT_ENVIRONMENT\";; esac",
-        dir.display()
-    );
-    let others = ["node", "npm"].into_iter().chain(uv.then_some("uv"));
-    let tools = std::iter::once(("timeout", timeout.as_str())).chain(others.map(|name| (name, "")));
-    std::fs::create_dir_all(dir.join("bin")).unwrap();
-    for (name, body) in tools {
-        std::fs::write(dir.join("bin").join(name), format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(dir.join("bin").join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-}
-
-/// The seconds each step of `script` may take with the stand-ins of [`stand_in_steps`].
-#[cfg(all(test, unix))]
-pub(crate) fn spent(dir: &std::path::Path, script: &str) -> Vec<u64> {
-    let path = format!("{}:/usr/bin:/bin", dir.join("bin").display());
-    let status = std::process::Command::new("sh")
-        .args(["-c", script])
-        .env("PATH", path)
-        .env("HOME", dir)
-        .status()
-        .unwrap();
-    assert!(status.success(), "{status}");
-    let steps = std::fs::read_to_string(dir.join("steps")).unwrap_or_default();
-    let seconds = |line: &str| line.split(' ').map(|word| word.parse::<u64>().unwrap()).sum();
-    steps.lines().map(seconds).collect()
-}
-
 #[cfg(test)]
 #[cfg(unix)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::remotemanifests::declared_in;
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A stand-in `timeout` in `dir/bin` that records the time of each step and only makes what the
+    /// script needs from it; with `uv`, a `uv` is found beside it.
+    pub(crate) fn stand_in_steps(dir: &std::path::Path, uv: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        let timeout = format!(
+            "echo \"$2 $3\" >> '{}/steps'\nshift 3\ncase \"$*\" in *' venv '*) for last; do :; done; mkdir -p \"$last/bin\";; *' sync '*) mkdir -p \"$UV_PROJECT_ENVIRONMENT\";; esac",
+            dir.display()
+        );
+        let others = ["node", "npm"].into_iter().chain(uv.then_some("uv"));
+        let tools = std::iter::once(("timeout", timeout.as_str())).chain(others.map(|name| (name, "")));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        for (name, body) in tools {
+            std::fs::write(dir.join("bin").join(name), format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(dir.join("bin").join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    /// The seconds each step of `script` may take with the stand-ins of [`stand_in_steps`].
+    pub(crate) fn spent(dir: &std::path::Path, script: &str) -> Vec<u64> {
+        let path = format!("{}:/usr/bin:/bin", dir.join("bin").display());
+        let status = std::process::Command::new("sh")
+            .args(["-c", script])
+            .env("PATH", path)
+            .env("HOME", dir)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{status}");
+        let steps = std::fs::read_to_string(dir.join("steps")).unwrap_or_default();
+        let seconds = |line: &str| line.split(' ').map(|word| word.parse::<u64>().unwrap()).sum();
+        steps.lines().map(seconds).collect()
+    }
 
     fn script(folder: &str, deps: &str, python: &str) -> String {
         script_with_runners(folder, deps, python, &[])

@@ -246,7 +246,7 @@ mod tests {
             let path = format!("{}:/usr/bin:/bin", bin.display());
             let host = Host::from_vars(|name| match name {
                 "PATH" => Some(path.clone().into()),
-                "HOME" => Some(temp.0.clone().into()),
+                "HOME" => Some(temp.0.join("home").into()),
                 "XDG_DATA_HOME" => Some(temp.0.join("data").into()),
                 _ => None,
             });

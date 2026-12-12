@@ -201,18 +201,22 @@ mod tests {
     #[cfg(unix)]
     #[test]
     #[cfg(unix)]
-    fn a_link_gives_nothing() {
+    fn a_link_is_refused_by_name() {
         let dir = std::env::temp_dir().join(format!("kapel-pytestdeps-{}-link", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("real.ini"), "[testenv]\ndeps = pytest\n").unwrap();
         std::os::unix::fs::symlink("real.ini", dir.join("tox.ini")).unwrap();
-        assert!(test_requirements(&dir).is_empty());
+        assert!(test_requirements(&dir).is_err_and(|why| why == "tox.ini is not a plain file"));
         fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn a_large_file_gives_nothing() {
+    fn a_large_file_is_an_error_naming_it() {
+        let dir = std::env::temp_dir().join(format!("kapel-pytestdeps-{}-large", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
         let cfg = format!("[options]\ntests_require = a\n{}", " ".repeat(5 << 20));
-        assert!(declared("large", &[("setup.cfg", &cfg)]).is_empty());
+        fs::write(dir.join("setup.cfg"), cfg).unwrap();
+        assert!(test_requirements(&dir).is_err_and(|why| why == "setup.cfg is larger than 4 MiB"));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

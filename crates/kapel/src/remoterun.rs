@@ -1108,14 +1108,14 @@ pub(crate) mod tests {
             if locked {
                 std::fs::write(format!("{cache}/locked"), "demo==1\n").unwrap();
             }
-            crate::remotedeps::stand_in_steps(&dir, uv);
+            crate::remotedeps::tests::stand_in_steps(&dir, uv);
             let declared = Declared {
                 all: "demo==1\n".into(),
                 beside: "demo==1\n".into(),
                 ..Declared::default()
             };
             let script = prepare_script(&remote, folder, &["pytest"], &declared);
-            let spent = crate::remotedeps::spent(&dir, &script);
+            let spent = crate::remotedeps::tests::spent(&dir, &script);
             assert_eq!(spent.len(), steps, "{uv} {spent:?}");
             assert!(spent.iter().sum::<u64>() <= PREPARE_SECS - SHORT_SECS, "{spent:?}");
         }
