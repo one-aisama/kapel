@@ -257,8 +257,8 @@ mod tests {
         };
         let mut remote = fixture.remote();
         remote.device.limiter = fleet_limiter(&fixture.0);
-        remote.device.id = DeviceId::new("listed-fleet").map_err(|error| format!("{error:?}"))?;
-        let fleet = BTreeMap::from([("listed-fleet".to_owned(), Arc::new(remote))]);
+        remote.device.id = DeviceId::new(name).map_err(|error| format!("{error:?}"))?;
+        let fleet = BTreeMap::from([(name.to_owned(), Arc::new(remote))]);
         let busy = Limiter {
             prefix: ["sh".to_owned(), "-c".to_owned(), "exit 78".to_owned()].to_vec(),
             ..Limiter::default()
@@ -288,7 +288,7 @@ mod tests {
         assert_eq!(local_ran, 0);
         let (memory, now) = (seen().lock().unwrap_or_else(PoisonError::into_inner), Instant::now());
         assert!(memory.recent(LOCAL_DEVICE, now));
-        assert!(!memory.recent("listed-fleet", now));
+        assert!(!memory.recent("busymove-listed", now));
         Ok(())
     }
 
