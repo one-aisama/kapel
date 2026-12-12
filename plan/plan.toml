@@ -41845,3 +41845,25 @@ files = ["crates/kapel/src/gatedrop.rs", "crates/kapel/src/gatecache.rs", "crate
 size = 250
 check = "cargo test -p kapel -- gatecache gatedrop"
 what = """Draft: the dropped unit's code is on branch unit/U-3781 (`git show unit/U-3781:<path>`); take only this part. No explanatory comments in code. Part 2 of 2: gatedrop.rs with its module line, the find-side window and GateInput::data taking events and commit in gatecache.rs (None when a missing-tool gate_step_output of that unit and commit is journaled since the latest gate_tests_planned), the call in reviews.rs, and the release drop event with its tests, as in the draft; plus the live-shape test."""
+
+# ---------- cut of U-3783 by the center: SC-226: over the gate size limit; cut into the missing-tool path and the release drop. U-3783 dropped; its draft is on unit/U-3783.
+
+[[unit]]
+id = "U-3784"
+item = "P-127"
+title = "A gate with a journaled missing-tool output is neither stored nor reused"
+deps = ["U-3782"]
+files = ["crates/kapel/src/gatedrop.rs", "crates/kapel/src/gatecache.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 150
+check = "cargo test -p kapel -- gatecache gatedrop"
+what = """Draft: the dropped unit's code is on branch unit/U-3783 (`git show unit/U-3783:<path>`); take only this part. No explanatory comments in code. Part 1 of 2: gatedrop.rs with missing_tool_after and its module line, GateInput::data taking events and commit (None when such an output is journaled since the latest gate_tests_planned), the find-side check, the call in reviews.rs, and the tests of that path. Not the release drop."""
+
+[[unit]]
+id = "U-3785"
+item = "P-127"
+title = "An owner release with the code unchanged drops the stored gate of the unit"
+deps = ["U-3784"]
+files = ["crates/kapel/src/gatedrop.rs", "crates/kapel/src/gatecache.rs"]
+size = 100
+check = "cargo test -p kapel -- gatecache gatedrop"
+what = """Draft: the dropped unit's code is on branch unit/U-3783 (`git show unit/U-3783:<path>`); take only this part. No explanatory comments in code. Part 2 of 2: released_at, the drop check in find, the program event recorded by the release answer, the release test and the live-shape test (stored red, environment prepared again, same commit and commands: find gives None)."""
