@@ -24,6 +24,7 @@ use crate::gatejob::SYSTEM_CHECK;
 use crate::gatenotice;
 use crate::host::Host;
 use crate::knownredstart::record_step_event;
+use crate::latewrites;
 use crate::recover::program_event;
 use crate::remoteclone::{RemoteRepo, core_git};
 use crate::rulesortstart::sort_after_step;
@@ -31,12 +32,12 @@ use crate::seedfolder::AS_KAPEL;
 use crate::skeletonknown::event_of;
 use crate::skeletonrun;
 use crate::stepattempt::Attempt;
-use crate::stepmail::{Creation, owner_words};
+use crate::stepmail::{Creation, Judged, owner_words};
 use crate::steprun::{Mirror, Running};
 use crate::structureheld;
 use crate::structurerun::{notice, rerun_reviewed};
 use crate::structurestale::stale;
-use crate::viewrebase::ViewRebase;
+use crate::viewrebase::{ViewRebase, open_refusal};
 use crate::wire_projectcli::raise_item;
 use crate::wire_steps::{REVIEW_FAILED, StepEnv, structure_target, waits_for_word};
 use crate::wire_toolmiss::record_missing_tools;
@@ -175,14 +176,13 @@ impl StepKeeper {
         }
         self.carry_out_core_answer(core, project, host);
         self.tell_view(core.events_after(0), project, host);
-        self.tell_refused(core.events_after(0), project, host);
+        self.tell_refused(core, project, host);
         self.tell_no(core.events_after(0), project, host);
         crate::depage::answered(core, project, &mut self.sessions);
+        let told = self.answer_late_writes(core, project, host);
         if self.turn_over && !self.rebase.pulling() {
             self.turn_over = false;
-            // A failed commit leaves the file edited; the next turn end tries again.
-            self.commit_view_edit(core.events_after(0), project).ok();
-            self.commit_structure_edit(core.events_after(0), project).ok();
+            self.settle_writes(core, project, told);
         }
         if let Some(run) = self.running.take_if(|run| run.is_finished()) {
             self.returned(core, project, run)?;
@@ -201,8 +201,9 @@ impl StepKeeper {
                 self.start(core.events_after(0), project, number);
             }
         }
+        let attempting = self.running.is_some();
         for (number, session) in &mut self.sessions {
-            session.deliver(number, host);
+            session.deliver(number, host, attempting);
         }
         let number = self.sessions.keys().max().cloned().unwrap_or_default();
         let mirror = self.mirror(core.events_after(0), &number);
@@ -228,22 +229,6 @@ impl StepKeeper {
                 (session.due, session.refused) = (true, None);
             }
         }
-    }
-
-    /// Commits the requirements file edited for the pending view; nothing when it is unchanged or already committed.
-    fn commit_view_edit(&self, events: &[Recorded], project: &str) -> Result<(), String> {
-        let Some(view) = crate::viewpending::pending(events, project).filter(|_| self.remote.is_none()) else {
-            return Ok(());
-        };
-        let (repo, file) = crate::projectfiles::read_local(&self.folder)?;
-        let path = file.requirements;
-        if core_git(&repo, &["status", "--porcelain", "--", &path])?.is_empty() {
-            return Ok(());
-        }
-        core_git(&repo, &["add", "--", &path])?;
-        let message = format!("requirements: the owner's view {}, waiting for review", view.id);
-        let commit = [&AS_KAPEL[..], &["commit", "-q", "-m", &message, "--", &path]].concat();
-        core_git(&repo, &commit).map(drop)
     }
 
     /// Commits the structure file the creation session wrote once the template is finished; nothing when it is unchanged.
@@ -316,37 +301,58 @@ impl StepKeeper {
         self.views_told.insert(id);
     }
 
-    /// Tells every creation session the newest refused re-baseline review once, and only while the requirements
-    /// still have the text it reviewed; with no session it waits for a later turn.
-    fn tell_refused(&mut self, events: &[Recorded], project: &str, host: &Host) {
-        let of_project = |kind: &str, e: &&Recorded| e.event().kind == kind && e.event().project == project;
-        let answered = events
-            .iter()
-            .rev()
-            .find(|e| of_project("baseline_made", e))
-            .map_or(0, |e| e.event().seq);
-        let refused = |e: &&Recorded| of_project("rebaseline_refused", e) && e.event().seq > answered;
-        let Some(recorded) = events.iter().rfind(refused) else {
+    fn tell_refused(&mut self, core: &mut Core, project: &str, host: &Host) {
+        let refusal = open_refusal(&self.folder, core.events_after(0), project);
+        let Some((seq, text, judged)) = refusal.filter(|(seq, ..)| !self.refused_told.contains(seq)) else {
             return;
         };
-        let seq = recorded.event().seq;
-        let data = recorded.event().data.as_ref();
-        let current = crate::projectfiles::read_local(&self.folder)
-            .and_then(|(repo, file)| std::fs::read(repo.join(file.requirements)).map_err(|e| e.to_string()))
-            .map(|text| format!("{:x}", Sha256::digest(text)));
-        let same = current.is_ok_and(|sha| data.and_then(|d| d.get("requirements_sha256")?.as_str()) == Some(&sha));
-        if !same || self.refused_told.contains(&seq) || !self.take_latest(events, project, host) {
-            return;
-        }
-        let review = data.and_then(|d| d.get("review")?.as_str());
-        let text = format!(
-            "{}\nFix these requirements; the program reviews them again.",
-            review.unwrap_or_default()
-        );
-        for session in self.sessions.values_mut() {
-            session.outbox.push(text.clone());
+        if self.take_latest(core.events_after(0), project, host) {
+            for session in self.sessions.values_mut() {
+                (session.last, session.judged) = (Some(text.clone()), Some(judged.clone()));
+                session.again(project, core.events_after(0));
+            }
+        } else {
+            let id = format!("rebaseline-refused/{project}/{seq}");
+            gatenotice::raise(core, project, &id, &text, "requirements");
         }
         self.refused_told.insert(seq);
+    }
+
+    fn answer_late_writes(&mut self, core: &mut Core, project: &str, host: &Host) -> bool {
+        let Some((text, judged)) = latewrites::answered(core, &self.folder, project) else {
+            return false;
+        };
+        if self.take_latest(core.events_after(0), project, host) {
+            for session in self.sessions.values_mut() {
+                (session.last, session.judged) = (Some(text.clone()), Some(judged.clone()));
+                session.again(project, core.events_after(0));
+            }
+        }
+        true
+    }
+
+    fn settle_writes(&mut self, core: &mut Core, project: &str, told: bool) {
+        // A failed commit leaves the files edited; the next turn end tries again.
+        self.commit_structure_edit(core.events_after(0), project).ok();
+        if told || self.remote.is_some() {
+            return;
+        }
+        if let Err(error) = latewrites::settle(core, &self.folder, project) {
+            eprintln!("kapel: the late writes of a session are not committed: {error}");
+        }
+        let events = core.events_after(0);
+        if progress(project, events).next().is_some() {
+            return;
+        }
+        let Some((_, text, _)) = open_refusal(&self.folder, events, project) else {
+            return;
+        };
+        for session in self.sessions.values_mut() {
+            let queued = session.outbox.iter().any(|message| message.starts_with(&text));
+            if !queued && session.last.as_ref() == Some(&text) {
+                session.again(project, events);
+            }
+        }
     }
 
     /// Tells the creation sessions once the owner's no with a reason on the open structure question, with the last
@@ -378,10 +384,15 @@ impl StepKeeper {
         let text = format!(
             "{review}\nThe owner said no: {reason}\nRewrite .kapel/template/structure.toml; the program reviews it again."
         );
+        let judged = self.structure_text();
         for session in self.sessions.values_mut() {
-            session.outbox.push(text.clone());
+            session.tell_judged(text.clone(), judged.clone());
         }
         self.no_told.insert(key);
+    }
+
+    fn structure_text(&self) -> Judged {
+        Judged::now([self.folder.join(".kapel/template/structure.toml")])
     }
 
     /// With no session known takes up the latest creation session; tells whether a session is known now.
@@ -459,8 +470,9 @@ impl StepKeeper {
                 raise_item(core, &self.folder, Step::Structure)?;
                 // The question at the round limit is the owner's: the sessions get no findings meanwhile.
                 if waits_for_word(&self.folder, core.events_after(0), Step::Structure).is_none() {
+                    let judged = self.structure_text();
                     for session in self.sessions.values_mut() {
-                        session.outbox.push(text.clone());
+                        session.tell_judged(text.clone(), judged.clone());
                     }
                 }
             }
@@ -602,9 +614,13 @@ impl StepKeeper {
             corehold::handed_in(core, &self.folder, project);
         }
         let session = self.sessions.entry(number.clone()).or_default();
+        if matches!(outcome, Some(Attempt::Refused(_) | Attempt::ReviewFailed(_))) {
+            session.judged = Judged::of_step(&self.folder, step, &tip);
+        }
         match outcome {
             Some(Attempt::Done(event)) if progress(project, core.events_after(0)).next() == Some(step) => {
                 record_step_event(core, event)?;
+                (session.last, session.judged) = (None, None);
                 sort_after_step(core, &self.folder, project, step);
                 if progress(project, core.events_after(0)).next().is_none() {
                     session.outbox.push(ALL_DONE.into());
@@ -716,7 +732,7 @@ fn record_skeleton_end(core: &mut Core, project: &str, exit: Option<i32>, text: 
 }
 
 /// The number of the latest creation session of the project.
-fn latest_creation<'a>(events: &'a [Recorded], project: &str) -> Option<&'a str> {
+pub(crate) fn latest_creation<'a>(events: &'a [Recorded], project: &str) -> Option<&'a str> {
     let created = events.iter().rev().map(|r| r.event());
     let latest = created
         .filter(|e| e.kind == "session_created" && e.project == project)
@@ -1583,7 +1599,7 @@ mod tests {
     fn at_the_limit_the_session_gets_no_findings_and_a_no_with_a_reason_is_told_once() -> Result<(), String> {
         let (dir, mut core, mut keeper, target, told) = at_the_structure_limit("keeper-held-no")?;
         let outbox = |k: &StepKeeper| k.sessions["creation-1"].outbox.clone();
-        assert!(outbox(&keeper)[told..].iter().all(|text| !text.contains(REVIEW_FAILED)));
+        assert!(told > 0 && outbox(&keeper).iter().all(|text| !text.contains(REVIEW_FAILED)));
         owner_says(&mut core, &target, "too coarse", kapel_word::Verdict::No)?;
         for _ in 0..2 {
             drive(&mut keeper, &mut core, |_, _| true)?;
@@ -1596,7 +1612,7 @@ mod tests {
         drive(&mut keeper, &mut core, |k, c| {
             k.structure.is_none() && count(c, STRUCTURE_FAILED) == 5
         })?;
-        assert_eq!((said(&keeper), count(&core, STRUCTURE_FAILED)), (1, 5));
+        assert_eq!((said(&keeper), count(&core, STRUCTURE_FAILED)), (0, 5));
         Ok(())
     }
 
@@ -1907,14 +1923,14 @@ mod tests {
         let host = Host::new()?;
         let mut fresh = StepKeeper::new(dir.to_path_buf(), "claude".into(), Limiter::default());
         for _ in 0..2 {
-            fresh.tell_refused(core.events_after(0), "p", &host);
+            fresh.tell_refused(&mut core, "p", &host);
         }
         let outbox = &fresh.sessions["creation-1"].outbox;
         assert_eq!(outbox.len(), 1);
         assert!(outbox[0].contains("newest flaw") && outbox[0].contains("reviews them again"));
         std::fs::write(dir.join("r.md"), "changed")?;
         let mut changed = StepKeeper::new(dir.to_path_buf(), "claude".into(), Limiter::default());
-        changed.tell_refused(core.events_after(0), "p", &host);
+        changed.tell_refused(&mut core, "p", &host);
         assert!(changed.sessions.values().all(|session| session.outbox.is_empty()));
         std::fs::write(dir.join("r.md"), "text")?;
         let made = Event {
@@ -1924,7 +1940,7 @@ mod tests {
         };
         core.record(made)?;
         let mut answered = StepKeeper::new(dir.to_path_buf(), "claude".into(), Limiter::default());
-        answered.tell_refused(core.events_after(0), "p", &host);
+        answered.tell_refused(&mut core, "p", &host);
         assert!(answered.sessions.values().all(|session| session.outbox.is_empty()));
         Ok(())
     }

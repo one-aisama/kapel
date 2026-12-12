@@ -34,7 +34,8 @@ pub fn coverage(document: &str, topics: &[Topic]) -> Vec<(String, Coverage)> {
                     let Heading::Requirement { number, name } = &block.heading else {
                         return None;
                     };
-                    let text = format!("{name} {}", block.what.as_deref().unwrap_or_default());
+                    let what = block.what.as_deref().unwrap_or_default();
+                    let text = format!("{name}\n{what}\n{}", block.topics.join("\n"));
                     names(&text, topic).then_some(u32::from(*number))
                 })
                 .collect();
@@ -154,6 +155,17 @@ mod tests {
         let found = coverage(&document, &[topic("Speed", &[]), topic("x", &["secure"])]);
         assert_eq!(found[0].1, Coverage::Named(vec![1]));
         assert_eq!(found[1].1, Coverage::Named(vec![2]));
+    }
+
+    #[test]
+    fn a_topic_in_the_title_brackets_or_in_a_topic_line_is_named() {
+        let topics = [topic("functional suitability", &[])];
+        for block in [
+            "### R-001 Add [functional suitability]\n- What: a task is added\n",
+            "### R-001 Add\n- What: a task is added\n- Topic: Functional suitability\n",
+        ] {
+            assert_eq!(coverage(block, &topics)[0].1, Coverage::Named(vec![1]), "{block}");
+        }
     }
 
     #[test]

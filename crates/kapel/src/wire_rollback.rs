@@ -78,7 +78,7 @@ impl Rollbacks {
                 Settled::Dirty(why, files) => {
                     let data = json!({"reason": why, "files": &files, "version": bad.to_string()});
                     note(core, &project.name, "merge_blocked", data);
-                    tell(core, &project.name, &files);
+                    tell(core, repo, &project.name, &files);
                     self.dirty = Some(files);
                     return;
                 }
@@ -104,7 +104,7 @@ impl Rollbacks {
         if let Some(files) = &self.dirty {
             match still_stops_move(repo, &project.main_branch, files) {
                 // A merge that moved main takes the shared notice back.
-                Ok(true) => return tell(core, &project.name, files),
+                Ok(true) => return tell(core, repo, &project.name, files),
                 Ok(false) => withdraw_notice(core, &project.name),
                 Err(error) => return eprintln!("kapel: the checkout of main cannot be asked: {error}"),
             }

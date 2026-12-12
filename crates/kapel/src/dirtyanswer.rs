@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::dirtyaction::{Place, commit_files, discard_files};
 use crate::feed::{FeedParts, program_event, write};
+use crate::latewrites;
 use crate::mergestack::{notice_id, raise};
 use kapel_project::projectfolders::project_folders;
 use kapel_wire::inbox::record_item;
@@ -75,13 +76,16 @@ pub(crate) fn carry_out(core: &mut Core, parts: &FeedParts, fleet: &BTreeMap<Str
         Some(Some((remote, folder))) => Ok(Place::Device(remote, folder)),
         Some(None) => Err("the device folder cannot be reached".to_owned()),
     };
-    let files: Vec<String> = blocked
+    let mut files: Vec<String> = blocked
         .and_then(|e| e.data.as_ref()?["files"].as_array())
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect();
+    if !on_device {
+        files = latewrites::split(core.events_after(0), name, &parts.repo, &files).1;
+    }
     // A clean checkout or a merge of main after the block ends the hold: its files are no longer the owner's.
     let last = of_name.clone().rev().find(|e| {
         matches!(
@@ -145,7 +149,7 @@ mod tests {
     use super::*;
     use crate::host::Host;
     use crate::mergejob::tests::Temp;
-    use crate::mergestack::{MergeStack, tell_at};
+    use crate::mergestack::{MergeStack, tell};
     use kapel_wire::inbox::waiting_from_events;
     use std::collections::HashSet;
     use std::error::Error;
@@ -172,7 +176,6 @@ mod tests {
             let data = json!({"item_id": "dirty-main-demo", "choice": choice});
             write(core, program_event(&parts, "inbox_item_answered", "", data));
         };
-        let late = crate::silent::now_ms() + 16 * 60_000;
         temp.git(&["config", "user.name", "test"])?;
         temp.git(&["config", "user.email", "test@example.invalid"])?;
         std::fs::write(parts.repo.join("shared"), "owner edit")?;
@@ -187,7 +190,7 @@ mod tests {
         raise(&mut core, "demo", "t");
         answer(&mut core, 2);
         stack.step(&mut core, &parts, &mut HashSet::new());
-        tell_at(&mut core, "demo", &files, late);
+        tell(&mut core, &parts.repo, "demo", &files);
         assert_eq!(temp.git(&["rev-parse", "HEAD"])?, head);
         assert!(waiting_from_events(core.events_after(0)).is_empty());
         // A new hold raises it again; commit takes the listed file only, once.
@@ -196,7 +199,7 @@ mod tests {
             &mut core,
             program_event(&parts, "merge_blocked", "U-1", json!({"files": &files})),
         );
-        tell_at(&mut core, "demo", &files, late);
+        tell(&mut core, &parts.repo, "demo", &files);
         assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
         answer(&mut core, 0);
         stack.step(&mut core, &parts, &mut HashSet::new());
@@ -248,7 +251,7 @@ mod tests {
         stack.step(&mut core, &parts, &mut HashSet::new());
         assert_eq!(std::fs::read_to_string(parts.repo.join("shared"))?, "owner edit");
         assert_eq!(waiting(&core), 1);
-        tell_at(&mut core, "demo", &files, crate::silent::now_ms() + 16 * 60_000);
+        tell(&mut core, &parts.repo, "demo", &files);
         assert_eq!(waiting(&core), 1);
         answer(&mut core, "dirty-main-confirm-demo", 0);
         stack.step(&mut core, &parts, &mut HashSet::new());
@@ -260,7 +263,7 @@ mod tests {
         stack.step(&mut core, &parts, &mut HashSet::new());
         answer(&mut core, "dirty-main-confirm-demo", 1);
         stack.step(&mut core, &parts, &mut HashSet::new());
-        tell_at(&mut core, "demo", &files, crate::silent::now_ms() + 16 * 60_000);
+        tell(&mut core, &parts.repo, "demo", &files);
         assert_eq!(std::fs::read_to_string(parts.repo.join("shared"))?, "owner edit");
         assert_eq!(waiting(&core), 0);
         // A clean checkout takes the confirm item back.
@@ -335,16 +338,16 @@ mod tests {
         std::fs::write(parts.repo.join("two.rs"), "two")?;
         temp.git(&["add", "two.rs"])?;
         temp.git(&["commit", "-q", "-m", "two"])?;
-        let (late, head) = (crate::silent::now_ms() + 16 * 60_000, temp.git(&["rev-parse", "HEAD"])?);
+        let head = temp.git(&["rev-parse", "HEAD"])?;
         let files = vec!["shared".to_owned()];
         stack.step(&mut core, &parts, &mut HashSet::new());
-        tell_at(&mut core, "demo", &files, late);
+        tell(&mut core, &parts.repo, "demo", &files);
         assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
         let data = json!({"item_id": "dirty-main-demo", "choice": 0});
         write(&mut core, program_event(&parts, "inbox_item_answered", "", data));
         stack.device_at = None;
         stack.step(&mut core, &parts, &mut HashSet::new());
-        tell_at(&mut core, "demo", &files, late);
+        tell(&mut core, &parts.repo, "demo", &files);
         let count = core_git(&dev, &["rev-list", "--count", &format!("{before}..HEAD")])?;
         assert_eq!(String::from_utf8_lossy(&count).trim(), "1");
         assert_eq!(temp.git(&["rev-parse", "HEAD"])?, head);

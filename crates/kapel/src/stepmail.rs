@@ -1,6 +1,7 @@
 //! The state of one creation session's template steps and the messages it waits for (R-109, R-124).
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use kapel_journal::Recorded;
@@ -8,6 +9,8 @@ use kapel_project::template::Step;
 use kapel_wire::word::words_from_events;
 
 use crate::host::Host;
+use crate::projectfiles::read_local;
+use crate::remoteclone::core_git;
 use crate::stepnotes::step_note;
 
 /// How many times in all one distinct refusal text is sent.
@@ -19,6 +22,49 @@ pub(crate) fn owner_words(project: &str, events: &[Recorded]) -> usize {
     let words = words.iter().filter(|word| word.subject.project == project).count();
     let message = |r: &&Recorded| r.event().kind == "owner_message" && r.event().project == project;
     words + events.iter().filter(message).count()
+}
+
+#[derive(Clone)]
+pub(crate) struct Judged(Vec<(PathBuf, Option<Vec<u8>>)>);
+
+impl Judged {
+    pub(crate) fn now(files: impl IntoIterator<Item = PathBuf>) -> Judged {
+        let read = |path: PathBuf| {
+            let content = std::fs::read(&path).ok();
+            (path, content)
+        };
+        Judged(files.into_iter().map(read).collect())
+    }
+
+    pub(crate) fn of_step(folder: &Path, step: Step, tip: &[u8]) -> Option<Judged> {
+        let (repo, file) = read_local(folder).ok()?;
+        let tip = String::from_utf8_lossy(tip).trim().to_owned();
+        if tip.is_empty() {
+            return None;
+        }
+        let template = |name: &str| format!(".kapel/template/{name}.toml");
+        let names = match step {
+            Step::Description => vec![template("description")],
+            Step::Principles => vec![template("principles")],
+            Step::Requirements | Step::BaseVersion => vec![file.requirements],
+            Step::ViewConfirmation => vec![template("retelling"), file.requirements],
+            Step::Stack => vec![template("stack")],
+            Step::Structure => vec![template("structure")],
+            Step::Skeleton => vec![template("skeleton")],
+            Step::Plan => vec![file.plan],
+        };
+        let held = |name: String| {
+            let content = core_git(&repo, &["cat-file", "--filters", &format!("{tip}:{name}")]);
+            (repo.join(name), content.ok())
+        };
+        Some(Judged(names.into_iter().map(held).collect()))
+    }
+
+    pub(crate) fn current(&self) -> bool {
+        self.0
+            .iter()
+            .all(|(path, content)| std::fs::read(path).ok() == *content)
+    }
 }
 
 /// What is kept for one creation session.
@@ -35,6 +81,8 @@ pub(crate) struct Creation {
     pub(crate) told: HashMap<String, u8>,
     /// The text of the last refusal.
     pub(crate) last: Option<String>,
+    pub(crate) judged: Option<Judged>,
+    bound: Vec<(String, String, Judged)>,
     /// When a failed reviewer run is tried again by itself.
     pub(crate) retry_at: Option<Instant>,
     /// The messages the session has not taken yet.
@@ -74,14 +122,42 @@ impl Creation {
 
     /// Sends the last refusal with the step note, at most `TELLINGS` times for one text.
     pub(crate) fn again(&mut self, project: &str, events: &[Recorded]) {
-        let Some(text) = &self.last else {
+        let Some(text) = self.last.clone() else {
             return;
         };
         let times = self.told.entry(text.clone()).or_default();
         if *times < TELLINGS {
             *times += 1;
             let note = step_note(project, events);
-            self.outbox.push(format!("{text}{note}"));
+            let message = format!("{text}{note}");
+            if let Some(judged) = &self.judged {
+                self.bound.push((message.clone(), text, judged.clone()));
+            }
+            self.outbox.push(message);
+        }
+    }
+
+    pub(crate) fn tell_judged(&mut self, message: String, judged: Judged) {
+        self.bound.push((message.clone(), message.clone(), judged));
+        self.outbox.push(message);
+    }
+
+    fn drop_stale(&mut self, busy: bool) {
+        let (bound, told, mut dropped) = (&self.bound, &mut self.told, false);
+        self.outbox.retain(|message| {
+            let found = bound.iter().rev().find(|(queued, _, _)| queued == message);
+            let Some((_, text, _)) = found.filter(|(_, _, judged)| !judged.current()) else {
+                return true;
+            };
+            if let Some(times) = told.get_mut(text) {
+                *times = times.saturating_sub(1);
+            }
+            dropped = true;
+            false
+        });
+        if dropped {
+            self.refused = None;
+            self.due |= !busy;
         }
     }
 
@@ -108,10 +184,12 @@ impl Creation {
     }
 
     /// Sends the kept messages as one while the session `number` is open and between turns.
-    pub(crate) fn deliver(&mut self, number: &str, host: &Host) {
+    pub(crate) fn deliver(&mut self, number: &str, host: &Host, attempting: bool) {
+        self.drop_stale(attempting || host.talk(number).is_some_and(|talk| talk.busy));
         let idle = || host.talk(number).is_some_and(|talk| talk.open && !talk.busy);
         if !self.outbox.is_empty() && idle() {
             host.send(number, &std::mem::take(&mut self.outbox).join("\n"));
+            self.bound.clear();
         }
     }
 }
@@ -177,6 +255,29 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_of_a_changed_file_is_not_delivered() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::testdir::TestDir;
+        let dir = TestDir::new("kapel-stepmail", "stale")?;
+        let file = dir.join("judged");
+        std::fs::write(&file, "old")?;
+        let mut session = Creation {
+            judged: Some(Judged::now([file.clone()])),
+            ..Creation::default()
+        };
+        session.refused(Step::Description, b"a".to_vec(), 0, "broken".into(), "demo", &[]);
+        session.outbox.push("kept".into());
+        let host = Host::new()?;
+        session.deliver("creation-1", &host, false);
+        assert_eq!(session.outbox.len(), 2);
+        std::fs::write(&file, "new")?;
+        session.deliver("creation-1", &host, false);
+        assert_eq!(session.outbox, ["kept"]);
+        assert!(session.due && session.refused.is_none());
+        assert_eq!(session.told["broken"], 0);
+        Ok(())
+    }
+
+    #[test]
     fn an_unknown_or_busy_session_keeps_its_outbox() -> Result<(), Box<dyn std::error::Error>> {
         use crate::sessiontask::tests::launching_script;
         use crate::testdir::TestDir;
@@ -200,8 +301,8 @@ mod tests {
             outbox: vec!["one".into(), "two".into()],
             ..Creation::default()
         };
-        session.deliver("creation-9", &host);
-        session.deliver("creation-1", &host);
+        session.deliver("creation-9", &host, false);
+        session.deliver("creation-1", &host, false);
         assert_eq!(session.outbox, ["one", "two"]);
         std::fs::write(&gate, "")?;
         let sent = ConversationEntry::Note {
@@ -210,7 +311,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(120);
         while !host.talk("creation-1").is_some_and(|talk| talk.entries.contains(&sent)) {
             assert!(Instant::now() < deadline, "the messages did not arrive");
-            session.deliver("creation-1", &host);
+            session.deliver("creation-1", &host, false);
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(session.outbox.is_empty());

@@ -5,8 +5,6 @@ use std::collections::BTreeMap;
 
 /// Built-in defaults. Every value is a placeholder that metrics may refine later.
 pub const DEFAULTS: &[(&str, u64)] = &[
-    // Minutes a dirty checkout of the main branch may hold merges before the owner is told.
-    ("dirty_checkout_notice_minutes", 15),
     // Share of a check's triggers in percent above which it is fixed (R-089).
     ("check_not_helped_percent", 10),
     // Maximum lines of code and tests in one unit (placeholder, refinable by metrics).
@@ -90,6 +88,9 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     // Most edit units one original unit gets from its reviews; the rest of the findings go to the project's notes (R-051, R-058).
     ("edit_units_per_unit", 3),
 ];
+
+/// Names a journal may still hold a change of; the replay passes over them.
+const RETIRED: &[&str] = &["dirty_checkout_notice_minutes"];
 
 /// Prefix of the per-project run share settings; a project that has none has weight 1 (R-066).
 pub const PROJECT_WEIGHT_PREFIX: &str = "project_weight_";
@@ -267,7 +268,7 @@ impl Settings {
     /// Rebuild the state from a history; a change whose `was` differs from the replayed value is refused.
     pub fn replay(defaults: &[(&str, u64)], changes: &[Change]) -> Result<Settings, SettingsError> {
         let mut s = Settings::with_defaults(defaults);
-        for c in changes {
+        for c in changes.iter().filter(|c| !RETIRED.contains(&c.name.as_str())) {
             let current = s
                 .get(&c.name)
                 .ok_or_else(|| SettingsError::UnknownName(c.name.clone()))?;
@@ -341,7 +342,6 @@ mod tests {
             ("read_limit_lines", 400),
             ("unit_folder_retry_secs", 300),
             ("session_silent_secs", 1800),
-            ("dirty_checkout_notice_minutes", 15),
         ];
         for (name, value) in want {
             assert_eq!(s.get(name), Some(value), "{name}");
@@ -410,19 +410,17 @@ mod tests {
     }
 
     #[test]
-    fn dirty_checkout_notice_default_and_recorded_change() {
-        assert_eq!(Settings::default_of("dirty_checkout_notice_minutes"), Some(15));
-        let mut s = Settings::default();
-        assert_eq!(
-            s.change("dirty_checkout_notice_minutes", 30, "owner", "calmer", 7),
-            Ok(())
-        );
-        assert_eq!(s.get("dirty_checkout_notice_minutes"), Some(30));
-        let changes: Vec<(u64, u64)> = s
-            .history_of("dirty_checkout_notice_minutes")
-            .map(|c| (c.was, c.became))
-            .collect();
-        assert_eq!(changes, vec![(15, 30)]);
+    fn a_recorded_change_of_a_retired_setting_is_passed_over() {
+        let old = Change {
+            name: "dirty_checkout_notice_minutes".into(),
+            was: 15,
+            became: 30,
+            who: "owner".into(),
+            why: "calmer".into(),
+            at_ms: 7,
+        };
+        let replayed = Settings::replay(DEFAULTS, &[old]);
+        assert_eq!(replayed, Ok(Settings::default()));
     }
 
     #[test]

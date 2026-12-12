@@ -3,7 +3,8 @@
 use crate::projectfiles::load_project_or;
 use crate::remotepull::pull_tree;
 use crate::stepattempt::commit_folder;
-use crate::stepmail::owner_words;
+use crate::stepmail::{Judged, owner_words};
+use crate::stepnotes::NO_REPORT;
 use crate::steprun::Mirror;
 use crate::viewconfirmed::{NO_WORD, raise_recovered, recovered_target};
 use crate::viewpending::{pending, view_why};
@@ -285,6 +286,25 @@ fn refused_since_baseline(events: &[kapel_journal::Recorded], project: &str, sha
             && data.and_then(|d| d["requirements_sha256"].as_str()) == Some(sha)
             && data.and_then(|d| d["view"].as_str()).is_none_or(|v| v == view)
     })
+}
+
+pub(crate) fn open_refusal(folder: &Path, events: &[Recorded], project: &str) -> Option<(u64, String, Judged)> {
+    let of_project = |kind: &str, e: &&Recorded| e.event().kind == kind && e.event().project == project;
+    let answered = (events.iter().rev())
+        .find(|e| of_project("baseline_made", e))
+        .map_or(0, |e| e.event().seq);
+    let refused = |e: &&Recorded| of_project("rebaseline_refused", e) && e.event().seq > answered;
+    let recorded = events.iter().rfind(refused)?;
+    let data = recorded.event().data.as_ref()?;
+    let (repo, file) = crate::projectfiles::read_local(folder).ok()?;
+    let path = repo.join(file.requirements);
+    let sha = format!("{:x}", Sha256::digest(std::fs::read(&path).ok()?));
+    if data["requirements_sha256"].as_str() != Some(&sha) {
+        return None;
+    }
+    let review = data["review"].as_str().unwrap_or_default();
+    let text = format!("{review}\nFix these requirements; the program reviews them again.\n{NO_REPORT}");
+    Some((recorded.event().seq, text, Judged::now([path])))
 }
 
 /// Raises the question for the owner once the refusals of the text with this sha reach the rounds limit.

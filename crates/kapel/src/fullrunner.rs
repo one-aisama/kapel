@@ -251,7 +251,7 @@ impl FullRunner {
                     Settled::Dirty(why, files) => {
                         let data = json!({"reason": why, "files": &files});
                         record(core, program_event(parts, "merge_blocked", &unit, data));
-                        tell(core, &parts.project.name, &files);
+                        tell(core, &parts.repo, &parts.project.name, &files);
                         self.dirty = Some((unit, change, files));
                         return;
                     }
@@ -318,7 +318,7 @@ impl FullRunner {
                     return;
                 }
                 // Another user of the shared notice may have taken it back.
-                Ok(true) => tell(core, name, &files),
+                Ok(true) => tell(core, &parts.repo, name, &files),
                 Err(error) => eprintln!("kapel: the checkout of main cannot be asked: {error}"),
             }
             self.dirty = Some((unit, change, files));

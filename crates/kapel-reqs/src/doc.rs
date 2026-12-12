@@ -17,6 +17,7 @@ pub struct Block {
     pub check: Option<String>,
     pub source: Option<String>,
     pub origin: Option<String>,
+    pub topics: Vec<String>,
     /// The whole block, heading line included, kept for later wording checks.
     pub text: String,
 }
@@ -50,6 +51,10 @@ fn block(text: String) -> Block {
         check: field("- Check:"),
         source: field("- Source:"),
         origin: field("- Origin:"),
+        topics: (text.lines())
+            .filter_map(|line| line.strip_prefix("- Topic:"))
+            .map(|value| value.trim().to_owned())
+            .collect(),
         text,
     }
 }
@@ -106,6 +111,12 @@ mod tests {
         assert_eq!(first.origin.as_deref(), Some("derived"));
         assert!(first.text.starts_with("### R-001 First name\n- What:"));
         assert!(first.text.ends_with("- Origin: derived\n\n"));
+    }
+
+    #[test]
+    fn every_topic_line_of_a_block_is_read() {
+        let blocks = parse("### R-001 x\n- Topic: speed \n- What: y\n- Topic: size\n");
+        assert_eq!(blocks[0].topics, ["speed", "size"]);
     }
 
     #[test]

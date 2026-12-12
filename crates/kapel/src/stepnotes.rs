@@ -157,6 +157,9 @@ the files at the repository root are one part, and tests, documents, plan/, .kap
 const EXISTING_PRINCIPLES_SENTENCE: &str = " Principles are only rules that cannot be seen in the code, \
 never an overview of the project.";
 
+pub(crate) const NO_REPORT: &str =
+    "Do not report to the owner that a step or a review passed: the program tells that from its own records.";
+
 /// The common text: how the session works without a shell.
 const NO_SHELL: &str = "
 This session has no shell (no Bash) by design and that is not a blocker: it only writes files in the project folder. \
@@ -231,7 +234,7 @@ pub(crate) fn step_note(project: &str, events: &[Recorded]) -> String {
     format!(
         "\nThe current template step is \"{}\". Its check: {}{}{accessibility}{programs}{security}{topics}{NO_SHELL}\n\
          Mark unclear points and ask the owner about them, never guess. The program checks the files, \
-         and only the owner's word confirms the retelling: you record neither.{OWNER_QUESTIONS}",
+         and only the owner's word confirms the retelling: you record neither. {NO_REPORT}{OWNER_QUESTIONS}",
         step.label(),
         step.check_text(),
         text,
