@@ -10,7 +10,6 @@ use kapel_gate::required::{RequiredError, RequiredSystems, system_name};
 use kapel_gate::results::Recorded;
 use kapel_gate::review::Verdict;
 use kapel_gate::systemstore::OsResultStore;
-use kapel_journal::Event;
 use kapel_metrics::settings::Settings;
 use kapel_model::{Role, RunOutcome, UnitStatus};
 use serde_json::json;
@@ -92,24 +91,35 @@ pub fn record_system_mark(
     Ok(store.record(system, mark))
 }
 
+/// The owner releases of units in journal order: seq, project of the answered item, unit.
+pub fn unit_releases(events: &[kapel_journal::Recorded]) -> impl Iterator<Item = (u64, &str, &str)> {
+    let mut items = BTreeMap::new();
+    events
+        .iter()
+        .map(kapel_journal::Recorded::event)
+        .filter_map(move |event| {
+            let text = |key: &str| event.data.as_ref().and_then(|d| d[key].as_str());
+            if event.kind == ITEM_KIND {
+                items.insert(text("id")?, event.project.as_str());
+            }
+            let owner = event.kind == RELEASE_KIND && event.who.role == Role::Owner;
+            let unit = text("unit_to_release").filter(|_| owner)?;
+            let asked = text("item_id").and_then(|id| items.get(id).copied());
+            Some((event.seq, asked.unwrap_or(event.project.as_str()), unit))
+        })
+}
+
 /// Rebuilds the per-system store from the journal; an unreadable event is never skipped.
 pub fn system_store(events: &[kapel_journal::Recorded]) -> Result<OsResultStore, SystemLogError> {
     let mut store = OsResultStore::default();
-    let mut results = Vec::new();
-    let mut items = BTreeMap::new();
-    for event in events.iter().map(kapel_journal::Recorded::event) {
-        let text = |key: &str| event.data.as_ref().and_then(|d| d[key].as_str());
-        let released = text("unit_to_release").filter(|_| event.kind == RELEASE_KIND && event.who.role == Role::Owner);
-        if let Some(unit) = released {
-            let asked = text("item_id").and_then(|id| items.get(id).copied());
-            let project = asked.unwrap_or(event.project.as_str());
-            results.retain(|r: &&Event| r.project != project || r.unit.as_deref() != Some(unit));
-        } else if let Some(id) = text("id").filter(|_| event.kind == ITEM_KIND) {
-            items.insert(id, event.project.as_str());
-        } else if event.kind == RESULT_KIND && event.who.role == Role::Program {
-            results.push(event);
-        }
-    }
+    let released: BTreeMap<_, _> = unit_releases(events)
+        .map(|(seq, project, unit)| ((project, unit), seq))
+        .collect();
+    let results = events.iter().map(kapel_journal::Recorded::event).filter(|event| {
+        let unit = event.unit.as_deref();
+        let release = unit.and_then(|unit| released.get(&(event.project.as_str(), unit)));
+        event.kind == RESULT_KIND && event.who.role == Role::Program && release.is_none_or(|&at| at < event.seq)
+    });
     for event in results {
         let error = SystemLogError { seq: event.seq };
         let data = event.data.as_ref().ok_or(error)?;
