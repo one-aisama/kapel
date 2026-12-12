@@ -13,9 +13,13 @@ use kapel_gate::systemstore::OsResultStore;
 use kapel_metrics::settings::Settings;
 use kapel_model::{Role, RunOutcome, UnitStatus};
 use serde_json::json;
+use std::collections::BTreeMap;
 
 /// The journal kind of the gate mark of one system.
 const RESULT_KIND: &str = "system_gate_result";
+
+const ITEM_KIND: &str = "inbox_item_added";
+const RELEASE_KIND: &str = "inbox_item_answered";
 
 /// Why the project setting does not give the required systems.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,13 +91,35 @@ pub fn record_system_mark(
     Ok(store.record(system, mark))
 }
 
+/// The owner releases of units in journal order: seq, project of the answered item, unit.
+pub fn unit_releases(events: &[kapel_journal::Recorded]) -> impl Iterator<Item = (u64, &str, &str)> {
+    let mut items = BTreeMap::new();
+    events
+        .iter()
+        .map(kapel_journal::Recorded::event)
+        .filter_map(move |event| {
+            let text = |key: &str| event.data.as_ref().and_then(|d| d[key].as_str());
+            if event.kind == ITEM_KIND {
+                items.insert(text("id")?, event.project.as_str());
+            }
+            let owner = event.kind == RELEASE_KIND && event.who.role == Role::Owner;
+            let unit = text("unit_to_release").filter(|_| owner)?;
+            let asked = text("item_id").and_then(|id| items.get(id).copied());
+            Some((event.seq, asked.unwrap_or(event.project.as_str()), unit))
+        })
+}
+
 /// Rebuilds the per-system store from the journal; an unreadable event is never skipped.
 pub fn system_store(events: &[kapel_journal::Recorded]) -> Result<OsResultStore, SystemLogError> {
     let mut store = OsResultStore::default();
-    let results = events
-        .iter()
-        .map(kapel_journal::Recorded::event)
-        .filter(|e| e.kind == RESULT_KIND && e.who.role == Role::Program);
+    let released: BTreeMap<_, _> = unit_releases(events)
+        .map(|(seq, project, unit)| ((project, unit), seq))
+        .collect();
+    let results = events.iter().map(kapel_journal::Recorded::event).filter(|event| {
+        let unit = event.unit.as_deref();
+        let release = unit.and_then(|unit| released.get(&(event.project.as_str(), unit)));
+        event.kind == RESULT_KIND && event.who.role == Role::Program && release.is_none_or(|&at| at < event.seq)
+    });
     for event in results {
         let error = SystemLogError { seq: event.seq };
         let data = event.data.as_ref().ok_or(error)?;
@@ -177,14 +203,17 @@ pub fn settle_on_systems(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inbox::{record_answer, record_item};
     use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use Os::{Linux, Windows};
+    use kapel_gate::results::RunDecision;
     use kapel_gate::review::ReviewerFacts;
     use kapel_gate::steps::{Gate, StepResult};
     use kapel_journal::State;
     use kapel_metrics::settings::SettingsError;
     use kapel_plan::MoveProof;
+    use kapel_word::{Inbox, InboxItem, Origin, WordRecorder};
     use serde_json::Value;
     use std::error::Error;
 
@@ -229,13 +258,85 @@ mod tests {
     }
 
     #[test]
-    fn green_then_red_stays_red_after_replay() -> Result<(), Box<dyn Error>> {
+    fn the_newer_red_is_kept_after_replay() -> Result<(), Box<dyn Error>> {
         let (live, rebuilt) = replayed("flaky", &[(Linux, 0), (Windows, 0), (Windows, 1)])?;
         let required = RequiredSystems::new(vec![Linux, Windows])?;
         assert_eq!(rebuilt.gate_mark(&fp(), &required).outcome(), RunOutcome::Red);
         assert_eq!(rebuilt.flaky(Windows), [fp()]);
         assert_eq!(rebuilt.flaky(Windows), live.flaky(Windows));
         Ok(())
+    }
+
+    #[test]
+    fn a_run_without_result_leaves_no_older_red_and_the_unit_waits() -> Result<(), Box<dyn Error>> {
+        let dir = TestDir::new("systemgate", "no-result")?;
+        let path = dir.join("journal.jsonl");
+        let mut core = Core::open(&path)?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running, UnitStatus::AtGate] {
+            record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let steps = [("test", Some(0)), ("deps", None)];
+        let steps = steps.map(|(name, exit)| StepResult {
+            name: name.into(),
+            exit,
+        });
+        let again = GateMark::from_gate(&Gate { steps: steps.into() }, fp());
+        let mut live = OsResultStore::default();
+        record_system_mark(&mut core, "demo", &mut live, "U-1", Linux, mark(1))?;
+        record_system_mark(&mut core, "demo", &mut live, "U-1", Linux, again)?;
+        drop(core);
+        let mut core = Core::open(&path)?;
+        let rebuilt = system_store(core.events_after(0))?;
+        assert_eq!(rebuilt.decide(Linux, &fp()), live.decide(Linux, &fp()));
+        let mut settings = Settings::default();
+        let words = [system_name(Linux).to_string()];
+        settings.change_list("required_systems", &words, "owner", "start", 1)?;
+        let to = settle_on_systems(&mut core, "demo", "U-1", &rebuilt, &settings, &accepted()?, &fp())?;
+        assert_eq!(to, CommitSettled::Waiting);
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let gate = events.rfind(|e| e.kind == "gate_result").and_then(|e| e.data.clone());
+        let gate = gate.ok_or("no gate_result")?;
+        assert_eq!(gate["outcome"], json!(RunOutcome::NoResult));
+        assert_eq!(gate["failed_steps"], json!([]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_release_removes_the_earlier_marks_of_that_unit_on_every_system() -> Result<(), Box<dyn Error>> {
+        let dir = TestDir::new("systemgate", "release")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let mut live = OsResultStore::default();
+        record_system_mark(&mut core, "demo", &mut live, "U-1", Linux, mark(1))?;
+        record_system_mark(&mut core, "demo", &mut live, "U-1", Windows, mark(1))?;
+        release(&mut core, "q1", "other", "U-1")?;
+        release(&mut core, "q2", "demo", "U-2")?;
+        let kept = system_store(core.events_after(0))?;
+        assert_eq!(kept.results(&fp()).len(), 2);
+        release(&mut core, "q3", "demo", "U-1")?;
+        assert!(system_store(core.events_after(0))?.results(&fp()).is_empty());
+        record_system_mark(&mut core, "demo", &mut live, "U-1", Linux, mark(0))?;
+        let rebuilt = system_store(core.events_after(0))?;
+        assert_eq!(rebuilt.decide(Linux, &fp()), RunDecision::Reuse(mark(0)));
+        assert_eq!(rebuilt.decide(Windows, &fp()), RunDecision::Start);
+        Ok(())
+    }
+
+    /// Asks the owner about the unit of the project and records the answer as the product does.
+    fn release(core: &mut Core, id: &str, project: &str, unit: &str) -> Result<(), Box<dyn Error>> {
+        let options = vec!["a".to_string(), "b".to_string()];
+        let item = InboxItem::question(id, project, "Which?", unit, options, 0, Some(unit.into()));
+        let item = item.map_err(|e| format!("{e:?}"))?;
+        record_item(core, &item)?;
+        let mut inbox = Inbox::default();
+        inbox.add(item).map_err(|e| format!("{e:?}"))?;
+        let origin = Origin::OwnerPanel { panel: "main".into() };
+        let mut words = WordRecorder::new();
+        let answer = inbox.answer(id, origin, Some(1), "again".into(), 5, None, None, &mut words);
+        Ok(record_answer(core, &answer.map_err(|e| format!("{e:?}"))?)?)
     }
 
     #[test]
