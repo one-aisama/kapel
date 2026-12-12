@@ -248,11 +248,13 @@ fn prepare_exit(remote: &RemoteRepo, folder: &str, runners: &[&str], declared: &
     // From `/`, never the project: cargo and rustup read config and toolchain files of the
     // working directory, which would run the agent's code outside the sandbox.
     let dir = quote_sh(folder);
+    let venv = deps_folder(remote, folder);
+    crate::remotelock::give(remote, folder, &venv, declared);
     let script = format!(
         "cd / && {} D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch --manifest-path \"$D/Cargo.toml\" $L || exit 1; fi; {}",
         remotetools::script(folder, &tools_folder(remote), "/usr/bin/python3"),
         quote_sh(&cargo),
-        script_for(folder, &deps_folder(remote, folder), PYTHON, runners, declared)
+        script_for(folder, &venv, PYTHON, runners, declared)
     );
     // The fetch (600 s), the npm install (900 s) and the longest Python install (two steps of 900 s),
     // and the two tool installs (900 s for eslint, two steps of 900 s for bandit).
